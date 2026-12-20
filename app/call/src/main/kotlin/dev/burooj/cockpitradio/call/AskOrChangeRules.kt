@@ -520,7 +520,7 @@ object AskOrChangeRules {
         val scan = END.replace(pauses(line)) { ",".padEnd(it.value.length) }
         // A stop followed by the same job is a repeat even before playback
         // starts or after a Live offer. Only the comparison skips the stop.
-        val stop = InterruptionRules.stopPrefixLength(scan, names.toList())
+        val stop = InterruptionRules.stopPrefixLength(scan, names.toList(), JOB_OPENERS)
         // The stop rule accepts a trailing dash. Keep a minus attached to a value.
         val prefix = if (stop > 0 && scan[stop - 1] == '-' && scan.getOrNull(stop)?.isDigit() == true) stop - 1 else stop
         val tokens = WORD.findAll(scan, prefix).toList()
@@ -804,4 +804,8 @@ object AskOrChangeRules {
         "please", "okay", "ok", "so", "and", "hey", "hi", "um", "uh", "oh", "right", "also", "now", "just",
         "then", "quickly", "actually", "yeah", "well",
     ).map { it.split(" ").toTypedArray() }.sortedByDescending { it.size }
+
+    // Recognize the same openings on both sides of "stop" for comparison.
+    // They grant no new permission to interrupt playback or start a job.
+    private val JOB_OPENERS = PREFACES + (LEADS + TENTATIVE).map { it.joinToString(" ") }
 }

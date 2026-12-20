@@ -42,9 +42,10 @@ object InterruptionRules {
     private val possibleStop = Regex(STOP_PHRASE, RegexOption.IGNORE_CASE)
 
     /** Also used on a pause-normalized copy when comparing jobs. Keep offsets into the original words. */
-    internal fun stopPrefixLength(transcript: String, names: List<String>): Int {
+    internal fun stopPrefixLength(transcript: String, names: List<String>, openers: Set<String> = emptySet()): Int {
         if (!possibleStop.containsMatchIn(transcript)) return 0
-        return stop(names).find(transcript)?.value?.length ?: 0
+        val leads = if (openers.isEmpty()) names else names + openers
+        return stop(leads).find(transcript)?.value?.length ?: 0
     }
 
     /** Words that ask for nothing: what is left after the stop, if only these, is not a turn. */
