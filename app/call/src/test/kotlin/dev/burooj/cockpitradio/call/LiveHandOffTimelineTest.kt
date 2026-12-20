@@ -72,7 +72,7 @@ class LiveHandOffTimelineTest {
         val call = call()
         call.liveVoice.answers("Otto's on it.")
         call.backend.answers("otto", "Moved the dentist to Thursday at 3.", afterMs = 4_000, tools = listOf("calendar_update"))
-        call.liveVoice.readResultsVerbatim = true
+        call.liveVoice.answers("Unrelated provider wording.")
         call.burooj.says("Otto, move the dentist to thursday", fromMs = 1_000, toMs = 2_500)
 
         call.run(untilMs = 30_000)
@@ -85,7 +85,7 @@ class LiveHandOffTimelineTest {
         assertEquals("Otto says: Moved the dentist to Thursday at 3.", said)
         val reading = call.events.filterIsInstance<CallEvent.LiveVoice>()
             .single { (it.event as? LiveVoiceEvent.Said)?.text == said }
-        assertTrue("the phone spoke after completion", reading.at > finished)
+        assertEquals(spokenAt + call.liveVoice.firstAudioMs + said.length * call.liveVoice.msPerChar, reading.at)
         assertTrue("no \"done\" cue before the run finished", call.cues().none { it.value == Cue.Done && it.at < finished })
         assertEquals("the bot's result is in the transcript under its name",
             listOf("Moved the dentist to Thursday at 3."), call.transcript.filter { it.speaker == Speaker.Bot("otto") }.map { it.text })
@@ -840,13 +840,13 @@ class LiveHandOffTimelineTest {
         call.liveVoice.answers("Want me to pass that to Otto?")
         call.liveVoice.answers("Two invoices. Want the dates?")
         call.liveVoice.answers("Please ask again.")
-        call.backend.answers("otto", "Two invoices.", afterMs = 9_000)
+        call.backend.answers("otto", "Two invoices. Want the dates?", afterMs = 9_000)
         call.burooj.says(check, 1_000, 2_000)
         call.burooj.says("Cancel my appointment", 5_000, 6_000)
         call.burooj.says("yes", 16_000, 16_400)
         call.run(26_000)
 
-        assertEquals(listOf("Checking.", "Want me to pass that to Otto?", "Two invoices. Want the dates?"),
+        assertEquals(listOf("Checking.", "Want me to pass that to Otto?", "Otto says: Two invoices. Want the dates?"),
             call.transcript.filter { it.speaker == Speaker.Hermes && it.at < 16_000 }.map { it.text })
         assertEquals(listOf(check), call.backend.received.map { it.text })
         assertTrue(call.noteFor("yes").orEmpty().contains("NOT passed"))
@@ -1692,6 +1692,20 @@ class LiveHandOffTimelineTest {
         call.pressAndSay(job, 8_000)
         call.run(12_000)
         assertTrue(call.speaker.spoken.none { it.text == "Sent." })
+        assertEquals(listOf(job), call.backend.received.map { it.text })
+    }
+
+    @Test fun cuttingAScriptedReadingBeforeDrainKeepsTheJobUnread() {
+        val job = "Otto, send my draft to Sam"
+        val call = pushToTalkCall()
+        call.liveVoice.answers("Okay.")
+        call.liveVoice.answers("A different answer.")
+        call.backend.answers("otto", "Sent the draft to Sam.", afterMs = 800)
+        call.pressAndSay(job, 500)
+        call.pressAndSay(job, 4_000)
+        call.run(10_000)
+        assertTrue(call.actions.any { it.at == 4_000L && it.value == CallAction.StopPlayback })
+        assertTrue(call.events.filterIsInstance<CallEvent.LiveVoice>().none { (it.event as? LiveVoiceEvent.Said)?.localResult != null })
         assertEquals(listOf(job), call.backend.received.map { it.text })
     }
 
