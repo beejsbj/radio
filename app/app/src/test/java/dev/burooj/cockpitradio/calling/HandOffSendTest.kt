@@ -328,6 +328,9 @@ class HandOffSendTest {
     @Test fun unreadableCorrectionWithoutACursorStillBreaksEvidenceInDirect() =
         replay("complete", 1, direct = true, damage = "cursor")
 
+    @Test fun aWithdrawalWithoutDataStillBreaksEvidence() = replay("complete", 1, damage = "empty")
+    @Test fun aCorrectionWithoutDataStillBreaksEvidenceInDirect() = replay("complete", 1, direct = true, damage = "empty")
+
     private fun replay(
         header: String?, after: Long, direct: Boolean = false, restart: Boolean = false,
         freshStart: Boolean = false, epoch: String = "e", damage: String? = null,
@@ -350,13 +353,14 @@ class HandOffSendTest {
             val correction = when (damage) {
                 "message.completed" -> frame(4, damage, """"message_id":"${if (direct) "other" else "draft"}","text":false""")
                 "id" -> frame(4, "message.completed", """"message_id":17,"text":"Correction."""")
+                "empty" -> "id: 4\nevent: message.${if (direct) "completed" else "deleted"}\n\n"
                 "cursor" -> "id: bad\nevent: message.${if (direct) "completed" else "deleted"}\ndata: {broken\n\n"
                 "frame" -> "id: 4\nevent: message.deleted\ndata: {broken\n\n"
                 "message.deleted" -> frame(4, damage, """"message_id":null""")
                 else -> ""
             }
             val end = frame(5, "turn.completed", """"client_message_id":"$first","outcome":"success","outcome_confirmed":true,"verified_result_seq":3""")
-            server.enqueue(response.body(started + words + correction + end).build())
+            server.enqueue(response.body(started + words + ": heartbeat\n\n" + correction + end).build())
             val client = HermesBackend(server.url("/cockpit/v0").toString(), deviceKey = { "fixture" })
             runBlocking {
                 client.events("otto", StreamCursor(if (restart) "old" else "e", after)).collect { report(it.toRunEvent()) }
@@ -819,6 +823,27 @@ class HandOffSendTest {
         assertEquals("Otto says: Added milk.", spoken.last())
         assertEquals(2, spoken.size)
         assertEquals(1, sends.size)
+    }
+
+    @Test fun aMalformedClientCannotInheritTheRunOwner() = malformedClient(false)
+    @Test fun aMalformedClientCannotInheritTheRunOwnerInDirect() = malformedClient(true)
+
+    private fun malformedClient(direct: Boolean) {
+        report(send())
+        ask("eggs")
+        if (direct) step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        start()
+        message("Added milk.")
+        for (raw in listOf("false", "17", "\"  \"", "null", "[]", "{}")) {
+            val finish = ContractCodec.decodeEvent(
+                """{"bot":"otto","type":"turn.completed","seq":3,"data":{"turn_id":"a","client_message_id":$raw,
+                    "outcome":"success","outcome_confirmed":true,"verified_result_seq":2}}""",
+            )
+            assertEquals(raw, RunEvent.ReplayGap("otto"), finish.toRunEvent())
+            stream(finish)
+            assertEquals(raw, 1, sends.size)
+            assertTrue(raw, marked.isEmpty())
+        }
     }
 
     @Test fun aForeignStartCannotBeTreatedAsAMissedStart() = foreignStart(false)
