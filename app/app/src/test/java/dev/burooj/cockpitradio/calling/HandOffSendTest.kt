@@ -83,8 +83,9 @@ class HandOffSendTest {
         stream(ConversationEvent.TurnStarted(1, bot, id, client))
     private fun message(text: String, bot: String = "otto", id: String = "a") =
         stream(ConversationEvent.BotText(2, bot, "message", id, text, complete = true))
-    private fun finish(outcome: String = "success", bot: String = "otto", id: String = "a", client: String? = null) =
-        stream(ConversationEvent.TurnCompleted(3, bot, id, outcome, clientMessageId = client, verifiedResultSeq = 2))
+    private fun finish(
+        outcome: String = "success", bot: String = "otto", id: String = "a", client: String? = null, seq: Long = 3,
+    ) = stream(ConversationEvent.TurnCompleted(seq, bot, id, outcome, clientMessageId = client, verifiedResultSeq = 2))
 
     private fun loseResponse(): RunEvent? {
         backend.dropNextResponse = true
@@ -752,13 +753,13 @@ class HandOffSendTest {
         finish("failure", bot = "rose", id = "wrong")
         start()
         start("other")
-        finish("failure", id = "other")
-        finish("failure", client = "foreign")
-        finish("failure", bot = "rose")
+        finish("failure", id = "other", seq = 3)
+        finish("failure", client = "foreign", seq = 4)
+        finish("failure", bot = "rose", seq = 4)
         assertTrue(spoken.isEmpty())
         message("Added milk.")
         message("Wrong bot.", bot = "rose")
-        finish()
+        finish(seq = 5)
         assertEquals(listOf("Otto says: Added milk."), spoken)
         assertEquals(2, sends.size)
     }
@@ -891,17 +892,37 @@ class HandOffSendTest {
         }
     }
 
-    @Test fun aForeignCompletionCannotConsumeTheHandOffReplyBeforeStart() {
+    @Test fun anEarlierForeignFinishCannotCertifyOurJob() = foreignFinish(direct = false)
+    @Test fun anEarlierForeignFinishCannotCertifyOurJobInDirect() = foreignFinish(direct = true)
+    @Test fun anotherRunCannotLendItsFinishPosition() = foreignFinish(direct = false, otherRun = true)
+
+    private fun foreignFinish(direct: Boolean, otherRun: Boolean = false) {
         report(loseResponse())
+        ask("eggs")
         message("Added milk.")
-        finish(client = "other")
+        finish(client = "other", id = if (otherRun) "b" else "a")
         assertTrue(spoken.isEmpty())
+        assertEquals(1, sends.size)
+        if (direct) step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
         finish(client = first)
         start()
         finish(client = first)
-        assertEquals(listOf("Otto says: Added milk."), spoken)
+        assertTrue(marked.isEmpty())
+        val warning = if (direct) actions.filterIsInstance<CallAction.Speak>().single().text else spoken.single()
+        assertTrue(warning, "check before repeating" in warning)
         assertEquals(listOf(first), backend.delivered.map { it.clientMessageId })
         assertEquals(1, sends.size)
+    }
+
+    @Test fun aReassignedFinishRevokesTheReportBehindTalk() = parkedReport { finish("failure", id = "b") }
+    @Test fun aReassignedFinishRevokesTheQueuedReport() = revokeQueuedReport { finish(id = "b") }
+    @Test fun aReassignedFinishRevokesTheTransferredReport() = waitingInDirect { finish("failure", id = "b") }
+    @Test fun aDifferentFinishAtANewPositionIsIndependent() = waitingInDirect(intact = true) {
+        finish("failure", id = "b", seq = 4)
+    }
+    @Test fun aNewEpochCanReuseAFinishPosition() = waitingInDirect(intact = true) {
+        report(RunEvent.BackendRestarted("otto"))
+        finish("failure", id = "b")
     }
 
     private fun botWords(raw: String, type: String = "message.completed") = ContractCodec.decodeEvent(
@@ -1259,8 +1280,8 @@ class HandOffSendTest {
         assertEquals(2, sends.size)
         step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Said("Check first.")))
         start("b", client = sends.last().clientTurnId)
-        message("Added eggs.", id = "b")
-        finish(id = "b")
+        stream(ConversationEvent.BotText(5, "otto", "eggs", "b", "Added eggs.", complete = true))
+        stream(ConversationEvent.TurnCompleted(6, "otto", "b", "success", verifiedResultSeq = 5))
         assertEquals(1, marked.size)
         assertEquals("Otto says: Added eggs.", spoken.last())
     }
