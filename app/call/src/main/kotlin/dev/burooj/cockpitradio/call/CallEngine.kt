@@ -1640,30 +1640,26 @@ class CallEngine(private val callId: String) {
         if (quoting) quotedThrough = maxOf(quotedThrough, consentAfter)
         // The stretch that ducked a reply is the barge-in's, not a turn's (T-217).
         val barged = listening && bargeIn.owns(event)
-        if (heldSince != null) {
-            // A late callback from a suspended microphone cannot authorize feedback or supply a turn.
+        // A phone hold can begin after capture but before the speaker verdict.
+        // A rejected stretch still breaks consent even when we discard all words.
+        val rejected = gate?.takeUnless { it.admitted(event.ownVoice) }
+        if (rejected != null) {
+            question?.retire()
+            cards.otherVoice(event.startedAt, event.endedAt)
+            discardedThrough = maxOf(discardedThrough, consentAfter)
+            rejected.dropped(event.startedAt, event.endedAt)
+        }
+        if (heldSince != null || rejected != null) {
+            // Neither suspended nor rejected speech can supply a turn or a feedback marker.
             spottedMarkAt = null
-            lastStretch = null
+            if (heldSince != null || pendingMark == null) lastStretch = null
             lastHeard = null
-            return (if (barged) restore() else emptyList()) +
-                if (listening) apply(event.at, handsFree.otherVoice(event.at, event.endedAt)) else emptyList()
+            val resumed = if (barged) restore() else emptyList()
+            if (!listening) return resumed
+            return resumed + apply(event.at, handsFree.otherVoice(event.at,
+                maxOf(event.startedAt, event.endedAt), minOf(event.startedAt, event.endedAt)))
         }
         gate?.let { g ->
-            if (!g.admitted(event.ownVoice)) {
-                // A speaker can ask a question even when recognition returned no words.
-                question?.retire()
-                cards.otherVoice(event.startedAt, event.endedAt)
-                // Another voice over the reply: the volume comes back, and nothing is asked.
-                val resumed = if (barged) restore() else emptyList()
-                // Not Burooj's voice (T-216): it never leaves the phone, and it isn't kept. A marker
-                // the spotter heard in it is someone else's too, and so is one that comes later.
-                spottedMarkAt = null
-                if (pendingMark == null) lastStretch = null
-                lastHeard = null
-                discardedThrough = maxOf(discardedThrough, consentAfter)
-                g.dropped(event.startedAt, event.endedAt)
-                return resumed + if (gateOpen) apply(event.at, handsFree.otherVoice(event.at, maxOf(event.startedAt, event.endedAt), minOf(event.startedAt, event.endedAt))) else emptyList()
-            }
             if (event.transcript.isNotBlank()) {
                 // His own voice is him using the call, even in a line not for a bot (a mark, a line kept back): it
                 // restarts the idle quiet. Talk the gate turns away (above) doesn't (T-293, #27 round 2).

@@ -207,6 +207,7 @@ class CorrectionAdmissionTest {
     }
 
     @Test fun anUnheardWithdrawnApprovalCannotSwallowALaterNamedCorrection() {
+        for (hold in listOf(false, true))
         for (withdrawal in listOf(RunEvent.TurnStarted("otto", "other", "b"), RunEvent.CardClosed("otto", "old")))
         for (fallback in listOf(false, true)) for (room in listOf(null, OwnVoice.SomeoneElse, OwnVoice.Unjudged)) {
             val offset = if (fallback) 15_000L else 0L
@@ -220,6 +221,10 @@ class CorrectionAdmissionTest {
             // intervening reading before the named correction at 20 s.
             if (room != null) call.burooj.stretch("Is the parcel here?", offset + 12_050, offset + 12_850,
                 voice = room).forEach { (at, make) -> call.at(at, make) }
+            if (hold) {
+                call.at(offset + 13_300) { CallEvent.PhoneHold(it, true) }
+                call.at(offset + 14_000) { CallEvent.PhoneHold(it, false) }
+            }
             call.run(untilMs = offset + 45_000)
             val stale = call.actions.mapNotNull { it.value as? CallAction.Speak }.single { "send stale email" in it.text }
             assertTrue(!stale.beginPlayback())
