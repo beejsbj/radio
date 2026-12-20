@@ -1,9 +1,11 @@
 package dev.burooj.cockpitradio.calling
 
+import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.ConversationEvent
 import dev.burooj.cockpitradio.backend.FakeBackend
 import dev.burooj.cockpitradio.backend.StreamCursor
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -16,6 +18,21 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class BotStreamFollowerTest {
     private val bots = """{"contract":"v0","bots":[{"id":"otto","name":"Otto"}]}"""
+
+    @Test fun unreadableFrameSignalsAGapWithoutMovingTheCursor() = runTest {
+        val backend = object : Backend by FakeBackend(bots, null) {
+            override fun events(botId: String, after: StreamCursor?) = flowOf(
+                ConversationEvent.StreamOpened(7, botId, "e1", restarted = false),
+                ConversationEvent.Unknown(0, botId, "unreadable"),
+            )
+        }
+        val seen = mutableListOf<ConversationEvent>()
+        val follower = BotStreamFollower(backend, "otto", isDone = { seen.size == 2 }, onOpened = {},
+            onEvent = { seen += it }, onUnauthorized = {}, log = {})
+        follower.run()
+        assertEquals(StreamCursor("e1", 7), follower.cursor)
+        assertEquals(dev.burooj.cockpitradio.call.RunEvent.ReplayGap("otto"), seen.last().toRunEvent())
+    }
 
     @Test fun firstDropResumesFromTheBotAtSubscriptionWithoutReadingEarlierCards() = runTest {
         val backend = FakeBackend(bots, recordedStream = null, stayOpen = true, epoch = "e1")

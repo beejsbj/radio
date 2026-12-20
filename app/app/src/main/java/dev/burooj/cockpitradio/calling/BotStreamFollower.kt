@@ -67,7 +67,7 @@ internal class BotStreamFollower(
                         cursor = if (event.resumable) StreamCursor(epoch, event.seq) else null
                         subscribed.value = cursor != null
                         onOpened()
-                    } else {
+                    } else if (event.seq > 0) {
                         cursor = StreamCursor(epoch, event.seq)
                         sawEvent = true
                         subscribed.value = true // An older backend supplied no opening cursor.

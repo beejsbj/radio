@@ -458,7 +458,7 @@ class HermesBackend(
      * because reconnecting would replay the same frame forever; when its id is a seq it still
      * counts, as an [ConversationEvent.Unknown], so the next reconnect starts after it.
      */
-    private fun decode(botId: String, frame: SseParser.Frame): ConversationEvent? =
+    private fun decode(botId: String, frame: SseParser.Frame): ConversationEvent =
         try {
             val event = ContractCodec.decodeEvent(frame.data)
             if (event.botId == botId) event else ConversationEvent.Unknown(event.seq, botId, "unreadable")
@@ -468,9 +468,11 @@ class HermesBackend(
             skipped(botId, frame, e)
         }
 
-    private fun skipped(botId: String, frame: SseParser.Frame, e: Exception): ConversationEvent? {
-        log("skipped an unreadable frame (id ${frame.id}) on $botId's stream: ${e.javaClass.simpleName}")
-        return frame.id?.toLongOrNull()?.let { ConversationEvent.Unknown(it, botId, frame.event ?: "unreadable") }
+    private fun skipped(botId: String, frame: SseParser.Frame, e: Exception): ConversationEvent {
+        // A damaged envelope can conceal a withdrawal regardless of its event label.
+        val seq = frame.id?.toLongOrNull()?.takeIf { it > 0 } ?: 0L
+        log("skipped an unreadable frame (seq $seq) on $botId's stream: ${e.javaClass.simpleName}")
+        return ConversationEvent.Unknown(seq, botId, "unreadable")
     }
 
     private fun openStream(botId: String, segments: Array<String>, after: Long?, inFlight: AtomicReference<Call?>): Response {

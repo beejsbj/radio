@@ -156,7 +156,7 @@ sealed interface ConversationEvent {
         val replayGap: Boolean = false,
     ) : ConversationEvent
 
-    /** A type this version of the app doesn't know. Ignored, as the contract asks. */
+    /** An unknown type or unreadable frame. Zero signals damage without a usable cursor. */
     data class Unknown(
         override val seq: Long,
         override val botId: String,
