@@ -423,6 +423,41 @@ class PrivateFeelTest {
         }
     }
 
+    @Test fun localReadingsOwnTheirMarksAndOnlyTheirOwnStops() {
+        for (verified in listOf(false, true)) for (words in listOf(
+            "Radio, that felt off", "Otto, you keep cutting me off", "You keep cutting me off",
+        )) for (late in listOf(false, true)) {
+            val call = call(CallMode.Live)
+            val job = "Otto, add milk to my list"
+            call.liveVoice.answers("Okay.")
+            call.liveVoice.answers("Fine.")
+            if (verified) call.backend.answers("otto", "Added milk.", afterMs = 5_500)
+            else call.backend.fails("otto", afterMs = 5_500)
+            call.burooj.says(job, 1_000, 2_000)
+            call.burooj.says("Otto, how are you?", 4_000, 5_000)
+            // Drive the actual playback boundaries separately from the queue.
+            if (late) call.burooj.says("Otto, next", 9_000, 10_000)
+            call.at(11_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(true)) }
+            call.burooj.says(words, 12_000, 13_000)
+            if (late) {
+                call.at(13_100) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(false)) }
+                call.at(13_200) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(true)) }
+            }
+            call.run(17_000)
+            val reading = call.actions.map { it.value }.filterIsInstance<CallAction.PassContextToLiveVoice>().single { it.spoken }
+            assertEquals(verified, reading.pendingResult?.verifiedResult)
+            val id = requireNotNull(reading.relayTurnId)
+            val mark = call.marks.single()
+            assertEquals(id, mark.turnId)
+            assertEquals(MarkMoment.Playing, mark.during)
+            assertTrue(call.transcript.none { it.speaker == Speaker.Burooj && it.turnId == id })
+            assertEquals(listOf(job), call.backend.received.map { it.text })
+            assertTrue(call.liveVoice.received.none { it.second == words })
+            val stops = call.actions.mapNotNull { it.value as? CallAction.StopPlayback }
+            assertEquals(if (late || words.startsWith("Radio")) emptyList() else listOf(CallAction.StopPlayback(id)), stops)
+        }
+    }
+
     @Test fun aDelayedComplaintMarksTheFirstLiveReplyWithoutCancellingTheNextOne() {
         val call = call(CallMode.Live)
         repeat(2) { call.liveVoice.ignores() }

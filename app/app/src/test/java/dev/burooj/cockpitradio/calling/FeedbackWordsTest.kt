@@ -54,6 +54,17 @@ class FeedbackWordsTest {
         }
     }
 
+    @Test fun aLocalReadingCannotAttachTheEarlierConversationOnOptIn() {
+        val target = FeedbackWords(feel) { CallMode.Live }
+        val reading = feel.marker(FeltOffMark(10_000, "otto", CallSettings(), "relay", MarkMoment.Playing, CallMode.Live))
+        target.marked(reading, 9_000, verified = true)
+        val earlier = listOf(question, answer.copy(speaker = Speaker.Hermes))
+        assertNull(target.request(request.copy(liveTurnId = "relay"), 12_000, "otto", earlier) {
+            TranscriptLine(8_000, Speaker.Hermes, "Please check before repeating.", "relay")
+        })
+        assertTrue(reading.transcript.isEmpty())
+    }
+
     @Test fun twoRecentMarksCannotBecomeUnambiguousDuringThePause() {
         val target = FeedbackWords(feel) { CallMode.Direct }
         target.marked(mark(), 9_000, true)
