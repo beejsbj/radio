@@ -381,6 +381,19 @@ class PrivateFeelTest {
         assertEquals(CallMode.Live, call.marks.single().mode)
     }
 
+    @Test fun aMarkerRecognizedAfterFallbackStaysInTheModeWhereItWasSpoken() {
+        val call = call(CallMode.Live)
+        call.liveVoice.answers("Synthetic reply.")
+        call.burooj.says("Otto, synthetic question", 1_000, 2_000)
+        call.burooj.says("Radio, that felt off", 6_000, 7_000)
+        call.at(7_200) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+        call.run(untilMs = 10_000)
+        val switched = call.actions.single { it.value == CallAction.SwitchMode(CallMode.Direct) }
+        val mark = call.marks.single()
+        assertTrue(switched.at < mark.at && mark.verified)
+        assertEquals(CallMode.Live, mark.mode)
+    }
+
     @Test fun bystanderDuringOttosReplyCannotYieldOrMark() {
         for (mode in listOf(CallMode.Direct, CallMode.Live)) {
             val call = call(mode)

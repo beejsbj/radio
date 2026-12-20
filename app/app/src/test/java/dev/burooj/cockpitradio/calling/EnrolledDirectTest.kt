@@ -63,7 +63,7 @@ class EnrolledDirectTest {
         assertTrue(mark.verified)
         val feel = CallFeedback("synthetic", VoiceEngine.Kokoro, 1_797_800_000_000L)
         val record = feel.marker(mark)
-        fun target() = FeedbackWords(feel).apply { marked(record, mark.saidAt, mark.verified) }
+        fun target() = FeedbackWords(feel) { CallMode.Direct }.apply { marked(record, mark.saidAt, mark.verified) }
         fun screen() = actions.filterIsInstance<CallAction.AppendTranscript>().map { it.line }
         val original = screen()
         say(5_000, "second request")

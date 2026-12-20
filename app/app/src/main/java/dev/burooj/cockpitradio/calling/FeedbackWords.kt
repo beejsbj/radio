@@ -4,6 +4,7 @@ import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.FeedbackRecord
 import dev.burooj.cockpitradio.call.CallAction
+import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.FeltOff
 import dev.burooj.cockpitradio.call.Speaker
 import dev.burooj.cockpitradio.call.TranscriptLine
@@ -14,7 +15,7 @@ import kotlinx.coroutines.CancellationException
  * Only an explicit request reads the transcript that already drives the call screen. The target
  * is consumed even on a refusal. A later mark never inherits permission.
  */
-internal class FeedbackWords(private val feel: CallFeedback) {
+internal class FeedbackWords(private val feel: CallFeedback, private val activeMode: () -> CallMode) {
     private var target: FeedbackRecord.Marker? = null
     private var latest: Long? = null
     private var previous: Long? = null
@@ -45,10 +46,11 @@ internal class FeedbackWords(private val feel: CallFeedback) {
         val mark = target ?: return null
         invalidate()
         // Waiting for silence cannot disambiguate a request or extend the mark's lifetime.
-        if (!action.allowed || mark.botId != bot || action.requestedAt !in mark.atMs..now ||
-            now - mark.atMs > FeltOff.WINDOW_MS ||
+        if (!action.allowed || mark.botId != bot || action.requestedAt !in cutoff..now ||
+            now - mark.atMs !in 0..FeltOff.WINDOW_MS ||
             previous?.let { action.requestedAt - it <= FeltOff.WINDOW_MS } == true) return null
-        val about = mark.about ?: return null
+        // Recognition can finish after a mode switch has already cleared the old target.
+        val about = mark.about?.takeIf { it.mode == activeMode().name.lowercase() } ?: return null
         val turn = about.turnId ?: return null
         // After another admitted turn "what we just said" could mean something else.
         // Even a claimed turn with no shareable id means the conversation moved on.

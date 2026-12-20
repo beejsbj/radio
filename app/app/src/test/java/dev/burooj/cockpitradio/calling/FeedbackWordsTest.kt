@@ -28,7 +28,7 @@ class FeedbackWordsTest {
 
     @Test fun bothModesUseTheSamePrivateIdForOneExchangeOnly() {
         for (mode in listOf(CallMode.Direct, CallMode.Live)) {
-            val target = FeedbackWords(feel)
+            val target = FeedbackWords(feel) { mode }
             val base = mark(mode = mode)
             target.marked(base, 9_000, verified = true)
             val synthetic = listOf(
@@ -55,15 +55,32 @@ class FeedbackWordsTest {
     }
 
     @Test fun twoRecentMarksCannotBecomeUnambiguousDuringThePause() {
-        val target = FeedbackWords(feel)
+        val target = FeedbackWords(feel) { CallMode.Direct }
         target.marked(mark(), 9_000, true)
         target.marked(mark(35_000), 34_000, true)
         val recent = listOf(question.copy(at = 30_000), answer.copy(at = 31_000))
         assertNull(target.request(request.copy(requestedAt = 38_000), 41_001, "otto", recent))
     }
 
+    @Test fun recognizingALiveMarkerAfterFallbackCannotRestoreItsTarget() {
+        val target = FeedbackWords(feel) { CallMode.Direct }
+        target.invalidate() // The switch to Direct happened before recognition.
+        val late = mark(7_550, CallMode.Live, MarkMoment.Listening)
+        target.marked(late, 6_000, true)
+        val live = listOf(question, answer.copy(speaker = Speaker.Hermes))
+        assertNull(target.request(request.copy(requestedAt = 10_000), 13_001, "otto", live))
+        assertTrue(late.transcript.isEmpty())
+    }
+
+    @Test fun recognitionLagDoesNotRejectASeparateVerifiedRequest() {
+        val target = FeedbackWords(feel) { CallMode.Direct }
+        target.marked(mark(7_550), 6_000, true)
+        val result = target.request(request.copy(requestedAt = 7_450), 10_451, "otto", lines)
+        assertEquals(2, result?.transcript?.size)
+    }
+
     @Test fun aLaterClaimMakesTheEarlierExchangeAmbiguousEvenWithoutAShareableId() {
-        val target = FeedbackWords(feel)
+        val target = FeedbackWords(feel) { CallMode.Direct }
         val original = mark()
         target.marked(original, 9_000, verified = true)
         val claimed = question.copy(at = 11_000, text = "synthetic claim", turnId = null)
@@ -75,8 +92,8 @@ class FeedbackWordsTest {
     }
 
     @Test fun noGuessingAboutTheTargetSpeakerWindowOrEligibility() {
-        fun target(verified: Boolean = true) = FeedbackWords(feel).apply { marked(mark(), 9_000, verified) }
-        assertNull(FeedbackWords(feel).request(request, 12_000, "otto", lines))
+        fun target(verified: Boolean = true) = FeedbackWords(feel) { CallMode.Direct }.apply { marked(mark(), 9_000, verified) }
+        assertNull(FeedbackWords(feel) { CallMode.Direct }.request(request, 12_000, "otto", lines))
         assertNull(target(false).request(request, 12_000, "otto", lines))
         assertNull(target().request(request.copy(allowed = false), 12_000, "otto", lines))
         assertNull(target().request(request, 12_000, "rose", lines))
@@ -86,12 +103,12 @@ class FeedbackWordsTest {
         assertNull(target().request(request, 12_000, "otto", listOf(question, answer.copy(speaker = Speaker.Bot("rose")))))
         assertNull(target().request(request, 12_000, "otto", listOf(question.copy(turnId = null), answer)))
         assertNull(target().apply { invalidate() }.request(request, 12_000, "otto", lines))
-        val old = FeedbackWords(feel).apply { marked(mark(35_000), 34_000, true) }
+        val old = FeedbackWords(feel) { CallMode.Direct }.apply { marked(mark(35_000), 34_000, true) }
         assertNull(old.request(request.copy(requestedAt = 35_500), 36_000, "otto", lines))
     }
 
     @Test fun liveReplyBeforeAndAfterDrainRequiresTheExactTurnAndPreexistingWords() {
-        fun target() = FeedbackWords(feel).apply { marked(mark(mode = CallMode.Live), 9_000, true) }
+        fun target() = FeedbackWords(feel) { CallMode.Live }.apply { marked(mark(mode = CallMode.Live), 9_000, true) }
         val ask = request.copy(liveTurnId = "turn-1")
         val live = answer.copy(speaker = Speaker.Hermes)
         fun active(line: TranscriptLine?) = target().request(ask, 12_000, "otto", listOf(question)) { line }

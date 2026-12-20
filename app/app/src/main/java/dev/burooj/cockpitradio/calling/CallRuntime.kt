@@ -191,7 +191,6 @@ class CallRuntime(
     private val callId = "c_" + UUID.randomUUID().toString().replace("-", "").take(12)
     private val engine = CallEngine(callId)
     private val feel = CallFeedback(callId, voiceEngine, System.currentTimeMillis() - (SystemClock.elapsedRealtime() - startedAt))
-    private val feedbackWords = FeedbackWords(feel)
     private var receiptJob: Job? = null
     private val sendsFeedback = !dryRun || feedbackInDryRun
     private val feedbackConnection = FeedbackConnection(::now)
@@ -201,6 +200,7 @@ class CallRuntime(
     private val lockChanges = LockChanges(startedLocked, lockedNow)
 
     private val _state = MutableStateFlow(CallUiState(bot.id, bot.name, handsFree = settings.handsFree))
+    private val feedbackWords = FeedbackWords(feel) { _state.value.mode }
     val state: StateFlow<CallUiState> = _state.asStateFlow()
 
     // Touched only on the serial queue.
