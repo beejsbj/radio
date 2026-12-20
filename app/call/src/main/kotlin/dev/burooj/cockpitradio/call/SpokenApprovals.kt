@@ -109,7 +109,10 @@ class SpokenApprovals internal constructor(
     private var asking: Asking? = null
     /** Keep the next reply private even if the interrupted card closes during recognition. */
     private var interruptedCardId: String? = null
-    private var retiredAt: Long? = null
+    private class Retired(val at: Long, val firstReading: String?) {
+        var withdrawn = false
+    }
+    private var retired: Retired? = null
     private val waiting = ArrayDeque<Card>()
     private val lines = ArrayDeque<Line>()
 
@@ -216,16 +219,19 @@ class SpokenApprovals internal constructor(
     }
 
     /** Consume that turn without ever taking its words. Only a fresh reading can take another answer. */
-    internal fun reaskAfterRoomSpeech(at: Long, spokenFrom: Long?, farewell: Boolean = false): List<CallAction>? {
-        // A retired prompt can still have speech in recognition. Only an
-        // answer begun after a fresh reading can pass this guard. A room
-        // interruption always consumes a turn, even across a new reading.
-        retiredAt?.let { retired ->
-            retiredAt = null
+    internal fun reaskAfterRoomSpeech(
+        at: Long, spokenFrom: Long?, farewell: Boolean = false, namedCorrection: () -> Boolean = { false },
+    ): List<CallAction>? {
+        // Keep speech already in recognition private. If withdrawal won the
+        // first frame, a later named correction still needs normal admission.
+        // A room interruption always consumes a turn, even across a new reading.
+        retired?.let { old ->
+            retired = null
             val heard = asking?.heardAt
-            val freshBye = farewell && spokenFrom != null && spokenFrom > retired
-            if (!freshBye && interruptedCardId == null && (heard == null || spokenFrom == null || spokenFrom < heard))
-                return emptyList()
+            if (interruptedCardId == null && (heard == null || spokenFrom == null || spokenFrom < heard)) {
+                val fresh = spokenFrom != null && spokenFrom > old.at
+                if (!fresh || !(farewell || old.withdrawn && namedCorrection())) return emptyList()
+            }
         }
         val interrupted = interruptedCardId ?: return null
         val a = asking?.takeIf { it.card.id == interrupted }
@@ -367,7 +373,11 @@ class SpokenApprovals internal constructor(
         if (a != null && a.card.bot.id == bot && !identified(bot, a.card.id)) {
             asking = null
             lines.removeAll { it.reading === a }
-            if (a.readAt != null && a.judging == null) retiredAt = at
+            if (a.readAt != null && a.judging == null) {
+                // A cancelled re-reading cannot undo a prompt already heard.
+                val first = a.reasks == 0 && !a.started && retired?.withdrawn != false
+                retired = Retired(at, a.readId.takeIf { first })
+            }
             if (cardTurns[a.card.id]?.let { bot to it.id in superseded } != true) waiting.addFirst(a.card)
         }
         return next(at)
@@ -412,34 +422,30 @@ class SpokenApprovals internal constructor(
         lines.remove(line)
         val reading = line.reading?.takeIf { it === asking }
         val noOnly = reading?.noOnly?.takeIf { lockedNow }
-        if (reading != null && lockedNow && noOnly == null) {
-            // A question, locked or dark as it is read: say it is on the phone, and ask nothing a spoken answer couldn't
-            // answer.
-            asking = null
-            val told = line.cue?.let { mouth.cue(it) }.orEmpty() + mouth.say(at, line.bot, reading.onPhone)
-            cardLine = told.filterIsInstance<CallAction.Speak>().lastOrNull()?.utteranceId
-            return again + told + next(at)
-        }
-        // An approval read while locked or dark invites only a no, whatever this reading would have said (T-345 item 3).
-        val actions = line.cue?.let { mouth.cue(it) }.orEmpty() + mouth.say(at, line.bot, noOnly ?: line.words(), reading = reading != null)
+        // A locked question is a phone-only notice. It still needs the
+        // same playback reservation in case the card loses its owner.
+        val onPhone = reading?.onPhone?.takeIf { lockedNow && noOnly == null }
+        if (onPhone != null) asking = null
+        val actions = line.cue?.let { mouth.cue(it) }.orEmpty() +
+            mouth.say(at, line.bot, onPhone ?: noOnly ?: line.words(), reading = reading != null && onPhone == null)
         val speech = actions.filterIsInstance<CallAction.Speak>().lastOrNull()
         val id = speech?.utteranceId
         if (line.stopNotice) stopNoticeId = id
         line.report?.utterance = id
         if (line.cardId != null) cardLine = id
-        reading?.let { a ->
+        reading?.takeIf { onPhone == null }?.let { a ->
             a.readAt = at
             a.readId = id
             a.readLocked = noOnly != null
         }
-        if (speech != null && (line.end != null || line.stop != null || line.cardId != null)) {
+        val ready = if (speech != null && (line.end != null || line.stop != null || line.cardId != null)) {
             // A report or card can lose its owner during synthesis. Only
             // the version that actually starts belongs in the transcript.
             val append = actions.filterIsInstance<CallAction.AppendTranscript>().singleOrNull()
             preparing = Preparing(line, speech, append)
-            return again + actions.filterNot { it === append }
-        }
-        return again + actions
+            actions.filterNot { it === append }
+        } else actions
+        return if (onPhone != null) again + ready + next(at) else again + ready
     }
 
     private class Preparing(val line: Line, val speech: CallAction.Speak, val append: CallAction.AppendTranscript?)
@@ -463,6 +469,7 @@ class SpokenApprovals internal constructor(
         val stale = line.cardId?.let { it !in open || !identified(line.bot.id, it) }
             ?: (line.words() != current.speech.text)
         if (!stale || !current.speech.deferReport()) return false
+        retired?.takeIf { it.firstReading == current.speech.utteranceId }?.withdrawn = true
         preparing = null
         // The prompt has already been retired. Only a correction report
         // needs a replacement reading with updated guidance.

@@ -79,6 +79,23 @@ class SpokenApprovalsUnitTest {
         assertTrue(cards.quiet(heard + 1_000).filterIsInstance<CallAction.Speak>().single().text.contains("timer"))
     }
 
+    @Test fun onlyAWithdrawnFirstReadingCanLetALaterCorrectionThrough() {
+        for (audioWon in listOf(false, true)) for (room in listOf(false, true)) {
+            for (from in listOf(null, 990L, 1_000L, 1_100L)) {
+                val id = "run-" + ++said
+                cards.requested(100, otto, approval(id).copy(turnId = id))
+                val speech = cards.quiet(500).filterIsInstance<CallAction.Speak>().single()
+                if (room) cards.otherVoice()
+                if (audioWon) assertTrue(speech.beginPlayback()) // Started still in flight
+                cards.excludeRun("otto", id)
+                cards.recheckOwner(1_000, "otto")
+                assertEquals(!audioWon, cards.withdrawStaleReading())
+                val passed = cards.reaskAfterRoomSpeech(2_000, from) { true } == null
+                assertEquals(!audioWon && !room && from == 1_100L, passed)
+            }
+        }
+    }
+
     @Test fun aFreshFarewellCanEndTheCallAfterARetiredReading() {
         cards.replaced(100, "otto", "email", "old")
         cards.requested(200, otto, approval("late").copy(turnId = "rival"))

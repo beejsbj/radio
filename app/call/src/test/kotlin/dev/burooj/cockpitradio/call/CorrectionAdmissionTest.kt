@@ -206,6 +206,29 @@ class CorrectionAdmissionTest {
         }
     }
 
+    @Test fun anUnheardWithdrawnApprovalCannotSwallowALaterNamedCorrection() {
+        for (fallback in listOf(false, true)) {
+            val offset = if (fallback) 15_000L else 0L
+            val call = deadline(start = 21_000, afterFallback = fallback, locked = false)
+            call.at(offset + 11_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "other", "a")) }
+            call.at(offset + 12_000) {
+                CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "old", "send stale email", turnId = "other"))
+            }
+            call.at(offset + 12_100) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "other", "b")) }
+            // No intervening reading. The correction starts at 20 s.
+            call.run(untilMs = offset + 45_000)
+            val stale = call.actions.mapNotNull { it.value as? CallAction.Speak }.single { "send stale email" in it.text }
+            assertTrue(!stale.beginPlayback())
+            assertTrue(call.transcript.none { it.text == stale.text })
+            assertTrue(call.backend.cardAnswers.isEmpty())
+            assertEquals(listOf((offset + 25_150) to first), call.backend.stopped)
+            assertEquals(listOf(if (fallback) "t_2" else "t_1"),
+                call.actions.mapNotNull { (it.value as? CallAction.StopBotTurn)?.turnId })
+            assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
+            assertEquals(mapOf("timer" to 1), call.backend.effects)
+        }
+    }
+
     @Test fun aSecondClaimAfterInterruptionCannotKeepTheHeldStopOrApproveTheOldJob() {
         for (fallback in listOf(false, true)) for (cardFirst in listOf(false, true)) for (sameRun in listOf(false, true)) {
             val offset = if (fallback) 15_000L else 0L

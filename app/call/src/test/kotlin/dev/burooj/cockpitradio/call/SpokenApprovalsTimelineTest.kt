@@ -33,9 +33,18 @@ class SpokenApprovalsTimelineTest {
     private fun CallTimeline.spoken() = speaker.spoken.map { it.text }
 
     @Test fun aDisputeDuringSynthesisWithdrawsOnlyTheUnstartedPrompt() {
+        withdrawnPrompt(lockedQuestion = false)
+        withdrawnPrompt(lockedQuestion = true)
+    }
+
+    private fun withdrawnPrompt(lockedQuestion: Boolean) {
         val call = call().apply {
             at(4_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "run", "first")) }
-            at(5_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "old", "send a draft", turnId = "run")) }
+            if (lockedQuestion) at(4_900) { CallEvent.PhoneLocked(it, locked = true) }
+            at(5_000) { CallEvent.Run(it, if (lockedQuestion)
+                RunEvent.QuestionAsked("otto", "old", "When should I send a draft?", turnId = "run")
+                else RunEvent.ApprovalRequested("otto", "old", "send a draft", turnId = "run")) }
+            if (lockedQuestion) at(5_150) { CallEvent.PhoneLocked(it, locked = false) }
             // The first audio would start at 5.30 s.
             at(5_100) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "run", "other")) }
             at(5_200) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "new", "set a timer", turnId = "timer")) }
@@ -43,6 +52,7 @@ class SpokenApprovalsTimelineTest {
             run(untilMs = 15_000)
         }
         val stale = call.actions.mapNotNull { it.value as? CallAction.Speak }.single { "send a draft" in it.text }
+        assertEquals(lockedQuestion, "Answer it on the phone" in stale.text)
         assertTrue(!stale.beginPlayback())
         assertTrue(call.events.filterIsInstance<CallEvent.Playback>().none {
             it.utteranceId == stale.utteranceId && it.state == PlaybackState.Started

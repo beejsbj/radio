@@ -1861,7 +1861,12 @@ class CallEngine(private val callId: String) {
         // The caller may be answering the other speaker. Keep this turn out of
         // the transcript, feedback, the judge and both send paths, even after fallback.
         val isFarewell = Goodbye.isGoodbye(text, to, roster)
-        cards.reaskAfterRoomSpeech(at, spokenFrom, isFarewell)?.let { return it }
+        fun addressedBot() = AddressingRules.addressed(addressingText, to.id, botsFor(to)).botId
+        cards.reaskAfterRoomSpeech(at, spokenFrom, isFarewell) {
+            val named = addressedBot()
+            val owner = botsFor(to).firstOrNull { it.id == named }
+            mode == CallMode.Direct && owner != null && correctionChange(text, owner, spokenFrom ?: at) != null
+        }?.let { return it }
         if (unclearRecipient(text)) return repeatRecipient()
         // "Bye" ends the call; it is never sent to the bot (T-220). With a voice enrolled it is one more line
         // the own-voice gate must pass, or a goodbye to someone in the room would end the call (PR #8, round 3).
@@ -1885,7 +1890,7 @@ class CallEngine(private val callId: String) {
             ((spokenFrom ?: speechEndedAt ?: saidAt) <= cardBlockedThrough || (pending && cards.hasOpenCard(to.id)))
         val named = if (blocked || sentTurns.isNotEmpty() || answeredDuringSpeech.isNotEmpty() ||
             playingWarning != null || unreadJobs.isNotEmpty() || readDuringTurn.isNotEmpty() || cards.hasReplacements)
-            AddressingRules.addressed(addressingText, to.id, botsFor(to)).botId else null
+            addressedBot() else null
         val claim = guarded && (asides.holding || verdicts.holding) && AsideGuard.bareName(text, botsFor(to)) != null
         // Even an unclear answer to an approval could enter a mark. Never admit overlapping unnamed speech.
         // An explicit address still takes the normal ordered path instead of becoming dictation.
