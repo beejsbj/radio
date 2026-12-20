@@ -434,7 +434,7 @@ class CallEngine(private val callId: String) {
     // Keep the overlap through NoAnswer. A run known before the second
     // send separates the jobs only while its ownership remains intact.
     private class Overlap(val earlier: String, val later: String, val priorRun: String?) {
-        var sharedRun: String? = null
+        val shared = mutableSetOf<String>()
 
         fun peer(client: String) = when (client) {
             earlier -> later
@@ -452,18 +452,29 @@ class CallEngine(private val callId: String) {
         }
     }
 
-    private fun recordOwner(key: Pair<String, String>, client: String?): Boolean {
-        if (key !in runOwners) runOwners[key] = client
+    // Keep boundary evidence once per run, without retaining any words.
+    private class DirectTrace {
+        val starts = mutableSetOf<String>()
+        var firstClaim: Long? = null
+        var message = false
+        var closed: Long? = null
+    }
+
+    private val traces = mutableMapOf<Pair<String, String>, DirectTrace>()
+
+    private fun recordOwner(key: Pair<String, String>, client: String?, at: Long, start: Boolean): Boolean {
         val prior = runOwners[key]
-        if (prior == client) return true
-        // If these two requests claimed the same run, exclude that run.
-        // Only a distinct surviving run can answer either request. A stray
-        // or unidentified owner says nothing about the missing peer.
-        if (prior != null && client != null) {
+        if (client != null) {
+            val trace = traces.getOrPut(key) { DirectTrace() }
+            if (trace.firstClaim == null) trace.firstClaim = at
+            if (start) trace.starts.add(client)
             for (overlap in overlaps[key.first].orEmpty()) {
-                if (overlap.peer(prior) == client && overlap.priorRun != key.second) overlap.sharedRun = key.second
+                if (prior != null && overlap.peer(prior) == client && overlap.priorRun != key.second)
+                    overlap.shared.add(key.second)
             }
         }
+        if (key !in runOwners) runOwners[key] = client
+        if (runOwners[key] == client) return true
         disputeRun(key)
         return false
     }
@@ -502,8 +513,19 @@ class CallEngine(private val callId: String) {
             val peer = overlap.peer(client) ?: continue
             val prior = overlap.priorRun
             if (prior != null && runOwners[botId to prior] == overlap.earlier) continue
-            if (overlap.sharedRun != null && overlap.sharedRun != id) continue
-            if (uniqueRun(botId, peer) == null) return null
+            if (uniqueRun(botId, peer) != null) continue
+            if (runOwners.any { it.key.first == botId && it.value == peer }) return null
+            // Conflicting claims cannot release a stop. A separate run
+            // must have started for the peer and ended before this candidate
+            // appeared. If they overlapped, wait for both ends and a reply
+            // on the peer run. Its words and outcome stay ineligible.
+            val candidate = traces[botId to id]?.firstClaim ?: return null
+            val separated = overlap.shared.any { other ->
+                val trace = traces[botId to other] ?: return@any false
+                val closed = trace.closed ?: return@any false
+                peer in trace.starts && (closed < candidate || (trace.message && (botId to id) in runEnds))
+            }
+            if (!separated) return null
         }
         return id
     }
@@ -2712,7 +2734,7 @@ class CallEngine(private val callId: String) {
                 if (run.turnId.isBlank()) return emptyList()
                 val client = run.clientTurnId
                 val key = run.botId to run.turnId
-                if (!recordOwner(key, client)) {
+                if (!recordOwner(key, client, event.at, start = true)) {
                     fun belongs(m: RunEvent.BotMessage?) = m?.botId == run.botId && m.turnId == run.turnId
                     clientFor(run.botId, run.turnId)?.let { bound ->
                         if (sentTurns[bound]?.handOff == true) replies.remove(bound)
@@ -2776,6 +2798,7 @@ class CallEngine(private val callId: String) {
                     progress(client, turn, event.at)
                 }
                 if (run.complete) {
+                    traces.getOrPut(key) { DirectTrace() }.message = true
                     // Even an empty first revision occupies its position. A later replay
                     // cannot fill that position with an independently unobserved claim.
                     if (previous?.latest == null || run.text.isNotBlank() || previous.latest?.messageId == run.messageId) {
@@ -2792,7 +2815,7 @@ class CallEngine(private val callId: String) {
             is RunEvent.CardClosed -> cards.closed(event.at, run.botId, run.requestId, run.answer)
             is RunEvent.AnswerNotTaken -> cards.notTaken(event.at, run.botId, run.requestId, run.locked)
             is RunEvent.TurnCompleted -> {
-                val revoked = checkFinish(run)
+                val revoked = checkFinish(event.at, run)
                 revoked + turnCompleted(event.at, run)
             }
             is RunEvent.ReplayGap -> lostEvidence(run.botId)
@@ -2802,6 +2825,7 @@ class CallEngine(private val callId: String) {
                 finishes.keys.removeAll { it.first == run.botId }
                 runEnds.keys.removeAll { it.first == run.botId }
                 overlaps.remove(run.botId)
+                traces.keys.removeAll { it.first == run.botId }
                 for (turn in sentTurns.values) if (turn.bot.id == run.botId) turn.awaitingOwner = false
                 val revoked = lostEvidence(run.botId, completeNewEpoch = !run.replayGap)
                 revoked + cards.restarted(event.at, run.botId) + sentTurns.filter { (client, turn) -> turn.bot.id == run.botId && !turn.parked && !awaitingCorrection(client, event.at) }
@@ -2859,12 +2883,18 @@ class CallEngine(private val callId: String) {
         return listOf(append(line), CallAction.Speak(utteranceId, text, to.voice, cutIfDucked))
     }
 
-    private fun checkFinish(run: RunEvent.TurnCompleted): List<CallAction> {
+    private fun checkFinish(at: Long, run: RunEvent.TurnCompleted): List<CallAction> {
         val id = run.turnId?.takeIf { it.isNotBlank() } ?: return emptyList()
         // A finish rejected for routing can still dispute the owner before admission.
         // A finish without a client ID relies on the existing binding.
         val key = run.botId to id
-        val disputed = run.clientTurnId != null && !recordOwner(key, run.clientTurnId)
+        // A finish which itself creates a conflict cannot corroborate it.
+        val trace = traces.getOrPut(key) { DirectTrace() }
+        val repeatsStart = run.clientTurnId != null && run.clientTurnId in trace.starts && key !in runEnds
+        if (trace.closed == null && (repeatsStart || (run.clientTurnId == null && trace.message))) {
+            trace.closed = at
+        }
+        val disputed = run.clientTurnId != null && !recordOwner(key, run.clientTurnId, at, start = false)
         val prior = run.seq?.let { finishes.putIfAbsent(run.botId to it, run) }
         val conflict = prior != null && prior != run
         if (conflict) {

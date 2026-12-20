@@ -534,7 +534,7 @@ class CorrectionAdmissionTest {
         }
     }
 
-    private enum class Stray { Unidentified, EarlierEmail, DisputedTimer }
+    private enum class Stray { Unidentified, EarlierEmail, DisputedTimer, BothLocal, BothLocalReversed, Closed, ClosedEarly }
 
     private fun CallTimeline.strayStart(offset: Long, stray: Stray) {
         val timerClient = "deadline-turn-2"
@@ -542,19 +542,35 @@ class CorrectionAdmissionTest {
         val owner = when (stray) {
             Stray.Unidentified -> null
             Stray.EarlierEmail -> first
-            Stray.DisputedTimer -> timerClient
+            Stray.DisputedTimer, Stray.BothLocal, Stray.Closed, Stray.ClosedEarly -> timerClient
+            Stray.BothLocalReversed -> first
         }
-        val rival = if (stray == Stray.Unidentified) timerClient else "other"
+        val rival = when (stray) {
+            Stray.Unidentified, Stray.BothLocalReversed -> timerClient
+            Stray.BothLocal, Stray.Closed, Stray.ClosedEarly -> first
+            else -> "other"
+        }
         // The earlier email binding is disputed just after the timer leaves.
-        // The other two disputes are just before the correction verdict.
-        at(offset + (if (earlier) 3_000 else 24_000)) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "stray", owner)) }
-        at(offset + (if (earlier) 5_100 else 24_100)) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "stray", rival)) }
+        // The other disputes are just before the correction verdict.
+        val start = offset + if (stray == Stray.ClosedEarly) 23_000 else 24_000
+        at(if (earlier) offset + 3_000 else start) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "stray", owner)) }
+        at(if (earlier) offset + 5_100 else start + 100) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "stray", rival)) }
+        if (stray == Stray.Closed || stray == Stray.ClosedEarly) at(start + 200) {
+            CallEvent.Run(it, RunEvent.TurnCompleted("otto", "stray", null, "success"))
+        }
     }
 
     @Test fun aDiscardedStartCannotReleaseTheStopOrAnswerTheEmail() {
         checkTimerOverlap(effect = 23_000, start = 35_000, stray = Stray.Unidentified)
         checkTimerOverlap(effect = 21_500, start = 35_000, stray = Stray.EarlierEmail)
         checkTimerOverlap(effect = 23_000, start = 35_000, stray = Stray.DisputedTimer)
+    }
+
+    @Test fun twoLocalClaimsOnASeparateRunCannotIdentifyTheTimer() {
+        for (stray in listOf(Stray.BothLocal, Stray.BothLocalReversed, Stray.Closed, Stray.ClosedEarly)) {
+            checkTimerOverlap(effect = 23_000, start = 35_000, stray = stray)
+            checkEarlyTimerFinish(stray)
+        }
     }
 
     @Test fun anEarlierUndisputedEmailDoesNotWaitForTheTimer() {
