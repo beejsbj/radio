@@ -958,7 +958,7 @@ class LiveHandOffTimelineTest {
 
     @Test fun aYesWhileOttoWorksDistinguishesARepeatFromAWaitingJob() {
         val first = "Otto, add milk to my list"
-        for (prefix in listOf("", "Stop, Otto, ", "Well, stop, Otto, ")) for (item in listOf("milk", "eggs")) {
+        for (prefix in listOf("", "Stop, Otto, ", "Well, stop, Otto, ", "Hmm, stop, Otto, ")) for (item in listOf("milk", "eggs")) {
             val call = pushToTalkCall()
             val second = "${prefix}add $item to my list"
             call.backend.answers("otto", "Milk added.", afterMs = 18_000)
@@ -1644,7 +1644,7 @@ class LiveHandOffTimelineTest {
     }
 
     @Test fun aStopDuringSynthesisCannotRepeatAnUnreadJob() {
-        for (stop in listOf("Stop", "Okay, stop", "Okay…stop", "Okay—stop", "Well, stop", "Hi…stop"))
+        for (stop in listOf("Stop", "Okay, stop", "Okay…stop", "Okay—stop", "Well, stop", "Hi…stop", "Hmm, stop"))
             checkStopDuringSynthesis(stop)
     }
 

@@ -209,11 +209,17 @@ class AskOrChangeRulesTest {
         fun key(line: String) = AskOrChangeRules.jobKey("Otto", line)
         val job = "log -3.50 for Sam-Jo"
         assertEquals(key("-3.50 for Sam-Jo"), key("Stop, -3.50 for Sam-Jo"))
-        for (preface in listOf("Well", "Hi", "It's early", "It’s late", "Right, please", "Otto, well")) {
+        for (preface in listOf("Well", "Hi", "It's early", "It’s late", "Right, please", "Otto, well",
+            "Hmm", "Hm", "Mm", "Hmmm", "Ah", "Erm", "Well, ummm", "Otto, hmm", "Hello", "Alright")) {
             assertEquals(preface, key(job), key("$preface, stop, Otto, $job"))
             assertEquals(preface, key(job), key("$preface…wait—Otto, $job"))
         }
+        assertEquals(key(job), key("Stop, hmmm, Otto, $job"))
+        assertEquals(key(job), key("Hmm, Otto, $job"))
         assertTrue(key("Send Pat a note. Stop, Otto, $job") != key(job))
+        assertTrue(key("Hmm, stop, Otto, send Hmm to Pat") != key("send to Pat"))
+        val retry = "Hmm, stop, Otto, $job"
+        assertEquals(retry, InterruptionRules.withoutStop(retry, listOf("Otto")))
         for (pause in listOf(", ", "…", " — ", "–", "...", " - ")) {
             val prefix = "Okay${pause}stop${pause}Otto, "
             assertEquals(prefix, key(job), key(prefix + job))
