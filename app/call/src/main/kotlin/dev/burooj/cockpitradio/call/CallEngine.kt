@@ -2184,7 +2184,9 @@ class CallEngine(private val callId: String) {
     }
 
     private fun reportCompletion(correction: Corrections.Pending, outcome: String, reply: CompleteReply?): List<CallAction> {
+        // A second start can dispute the run while the judge is still considering the change.
         val quote = reply?.takeIf { outcome == "success" && correction.canQuote && !it.ambiguous }?.latest
+            ?.takeIf { it.turnId != null && runOwners[it.botId to it.turnId] == correction.target }
         return finishCorrection(correction, Corrections.report(outcome), quote)
     }
 
@@ -2516,8 +2518,15 @@ class CallEngine(private val callId: String) {
 
     // A missed withdrawal can invalidate words even when the finish is confirmed.
     // Cover both sides of correction admission. Ordinary Direct conversation is unchanged.
-    private fun replayGap(botId: String): List<CallAction> {
-        for (turn in sentTurns.values) if (turn.bot.id == botId) turn.evidence = Evidence.Incomplete
+    private fun lostEvidence(botId: String, completeNewEpoch: Boolean = false): List<CallAction> {
+        for (turn in sentTurns.values) {
+            if (turn.bot.id != botId) continue
+            // A replay from zero covers the new process only. A hand-off still in transit
+            // may reach it, but no unread result from the old process can carry over.
+            turn.evidence = if (completeNewEpoch && turn.handOff && !turn.parked &&
+                turn.backendId == null && turn.evidence != Evidence.Incomplete
+            ) Evidence.NeedsFreshStart else Evidence.Incomplete
+        }
         corrections.replayGap(botId)
         return revokeReadings { it?.botId == botId }
     }
@@ -2535,17 +2544,18 @@ class CallEngine(private val callId: String) {
                 if (run.turnId.isBlank()) return emptyList()
                 val client = run.clientTurnId
                 val key = run.botId to run.turnId
-                if (mode == CallMode.Live || handOffCount > 0) {
-                    if (key !in runOwners) runOwners[key] = client
-                    if (runOwners[key] != client) {
-                        runOwners[key] = null
-                        // A conflicting start also disqualifies words waiting for the finish.
+                if (key !in runOwners) runOwners[key] = client
+                if (runOwners[key] != client) {
+                    runOwners[key] = null
+                    fun belongs(m: RunEvent.BotMessage?) = m?.botId == run.botId && m.turnId == run.turnId
+                    if (mode == CallMode.Live || handOffCount > 0) {
                         clientFor(run.botId, run.turnId)?.let { bound ->
                             if (sentTurns[bound]?.handOff == true) replies.remove(bound)
                         }
-                        fun belongs(m: RunEvent.BotMessage?) = m?.botId == run.botId && m.turnId == run.turnId
                         return revokeReadings(::belongs)
                     }
+                    // Direct still processes starts for stop routing. Only the quote is withdrawn.
+                    cards.withdrawQuotes(::belongs)
                 }
                 // A turn taken back before it started: stop it now that it has an id (T-301).
                 client?.let { takenBack[it] }?.takeIf { it.id == run.botId }?.let { bot ->
@@ -2631,19 +2641,16 @@ class CallEngine(private val callId: String) {
                 val revoked = checkFinish(run)
                 revoked + turnCompleted(event.at, run)
             }
-            is RunEvent.ReplayGap -> replayGap(run.botId)
+            is RunEvent.ReplayGap -> lostEvidence(run.botId)
             is RunEvent.BackendRestarted -> {
                 earlyMessages.keys.removeAll { it.first == run.botId }
                 runOwners.keys.removeAll { it.first == run.botId }
                 finishes.keys.removeAll { it.first == run.botId }
-                val revoked = if (run.replayGap) replayGap(run.botId) else emptyList()
+                val revoked = lostEvidence(run.botId, completeNewEpoch = !run.replayGap)
                 revoked + cards.restarted(event.at, run.botId) + sentTurns.filter { (client, turn) -> turn.bot.id == run.botId && !turn.parked && !awaitingCorrection(client, event.at) }
                     .flatMap { (client, turn) ->
                         // A known run ended with that backend. A request still in flight might reach the new one.
                         if (turn.handOff && turn.backendId != null) return@flatMap noAnswer(event.at, client, MissingResult.Unconfirmed)
-                        if (turn.handOff && turn.evidence != Evidence.Incomplete) {
-                            turn.evidence = Evidence.NeedsFreshStart
-                        }
                         unansweredRun(event.at, client, turn)
                     }
             }
@@ -2741,11 +2748,10 @@ class CallEngine(private val callId: String) {
         } else {
             val expected = correction?.turnId ?: turn?.backendId
             if (expected != null && expected != run.turnId) return emptyList()
-            if (turn?.handOff == true) {
-                val key = run.botId to run.turnId
-                if (key in runOwners && runOwners[key] != client) return unansweredRun(at, client, turn)
-                runOwners[key] = client
-            }
+            val key = run.botId to run.turnId
+            // A matching finish can supply a missed start, never overwrite a dispute.
+            if (key !in runOwners) runOwners[key] = client
+            if (turn?.handOff == true && runOwners[key] != client) return unansweredRun(at, client, turn)
             turn?.backendId = run.turnId
         }
         val early = run.turnId?.let { earlyMessages.remove(run.botId to it) }

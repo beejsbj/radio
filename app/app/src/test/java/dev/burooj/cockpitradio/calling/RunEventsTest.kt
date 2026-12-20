@@ -136,9 +136,15 @@ class RunEventsTest {
         correction(true, stopFirst = true, held = true, gap = "rose")
     }
 
+    @Test fun completeReplayOfANewEpochCannotRestoreAnOldQuoteDuringHold() {
+        correction(true, stopFirst = true, held = true, restart = true, gap = "otto", completeReplay = true)
+        correction(true, stopFirst = true, held = true, restart = true, gap = "rose", completeReplay = true)
+    }
+
     private fun correction(
         confirmed: Boolean?, outcome: String = "success", stopFirst: Boolean? = null, lost: Boolean = false,
         gap: String? = null, restart: Boolean = false, conflict: Boolean = false, held: Boolean = false,
+        completeReplay: Boolean = false,
     ) = runTest {
         val engine = CallEngine("wire")
         val otto = CallBot("otto", "Otto")
@@ -197,17 +203,17 @@ class RunEventsTest {
             finished(6_450)
             assertTrue(actions.none { it is CallAction.Speak })
         }
-        suspend fun replayGap(at: Long, bot: String) {
-            val opened = ConversationEvent.StreamOpened(at, bot, "e2", restarted = restart, replayGap = true)
+        suspend fun reopen(at: Long, bot: String) {
+            val opened = ConversationEvent.StreamOpened(at, bot, "e2", restarted = restart, replayGap = !completeReplay)
             post(CallEvent.Run(at, checkNotNull(opened.toRunEvent())))
         }
         if (held) post(CallEvent.PhoneHold(6_475, true))
-        else if (gap != null) replayGap(6_475, gap)
+        else if (gap != null) reopen(6_475, gap)
         if (!lost) wire(6_500, "turn.completed",
             """{"turn_id":"email","client_message_id":"$email","outcome":"$outcome"$evidence}""")
         val deleted = held && gap == null
         if (held) {
-            if (gap != null) replayGap(6_525, gap)
+            if (gap != null) reopen(6_525, gap)
             else wire(6_525, "message.deleted", """{"turn_id":"email","message_id":"result"}""")
             assertTrue(actions.none { it is CallAction.Speak })
             post(CallEvent.PhoneHold(6_550, false))

@@ -179,7 +179,7 @@ class CorrectionWorkTimelineTest {
         assertTrue(call.spoken().none { it == signalled || it.startsWith(stopped) || it == "Sent the report to Sam." })
     }
 
-    @Test fun resultStaysWithItsBotAcrossRestart() {
+    @Test fun restartBetweenReplyAndFinishPreservesOnlyTheConfirmedEnd() {
         for (restart in listOf(false, true)) {
             val call = call()
             call.emailSam(effectAfterMs = 2_050, finishesAnyway = true)
@@ -187,7 +187,7 @@ class CorrectionWorkTimelineTest {
             if (restart) call.at(5_305) { CallEvent.Run(it, RunEvent.BackendRestarted("otto")) }
             call.at(5_310) { CallEvent.Run(it, RunEvent.BotMessage("rose", "t_1", "m", "Other bot.", true)) }
             call.run(untilMs = 30_000)
-            assertEquals(listOf(reported), call.spoken())
+            assertEquals(listOf(if (restart) uncertain else reported), call.spoken())
             assertEquals(mapOf("email Sam" to 1), call.backend.effects)
             assertEquals(listOf("email Sam the report"), call.sent())
         }
@@ -208,6 +208,8 @@ class CorrectionWorkTimelineTest {
         val updates = listOf(
             RunEvent.ReplayGap("rose"), RunEvent.ReplayGap("otto"),
             RunEvent.BackendRestarted("otto", replayGap = true),
+            RunEvent.BackendRestarted("otto"), RunEvent.BackendRestarted("rose"),
+            RunEvent.TurnStarted("otto", "t_1", "other"),
             RunEvent.MessageDeleted("otto", "m_t_1"),
             RunEvent.BotMessage("otto", "t_1", "older", "I didn't send it.", true),
             RunEvent.BotMessage("otto", "t_1", "m_t_1", "I didn't send it.", true),

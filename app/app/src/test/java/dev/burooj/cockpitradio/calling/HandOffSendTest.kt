@@ -651,6 +651,7 @@ class HandOffSendTest {
         stream(ConversationEvent.BotText(4, "otto", "message", "a", "Milk was not added.", complete = true))
 
     @Test fun aGapWhileTalkIsHeldInvalidatesTheParkedReport() = parkedReport { report(RunEvent.ReplayGap("otto")) }
+    @Test fun restartWhileTalkIsHeldRetiresTheParkedReport() = parkedReport { report(RunEvent.BackendRestarted("otto")) }
     @Test fun anEditWhileTalkIsHeldInvalidatesTheParkedReport() = parkedReport { correction() }
 
     private fun parkedReport(invalidate: () -> Unit) {
@@ -1003,9 +1004,26 @@ class HandOffSendTest {
     @Test fun aDifferentFinishAtANewPositionIsIndependent() = waitingInDirect(intact = true) {
         finish("failure", id = "b", seq = 4)
     }
-    @Test fun aNewEpochCanReuseAFinishPosition() = waitingInDirect(intact = true) {
+    @Test fun aCompleteNewEpochRetiresTheOldDirectReport() = waitingInDirect {
         report(RunEvent.BackendRestarted("otto"))
+    }
+
+    @Test fun anotherBotsRestartLeavesTheDirectReportAlone() = waitingInDirect(intact = true) {
+        report(RunEvent.BackendRestarted("rose"))
+    }
+
+    @Test fun aCompleteNewEpochRetiresAClaimedLiveReport() = revokeQueuedReport(claimed = true) {
+        report(RunEvent.BackendRestarted("otto"))
+    }
+
+    @Test fun aNewEpochCanReuseAFinishPosition() {
         finish("failure", id = "b")
+        report(RunEvent.BackendRestarted("otto"))
+        start()
+        message("Added milk.")
+        finish()
+        assertEquals(1, marked.size)
+        assertEquals("Otto says: Added milk.", spoken.last())
     }
 
     private fun botWords(raw: String, type: String = "message.completed") = ContractCodec.decodeEvent(

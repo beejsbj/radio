@@ -152,26 +152,37 @@ class CorrectionAdmissionTest {
     private val first = "deadline-turn-1"
 
     /** Sent at 2.35 s, no start by 22.35 s. Correction waits from 21.35 to 25.15 s. */
-    private fun deadline(start: Long = 24_000, effect: Long = 35_000, reject: Boolean = false, changeAt: Long = 20_000, reply: String = "Done.") =
-        CallTimeline(CallEngine("deadline")).apply {
-            judge = FallbackJudge(Judge { q ->
-                if (reject && q is JudgeQuestion.Addressed && q.transcript == changed) JudgeAnswer.Addressed(null, toABot = false)
-                else throw IllegalStateException("no_judge")
-            })
-            judgeLatencyMs = 100
-            judgeLatencyFor = { if (it is JudgeQuestion.Addressed && it.transcript == changed) 3_800L else null }
-            burooj.handsFree = true
-            burooj.checksVoice = true
-            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true),
-                roster = listOf(otto, rose), ownVoice = true, startedLocked = true) }
-            ticks(untilMs = 225_000)
-            backend.works("otto", "old", reply = reply, effectAfterMs = effect, startAfterMs = start, replyAfterMs = 300)
-            backend.works("otto", "timer", effectAfterMs = 29_000)
-            backend.works("otto", "replacement")
-            burooj.says(original, 1_000, 1_800)
-            burooj.says(timer, 3_500, 4_300)
-            burooj.says(changed, changeAt, changeAt + 800)
+    private fun deadline(
+        start: Long = 24_000, effect: Long = 35_000, reject: Boolean = false,
+        changeAt: Long = 20_000, reply: String = "Done.", afterFallback: Boolean = false,
+    ) = CallTimeline(CallEngine("deadline")).apply {
+        judge = FallbackJudge(Judge { q ->
+            if (reject && q is JudgeQuestion.Addressed && q.transcript == changed) JudgeAnswer.Addressed(null, toABot = false)
+            else throw IllegalStateException("no_judge")
+        })
+        judgeLatencyMs = 100
+        judgeLatencyFor = { if (it is JudgeQuestion.Addressed && it.transcript == changed) 3_800L else null }
+        burooj.handsFree = true
+        burooj.checksVoice = true
+        val mode = if (afterFallback) CallMode.Live else CallMode.Direct
+        at(0) { CallEvent.CallStarted(it, otto, mode, CallSettings(handsFree = true),
+            roster = listOf(otto, rose), ownVoice = true, startedLocked = true) }
+        ticks(untilMs = 225_000)
+        val offset = if (afterFallback) 15_000L else 0L
+        if (afterFallback) {
+            liveVoice.answers("Checking.")
+            liveVoice.readResultsVerbatim = true
+            backend.answers("otto", "One route.")
+            burooj.says("Otto, check my route options", 1_000, 2_000)
+            at(10_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
         }
+        backend.works("otto", "old", reply = reply, effectAfterMs = effect, startAfterMs = start, replyAfterMs = 300)
+        backend.works("otto", "timer", effectAfterMs = 29_000)
+        backend.works("otto", "replacement")
+        burooj.says(original, offset + 1_000, offset + 1_800)
+        burooj.says(timer, offset + 3_500, offset + 4_300)
+        burooj.says(changed, offset + changeAt, offset + changeAt + 800)
+    }
 
     @Test fun `start timeout during admission cannot release a second job or lose the target`() {
         for (delay in listOf(21_000L, 24_000L)) {
@@ -205,6 +216,25 @@ class CorrectionAdmissionTest {
         call.checkDispatch(original, timer, fresh)
         assertTrue(call.backend.received.last().at > 50_800L)
         assertEquals(mapOf("old" to 1, "timer" to 1, "replacement" to 1), call.backend.effects)
+    }
+
+    @Test fun aParkedCorrectionNeedsTheSameRunOwnerThroughAdmission() {
+        for (fallback in listOf(false, true)) for (owner in listOf(first, "other")) {
+            val call = deadline(start = 21_000, effect = 21_500, reply = "Sent to Sam.", afterFallback = fallback)
+            val run = if (fallback) "t_2" else "t_1"
+            // Replay the start after the email finished, before the judge admits the correction.
+            val replayAt = if (fallback) 39_300L else 24_300L
+            call.at(replayAt) { CallEvent.Run(it, RunEvent.TurnStarted("otto", run, owner)) }
+            call.run(untilMs = 60_000)
+            assertEquals(if (fallback) 1 else 0, call.backend.received.count { it.kind == TurnKind.HandOff })
+            assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
+            val report = call.speaker.spoken.single { it.text.startsWith("The original run finished.") }
+            assertTrue(report.at > replayAt)
+            assertEquals(owner == first, "It reported, Sent to Sam." in report.text)
+            assertEquals(owner != first, "I can't tell which changes took effect." in report.text)
+            assertTrue(call.backend.stopped.isEmpty())
+            assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
+        }
     }
 
     @Test fun aFinishDuringAdmissionCannotChooseBetweenDrafts() = disputedReply(24_100)
