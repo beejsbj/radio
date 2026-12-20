@@ -239,6 +239,11 @@ object CorrectionRules {
     private fun List<String>.sendObject(): List<String> =
         if (size == 3 && first() in SEND_OBJECTS && this[1] == "to") dropLast(2) else this
 
+    // A reply to an ordinary question is not another candidate for a job stop.
+    // Retain the actions whose results the matcher can identify during playback.
+    internal fun tracksAction(text: String, names: List<String>): Boolean =
+        Job(said(text, names)).tracksAction
+
     // Derive the job from its leading instruction. A timer's reminder and an email's
     // body are not jobs, even when they contain the exact words of a cancellation.
     private class Job(val words: List<String>) {
@@ -258,6 +263,7 @@ object CorrectionRules {
         }.takeWhile { it !in ARTICLES && it != "about" }.singleOrNull()
         val isSend get() = verb == "email" || verb == "send"
         val isTimer get() = subject == "timer"
+        val tracksAction get() = isSend || subject != null || verb == "check"
 
         // “For rent” identifies a reminder. Treat the whole description as
         // identifying unless both timers are unlabelled and only the duration changes.

@@ -51,6 +51,17 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   reply. Count one email stop and no new send or reuse offer. Two identical
   emails need clarification. “Wait, email Alex instead” over an approval used
   to start a second job. Require one stop and no second send.
+- On `37a015d1`, interrupt Otto’s spoken email result at 6 s with
+  “Otto, no wait, email Lee instead”. Both interruption settings sent
+  another email. With Taylor’s invoice also pending, the change stopped
+  that job. In `AmbiguousPlaybackStopTest`, check that playback really
+  started and was cut, the report acted once and no job received a stop.
+  The unrelated invoice must still act once. Repeat after switching to
+  Rose, with Otto’s result beginning during the named correction.
+  Also restore the volume at 20.5 s, complete the original silently
+  before recognition at 22.5 s, then cut the reply. Count no new send.
+  With two reminders and an unresolved reference, require a spoken
+  clarification, both original effects and no stop.
 - On `e76f2318`, let the original email take effect and finish without
   a spoken result during the 3,700 ms interruption decision. Verify that
   completion arrives between the spoken change and the cut. Require

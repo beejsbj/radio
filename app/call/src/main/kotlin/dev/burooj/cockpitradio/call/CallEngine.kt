@@ -304,7 +304,12 @@ class CallEngine(private val callId: String) {
      *  a turn's message before its TurnStarted. Dropped when such a turn completes. */
     private val earlyMessages = mutableMapOf<Pair<String, String>, String>()
 
+    private var playingJob: Pair<String, SentTurn>? = null
     private var playing: String? = null
+        set(value) {
+            playingJob = null
+            field = value
+        }
 
     /** Live mode (T-225): turns given to the live voice and not yet answered in words, oldest first. */
     private class LiveTurn(
@@ -453,7 +458,7 @@ class CallEngine(private val callId: String) {
                 corrections.byTurn(event.botId, event.turnId)?.takeUnless { it.answered }?.let { resolve(it, event.outcome) }.orEmpty()
             is CallEvent.LiveVoice -> liveVoice(event)
         }
-        if (!decidingSpeech(event.at)) answeredDuringSpeech.clear()
+        if (!bargeIn.active && !decidingSpeech(event.at)) answeredDuringSpeech.clear()
         return actions + whenQuiet(event.at)
     }
 
@@ -919,7 +924,7 @@ class CallEngine(private val callId: String) {
         val pending = guarded && placementPending
         val blocked = mode == CallMode.Direct && guarded &&
             ((spokenFrom ?: speechEndedAt ?: saidAt) <= cardBlockedThrough || (pending && cards.hasOpenCard(to.id)))
-        val named = if (blocked || sentTurns.isNotEmpty() || cards.hasReplacements)
+        val named = if (blocked || sentTurns.isNotEmpty() || answeredDuringSpeech.isNotEmpty() || cards.hasReplacements)
             AddressingRules.addressed(addressingText, to.id, botsFor(to)).botId else null
         val claim = guarded && (asides.holding || verdicts.holding) && AsideGuard.bareName(text, botsFor(to)) != null
         // Even an unclear answer to an approval could enter a mark. Never admit overlapping unnamed speech.
@@ -1197,8 +1202,14 @@ class CallEngine(private val callId: String) {
         return when (settings.bargeIn) {
             BargeInStyle.Off -> emptyList()
             BargeInStyle.DuckThenJudge, BargeInStyle.StopAtOnce ->
-                if (bargeIn.started(at, reply, playingLine?.text.orEmpty()))
-                    listOf(CallAction.DuckPlayback, CallAction.ScheduleTick(at + BargeIn.DUCK_WATCHDOG_MS)) else emptyList()
+                if (bargeIn.started(at, reply, playingLine?.text.orEmpty())) {
+                    // The caller may be correcting the result now playing. Its job is
+                    // finished and cannot be replaced by a different outstanding job.
+                    if (!handsFree.mayCorrect(at)) answeredDuringSpeech.clear()
+                    interruptedJobs = sentTurns.keys.toSet()
+                    playingJob?.let { (id, turn) -> answeredDuringSpeech[id] = turn }
+                    listOf(CallAction.DuckPlayback, CallAction.ScheduleTick(at + BargeIn.DUCK_WATCHDOG_MS))
+                } else emptyList()
         }
     }
 
@@ -1322,6 +1333,7 @@ class CallEngine(private val callId: String) {
 
     // An answer must still play on time. Keep the job it answered in the candidate set
     // for the overlapping speech only. Never stop it or redirect its change to a survivor.
+    private var interruptedJobs = emptySet<String>()
     private val answeredDuringSpeech = mutableMapOf<String, SentTurn>()
 
     private fun correctionChange(text: String, to: CallBot): CorrectionRules.Change<String>? {
@@ -1751,6 +1763,9 @@ class CallEngine(private val callId: String) {
         if (decidingSpeech(at)) answeredDuringSpeech[client] = turn
         val to = forget(client, utteranceId) ?: return emptyList()
         playing = utteranceId
+        // Protected Direct always keeps the interrupted identity. In other calls
+        // retain recognised actions without treating ordinary answers as jobs.
+        if (protectDirect || CorrectionRules.tracksAction(turn.text, botNames())) playingJob = client to turn
         unanswered = null
         lastActiveAt = at
         val line = TranscriptLine(at, Speaker.Bot(to.id), reply)
@@ -1879,6 +1894,9 @@ class CallEngine(private val callId: String) {
     /** Stops tracking [client]'s turn; anything that arrives for it later is ignored. */
     private fun forget(client: String, utteranceId: String? = null): CallBot? {
         val turn = sentTurns.remove(client) ?: return null
+        // Restoring volume does not release the stretch. Remember even a silent
+        // completion until its transcript arrives without keeping audio on hold.
+        if (bargeIn.active && client in interruptedJobs) answeredDuringSpeech[client] = turn
         turn.completion?.let { asides.finished(client, JudgeQueue.FinishedTarget(it, utteranceId)) }
         backendTurns.values.removeAll { it == client }
         replies.remove(client)

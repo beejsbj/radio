@@ -191,4 +191,112 @@ class AmbiguousPlaybackStopTest {
             it is CallEvent.Playback && it.state == PlaybackState.Started && it.at in 11_200L until 24_000L
         })
     }
+
+    private val otto = CallBot("otto", "Otto")
+    private val rose = CallBot("rose", "Rose")
+    private val other = "Otto, email Taylor the invoice"
+    private val switch = "Rose, explain the weather"
+    private val result = "I have sent the report to Sam. That is the result of the request you gave me earlier."
+    private val correction = "Otto, no wait, email Lee instead"
+
+    private fun call(style: BargeInStyle = BargeInStyle.DuckThenJudge) = CallTimeline(CallEngine("review")).apply {
+        judge = FallbackJudge(null)
+        judgeLatencyMs = 100
+        judgeLatencyFor = { if (it is JudgeQuestion.Interruption) 3_700 else null }
+        burooj.handsFree = true
+        burooj.checksVoice = true
+        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, bargeIn = style),
+            listOf(otto, rose), ownVoice = true, startedLocked = false, protectDirect = true) }
+        ticks(untilMs = 40_000)
+    }
+
+    private fun checkOriginalAlreadySpeaking(otherEmail: Boolean, style: BargeInStyle) {
+        val call = call(style).apply {
+            speaker.msPerChar = 100
+            backend.works("otto", "Sam report", reply = result, effectAfterMs = 3_000, replyAfterMs = 100)
+            if (otherEmail) backend.works("otto", "Taylor invoice", effectAfterMs = 22_000)
+            backend.works("otto", "unexpected replacement", effectAfterMs = 500)
+            burooj.says(email, 1_000, 1_800)
+            if (otherEmail) burooj.says(other, 3_500, 4_300)
+            burooj.says(correction, 6_000, 6_900)
+        }.run(untilMs = 40_000)
+        val originalReply = call.actions.mapNotNull { it.value as? CallAction.Speak }.single { it.text == result }
+        val playback = call.events.filterIsInstance<CallEvent.Playback>().filter { it.utteranceId == originalReply.utteranceId }
+        assertEquals(listOf(PlaybackState.Started, PlaybackState.Stopped), playback.map { it.state })
+        assertTrue("Original playback starts at ${playback.first().at}", playback.first().at < 6_000)
+        val sends = call.actions.mapNotNull { it.value as? CallAction.SendVoiceTurn }
+        assertTrue(call.backend.cardAnswers.isEmpty())
+        assertEquals(sends.map { it.text }, call.backend.received.map { it.text })
+        assertEquals(if (otherEmail) mapOf("Sam report" to 1, "Taylor invoice" to 1) else mapOf("Sam report" to 1), call.backend.effects)
+        assertTrue(call.backend.stopped.isEmpty())
+        assertEquals(if (otherEmail) listOf(email, other) else listOf(email), sends.map { it.text })
+    }
+
+    @Test fun correctionOfOwnResultCannotSendAgain() =
+        checkOriginalAlreadySpeaking(false, BargeInStyle.DuckThenJudge)
+    @Test fun correctionOfOwnResultCannotStopUnrelatedEmail() =
+        checkOriginalAlreadySpeaking(true, BargeInStyle.DuckThenJudge)
+    @Test fun immediateCutCannotSendAgain() =
+        checkOriginalAlreadySpeaking(false, BargeInStyle.StopAtOnce)
+
+    @Test fun completedAnswerDuringSpeechKeepsOtherBotsIdentity() {
+        val call = call().apply {
+            backend.works("otto", "Sam report", reply = result, effectAfterMs = 7_800, replyAfterMs = 100)
+            backend.fails("rose", afterMs = 400)
+            backend.works("otto", "unexpected replacement", effectAfterMs = 500)
+            burooj.says(email, 1_000, 1_800)
+            burooj.says(switch, 4_000, 4_800)
+            burooj.says(correction, 10_000, 10_900)
+        }.run(untilMs = 40_000)
+        val answerAt = call.actions.single { (it.value as? CallAction.Speak)?.text == result }.at
+        assertTrue("Original answer starts during speech at $answerAt", answerAt in 10_000 until 10_900)
+        val sends = call.actions.mapNotNull { it.value as? CallAction.SendVoiceTurn }
+        assertTrue(call.backend.cardAnswers.isEmpty())
+        assertEquals(sends.map { it.text }, call.backend.received.map { it.text })
+        assertTrue(call.backend.stopped.isEmpty())
+        assertEquals(mapOf("Sam report" to 1), call.backend.effects)
+        assertEquals(listOf(email, switch), sends.map { it.text })
+    }
+
+    @Test fun anUnresolvedReminderReferenceLeavesBothJobsAlone() {
+        val call = call().apply {
+            backend.works("otto", "rent", effectAfterMs = 22_000)
+            backend.works("otto", "dentist", effectAfterMs = 22_000)
+            burooj.says(rent, 1_000, 1_800)
+            burooj.says(dentist, 3_500, 4_300)
+            burooj.says("Otto, cancel that reminder for rent", 7_000, 7_900)
+        }.run(untilMs = 40_000)
+        assertEquals(mapOf("rent" to 1, "dentist" to 1), call.backend.effects)
+        assertTrue(call.backend.stopped.isEmpty())
+        assertTrue(call.speaker.spoken.any { "didn't stop or send" in it.text })
+        assertEquals(listOf(rent, dentist), call.backend.received.map { it.text })
+    }
+
+    @Test fun aRestoredDuckCannotLoseTheOriginalBeforeRecognition() {
+        val question = "Otto, explain the route"
+        val route = "Follow the river past the station, cross the bridge and take the path to the park. " +
+            "The second entrance leads to the lake and the gardens beyond it."
+        val call = call().apply {
+            judgeLatencyFor = { null }
+            speaker.msPerChar = 200
+            backend.works("otto", "Sam report", reply = "", effectAfterMs = 19_000, replyAfterMs = 100)
+            backend.answers("otto", route)
+            backend.works("otto", "unexpected replacement", effectAfterMs = 500)
+            burooj.says(email, 1_000, 1_800)
+            burooj.says(question, 6_000, 6_800)
+            at(10_500) { CallEvent.SpeechStarted(it) }
+            at(12_000) { CallEvent.TurnModelVerdict(it, 11_200, true) }
+            at(22_500) { CallEvent.SpeechSegment(it, 10_500, 11_200, correction, OwnVoice.Burooj) }
+        }.run(untilMs = 40_000)
+        val restored = call.actions.single { it.value == CallAction.ResumePlayback }.at
+        val done = call.events.filterIsInstance<CallEvent.Run>().single { (it.event as? RunEvent.TurnCompleted)?.turnId == "t_1" }.at
+        val cut = call.actions.single { it.value == CallAction.StopPlayback }.at
+        assertTrue("restored=$restored done=$done cut=$cut", restored < done && done < 22_500 && cut > 22_500)
+        val sends = call.actions.mapNotNull { it.value as? CallAction.SendVoiceTurn }
+        assertTrue(call.backend.cardAnswers.isEmpty())
+        assertEquals(sends.map { it.text }, call.backend.received.map { it.text })
+        assertTrue(call.backend.stopped.isEmpty())
+        assertEquals(mapOf("Sam report" to 1), call.backend.effects)
+        assertEquals(listOf(email, question), sends.map { it.text })
+    }
 }
