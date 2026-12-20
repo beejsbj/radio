@@ -59,7 +59,7 @@ class SpokenApprovalsUnitTest {
         cards.requested(100, otto, approval("previous"))
         cards.requested(200, otto, approval("next"))
         readOut(500)
-        cards.otherVoice()
+        cards.otherVoice(3_600, 3_800)
         cards.closed(4_000, "otto", "previous", null)
         val heard = readOut(5_000)
         assertTrue(cards.reaskAfterRoomSpeech(heard + 500, heard + 200, farewell = true)!!.isEmpty())
@@ -85,7 +85,7 @@ class SpokenApprovalsUnitTest {
                 val id = "run-" + ++said
                 cards.requested(100, otto, approval(id).copy(turnId = id))
                 val speech = cards.quiet(500).filterIsInstance<CallAction.Speak>().single()
-                if (room) cards.otherVoice()
+                if (room) cards.otherVoice(600, 800)
                 if (audioWon) assertTrue(speech.beginPlayback()) // Started still in flight
                 cards.excludeRun("otto", id)
                 cards.recheckOwner(1_000, "otto")

@@ -109,7 +109,7 @@ class SpokenApprovals internal constructor(
     private var asking: Asking? = null
     /** Keep the next reply private even if the interrupted card closes during recognition. */
     private var interruptedCardId: String? = null
-    private class Retired(val at: Long, val firstReading: String?) {
+    private class Retired(val cardId: String, val from: Long, val at: Long, val firstReading: String?) {
         var withdrawn = false
     }
     private var retired: Retired? = null
@@ -213,9 +213,17 @@ class SpokenApprovals internal constructor(
     internal fun renewStopHold(startedAt: Long, at: Long) = hold.turn(startedAt, at)
 
     /** A failed voice check breaks the link between an audible question and the caller's next turn. */
-    internal fun otherVoice() {
-        val a = asking ?: return
-        if (a.readAt != null && a.judging == null) interruptedCardId = a.card.id
+    internal fun otherVoice(startedAt: Long, endedAt: Long) {
+        val a = asking
+        if (a?.readAt != null && a.judging == null) {
+            interruptedCardId = a.card.id
+            return
+        }
+        // Recognition can report the other speaker after the run dispute
+        // took the prompt away. Keep only the overlap, never their words.
+        val old = retired ?: return
+        if (minOf(startedAt, endedAt) <= old.at && maxOf(startedAt, endedAt) >= old.from)
+            interruptedCardId = old.cardId
     }
 
     /** Consume that turn without ever taking its words. Only a fresh reading can take another answer. */
@@ -373,10 +381,11 @@ class SpokenApprovals internal constructor(
         if (a != null && a.card.bot.id == bot && !identified(bot, a.card.id)) {
             asking = null
             lines.removeAll { it.reading === a }
-            if (a.readAt != null && a.judging == null) {
+            val from = a.readAt
+            if (from != null && a.judging == null) {
                 // A cancelled re-reading cannot undo a prompt already heard.
                 val first = a.reasks == 0 && !a.started && retired?.withdrawn != false
-                retired = Retired(at, a.readId.takeIf { first })
+                retired = Retired(a.card.id, retired?.from ?: from, at, a.readId.takeIf { first })
             }
             if (cardTurns[a.card.id]?.let { bot to it.id in superseded } != true) waiting.addFirst(a.card)
         }

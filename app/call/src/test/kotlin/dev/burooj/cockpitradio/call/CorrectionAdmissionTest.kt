@@ -207,7 +207,7 @@ class CorrectionAdmissionTest {
     }
 
     @Test fun anUnheardWithdrawnApprovalCannotSwallowALaterNamedCorrection() {
-        for (fallback in listOf(false, true)) {
+        for (fallback in listOf(false, true)) for (room in listOf(null, OwnVoice.SomeoneElse, OwnVoice.Unjudged)) {
             val offset = if (fallback) 15_000L else 0L
             val call = deadline(start = 21_000, afterFallback = fallback, locked = false)
             call.at(offset + 11_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "other", "a")) }
@@ -215,16 +215,27 @@ class CorrectionAdmissionTest {
                 CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "old", "send stale email", turnId = "other"))
             }
             call.at(offset + 12_100) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "other", "b")) }
-            // No intervening reading. The correction starts at 20 s.
+            // The voice check arrives at 13.40 s, after withdrawal. No
+            // intervening reading before the named correction at 20 s.
+            if (room != null) call.burooj.stretch("Is the parcel here?", offset + 12_050, offset + 12_850,
+                voice = room).forEach { (at, make) -> call.at(at, make) }
             call.run(untilMs = offset + 45_000)
             val stale = call.actions.mapNotNull { it.value as? CallAction.Speak }.single { "send stale email" in it.text }
             assertTrue(!stale.beginPlayback())
             assertTrue(call.transcript.none { it.text == stale.text })
             assertTrue(call.backend.cardAnswers.isEmpty())
+            assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
+            if (room != null) {
+                assertTrue(call.backend.stopped.isEmpty())
+                assertTrue(call.actions.none { it.value is CallAction.StopBotTurn ||
+                    ((it.value as? CallAction.AskJudge)?.question as? JudgeQuestion.Addressed)?.transcript == changed })
+                assertTrue(call.transcript.none { it.text == changed || it.text == "Is the parcel here?" })
+                assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
+                continue
+            }
             assertEquals(listOf((offset + 25_150) to first), call.backend.stopped)
             assertEquals(listOf(if (fallback) "t_2" else "t_1"),
                 call.actions.mapNotNull { (it.value as? CallAction.StopBotTurn)?.turnId })
-            assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
             assertEquals(mapOf("timer" to 1), call.backend.effects)
         }
     }

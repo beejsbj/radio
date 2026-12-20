@@ -1642,7 +1642,7 @@ class CallEngine(private val callId: String) {
             if (!g.admitted(event.ownVoice)) {
                 // A speaker can ask a question even when recognition returned no words.
                 question?.retire()
-                cards.otherVoice()
+                cards.otherVoice(event.startedAt, event.endedAt)
                 // Another voice over the reply: the volume comes back, and nothing is asked.
                 val resumed = if (barged) restore() else emptyList()
                 // Not Burooj's voice (T-216): it never leaves the phone, and it isn't kept. A marker
