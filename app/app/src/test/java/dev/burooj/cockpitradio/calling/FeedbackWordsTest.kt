@@ -108,7 +108,7 @@ class FeedbackWordsTest {
     }
 
     @Test fun liveReplyBeforeAndAfterDrainRequiresTheExactTurnAndPreexistingWords() {
-        fun target() = FeedbackWords(feel) { CallMode.Live }.apply { marked(mark(mode = CallMode.Live), 9_000, true) }
+        fun target(start: Long = 9_000) = FeedbackWords(feel) { CallMode.Live }.apply { marked(mark(mode = CallMode.Live), start, true) }
         val ask = request.copy(liveTurnId = "turn-1")
         val live = answer.copy(speaker = Speaker.Hermes)
         fun active(line: TranscriptLine?) = target().request(ask, 12_000, "otto", listOf(question)) { line }
@@ -119,6 +119,8 @@ class FeedbackWordsTest {
         val drained = live.copy(at = 11_000, readyAt = 5_000)
         assertEquals(5_000L, target().request(request, 12_000, "otto", listOf(question, drained))?.transcript?.last()?.atMs)
         assertNull(target().request(request, 12_000, "otto", listOf(question, drained.copy(readyAt = 9_001))))
+        assertNull(target(6_000).request(request, 12_000, "otto", listOf(question, drained.copy(readyAt = 7_500))))
+        assertNull(target(6_000).request(ask, 12_000, "otto", listOf(question)) { live.copy(at = 7_500) })
     }
 
     @Test fun statusNeverClaimsReceiptForAnOlderPendingOrFailedMark() {

@@ -17,11 +17,15 @@ class PrivateFeelTest {
 
     private val CallTimeline.marks get() = actions.mapNotNull { (it.value as? CallAction.MarkFeltOff)?.mark }
 
+    private fun answering(
+        mode: CallMode, bargeIn: BargeInStyle = BargeInStyle.DuckThenJudge, reply: String = "Synthetic reply. ".repeat(60),
+    ) = call(mode, bargeIn).apply {
+        if (mode == CallMode.Live) liveVoice.answers(reply) else backend.answers("otto", reply)
+        burooj.says("Otto, synthetic question", 1_000, 2_000)
+    }
+
     private fun checkDefault(mode: CallMode) {
-        val call = call(mode)
-        if (mode == CallMode.Live) call.liveVoice.answers("Synthetic reply.")
-        else call.backend.answers("otto", "Synthetic reply.")
-        call.burooj.says("Otto, synthetic question", fromMs = 1_000, toMs = 2_000)
+        val call = answering(mode, reply = "Synthetic reply.")
         call.burooj.says("Radio, that felt off", fromMs = 9_000, toMs = 10_000)
         call.run(untilMs = 20_000)
         assertTrue(call.transcript.any { "synthetic" in it.text })
@@ -35,19 +39,23 @@ class PrivateFeelTest {
     @Test fun directPrivateByDefault() = checkDefault(CallMode.Direct)
     @Test fun livePrivateByDefault() = checkDefault(CallMode.Live)
     @Test fun liveMarkBeforePlaybackDrainsOnlyRequestsThePlayingTurnOnOptIn() {
-        for (include in listOf(false, true)) {
-            val call = call(CallMode.Live)
+        for (include in listOf(false, true)) for (split in listOf(false, true)) {
+            val call = if (split) call(CallMode.Live, BargeInStyle.Off) else call(CallMode.Live)
             call.liveVoice.ignores()
             call.burooj.says("Otto, synthetic question", 1_000, 2_000)
             call.at(3_700) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(true)) }
-            call.burooj.says("Radio, that felt off", 5_000, 6_000)
-            if (include) call.burooj.says("Include what we just said", 9_000, 10_000)
-            call.run(untilMs = 13_000)
+            if (split) call.burooj.says("Radio", 6_000, 7_000)
+            call.burooj.says(if (split) "that felt off" else "Radio, that felt off", 8_000, 9_000)
+            if (include) call.burooj.says("Include what we just said", 12_000, 13_000)
+            call.run(untilMs = 16_000)
             val mark = call.marks.single()
+            assertEquals(if (split) 6_000L else 8_000L, mark.saidAt)
+            assertEquals(9_550L, mark.at)
+            assertTrue(mark.verified)
             assertEquals(MarkMoment.Playing, mark.during)
             assertEquals("call-1-live-1", mark.turnId)
             val requests = call.actions.mapNotNull { it.value as? CallAction.IncludeFeedbackWords }
-            if (include) assertEquals(CallAction.IncludeFeedbackWords(true, mark.turnId, 9_000), requests.single())
+            if (include) assertEquals(CallAction.IncludeFeedbackWords(true, mark.turnId, 12_000), requests.single())
             else assertTrue(requests.isEmpty())
         }
     }
@@ -130,10 +138,7 @@ class PrivateFeelTest {
 
     @Test fun explicitWordsAreASeparateLocalControlInBothModes() {
         for (mode in listOf(CallMode.Direct, CallMode.Live)) {
-            val call = call(mode)
-            if (mode == CallMode.Live) call.liveVoice.answers("Synthetic reply.")
-            else call.backend.answers("otto", "Synthetic reply.")
-            call.burooj.says("Otto, synthetic question", fromMs = 1_000, toMs = 2_000)
+            val call = answering(mode, reply = "Synthetic reply.")
             call.burooj.says("Radio, that felt off", fromMs = 8_000, toMs = 9_000)
             call.burooj.says("Include what we just said.", fromMs = 11_000, toMs = 12_000)
             call.run(untilMs = 15_000)
@@ -167,10 +172,7 @@ class PrivateFeelTest {
 
     private fun duringReply(prefix: String?, withMark: Boolean = false, voice: OwnVoice = OwnVoice.Burooj) {
         for (mode in listOf(CallMode.Direct, CallMode.Live)) {
-            val call = call(mode, BargeInStyle.Off)
-            val reply = "Synthetic reply. ".repeat(60)
-            if (mode == CallMode.Live) call.liveVoice.answers(reply) else call.backend.answers("otto", reply)
-            call.burooj.says("Otto, synthetic question", 1_000, 2_000)
+            val call = answering(mode, BargeInStyle.Off)
             val marker = if (withMark) "Radio, that felt off. $prefix" else "Radio, that felt off"
             call.burooj.says(marker, 6_000, 7_000)
             val end = if (voice == OwnVoice.Burooj) 9_000L else 8_400L
@@ -225,10 +227,7 @@ class PrivateFeelTest {
 
     private fun unfinished(verdict: TurnModelSays = TurnModelSays.Complete, then: CallTimeline.() -> Unit) {
         for (mode in listOf(CallMode.Direct, CallMode.Live)) {
-            val call = call(mode, BargeInStyle.Off)
-            val reply = "Synthetic reply. ".repeat(60)
-            if (mode == CallMode.Live) call.liveVoice.answers(reply) else call.backend.answers("otto", reply)
-            call.burooj.says("Otto, synthetic question", 1_000, 2_000)
+            val call = answering(mode, BargeInStyle.Off)
             call.burooj.says("Radio, that felt off", 6_000, 7_000)
             call.burooj.says("Include what we just said", 8_000, 9_000, verdict)
             call.then()
@@ -305,10 +304,7 @@ class PrivateFeelTest {
 
     @Test fun naturalComplaintDuringOttosAnswerYieldsImmediatelyEvenOffline() {
         for (mode in listOf(CallMode.Direct, CallMode.Live)) {
-            val call = call(mode)
-            val reply = "Synthetic reply. ".repeat(60)
-            if (mode == CallMode.Live) call.liveVoice.answers(reply) else call.backend.answers("otto", reply)
-            call.burooj.says("Otto, synthetic question", 1_000, 2_000)
+            val call = answering(mode)
             if (mode == CallMode.Direct) call.at(5_000) { CallEvent.Connectivity(it, online = false) }
             call.burooj.says("You keep cutting me off.", 6_000, 7_000)
             call.run(untilMs = 14_000)
@@ -404,10 +400,7 @@ class PrivateFeelTest {
 
     @Test fun bystanderDuringOttosReplyCannotYieldOrMark() {
         for (mode in listOf(CallMode.Direct, CallMode.Live)) {
-            val call = call(mode)
-            val reply = "Synthetic reply. ".repeat(60)
-            if (mode == CallMode.Live) call.liveVoice.answers(reply) else call.backend.answers("otto", reply)
-            call.burooj.says("Otto, synthetic question", 1_000, 2_000)
+            val call = answering(mode)
             call.burooj.someoneElseSays("You keep cutting me off", 6_000, 7_000)
             call.run(untilMs = 14_000)
             assertTrue(call.marks.isEmpty())

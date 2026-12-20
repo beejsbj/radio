@@ -211,7 +211,10 @@ class CallEngine(private val callId: String) {
      *  for a spotter hit that comes after it (T-261). */
     private var lastHeard: Heard? = null
 
-    private class Heard(val startedAt: Long, val endedAt: Long, val saidAsWords: Boolean, val verified: Boolean)
+    private class Heard(
+        val startedAt: Long, val endedAt: Long, val saidAsWords: Boolean, val verified: Boolean,
+        val saidAt: Long = startedAt,
+    )
 
     /** When the latest stretch of speech began: one that began after [lastHeard] ended has no
      *  transcript yet, and a spotter hit then belongs to it (PR #35 round 2). */
@@ -823,9 +826,11 @@ class CallEngine(private val callId: String) {
         }
         val midSentence = suppressed || !marked && (FeltOff.saidMidSentence(event.transcript) ||
             before != null && FeltOff.saidMidSentence("$before ${event.transcript}"))
+        // A pause inside the marker cannot make new words eligible. Keep spotter timing on the current stretch.
+        val saidAt = if (split > 0) checkNotNull(lastStretch).startedAt else event.startedAt
         lastStretch = if (marked) null else event.copy(transcript = text)
         if (marked && text.isBlank()) consentAfter = event.endedAt
-        lastHeard = Heard(event.startedAt, event.endedAt, saidAsWords = midSentence, verified = verified && marked)
+        lastHeard = Heard(event.startedAt, event.endedAt, midSentence, verified && marked, saidAt)
         // The spotter's hit counts if it was heard in this stretch, unless its transcript has the
         // words as Burooj's own. A hit from before this stretch began had no stretch: it goes.
         val held = spottedMarkAt
@@ -923,12 +928,12 @@ class CallEngine(private val callId: String) {
         val current = bot ?: return emptyList()
         // Two distinct stretches can be two marks even if only seconds apart. Treating them
         // as one would silently resolve an ambiguous request for words.
-        val start = lastHeard?.startedAt ?: return emptyList()
-        if (start == markedStretch) return emptyList()
-        markedStretch = start
+        val heard = lastHeard ?: return emptyList()
+        if (heard.startedAt == markedStretch) return emptyList()
+        markedStretch = heard.startedAt
         return listOf(CallAction.MarkFeltOff(FeltOffMark(
             at, current.id, settings, spotted = spotted, interruption = interruption,
-            saidAt = start, verified = lastHeard?.verified == true && gate?.open == true && !asides.holding && verdicts.all.isEmpty(),
+            saidAt = heard.saidAt, verified = heard.verified && gate?.open == true && !asides.holding && verdicts.all.isEmpty(),
         )))
     }
 
