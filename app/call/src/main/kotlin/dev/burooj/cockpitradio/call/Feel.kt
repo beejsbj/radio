@@ -61,7 +61,8 @@ object FeltOff {
     fun complaint(text: String, overReply: Boolean = false) =
         COMPLAINT.matches(tidy(text)) || overReply && OVER_REPLY.matches(tidy(text))
     fun quoting(text: String): Boolean {
-        if (QUOTING.containsMatchIn(text.trimEnd())) return true
+        if (QUOTING.containsMatchIn(text.trimEnd()) || text.count { it == '"' } % 2 != 0 ||
+            text.lastIndexOf('“') > text.lastIndexOf('”') || text.lastIndexOf('‘') > text.lastIndexOf('’')) return true
         // A pause can fall just after the lead-in in a quoted example.
         val leadIn = WORD.findAll(text).toList().takeLastWhile {
             it.value.lowercase() in LEAD_INS || it.value.equals(OWN_NAME, ignoreCase = true)
@@ -82,8 +83,7 @@ object FeltOff {
      */
     private fun markerStart(text: String, radioAt: Int): Int? {
         val prefix = text.substring(0, radioAt)
-        if (quoting(prefix) || prefix.count { it == '"' } % 2 != 0 ||
-            prefix.lastIndexOf('“') > prefix.lastIndexOf('”') || prefix.lastIndexOf('‘') > prefix.lastIndexOf('’')) return null
+        if (quoting(prefix)) return null
         var words = WORD.findAll(text.substring(0, radioAt)).toList()
         var start = radioAt
         // "Cockpit Radio" is the app's own name: it counts as "Radio", and comes off with it.
