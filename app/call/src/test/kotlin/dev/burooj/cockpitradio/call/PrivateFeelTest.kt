@@ -109,14 +109,17 @@ class PrivateFeelTest {
     }
 
     @Test fun quotedAndOtherVoiceDoNotMarkEvenWithSpotter() {
-        val call = call(CallMode.Direct)
-        call.backend.answers("otto", "Fine.")
-        call.burooj.says("She said, “Radio, that felt off”", fromMs = 1_000, toMs = 2_000)
-        call.at(2_200) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
-        call.burooj.someoneElseSays("Radio, that felt off", fromMs = 7_000, toMs = 8_000)
-        call.burooj.someoneElseSays("Otto, you keep cutting me off", fromMs = 10_000, toMs = 11_000)
-        call.run(untilMs = 15_000)
-        assertTrue(call.marks.isEmpty())
+        val examples = listOf("She said, “Radio, that felt off”", "She said, rodeo that felt off", "“rodeo that felt off.”")
+        for (example in examples) for (hit in listOf(2_200L, 2_650L)) {
+            val call = call(CallMode.Direct)
+            call.backend.answers("otto", "Fine.")
+            call.burooj.says(example, 1_000, 2_000)
+            call.at(hit) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+            call.burooj.someoneElseSays("Radio, that felt off", 7_000, 8_000)
+            call.burooj.someoneElseSays("Otto, you keep cutting me off", 10_000, 11_000)
+            call.run(untilMs = 15_000)
+            assertTrue("$example at $hit", call.marks.isEmpty())
+        }
     }
 
     @Test fun explicitWordsAreASeparateLocalControlInBothModes() {
@@ -173,12 +176,9 @@ class PrivateFeelTest {
         }
     }
 
-    @Test fun aConditionAlreadyBeingSpokenCannotAuthorizeWords() = unfinished(TurnModelSays.Incomplete) {
-        burooj.says("Only if I confirm later", 9_450, 11_500)
-    }
-
-    @Test fun speechResumingBeforeTheTranscriptOverridesACompleteVerdict() = unfinished {
-        burooj.says("Only if I confirm later", 9_450, 11_500)
+    @Test fun speechResumingBeforeTheTranscriptOverridesEitherVerdict() {
+        for (verdict in listOf(TurnModelSays.Complete, TurnModelSays.Incomplete))
+            unfinished(verdict) { burooj.says("Only if I confirm later", 9_450, 11_500) }
     }
 
     @Test fun aLateIncompleteVerdictCannotAuthorizeWords() = unfinished {

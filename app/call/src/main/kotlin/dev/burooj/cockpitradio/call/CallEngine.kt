@@ -817,7 +817,8 @@ class CallEngine(private val callId: String) {
             }
             return giveRoom(event) + apply(event.at, prior)
         }
-        if (ambiguous || FeltOff.quoting(event.transcript)) quotedThrough = maxOf(quotedThrough, consentAfter)
+        val quoteCue = FeltOff.quoting(event.transcript)
+        if (ambiguous || quoteCue) quotedThrough = maxOf(quotedThrough, consentAfter)
         // "Radio, that felt off" comes off the stretch before any turn rule sees it (T-214), and
         // a start of it the last stretch ended with comes off the turn's words too.
         val suppressed = ambiguous || event.ownVoice == OwnVoice.SomeoneElse || event.ownVoice == OwnVoice.Unjudged
@@ -831,7 +832,7 @@ class CallEngine(private val callId: String) {
                 marked = true
             }
         }
-        val midSentence = suppressed || !marked && (FeltOff.saidMidSentence(event.transcript) ||
+        val midSentence = suppressed || !marked && (quoteCue || FeltOff.saidMidSentence(event.transcript) ||
             before != null && FeltOff.saidMidSentence("$before ${event.transcript}"))
         // A pause inside the marker cannot make new words eligible. Keep spotter timing on the current stretch.
         val saidAt = if (split > 0) checkNotNull(lastStretch).startedAt else event.startedAt
