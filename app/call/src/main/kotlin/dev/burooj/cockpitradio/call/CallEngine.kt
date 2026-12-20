@@ -349,8 +349,8 @@ class CallEngine(private val callId: String) {
         var completion: Corrections.End? = null,
         /** Several runs claim the Direct request. Keep resolving them across the judge's verdict. */
         var awaitingOwner: Boolean = false,
-        /** Another request to this bot timed out without a reliable start while this one was open. */
-        var overlappedTimeout: Boolean = false,
+        /** Other requests to this bot that timed out without a reliable start while this one was open. */
+        val timedOutPeers: MutableSet<String> = mutableSetOf(),
         /** A terminal outcome held during Talk, even if a bot message arrived first (T-226). */
         var missingResult: MissingResult? = null,
         var evidence: Evidence = Evidence.Intact,
@@ -440,7 +440,6 @@ class CallEngine(private val callId: String) {
 
     private fun recordOwner(key: Pair<String, String>, client: String?): Boolean {
         if (key !in runOwners) runOwners[key] = client
-        if (client != null && runOwners[key] == client) unassignedEnds.remove(key)
         if (runOwners[key] == client) return true
         disputeRun(key)
         return false
@@ -474,11 +473,18 @@ class CallEngine(private val callId: String) {
     private fun uniqueRun(botId: String, client: String): String? =
         runOwners.entries.singleOrNull { it.key.first == botId && it.value == client }?.key?.second
 
-    // An unattributed finish blocks choosing a stop target. It does not
-    // dispute a separate run's own start and finish for ordinary playback.
-    private fun correctionRun(botId: String, client: String): String? {
-        if (unassignedEnds.any { (key, candidates) -> key.first == botId && client in candidates }) return null
-        return uniqueRun(botId, client)
+    // A finish without a known owner can be a third run, or a reply from
+    // the other request whose start is delayed. A phone timeout, rejection
+    // or a start without a client ID cannot decide between those cases.
+    private fun directRun(botId: String, client: String, forStop: Boolean): String? {
+        val id = uniqueRun(botId, client) ?: return null
+        for ((key, candidates) in unassignedEnds) {
+            if (key.first != botId || client !in candidates || runOwners[key] != null) continue
+            // Ordinary replies can play once each request has its own run.
+            // A stop must also account for the unattributed finish itself.
+            if (forStop || candidates.any { it != client && uniqueRun(botId, it) == null }) return null
+        }
+        return id
     }
 
     private fun bindDirectRun(client: String, id: String?) {
@@ -511,7 +517,7 @@ class CallEngine(private val callId: String) {
         if (run !is RunEvent.TurnStarted && run !is RunEvent.TurnCompleted) return emptyList()
         val stops = corrections.awaitingStart(run.botId).flatMap { correction ->
             val client = correction.target
-            val id = correctionRun(run.botId, client) ?: return@flatMap emptyList<CallAction>()
+            val id = directRun(run.botId, client, forStop = true) ?: return@flatMap emptyList<CallAction>()
             bindDirectRun(client, id)
             cards.replaced(event.at, run.botId, client, id) + stopOrReport(correction, id)
         }
@@ -521,7 +527,7 @@ class CallEngine(private val callId: String) {
             turn.bot.id == run.botId && turn.awaitingOwner && corrections.of(client) == null
         }
         return stops + waiting.flatMap { (client, turn) ->
-            val id = uniqueRun(run.botId, client) ?: return@flatMap emptyList<CallAction>()
+            val id = directRun(run.botId, client, forStop = false) ?: return@flatMap emptyList<CallAction>()
             // Restore the binding even if the judge's verdict beat the finish.
             // The next message or finish may carry only the backend run ID.
             bindDirectRun(client, id)
@@ -2265,7 +2271,7 @@ class CallEngine(private val callId: String) {
         if (!inTranscript) actions += append(TranscriptLine(at, Speaker.Burooj, turn.text))
         val finished = turn.finishedTarget
         val pending = sentTurns[target]
-        val runId = finished?.run?.turnId ?: pending?.completion?.turnId ?: correctionRun(to.id, target)
+        val runId = finished?.run?.turnId ?: pending?.completion?.turnId ?: directRun(to.id, target, forStop = true)
         if (finished == null) bindDirectRun(target, runId)
         // Only admission takes the job. Later lines already waiting on this same job
         // must not become independent requests when its stop settles before their verdicts.
@@ -2776,7 +2782,7 @@ class CallEngine(private val callId: String) {
                 unassignedEnds.keys.removeAll { it.first == run.botId }
                 for (turn in sentTurns.values) if (turn.bot.id == run.botId) {
                     turn.awaitingOwner = false
-                    turn.overlappedTimeout = false
+                    turn.timedOutPeers.clear()
                 }
                 val revoked = lostEvidence(run.botId, completeNewEpoch = !run.replayGap)
                 revoked + cards.restarted(event.at, run.botId) + sentTurns.filter { (client, turn) -> turn.bot.id == run.botId && !turn.parked && !awaitingCorrection(client, event.at) }
@@ -2857,7 +2863,7 @@ class CallEngine(private val callId: String) {
         // Observe both orders before routing can discard a second end for a parked
         // or retired turn. Direct playback on rejection still uses its original reply.
         val end = runEnds.getOrPut(key) {
-            if (key !in runOwners) {
+            if (run.clientTurnId == null && runOwners[key] == null) {
                 // A lone claimant might be the other job's delayed start.
                 // Capture the overlap now, before either request times out.
                 val candidates = sentTurns.filterValues { it.bot.id == run.botId && !it.parked }
@@ -2865,8 +2871,8 @@ class CallEngine(private val callId: String) {
                     turn.backendId?.let { runOwners[run.botId to it] } != client
                 }
                 val possible = if (candidates.size > 1 && missingStart) candidates
-                    else candidates.filterValues { it.overlappedTimeout }
-                if (possible.isNotEmpty()) unassignedEnds[key] = possible.keys.toSet()
+                    else candidates.filterValues { it.timedOutPeers.isNotEmpty() }
+                if (possible.isNotEmpty()) unassignedEnds[key] = possible.keys + possible.values.flatMap { it.timedOutPeers }
             }
             Corrections.End(run.botId, id, run.outcome)
         }
@@ -2907,7 +2913,7 @@ class CallEngine(private val callId: String) {
             val key = run.botId to run.turnId
             val owned = runOwners[key] == client
             if (owned && correction?.turnId == null && turn?.handOff != true) {
-                val id = if (correction == null) uniqueRun(run.botId, client) else correctionRun(run.botId, client)
+                val id = directRun(run.botId, client, forStop = correction != null)
                 if (id != run.turnId) {
                     turn?.awaitingOwner = true
                     return emptyList()
@@ -3130,7 +3136,7 @@ class CallEngine(private val callId: String) {
                 // overlap only on requests already open for this bot.
                 if (!turn.handOff && turn.backendId?.let { runOwners[turn.bot.id to it] } != client) {
                     for (other in sentTurns.values) {
-                        if (other !== turn && other.bot.id == turn.bot.id && !other.parked) other.overlappedTimeout = true
+                        if (other !== turn && other.bot.id == turn.bot.id && !other.parked) other.timedOutPeers.add(client)
                     }
                 }
                 actions += unansweredRun(at, client, turn)

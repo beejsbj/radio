@@ -460,13 +460,57 @@ class CorrectionAdmissionTest {
             checkTimerOverlap(effect, start)
     }
 
-    private fun checkTimerOverlap(effect: Long, start: Long) {
+    @Test fun aLateTimerStartReleasesTheEmailWhenTheUnknownFinishWasUnrelated() {
+        for (fallback in listOf(false, true)) for (finish in listOf(5_500L, 25_500L)) {
+            val offset = if (fallback) 15_000L else 0L
+            // The phone gives up on the timer at 25 s. The email finishes at
+            // 26.67 s and the timer finally identifies its own run at 27.85 s.
+            val call = deadline(start = 4_000, timerStart = 23_000, effect = 24_000,
+                reply = "Sent to Sam.", changeAt = 230_000, afterFallback = fallback)
+            call.at(offset + finish) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "other", null, "success")) }
+            call.run(untilMs = offset + 45_000)
+            val reply = call.transcript.single { it.speaker == Speaker.Bot("otto") && it.at >= offset }
+            assertEquals(first, reply.turnId)
+            assertEquals("Sent to Sam.", reply.text)
+            assertTrue(reply.at >= offset + 27_850)
+            assertEquals(1, call.speaker.spoken.count { it.text == reply.text })
+            assertEquals(listOf(CallAction.NoAnswer(otto, "deadline-turn-2")), call.actions.mapNotNull { it.value as? CallAction.NoAnswer })
+            assertTrue(call.backend.stopped.isEmpty())
+            assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
+        }
+    }
+
+    @Test fun aTimerReplyBeforeEitherTrueStartCannotAnswerTheEmail() {
+        // Timer words at 34.85 s, timer start at 36.85 s, email start at 37.35 s.
+        for (effect in listOf(21_500L, 22_400L)) checkTimerOverlap(effect, start = 35_000, timerStart = 32_000)
+    }
+
+    @Test fun aClientlessStartCannotIdentifyTheJobToStop() {
+        for (fallback in listOf(false, true)) for (unknownAt in listOf(24_000L, 25_100L)) {
+            val offset = if (fallback) 15_000L else 0L
+            val emailId = if (fallback) "t_2" else "t_1"
+            val timerId = if (fallback) "t_3" else "t_2"
+            val call = deadline(start = 23_500, effect = 22_400, reply = "Sent to Sam.",
+                afterFallback = fallback, timerStart = 23_000)
+            call.at(offset + 23_800) { CallEvent.Run(it, RunEvent.TurnStarted("otto", timerId, first)) }
+            // The unidentified start can arrive before or after the 25.07 s finish.
+            call.at(offset + unknownAt) { CallEvent.Run(it, RunEvent.TurnStarted("otto", emailId, null)) }
+            call.run(untilMs = offset + 65_000)
+            assertTrue(call.backend.stopped.isEmpty())
+            assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
+            assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
+            assertTrue(call.speaker.spoken.any { it.text.startsWith(Corrections.RECOVERY) })
+            assertTrue(call.speaker.spoken.none { it.text.startsWith(Corrections.STOPPED) })
+        }
+    }
+
+    private fun checkTimerOverlap(effect: Long, start: Long, timerStart: Long = 23_000) {
         for (fallback in listOf(false, true)) for (reject in listOf(false, true)) for (withdraw in listOf(false, true)) {
             val offset = if (fallback) 15_000L else 0L
             val emailId = if (fallback) "t_2" else "t_1"
             val timerId = if (fallback) "t_3" else "t_2"
             val call = deadline(start = start, effect = effect, reject = reject, reply = "Sent to Sam.",
-                afterFallback = fallback, timerStart = 23_000)
+                afterFallback = fallback, timerStart = timerStart)
             call.at(offset + 23_800) { CallEvent.Run(it, RunEvent.TurnStarted("otto", timerId, first)) }
             if (withdraw) call.at(offset + effect + 2_700) { CallEvent.Run(it, RunEvent.MessageDeleted("otto", "m_$emailId")) }
             call.run(untilMs = offset + 45_000)
