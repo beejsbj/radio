@@ -108,8 +108,10 @@ object AskOrChangeRules {
         // The caller must choose a job or a recipient. A question mark may be missing.
         if (sentences.any { words -> words.any { it in ACTION_WORDS } }) {
             // Approval reserved for later cannot be granted by agreeing to pass the line now.
-            val words = sentences.flatten().filterNot { it == "," }
-            if ("or" in words || RESERVED_APPROVAL.containsMatchIn(words.joinToString(" "))) return AskVerdict.Choice
+            // A quote can withhold authority ("written 'OK' from Legal"), never grant it.
+            val condition = WORD.findAll(pauses(transcript.lowercase())).map { it.value.trim('\'') }
+                .filter { it.isNotEmpty() && it != "," }.joinToString(" ")
+            if (sentences.any { "or" in it } || RESERVED_APPROVAL.containsMatchIn(condition)) return AskVerdict.Choice
         }
         if (needsSelection(sentences, called)) return AskVerdict.Choice
         val verdicts = sentences.map { said ->
@@ -160,10 +162,10 @@ object AskOrChangeRules {
     // The caller can reserve approval without naming the person who grants
     // it ("after getting clearance"), or put the condition before the request.
     private val RESERVED_APPROVAL = Regex(
-        """\b(?:only (?:after|once|when|if)|(?:after|before|until|when|once|if|unless) (?:i|we|my|our)|""" +
-            """subject to|""" +
-            """(?:after|before|until|when|once|unless|if|upon|with|without|following|pending|my|our) (?:.* )?""" +
-            """(?:ok|okay|clearance|approval|approves?|approved|permission|consent|authorization|confirmation|go ahead|sign(?:s|ed)? (?:it )?off))\b"""
+        """\b(?:only (?:after|once|when)|(?:after|before|until|when|once|if|unless) (?:i|we|my|our)|""" +
+            """subject to|pending|""" +
+            """(?:after|before|until|when|once|unless|if|upon|with|without|following|my|our) (?:.* )?""" +
+            """(?:ok|okay|clearance|approval|approves?|approved|permission|consent|authorization|confirmation|green light|go ahead|signoff|sign(?:s|ed)? (?:it )?off))\b"""
     )
 
     // A name chooses the bot, not the object. Check before admitting a job
