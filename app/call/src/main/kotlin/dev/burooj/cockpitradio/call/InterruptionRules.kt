@@ -45,7 +45,7 @@ object InterruptionRules {
     internal fun stopPrefixLength(transcript: String, names: List<String>, openers: Set<String> = emptySet()): Int {
         if (!possibleStop.containsMatchIn(transcript)) return 0
         val leads = if (openers.isEmpty()) names else names + openers
-        return stop(leads).find(transcript)?.value?.length ?: 0
+        return stop(leads, comparingJobs = openers.isNotEmpty()).find(transcript)?.value?.length ?: 0
     }
 
     /** Words that ask for nothing: what is left after the stop, if only these, is not a turn. */
@@ -58,16 +58,19 @@ object InterruptionRules {
     private fun leads(names: List<String>): String =
         (LEAD_INS + names.map { it.lowercase() }).distinct().joinToString("|") { Regex.escape(it) }
 
-    private fun stop(names: List<String>): Regex {
+    private fun stop(names: List<String>, comparingJobs: Boolean = false): Regex {
         val filler = FILLER.joinToString("|")
         // A tail, or another stop phrase, counts when, after any more of them, a clause ends (a comma, a full stop…) or
         // the stretch does, with only filler left: "wait, stop" is all stop, "wait, stop the timer" asks to stop the
         // timer (T-355). The same stop phrase said again at once is always the stop: "wait wait what about Friday"
         // (PR #56 round 1).
         val ends = """(?=(?:$SEP+(?:$STOP_PHRASE|$TAIL))*(?:\s*[,.;:!?]|(?:$SEP+(?:$filler)$END)*$SEP*$))"""
+        val opening = """(?:(?:${leads(names)})$END$SEP+){0,5}"""
+        // Compare "wait, Otto, wait," like "wait, wait, Otto,". The clause
+        // still has to end, so "wait, Otto, stop the timer" keeps its verb.
+        val nextStop = if (comparingJobs) "$opening$STOP_PHRASE" else STOP_PHRASE
         return Regex(
-            """^$SEP*(?:(?:${leads(names)})$END$SEP+){0,5}$REPEATED_STOP""" +
-                """(?:$SEP+(?:$STOP_PHRASE|$TAIL)$ends)*$SEP*""",
+            """^$SEP*$opening$REPEATED_STOP(?:$SEP+(?:$nextStop|$TAIL)$ends)*$SEP*""",
             RegexOption.IGNORE_CASE,
         )
     }
