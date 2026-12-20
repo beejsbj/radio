@@ -2069,6 +2069,8 @@ class LiveHandOffTimelineTest {
             "$request pending Legal's decision", "$request after getting written signoff",
             "$request but only if Legal gives the green light", "$request only if the team approves",
             "$request provided Legal approves", "$request contingent on Legal signing off",
+            "$request after you get a written yes from Legal", "$request after Legal says yes",
+            "$request after you get a written OK from Legal",
             "Assuming Legal grants permission, send the draft, Otto", "$request provided Legal gives the OK",
             "$request after my approval", "$request after my explicit approval", "$request pending our final sign off",
             "$request only after I approve it", "$request, once I’ve signed off",

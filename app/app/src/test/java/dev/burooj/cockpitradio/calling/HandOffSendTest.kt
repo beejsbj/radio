@@ -537,7 +537,9 @@ class HandOffSendTest {
     @Test fun aWithdrawalDuringDirectPlaybackKeepsTheRepeatGuard() = directReading(deleteDuring = true)
     @Test fun anUndisputedDirectReadingAllowsAFreshRequest() = directReading()
 
-    private fun directReading(dispute: Boolean = false, deleteDuring: Boolean = false) {
+    @Test fun aFailedReplayDuringDirectPlaybackKeepsTheRepeatGuard() = directReading(failedReplay = true)
+
+    private fun directReading(dispute: Boolean = false, deleteDuring: Boolean = false, failedReplay: Boolean = false) {
         start()
         message("Added milk.")
         if (!deleteDuring) finish()
@@ -547,7 +549,8 @@ class HandOffSendTest {
         if (dispute) start(client = "other")
         step(CallEvent.Playback(++now, reading.utteranceId, PlaybackState.Started))
         if (deleteDuring) delete()
-        val revoked = dispute || deleteDuring
+        if (failedReplay) failedFinish()
+        val revoked = dispute || deleteDuring || failedReplay
         assertEquals(revoked, CallAction.StopPlayback in actions)
         step(CallEvent.Playback(++now, reading.utteranceId, PlaybackState.Finished))
         ask("milk")
@@ -760,6 +763,19 @@ class HandOffSendTest {
         assertEquals(2, sends.size)
     }
 
+    private fun failedFinish() = stream(ConversationEvent.TurnCompleted(3, "otto", "a", "failure", clientMessageId = first))
+
+    @Test fun aFailedReplayRevokesTheReportBehindTalk() = parkedReport { failedFinish() }
+    @Test fun aFailedReplayRevokesTheQueuedLiveReading() = revokeQueuedReport { failedFinish() }
+    @Test fun aFailedReplayRevokesTheTransferredReading() = waitingInDirect { failedFinish() }
+    @Test fun aDisputedFinishCannotReassignEvidence() = revokeQueuedReport(claimed = true) {
+        stream(ConversationEvent.TurnCompleted(3, "otto", "a", "success", clientMessageId = first, verifiedResultSeq = 1))
+    }
+    @Test fun aDisputedFinishCannotChangeTheClient() = waitingInDirect { finish(client = "other") }
+    @Test fun anotherBotsFailureLeavesTheTransferredReadingAlone() = waitingInDirect(intact = true) {
+        finish("failure", bot = "rose")
+    }
+
     @Test fun duplicateEvidenceCannotRewriteAResultHeldDuringTalk() {
         val lost = loseResponse()
         report(lost)
@@ -770,7 +786,7 @@ class HandOffSendTest {
         finish()
         report(lost)
         message("Added milk.") // A genuine duplicate retains both the position and the words.
-        finish("failure")
+        finish()
         assertTrue(spoken.isEmpty())
         step(CallEvent.TalkReleased(++now))
         step(CallEvent.EndOfTurn(++now))
@@ -1435,13 +1451,14 @@ class HandOffSendTest {
         report(runBlocking { CallRuntime.sendHandOff(backend, sends.last()) {} })
         message("Added milk.")
         finish(client = first)
-        finish("failure", client = first)
+        failedFinish()
         assertTrue(spoken.isEmpty())
         cutWithTalk(id)
         assertEquals(listOf(
             "Rose didn't accept that job. It didn't start.",
-            "Otto says: Added milk.",
+            "I can't confirm whether Otto finished that job. Please check before repeating it.",
         ), spoken)
+        assertTrue(marked.isEmpty())
     }
 
     @Test fun timeoutWarningStaysBehindAnEarlierResultUntilApprovalEnds() {
