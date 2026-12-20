@@ -284,6 +284,23 @@ class CorrectionAdmissionTest {
         assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
     }
 
+    @Test fun aDisputedStartCannotStealTheStopFromTheActualRun() {
+        for (outsideFirst in listOf(true, false)) {
+            val call = deadline()
+            // Dispute the first binding either before admission or while the stop awaits its ID.
+            val at = if (outsideFirst) 25_300L else 24_300L
+            val owners = if (outsideFirst) listOf("other", first) else listOf(first, "other")
+            for ((i, client) in owners.withIndex()) {
+                call.at(at + i) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "disputed", client)) }
+            }
+            call.at(25_400) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "disputed", first, "success")) }
+            call.run(untilMs = 45_000)
+            assertEquals(listOf(26_350L to first), call.backend.stopped)
+            call.checkDispatch(original, timer)
+            assertEquals(mapOf("timer" to 1), call.backend.effects)
+        }
+    }
+
     @Test fun `wrong starts and a local failure cannot steal the run during admission`() {
         val call = deadline()
         call.at(21_600) { CallEvent.Run(it, RunEvent.TurnStarted("rose", "t_1", first)) }

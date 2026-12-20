@@ -141,10 +141,16 @@ class RunEventsTest {
         correction(true, stopFirst = true, held = true, restart = true, gap = "rose", completeReplay = true)
     }
 
+    private enum class HeldFinish { Replay, Rival, OtherBot }
+
+    @Test fun onlyACompetingFinishForThisBotWithdrawsTheHeldQuote() {
+        for (finish in HeldFinish.entries) correction(true, stopFirst = true, held = true, heldFinish = finish)
+    }
+
     private fun correction(
         confirmed: Boolean?, outcome: String = "success", stopFirst: Boolean? = null, lost: Boolean = false,
         gap: String? = null, restart: Boolean = false, conflict: Boolean = false, held: Boolean = false,
-        completeReplay: Boolean = false,
+        completeReplay: Boolean = false, heldFinish: HeldFinish? = null,
     ) = runTest {
         val engine = CallEngine("wire")
         val otto = CallBot("otto", "Otto")
@@ -162,8 +168,8 @@ class RunEventsTest {
             post(CallEvent.TurnModelVerdict(at + 900, at + 500, complete = true))
             post(CallEvent.SpeechSegment(at + 1_050, at, at + 500, text, OwnVoice.Burooj))
         }
-        suspend fun wire(at: Long, type: String, data: String, bot: String = "otto") {
-            val json = """{"v":0,"seq":$at,"bot":"$bot","type":"$type","data":$data}"""
+        suspend fun wire(at: Long, type: String, data: String, bot: String = "otto", seq: Long = at) {
+            val json = """{"v":0,"seq":$seq,"bot":"$bot","type":"$type","data":$data}"""
             post(CallEvent.Run(at, checkNotNull(ContractCodec.decodeEvent(json).toRunEvent())))
         }
         suspend fun play(at: Long, speech: CallAction.Speak) {
@@ -209,12 +215,18 @@ class RunEventsTest {
         }
         if (held) post(CallEvent.PhoneHold(6_475, true))
         else if (gap != null) reopen(6_475, gap)
-        if (!lost) wire(6_500, "turn.completed",
-            """{"turn_id":"email","client_message_id":"$email","outcome":"$outcome"$evidence}""")
-        val deleted = held && gap == null
+        fun finishData(client: String) =
+            """{"turn_id":"email","client_message_id":"$client","outcome":"$outcome"$evidence}"""
+        if (!lost) wire(6_500, "turn.completed", finishData(email))
+        val deleted = held && gap == null && heldFinish == null
         if (held) {
-            if (gap != null) reopen(6_525, gap)
-            else wire(6_525, "message.deleted", """{"turn_id":"email","message_id":"result"}""")
+            when (heldFinish) {
+                HeldFinish.Replay -> wire(6_525, "turn.completed", finishData(email), seq = 6_500)
+                HeldFinish.Rival -> wire(6_525, "turn.completed", finishData("other"))
+                HeldFinish.OtherBot -> wire(6_525, "turn.completed", finishData("other"), bot = "rose")
+                null -> if (gap != null) reopen(6_525, gap)
+                    else wire(6_525, "message.deleted", """{"turn_id":"email","message_id":"result"}""")
+            }
             assertTrue(actions.none { it is CallAction.Speak })
             post(CallEvent.PhoneHold(6_550, false))
         }
@@ -226,8 +238,9 @@ class RunEventsTest {
             post(CallEvent.Tick(9_450))
         }
         val result = actions.filterIsInstance<CallAction.Speak>().single()
+        val disputed = lost || deleted || gap == "otto" || conflict || heldFinish == HeldFinish.Rival
         val expected = when {
-            lost || deleted || gap == "otto" || conflict -> "The original run finished. I can't tell which changes took effect."
+            disputed -> "The original run finished. I can't tell which changes took effect."
             confirmed != true -> "I can't confirm what happened to the original job."
             outcome == "success" -> "The original run finished. It reported, Sent to Sam."
             outcome == "failure" -> "That run failed. I can't tell what it already did."
@@ -235,7 +248,7 @@ class RunEventsTest {
         }
         assertTrue(result.text, result.text.startsWith(expected))
         if (held) assertTrue("I didn't send the change." in result.text)
-        if (confirmed != true || outcome != "success" || deleted || gap == "otto" || conflict) assertTrue(words !in result.text)
+        if (confirmed != true || outcome != "success" || disputed) assertTrue(words !in result.text)
         assertTrue("I didn't send it." !in result.text)
         val delay = if (lost) 3_000L else 0L
         if (started) timer(6_600 + delay)

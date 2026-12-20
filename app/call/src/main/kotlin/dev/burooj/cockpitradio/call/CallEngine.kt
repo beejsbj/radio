@@ -2141,7 +2141,15 @@ class CallEngine(private val callId: String) {
         val actions = mutableListOf<CallAction>()
         if (!inTranscript) actions += append(TranscriptLine(at, Speaker.Burooj, turn.text))
         val finished = turn.finishedTarget
-        val runId = finished?.run?.turnId ?: sentTurns[target]?.backendId
+        val pending = sentTurns[target]
+        // A start may have been disputed while the judge considered the change.
+        // Keep the correction waiting for a run we can actually address.
+        val bound = pending?.backendId
+        if (pending != null && bound != null && pending.completion == null && runOwners[to.id to bound] != target) {
+            pending.backendId = null
+            replies.remove(target)
+        }
+        val runId = finished?.run?.turnId ?: pending?.backendId
         // Only admission takes the job. Later lines already waiting on this same job
         // must not become independent requests when its stop settles before their verdicts.
         for (line in verdicts.all) {
@@ -2149,7 +2157,7 @@ class CallEngine(private val callId: String) {
         }
         actions += cards.replaced(at, to.id, target, runId)
         val correction = corrections.start(target, to, !CorrectionRules.cancelOnly(turn.correctionText, botNames()), at)
-        correction.canQuote = sentTurns[target]?.evidence == Evidence.Intact
+        correction.canQuote = pending?.evidence == Evidence.Intact
         proposal = if (protectDirect && guarded && correction.change && !offline && !cards.activePrompt &&
             to == bot && !turn.quiet && !verdicts.holding && !asides.holding) {
             Proposal(target, to, turn.text)
@@ -2158,7 +2166,7 @@ class CallEngine(private val callId: String) {
             val report = if (finished.announced && finished.run.outcome == "success") Corrections.FINISHED else Corrections.report(finished.run.outcome)
             return actions + finishCorrection(correction, report)
         }
-        sentTurns[target]?.completion?.let {
+        pending?.completion?.let {
             return actions + reportCompletion(correction, it.outcome, replies[target])
         }
         runId?.let { turnId ->
@@ -2244,7 +2252,8 @@ class CallEngine(private val callId: String) {
     private fun takeBack(sent: JudgeQueue.Sent): List<CallAction> {
         // Its run is stopped by its id (T-301). Even once completed: a completion may be a follow-up's (T-320), and
         // "already finished" is the route's own answer. Not yet started: stopped when it starts.
-        val turnId = sentTurns[sent.clientTurnId]?.backendId ?: untrackedStarts[sent.clientTurnId]
+        val turnId = (sentTurns[sent.clientTurnId]?.backendId ?: untrackedStarts[sent.clientTurnId])
+            ?.takeIf { runOwners[sent.bot.id to it] == sent.clientTurnId }
         // No id yet, tracked or not (a send reported failed may still have been taken): stopped when it starts (T-342).
         val stop = if (turnId != null) listOf(CallAction.StopBotTurn(sent.bot, turnId))
         else emptyList<CallAction>().also { takenBack[sent.clientTurnId] = sent.bot }
@@ -2557,14 +2566,11 @@ class CallEngine(private val callId: String) {
                 val key = run.botId to run.turnId
                 if (!recordOwner(key, client)) {
                     fun belongs(m: RunEvent.BotMessage?) = m?.botId == run.botId && m.turnId == run.turnId
-                    if (mode == CallMode.Live || handOffCount > 0) {
-                        clientFor(run.botId, run.turnId)?.let { bound ->
-                            if (sentTurns[bound]?.handOff == true) replies.remove(bound)
-                        }
-                        return revokeReadings(::belongs)
+                    clientFor(run.botId, run.turnId)?.let { bound ->
+                        if (sentTurns[bound]?.handOff == true) replies.remove(bound)
                     }
-                    // Direct still processes starts for stop routing. Only the quote is withdrawn.
-                    cards.withdrawQuotes(::belongs)
+                    // A stop addresses only bot and run. Never route one on a disputed start.
+                    return revokeReadings(::belongs)
                 }
                 // A turn taken back before it started: stop it now that it has an id (T-301).
                 client?.let { takenBack[it] }?.takeIf { it.id == run.botId }?.let { bot ->
@@ -2770,7 +2776,10 @@ class CallEngine(private val callId: String) {
             val expected = correction?.turnId ?: turn?.backendId
             if (expected != null && expected != run.turnId) return emptyList()
             val key = run.botId to run.turnId
-            if (turn?.handOff == true && runOwners[key] != client) return unansweredRun(at, client, turn)
+            if (runOwners[key] != client) {
+                if (turn?.handOff == true) return unansweredRun(at, client, turn)
+                if (correction != null && correction.turnId == null) return emptyList()
+            }
             turn?.backendId = run.turnId
         }
         val early = run.turnId?.let { earlyMessages.remove(run.botId to it) }
