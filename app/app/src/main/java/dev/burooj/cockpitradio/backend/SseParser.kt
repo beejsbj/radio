@@ -17,11 +17,7 @@ class SseParser {
         if (line.isEmpty()) {
             // Missing payload on a named result event is damaged evidence. Send the
             // empty payload through the same decoder as broken JSON. Ignore heartbeats.
-            val evidence = when (event) {
-                "turn.started", "turn.completed", "message.completed", "message.deleted" -> true
-                else -> false
-            }
-            val frame = if (hasData || evidence) Frame(id, event, data.toString()) else null
+            val frame = if (hasData || isEvidence(event)) Frame(id, event, data.toString()) else null
             event = null
             data.clear()
             hasData = false
@@ -45,6 +41,11 @@ class SseParser {
     }
 
     companion object {
+        internal fun isEvidence(name: String?) = when (name) {
+            "turn.started", "turn.completed", "message.completed", "message.deleted" -> true
+            else -> false
+        }
+
         /** Every complete frame in [text]. */
         fun parseAll(text: String): List<Frame> {
             val parser = SseParser()

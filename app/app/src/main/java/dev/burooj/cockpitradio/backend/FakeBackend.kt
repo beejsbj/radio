@@ -194,7 +194,7 @@ class FakeBackend(
         streamRequests += after
         val restarted = after != null && after.seq > 0 && after.epoch != epoch
         // The recorded stream (seq 1..9) plus anything published since, as the plugin's replay buffer would hold.
-        val recorded = recordedStream?.let { SseParser.parseAll(it).map { frame -> ContractCodec.decodeEvent(frame.data) } }.orEmpty()
+        val recorded = recordedStream?.let { SseParser.parseAll(it).map { frame -> ContractCodec.decodeEvent(frame.data, frame.event) } }.orEmpty()
         val held = recorded + replay
         val from = if (restarted) 0L else after?.seq ?: held.lastOrNull { it.botId == botId }?.seq ?: 0L
         emit(ConversationEvent.StreamOpened(from, botId, epoch, restarted))

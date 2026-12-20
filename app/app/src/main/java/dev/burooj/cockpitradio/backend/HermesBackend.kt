@@ -460,7 +460,7 @@ class HermesBackend(
      */
     private fun decode(botId: String, frame: SseParser.Frame): ConversationEvent =
         try {
-            val event = ContractCodec.decodeEvent(frame.data)
+            val event = ContractCodec.decodeEvent(frame.data, frame.event)
             if (event.botId == botId) event else ConversationEvent.Unknown(event.seq, botId, "unreadable")
         } catch (e: IllegalArgumentException) {
             skipped(botId, frame, e)

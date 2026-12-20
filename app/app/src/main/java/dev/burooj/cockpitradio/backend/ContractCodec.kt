@@ -180,12 +180,18 @@ object ContractCodec {
     }.getOrNull()
 
     /** One server-sent event's `data:` envelope as a [ConversationEvent]. */
-    fun decodeEvent(data: String): ConversationEvent {
+    fun decodeEvent(data: String, eventName: String? = null): ConversationEvent {
         val envelope = json.parseToJsonElement(data).jsonObject
         fun number(value: JsonElement?) = (value as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
         val seq = number(envelope["seq"]) ?: 0L
         val bot = envelope.string("bot") ?: ""
-        val type = envelope.string("type") ?: ""
+        val type = (envelope["type"] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+        // Missing SSE names are allowed. When both labels exist they must agree
+        // on evidence, especially a withdrawal disguised as an unrelated event.
+        if (!eventName.isNullOrEmpty() && eventName != type &&
+            (SseParser.isEvidence(eventName) || SseParser.isEvidence(type))) {
+            return ConversationEvent.Unknown(seq, bot, "unreadable", at = envelope.string("at") ?: "")
+        }
         val d = envelope["data"] as? JsonObject ?: JsonObject(emptyMap())
         val at = envelope.string("at") ?: ""
         // A JSON number or Boolean cannot identify a run, even when its printed
