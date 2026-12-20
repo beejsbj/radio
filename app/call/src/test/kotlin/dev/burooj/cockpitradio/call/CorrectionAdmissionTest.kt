@@ -955,6 +955,35 @@ class CorrectionAdmissionTest {
         }
     }
 
+    @Test fun aDisputeBeforeAdmissionExcludesWaitingAndLateCardsWithoutReplay() {
+        for (fallback in listOf(false, true)) for (cardAt in listOf(24_600L, 38_000L)) {
+            val offset = if (fallback) 15_000L else 0L
+            val timerId = if (fallback) "t_3" else "t_2"
+            val call = deadline(start = 22_500, afterFallback = fallback, locked = false, timerEffect = 85_000)
+            // The email's own run starts at 24.85 s. Neither claim on the
+            // disputed run is repeated after admission at 25.15 s.
+            call.at(offset + 24_300) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "disputed", first)) }
+            call.at(offset + 24_900) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "disputed", "other")) }
+            call.at(offset + cardAt) {
+                CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "old", "send stale email", turnId = "disputed"))
+            }
+            call.burooj.says("yes", offset + 46_000, offset + 46_800)
+            call.at(offset + 51_000) {
+                CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "timer", "set a timer", turnId = timerId))
+            }
+            call.burooj.says("yes", offset + 57_000, offset + 57_800)
+            call.run(untilMs = offset + 62_000)
+            assertEquals(listOf((offset + 25_150) to first), call.backend.stopped)
+            assertTrue(call.speaker.spoken.none { "send stale email" in it.text })
+            assertTrue(call.actions.none {
+                it.at < offset + 51_000 && (it.value as? CallAction.AskJudge)?.question is JudgeQuestion.YesOrNo
+            })
+            assertEquals(1, call.speaker.spoken.count { "wants to set a timer" in it.text })
+            assertEquals(listOf(CallAction.AnswerApproval("otto", "timer", true)), call.backend.cardAnswers)
+            assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
+        }
+    }
+
     @Test fun aRealStartBetweenCompetingClaimsNeedsNoReplayForTheStop() {
         val disputes = listOf(
             RunEvent.TurnStarted("otto", "disputed", "other"),

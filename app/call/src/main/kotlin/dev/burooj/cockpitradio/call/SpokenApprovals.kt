@@ -160,7 +160,7 @@ class SpokenApprovals internal constructor(
         }
         if (owner == null) {
             // A card we cannot tie to either version stays on the phone after a correction.
-            if (bot.id in awaitingRunId || bot.id in replaced || superseded.any { it.first == bot.id }) return emptyList()
+            if (supersededClients.keys.any { it.first == bot.id }) return emptyList()
         } else {
             if (bot.id to owner.id in superseded ||
                 (owner.client != null && bot.id to owner.client in supersededClients)) return emptyList()
@@ -432,9 +432,9 @@ class SpokenApprovals internal constructor(
             a.readId = id
             a.readLocked = noOnly != null
         }
-        if (speech != null && (line.end != null || line.stop != null)) {
-            // Keep the same report and guidance through synthesis. Only the version
-            // that actually starts belongs in the transcript.
+        if (speech != null && (line.end != null || line.stop != null || line.cardId != null)) {
+            // A report or card can lose its owner during synthesis. Only
+            // the version that actually starts belongs in the transcript.
             val append = actions.filterIsInstance<CallAction.AppendTranscript>().singleOrNull()
             preparing = Preparing(line, speech, append)
             return again + actions.filterNot { it === append }
@@ -445,7 +445,7 @@ class SpokenApprovals internal constructor(
     private class Preparing(val line: Line, val speech: CallAction.Speak, val append: CallAction.AppendTranscript?)
     private var preparing: Preparing? = null
 
-    internal fun startedCorrection(id: String): CallAction.AppendTranscript? {
+    internal fun startedReading(id: String): CallAction.AppendTranscript? {
         val current = preparing?.takeIf { it.speech.utteranceId == id } ?: return null
         preparing = null
         return current.append
@@ -457,12 +457,19 @@ class SpokenApprovals internal constructor(
     }
 
     /** The audio front can win the first frame before its Started callback arrives. */
-    internal fun replaceDisputedCorrection(): Boolean {
+    internal fun withdrawStaleReading(): Boolean {
         val current = preparing ?: return false
-        if (current.line.words() == current.speech.text || !current.speech.deferReport()) return false
+        val line = current.line
+        val stale = line.cardId?.let { it !in open || !identified(line.bot.id, it) }
+            ?: (line.words() != current.speech.text)
+        if (!stale || !current.speech.deferReport()) return false
         preparing = null
-        current.line.report?.utterance = null
-        lines.addFirst(current.line)
+        // The prompt has already been retired. Only a correction report
+        // needs a replacement reading with updated guidance.
+        if (line.cardId == null) {
+            line.report?.utterance = null
+            lines.addFirst(line)
+        }
         return true
     }
 
@@ -646,12 +653,18 @@ class SpokenApprovals internal constructor(
         val original = supersededClients[bot to client] ?: return false
         if (original.id == null || original.id == id) return false
         original.rival = true
-        superseded += bot to id
+        excludeRun(bot, id)
+        return true
+    }
+
+    /** A dispute can precede the correction verdict. Keep its ID even
+     * if neither claimant ever repeats the event after admission. */
+    internal fun excludeRun(bot: String, id: String) {
+        if (!superseded.add(bot to id)) return
         fun matches(card: Card) = card.bot.id == bot && cardTurns[card.id]?.id == id
         waiting.removeAll(::matches)
         lines.removeAll { it.bot.id == bot && it.cardId != null && cardTurns[it.cardId]?.id == id }
         if (stoppedCard?.card?.let(::matches) == true) stoppedCard = null
-        return true
     }
 
     internal val hasReplacements get() = replaced.isNotEmpty()

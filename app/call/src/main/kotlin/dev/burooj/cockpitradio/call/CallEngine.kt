@@ -492,6 +492,7 @@ class CallEngine(private val callId: String) {
 
     private fun disputeRun(key: Pair<String, String>) {
         runOwners[key] = null
+        cards.excludeRun(key.first, key.second)
         runEnds[key]?.dispute()
         cards.disputeOwners(key.first, key.second, null, ::disputeStop)
         // Retire the binding immediately. A clientless message or finish can
@@ -862,7 +863,7 @@ class CallEngine(private val callId: String) {
             is CallEvent.EndOfTurn -> endOfTurn(event.at)
             is CallEvent.Run -> {
                 val actions = run(event) + resolveOwners(event) + cards.recheckOwner(event.at, event.event.botId)
-                if (cards.replaceDisputedCorrection()) {
+                if (cards.withdrawStaleReading()) {
                     playing = null
                     actions + CallAction.StopPlayback()
                 } else actions
@@ -3302,12 +3303,12 @@ class CallEngine(private val callId: String) {
     private fun playback(event: CallEvent.Playback): List<CallAction> {
         // A reply beginning or ending is the exchange still going: the idle quiet counts from it (T-220).
         lastActiveAt = event.at
-        var correction: CallAction.AppendTranscript? = null
+        var reading: CallAction.AppendTranscript? = null
         if (event.utteranceId == playing) {
             asides.playback(event)
             cards.reportPlayback(event)
             if (event.state == PlaybackState.Started) {
-                correction = cards.startedCorrection(event.utteranceId)
+                reading = cards.startedReading(event.utteranceId)
                 if (event.utteranceId in unreadJobs) startedReading = event.utteranceId
                 question?.asked = false
                 // A yes can now be for this reply. Only the card's own reading
@@ -3328,7 +3329,7 @@ class CallEngine(private val callId: String) {
                 else timing.copy(outcome = TimingOutcome.Unspoken),
             ))
         }.orEmpty()
-        return listOfNotNull(correction) + recorded + nextReply(event.at)
+        return listOfNotNull(reading) + recorded + nextReply(event.at)
     }
 
     /** Push-to-talk, and Burooj has the talk control down or the turn he said is still being recognised: no reply plays over
