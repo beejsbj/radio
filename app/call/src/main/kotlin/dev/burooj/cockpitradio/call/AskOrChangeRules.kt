@@ -14,7 +14,7 @@ enum class AskVerdict {
     /** A named ask and a separate unconfirmed request. Never forward the pair on loss of Live. */
     Mixed,
 
-    /** An unresolved choice needs a specific request. A yes cannot choose an alternative. */
+    /** An unresolved choice or reserved approval needs a new request. A bare yes cannot settle it. */
     Choice,
 }
 
@@ -106,8 +106,10 @@ object AskOrChangeRules {
         val ownWords = AddressingRules.unquoted(transcript)
         val sentences = sentences(ownWords).filter { it.isNotEmpty() }
         // The caller must choose a job or a recipient. A question mark may be missing.
-        if (sentences.any { "or" in it } && sentences.any { words -> words.any { it in ACTION_WORDS } }) {
-            return AskVerdict.Choice
+        if (sentences.any { words -> words.any { it in ACTION_WORDS } }) {
+            // Approval reserved for later cannot be granted by agreeing to pass the line now.
+            val words = sentences.flatten().filterNot { it == "," }
+            if ("or" in words || RESERVED_APPROVAL.containsMatchIn(words.joinToString(" "))) return AskVerdict.Choice
         }
         if (needsSelection(sentences, called)) return AskVerdict.Choice
         val verdicts = sentences.map { said ->
@@ -154,6 +156,12 @@ object AskOrChangeRules {
             else -> AskVerdict.Talk
         }
     }
+
+    private val RESERVED_APPROVAL = Regex(
+        """\b(?:(?:after|before|until|when|once|if|unless) (?:i|we)(?:'ve| have)? (?:explicitly |personally )?""" +
+            """(?:approved?|confirm(?:ed)?|sign(?:ed)? off|say|tell|give|ok|okay|consent|authorize)|""" +
+            """(?:my|our) (?:approval|permission|consent|authorization|confirmation|go ahead|sign off|ok|okay))\b"""
+    )
 
     // A name chooses the bot, not the object. Check before admitting a job
     // or offering it for a yes. A later instruction cannot finish “send to…”.

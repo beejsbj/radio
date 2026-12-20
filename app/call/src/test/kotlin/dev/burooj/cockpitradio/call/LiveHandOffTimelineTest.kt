@@ -2055,6 +2055,16 @@ class LiveHandOffTimelineTest {
         assertEquals(listOf("Otto, add milk and eggs"), call.handOffs().map { it.value.text })
     }
 
+    @Test fun approvalReservedForLaterNeedsANewInstruction() {
+        val request = "Otto, send the draft"
+        needsSelection("$request only after I approve it", "$request, once I’ve signed off",
+            "$request if I say yes", "$request pending my approval", "Only with my permission, send the draft, Otto")
+        val call = pushToTalkCall()
+        call.pressAndSay(request, 500)
+        call.run(6_000)
+        assertEquals(listOf(request), call.handOffs().map { it.value.text })
+    }
+
     @Test fun aMissingTargetCannotBeSuppliedByYes() = needsSelection(
         "Delete which draft?", "Delete which draft", "Please send the draft to whom",
         "I need to delete which draft", "Okay, delete which draft?", "Send which draft, please",
