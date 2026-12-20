@@ -40,7 +40,7 @@ package dev.burooj.cockpitradio.call
 class SpokenApprovals internal constructor(
     private val callId: String,
     private val mouth: Mouth,
-    private val currentRun: (String, String) -> Boolean = { _, _ -> false },
+    private val currentRun: (String, String, Long) -> Boolean = { _, _, _ -> false },
 ) {
     /** How the cards are heard: [say] speaks as [CallBot], into the transcript; [cue] plays a cue (if the switch is on). */
     internal interface Mouth {
@@ -113,6 +113,9 @@ class SpokenApprovals internal constructor(
     private val cardTurns = mutableMapOf<String, String>()
     private val superseded = mutableSetOf<Pair<String, String>>()
     private val awaitingRunId = mutableMapOf<String, MutableSet<String>>()
+    // Resolving the old stop cannot by itself validate another card
+    // that was waiting while the stop had no run ID.
+    private val needsOwner = mutableSetOf<String>()
 
     /** Cards announced and not yet closed, by id: the bot each one's run waits on, and since when. */
     private val open = mutableMapOf<String, Pair<String, Long>>()
@@ -147,6 +150,7 @@ class SpokenApprovals internal constructor(
             if (bot.id to turnId in superseded) return emptyList()
             cardTurns[card.id] = turnId
         }
+        if (bot.id in awaitingRunId) needsOwner.add(card.id)
         open[card.id] = bot.id to at
         waiting.addLast(card)
         return next(at)
@@ -296,6 +300,7 @@ class SpokenApprovals internal constructor(
     /** Send [answer]. The next card waits for the confirmation, or [CLOSE_WAIT_MS] without one. */
     private fun send(at: Long, card: Card, answer: CallAction): List<CallAction> {
         asking = null
+        if (!identified(card.bot.id, card.id)) return next(at)
         sent[card.id] = Sent(card, at)
         return listOf(answer, CallAction.ScheduleTick(at + CLOSE_WAIT_MS))
     }
@@ -321,11 +326,25 @@ class SpokenApprovals internal constructor(
 
     // A reset leaves the original ID unresolved. Only the engine can establish
     // that this card belongs to a different active run of the same bot.
-    private fun identified(bot: String, card: String): Boolean =
-        bot !in awaitingRunId || cardTurns[card]?.let { currentRun(bot, it) } == true
+    private fun identified(bot: String, card: String): Boolean {
+        if (card !in needsOwner) return true
+        val run = cardTurns[card] ?: return false
+        return currentRun(bot, run, open[card]?.second ?: return false)
+    }
 
-    internal fun runIdentified(at: Long, bot: String): List<CallAction> =
-        if (bot in awaitingRunId) next(at) else emptyList()
+    // A later claim can change the owner while the prompt plays or a
+    // yes is being judged. Discard that reading and its judge question.
+    internal fun recheckOwner(at: Long, bot: String): List<CallAction> {
+        if (needsOwner.isEmpty()) return emptyList()
+        val a = asking
+        if (a != null && a.card.bot.id == bot && !identified(bot, a.card.id)) {
+            asking = null
+            lines.removeAll { it.reading === a }
+            if (a.readAt != null && a.judging == null) interruptedCardId = a.card.id
+            waiting.addFirst(a.card)
+        }
+        return next(at)
+    }
 
     /** The next card waiting, if none is being asked and no answer waits to be confirmed. */
     private fun next(at: Long): List<CallAction> {
@@ -498,6 +517,7 @@ class SpokenApprovals internal constructor(
     internal fun closed(at: Long, botId: String, requestId: String, answer: String?): List<CallAction> {
         announced += requestId // closed before it was ever read out: a late request event mustn't ask it
         open.remove(requestId)
+        needsOwner.remove(requestId)
         cardTurns.remove(requestId)
         if (stoppedCard?.card?.let { it.id == requestId && it.bot.id == botId } == true) stoppedCard = null
         waiting.removeAll { it.id == requestId && it.bot.id == botId }
@@ -533,6 +553,7 @@ class SpokenApprovals internal constructor(
     /** [botId]'s backend restarted: its cards went with it. */
     internal fun restarted(at: Long, botId: String): List<CallAction> {
         // A restart cannot turn a stale answer into a fresh request.
+        needsOwner.removeAll { open[it]?.first == botId }
         open.values.removeAll { it.first == botId }
         if (stoppedCard?.card?.bot?.id == botId) stoppedCard = null
         waiting.removeAll { it.bot.id == botId }
@@ -558,6 +579,7 @@ class SpokenApprovals internal constructor(
         if (turnId == null) {
             // Hold tagged cards until a start or completion identifies this job.
             awaitingRunId.getOrPut(botId) { mutableSetOf() }.add(client)
+            for ((id, request) in open) if (request.first == botId) needsOwner.add(id)
         } else {
             awaitingRunId[botId]?.let { ids ->
                 ids.remove(client)

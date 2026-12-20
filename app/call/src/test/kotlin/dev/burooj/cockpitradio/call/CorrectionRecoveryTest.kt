@@ -22,7 +22,11 @@ class CorrectionRecoveryTest {
     @Test fun newApprovalBeforeItsStart() = freshApproval(4_000)
     @Test fun lockedResetStillCannotApprove() = freshApproval(4_000, locked = true)
 
-    private fun freshApproval(startDelay: Long, locked: Boolean = false) {
+    @Test fun aCardAlreadyWaitingAtResetCannotBecomeTheFreshTimersCard() {
+        for (fallback in listOf(false, true)) freshApproval(4_000, reverse = true, fallback = fallback)
+    }
+
+    private fun freshApproval(startDelay: Long, locked: Boolean = false, reverse: Boolean = false, fallback: Boolean = false) {
         val otto = CallBot("otto", "Otto")
         val first = "Otto, email Sam the report"
         val fresh = "Otto, set a timer"
@@ -32,8 +36,10 @@ class CorrectionRecoveryTest {
             burooj.handsFree = true
             burooj.checksVoice = true
             speaker.msPerChar = 25
-            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true),
+            val mode = if (fallback) CallMode.Live else CallMode.Direct
+            at(0) { CallEvent.CallStarted(it, otto, mode, CallSettings(handsFree = true),
                 listOf(otto), ownVoice = true, startedLocked = locked, protectDirect = true) }
+            if (fallback) at(100) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
             ticks(untilMs = 85_000)
             backend.works("otto", "email", asks = "send to Sam", startAfterMs = 500_000)
             backend.works("otto", "timer", asks = "set a timer", startAfterMs = startDelay)
@@ -42,6 +48,10 @@ class CorrectionRecoveryTest {
             burooj.says("Otto, I checked, start fresh", 50_000, 50_800)
             at(52_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "other", "unidentified", turnId = "other")) }
             burooj.says(fresh, 55_000, 55_800)
+            if (reverse) {
+                at(58_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_1", "reset-turn-2")) }
+                at(64_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_1", "reset-turn-1")) }
+            }
             burooj.says("yes", 70_000, 70_600)
         }.run(untilMs = 85_000)
         assertEquals(listOf(first, fresh), call.backend.received.map { it.text })
@@ -56,8 +66,10 @@ class CorrectionRecoveryTest {
         assertTrue(call.backend.stopped.isEmpty())
     }
 
+    private enum class ResetStart { Correct, TimerAsEmail, EmailAsTimer }
+
     @Test fun aLateStopAfterResetMustNotCancelTheNewTimer() {
-        for (fallback in listOf(false, true)) for (timeout in listOf(false, true)) for (wrong in listOf(false, true)) {
+        for (fallback in listOf(false, true)) for (timeout in listOf(false, true)) for (start in ResetStart.values()) {
             val otto = CallBot("otto", "Otto")
             val first = "Otto, email Sam the report"
             val fresh = "Otto, set a timer"
@@ -73,20 +85,37 @@ class CorrectionRecoveryTest {
                     listOf(otto), ownVoice = true, startedLocked = false, protectDirect = true) }
                 if (fallback) at(100) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
                 ticks(untilMs = sendAt + 30_000)
-                backend.works("otto", "email", startAfterMs = 500_000, effectAfterMs = sendAt + 15_000)
+                val delay = if (start == ResetStart.EmailAsTimer) 1_000L else 15_000L
+                backend.works("otto", "email", startAfterMs = 500_000, effectAfterMs = sendAt + delay, reply = "Email sent.")
                 backend.works("otto", "timer", startAfterMs = 4_000, reply = "Timer started.")
                 burooj.says(first, 1_000, 1_800)
                 burooj.says("Otto, actually, email Alex instead", 6_000, 6_800)
                 burooj.says("Otto, I checked, start fresh", 50_000, 50_800)
                 burooj.says(fresh, sendAt, sendAt + 800)
                 at(sendAt + 3_000) {
-                    CallEvent.Run(it, RunEvent.TurnStarted("otto", if (wrong) "t_2" else "t_1", "reset-turn-1"))
+                    val id = if (start == ResetStart.TimerAsEmail) "t_2" else "t_1"
+                    val client = if (start == ResetStart.EmailAsTimer) "reset-turn-2" else "reset-turn-1"
+                    CallEvent.Run(it, RunEvent.TurnStarted("otto", id, client))
+                }
+                if (start == ResetStart.EmailAsTimer) {
+                    // The email's clientless finish beats the real timer start.
+                    at(sendAt + 9_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_1", "reset-turn-1")) }
+                    at(sendAt + 12_000) {
+                        CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_2", "reset-turn-2", "success"))
+                    }
                 }
             }.run(untilMs = sendAt + 30_000)
             assertEquals(fallback, call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
             assertEquals(timeout, call.actions.any { it.value == CallAction.NoAnswer(otto, "reset-turn-1") && it.at < sendAt })
             assertEquals(listOf(first, fresh), call.backend.received.map { it.text })
-            if (wrong) {
+            assertTrue(call.speaker.spoken.none { "Email sent." in it.text })
+            assertTrue(call.transcript.none { "Email sent." in it.text })
+            if (start == ResetStart.EmailAsTimer) {
+                assertTrue(call.backend.stopped.isEmpty())
+                assertEquals(mapOf("email" to 1, "timer" to 1), call.backend.effects)
+                assertEquals("reset-turn-2", call.transcript.single { it.text == "Timer started." }.turnId)
+                assertTrue(call.speaker.spoken.single { it.text == "Timer started." }.at >= sendAt + 12_000)
+            } else if (start == ResetStart.TimerAsEmail) {
                 assertTrue(call.backend.stopped.isEmpty())
                 assertEquals(mapOf("email" to 1, "timer" to 1), call.backend.effects)
                 assertTrue(call.speaker.spoken.none { it.text == "Timer started." })
@@ -137,6 +166,11 @@ class CorrectionRecoveryTest {
             else if (question) burooj.says("Otto, I checked, start fresh?", 62_000, 62_800)
             else burooj.says("Otto, I checked, start fresh", 62_000, 62_800)
             burooj.says(fresh, 67_000, 67_800)
+            // A clientless end cannot distinguish a mislabelled email start
+            // from the clock. The addressed replay must recover the clock.
+            if (gap == Gap.NoStart && !late) at(72_000) {
+                CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_2", "recover-turn-2", "success"))
+            }
         }.run(untilMs = 75_000)
 
         if (cut || question) {
@@ -159,7 +193,8 @@ class CorrectionRecoveryTest {
         assertEquals(mapOf("email Sam" to 1, "clock" to 1), call.backend.effects)
         assertTrue(call.backend.cardAnswers.isEmpty())
         assertTrue(call.speaker.spoken.none { "send to Sam" in it.text })
-        assertEquals(1, call.speaker.spoken.count { it.text == "Three o'clock." })
+        val clock = call.speaker.spoken.single { it.text == "Three o'clock." }
+        if (gap == Gap.NoStart && !late) assertTrue(clock.at >= 72_000)
         // The named retry after the warning gets feedback, without sending the request.
         assertTrue(call.speaker.spoken.any { it.at in 57_200L..59_000L && it.text == "Still waiting. I didn't send that." })
         // The recovery warning played out before the next speech, even though no result arrived.

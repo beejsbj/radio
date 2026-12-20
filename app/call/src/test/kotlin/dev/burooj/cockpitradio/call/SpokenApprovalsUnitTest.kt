@@ -24,6 +24,36 @@ class SpokenApprovalsUnitTest {
 
     private fun approval(id: String) = RunEvent.ApprovalRequested("otto", id, "run touch /tmp/$id")
 
+    @Test fun disputedOwnershipRetiresBothTheReadingAndAnyPendingAnswer() {
+        for (judging in listOf(false, true)) {
+            var owner = "old"
+            val prompts = SpokenApprovals("reset", object : SpokenApprovals.Mouth {
+                override fun say(at: Long, bot: CallBot, text: String, reading: Boolean) =
+                    listOf<CallAction>(CallAction.Speak("prompt-" + ++said, text, bot.voice))
+                override fun cue(cue: Cue) = emptyList<CallAction>()
+            }) { _, id, _ -> id == owner }.apply { startedLocked = false }
+            prompts.replaced(100, "otto", "email", null)
+            prompts.requested(200, otto, approval("a").copy(turnId = "old"))
+            prompts.requested(300, otto, approval("b").copy(turnId = "timer"))
+            fun read(at: Long) {
+                val id = prompts.quiet(at).filterIsInstance<CallAction.Speak>().single().utteranceId
+                prompts.playback(at + 100, id, PlaybackState.Started)
+                prompts.playback(at + 900, id, PlaybackState.Finished)
+            }
+            fun yes(at: Long) = prompts.heard(at, "yes", at - 100)!!.filterIsInstance<CallAction.AskJudge>().single()
+            read(1_000)
+            val stale = if (judging) yes(2_500) else null
+            owner = "timer"
+            prompts.recheckOwner(3_000, "otto")
+            if (stale != null) assertTrue(prompts.judged(3_100, stale.questionId, JudgeAnswer.YesOrNo.Yes)!!.isEmpty())
+            else assertTrue(prompts.reaskAfterRoomSpeech(3_100)!!.isEmpty())
+            read(4_000)
+            val fresh = yes(5_500)
+            assertEquals(listOf(CallAction.AnswerApproval("otto", "b", true)),
+                prompts.judged(5_600, fresh.questionId, JudgeAnswer.YesOrNo.Yes)!!.filterIsInstance<CallAction.AnswerApproval>())
+        }
+    }
+
     @Test fun anOverlappedReadingCannotRearmOnItsOldFinish() {
         cards.requested(1_000, otto, approval("a_1"))
         val id = cards.quiet(1_000).filterIsInstance<CallAction.Speak>().single().utteranceId

@@ -143,9 +143,14 @@ class CallEngine(private val callId: String) {
         override fun cue(cue: Cue) = this@CallEngine.cue(cue)
     }, ::currentRun)
 
-    private fun currentRun(botId: String, turnId: String): Boolean {
-        val client = clientFor(botId, turnId) ?: return false
-        return uniqueRun(botId, client) == turnId && corrections.of(client) == null && corrections.waiting(botId) == null
+    private fun currentRun(botId: String, turnId: String, requestedAt: Long): Boolean {
+        val key = botId to turnId
+        if (key !in startedRuns || key in runEnds) return false
+        val client = runOwners[key] ?: return false
+        val turn = sentTurns[client] ?: return false
+        // A card already on the phone cannot belong to a later request.
+        return turn.bot.id == botId && turn.sentAt <= requestedAt && uniqueRun(botId, client) == turnId &&
+            corrections.of(client) == null && corrections.waiting(botId) == null
     }
 
     private val handsFree = HandsFreeTurns(settings, ::separateCompletedTurn, ::continueCorrection) {
@@ -433,7 +438,7 @@ class CallEngine(private val callId: String) {
 
     // Keep the overlap through NoAnswer. A run known before the second
     // send separates the jobs only while its ownership remains intact.
-    private class Overlap(val earlier: String, val later: String, val priorRun: String?) {
+    private class Overlap(val earlier: String, val later: String, val priorRun: String?, val reset: Boolean = false) {
         fun peer(client: String) = when (client) {
             earlier -> later
             later -> earlier
@@ -444,10 +449,12 @@ class CallEngine(private val callId: String) {
     private val overlaps = mutableMapOf<String, MutableList<Overlap>>()
 
     private fun trackOverlap(botId: String, client: String) {
-        // The old request can time out of sentTurns while its stop is still
-        // pending. Only the late stop waits. The new card can stand on its own.
+        // Reset releases the caller, not the run identity. Even after
+        // NoAnswer either job's start could be attributed to the other.
         for (stop in corrections.awaitingStart(botId)) {
-            if (stop.released) stop.freshRequests += client
+            if (stop.released) overlaps.getOrPut(botId) { mutableListOf() }.add(
+                Overlap(stop.target, client, null, reset = true)
+            )
         }
         for ((other, turn) in sentTurns) {
             if (turn.bot.id != botId || turn.handOff || turn.parked || corrections.of(other)?.released == true) continue
@@ -456,6 +463,7 @@ class CallEngine(private val callId: String) {
     }
 
     private val startedRuns = mutableSetOf<Pair<String, String>>()
+    private val addressedEnds = mutableSetOf<Pair<String, String>>()
 
     private fun recordOwner(key: Pair<String, String>, client: String?): Boolean {
         if (key !in runOwners) runOwners[key] = client
@@ -505,11 +513,14 @@ class CallEngine(private val callId: String) {
 
     private fun directRun(botId: String, client: String): String? {
         val id = uniqueRun(botId, client) ?: return null
-        if (corrections.of(client)?.freshRequests?.any { uniqueRun(botId, it) == null } == true) return null
         for (overlap in overlaps[botId].orEmpty()) {
             val peer = overlap.peer(client) ?: continue
             val prior = overlap.priorRun
             if (prior != null && uniqueRun(botId, overlap.earlier) == prior) continue
+            // The old start may never arrive. An independently addressed
+            // finish agreeing with the fresh start can release its own reply.
+            val key = botId to id
+            if (overlap.reset && client == overlap.later && key in startedRuns && key in addressedEnds) continue
             // An end or message on a disputed run cannot identify the peer.
             // Both requests need their own undisputed run, even after timeout.
             if (uniqueRun(botId, peer) == null) return null
@@ -831,7 +842,7 @@ class CallEngine(private val callId: String) {
             is CallEvent.SpeechSegment -> segment(event)
             is CallEvent.EndOfTurn -> endOfTurn(event.at)
             is CallEvent.Run -> {
-                val actions = run(event) + resolveOwners(event)
+                val actions = run(event) + resolveOwners(event) + cards.recheckOwner(event.at, event.event.botId)
                 if (cards.replaceDisputedCorrection()) {
                     playing = null
                     actions + CallAction.StopPlayback()
@@ -2759,8 +2770,7 @@ class CallEngine(private val callId: String) {
                 } else if (client != null && verdicts.watching(client)) {
                     untrackedStarts[client] = run.turnId
                 }
-                if (turn != null && client != null && corrections.of(client) == null)
-                    cards.runIdentified(event.at, run.botId) else emptyList()
+                emptyList()
             }
             is RunEvent.MessageDeleted -> withdraw(run)
             is RunEvent.BotMessage -> {
@@ -2820,6 +2830,7 @@ class CallEngine(private val callId: String) {
                 runEnds.keys.removeAll { it.first == run.botId }
                 overlaps.remove(run.botId)
                 startedRuns.removeAll { it.first == run.botId }
+                addressedEnds.removeAll { it.first == run.botId }
                 for (turn in sentTurns.values) if (turn.bot.id == run.botId) turn.awaitingOwner = false
                 val revoked = lostEvidence(run.botId, completeNewEpoch = !run.replayGap)
                 revoked + cards.restarted(event.at, run.botId) + sentTurns.filter { (client, turn) -> turn.bot.id == run.botId && !turn.parked && !awaitingCorrection(client, event.at) }
@@ -2883,6 +2894,7 @@ class CallEngine(private val callId: String) {
         // A finish without a client ID relies on the existing binding.
         val key = run.botId to id
         val disputed = run.clientTurnId != null && !recordOwner(key, run.clientTurnId)
+        if (run.clientTurnId != null && !disputed) addressedEnds.add(key)
         val prior = run.seq?.let { finishes.putIfAbsent(run.botId to it, run) }
         val conflict = prior != null && prior != run
         if (conflict) {

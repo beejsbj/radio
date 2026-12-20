@@ -36,9 +36,6 @@ internal class Corrections {
         var canQuote = true
         var warned = false
         var released = false
-        // Reset admits new work without abandoning the old stop. A late start
-        // for that stop must be distinguishable from each fresh request.
-        val freshRequests = mutableSetOf<String>()
     }
 
     private val pending = mutableListOf<Pending>()
