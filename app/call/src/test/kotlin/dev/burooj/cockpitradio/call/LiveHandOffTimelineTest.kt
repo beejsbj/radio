@@ -2060,6 +2060,8 @@ class LiveHandOffTimelineTest {
         val reserved = "$request once I have had a chance to sign it off"
         needsSelection(reserved, "$request only after I have had a chance to approve it",
             "$request once we have both had time to review and sign off",
+            "$request to Sam after getting clearance", "$request once the team signs off",
+            "$request subject to final approval", "$request pending clearance",
             "$request after my approval", "$request after my explicit approval", "$request pending our final sign off",
             "$request only after I approve it", "$request, once I’ve signed off",
             "$request if I say yes", "$request pending my approval", "Only with my permission, send the draft, Otto")

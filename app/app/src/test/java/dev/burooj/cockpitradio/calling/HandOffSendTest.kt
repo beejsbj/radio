@@ -513,6 +513,48 @@ class HandOffSendTest {
         assertEquals(if (revoked) 0 else 1, actions.count { it is CallAction.SendVoiceTurn })
     }
 
+    @Test fun aGapRevokesAnUnclaimedReport() = revokeQueuedReport { report(RunEvent.ReplayGap("otto")) }
+    @Test fun aGapAfterRestartRevokesAClaimedReport() =
+        revokeQueuedReport(claimed = true) { report(RunEvent.BackendRestarted("otto", replayGap = true)) }
+    @Test fun anEditOfTheSameMessageRevokesAClaimedReport() = revokeQueuedReport(claimed = true) { correction() }
+
+    private fun correction() =
+        stream(ConversationEvent.BotText(4, "otto", "message", "a", "Milk was not added.", complete = true))
+
+    @Test fun aGapWhileTalkIsHeldInvalidatesTheParkedReport() = parkedReport { report(RunEvent.ReplayGap("otto")) }
+    @Test fun anEditWhileTalkIsHeldInvalidatesTheParkedReport() = parkedReport { correction() }
+
+    private fun parkedReport(invalidate: () -> Unit) {
+        start()
+        step(CallEvent.TalkPressed(++now))
+        message("Added milk.")
+        finish()
+        invalidate()
+        step(CallEvent.TalkReleased(++now))
+        step(CallEvent.EndOfTurn(++now))
+        assertTrue(marked.isEmpty())
+        assertTrue("check before repeating" in spoken.single())
+    }
+
+    @Test fun aGapCanWithdrawAReportWaitingInDirect() = waitingInDirect { report(RunEvent.ReplayGap("otto")) }
+    @Test fun anEditCanWithdrawAReportWaitingInDirect() = waitingInDirect { correction() }
+    @Test fun anotherBotsGapLeavesTheReportAlone() = waitingInDirect(intact = true) { report(RunEvent.ReplayGap("rose")) }
+
+    private fun waitingInDirect(intact: Boolean = false, change: () -> Unit) {
+        start()
+        message("Added milk.")
+        finish()
+        step(CallEvent.PhoneHold(++now, held = true))
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        change()
+        step(CallEvent.PhoneHold(++now, held = false))
+        step(CallEvent.Tick(++now))
+        assertEquals(if (intact) 1 else 0, actions.count { it is CallAction.Speak && it.verifiedResult })
+        ask("milk")
+        assertTrue(actions.none { it is CallAction.SendVoiceTurn })
+        assertEquals(1, sends.size)
+    }
+
     private fun revokeQueuedReport(claimed: Boolean = false, revoke: () -> Unit) {
         start()
         message("Added milk.")
