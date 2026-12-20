@@ -155,6 +155,7 @@ class CorrectionAdmissionTest {
     private fun deadline(
         start: Long = 24_000, effect: Long = 35_000, reject: Boolean = false,
         changeAt: Long = 20_000, reply: String = "Done.", afterFallback: Boolean = false,
+        timerStart: Long = 80,
     ) = CallTimeline(CallEngine("deadline")).apply {
         judge = FallbackJudge(Judge { q ->
             if (reject && q is JudgeQuestion.Addressed && q.transcript == changed) JudgeAnswer.Addressed(null, toABot = false)
@@ -177,7 +178,7 @@ class CorrectionAdmissionTest {
             at(10_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
         }
         backend.works("otto", "old", reply = reply, effectAfterMs = effect, startAfterMs = start, replyAfterMs = 300)
-        backend.works("otto", "timer", effectAfterMs = 29_000)
+        backend.works("otto", "timer", effectAfterMs = 29_000, startAfterMs = timerStart)
         backend.works("otto", "replacement")
         burooj.says(original, offset + 1_000, offset + 1_800)
         burooj.says(timer, offset + 3_500, offset + 4_300)
@@ -318,6 +319,42 @@ class CorrectionAdmissionTest {
         call.checkDispatch(original, timer)
         assertEquals(listOf(original, timer, changed), call.localWords())
         assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
+    }
+
+    @Test fun aFinishedEmailCannotRedirectItsStopToTheTimer() {
+        val fresh = "Otto, send the new report to Alex"
+        // The timer's true start arrives after the email finishes. Cover the finish on
+        // either side of admission and a dispute resolved before admission as well.
+        for (fallback in listOf(false, true)) for ((effect, timerDelay) in listOf(
+            21_500L to 20_000L, 21_500L to 23_000L, 22_630L to 23_000L,
+        )) {
+            val offset = if (fallback) 15_000L else 0L
+            val timerId = if (fallback) "t_3" else "t_2"
+            val call = deadline(start = 21_000, effect = effect, afterFallback = fallback, timerStart = timerDelay)
+            call.at(offset + 23_800) { CallEvent.Run(it, RunEvent.TurnStarted("otto", timerId, first)) }
+            call.burooj.says(fresh, offset + 50_000, offset + 50_800)
+            call.run(untilMs = offset + 45_000)
+            assertTrue(call.backend.stopped.isEmpty())
+            assertEquals(1, call.speaker.spoken.count { it.text.startsWith("The original run finished.") })
+            assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
+            assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
+            call.run(untilMs = offset + 65_000)
+            assertEquals(fresh, call.backend.received.last().text)
+            assertEquals(mapOf("old" to 1, "timer" to 1, "replacement" to 1), call.backend.effects)
+        }
+    }
+
+    @Test fun aDisputeAfterNoAnswerStillIdentifiesThePreviouslySeenStart() {
+        for (fallback in listOf(false, true)) {
+            val offset = if (fallback) 15_000L else 0L
+            val call = deadline(start = 22_500, effect = 210_000, afterFallback = fallback)
+            call.at(offset + 24_300) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "disputed", first)) }
+            call.at(offset + 206_000) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "disputed", "other", "failure")) }
+            call.run(untilMs = offset + 220_000)
+            assertTrue(call.actions.single { it.value == CallAction.NoAnswer(otto, first) }.at < offset + 206_000)
+            assertEquals(listOf(offset + 206_000 to first), call.backend.stopped)
+            assertEquals(mapOf("timer" to 1), call.backend.effects)
+        }
     }
 
     @Test fun aRealStartBetweenCompetingClaimsNeedsNoReplayForTheStop() {
