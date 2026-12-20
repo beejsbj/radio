@@ -166,8 +166,8 @@ object AskOrChangeRules {
         """\b(?:only (?:after|once|when)|(?:after|before|until|when|once|if|unless) (?:i|we|my|our)|""" +
             """subject to|pending|clearance|approval|approves?|approved|approving|permission|consent|""" +
             """authorization|confirmation|green light|signoff|sign(?:s|ed|ing)? (?:it )?off|""" +
-            """(?:after|before|until|when|once|unless|if|upon|with|without|following|my|our|the|their|written) """ +
-            """(?:.* )?(?:ok|okay|go ahead))\b"""
+            """(?:(?:after|before|until|when|once|unless|if|upon|with|without|following|my|our|their) (?:.* )?|""" +
+            """(?:the|written) )(?:ok|okay|go ahead))\b"""
     )
 
     // A name chooses the bot, not the object. Check before admitting a job

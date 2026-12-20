@@ -1819,6 +1819,7 @@ class LiveHandOffTimelineTest {
         for (loss in listOf(null, 2_100L, 2_800L)) checkConsent(loss, listOf(
             "Otto, delete the draft, right?", "Otto, delete the draft, right", "Otto delete the draft right",
             "Otto, delete the draft?", "Delete the draft, Otto？", "Otto, add milk, okay?", "Otto, add milk right",
+            "Otto, send the draft, okay?",
             "Otto, send the draft, correct", "Otto, delete the draft, tomorrow", "Otto, delete the draft, yes"))
     }
 
