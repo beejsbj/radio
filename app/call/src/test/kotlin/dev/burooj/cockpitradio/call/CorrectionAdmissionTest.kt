@@ -321,6 +321,22 @@ class CorrectionAdmissionTest {
         assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
     }
 
+    @Test fun aRejectedCorrectionReleasesTheOriginalReplyOnceOwnershipIsClear() {
+        for (fallback in listOf(false, true)) for (clearAt in listOf(24_900L, 25_400L)) {
+            val offset = if (fallback) 15_000L else 0L
+            val call = deadline(start = 21_000, effect = 21_500, reject = true, reply = "Sent to Sam.", afterFallback = fallback)
+            call.at(offset + 23_800) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "disputed", first, "failure")) }
+            call.at(offset + clearAt) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "disputed", "other")) }
+            call.run(untilMs = offset + 215_000)
+            val reply = call.speaker.spoken.single { it.text == "Sent to Sam." }
+            assertTrue(reply.at >= offset + maxOf(clearAt, 25_150L))
+            assertTrue(call.actions.none { it.value == CallAction.NoAnswer(otto, first) })
+            assertTrue(call.backend.stopped.isEmpty())
+            assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
+            assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
+        }
+    }
+
     @Test fun aFinishedEmailCannotRedirectItsStopToTheTimer() {
         val fresh = "Otto, send the new report to Alex"
         // The timer's true start arrives after the email finishes. Cover the finish on
@@ -330,12 +346,22 @@ class CorrectionAdmissionTest {
         )) {
             val offset = if (fallback) 15_000L else 0L
             val timerId = if (fallback) "t_3" else "t_2"
-            val call = deadline(start = 21_000, effect = effect, afterFallback = fallback, timerStart = timerDelay)
+            val call = deadline(start = 21_000, effect = effect, afterFallback = fallback, timerStart = timerDelay,
+                reply = if (effect == 22_630L) "I didn't send it." else "Done.")
+            // In the last case one draft arrives before admission and the other while unbound.
+            if (effect == 22_630L) call.at(offset + 25_000) {
+                val email = if (fallback) "t_2" else "t_1"
+                CallEvent.Run(it, RunEvent.BotMessage("otto", email, "draft", "Sent to Sam.", true))
+            }
             call.at(offset + 23_800) { CallEvent.Run(it, RunEvent.TurnStarted("otto", timerId, first)) }
             call.burooj.says(fresh, offset + 50_000, offset + 50_800)
             call.run(untilMs = offset + 45_000)
             assertTrue(call.backend.stopped.isEmpty())
-            assertEquals(1, call.speaker.spoken.count { it.text.startsWith("The original run finished.") })
+            val report = call.speaker.spoken.single { it.text.startsWith("The original run finished.") }
+            if (effect == 22_630L) {
+                assertTrue(report.text.startsWith(Corrections.finished(null)))
+                assertTrue(call.speaker.spoken.none { "Sent to Sam." in it.text || "I didn't send it." in it.text })
+            }
             assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
             assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
             call.run(untilMs = offset + 65_000)
@@ -345,15 +371,21 @@ class CorrectionAdmissionTest {
     }
 
     @Test fun aDisputeAfterNoAnswerStillIdentifiesThePreviouslySeenStart() {
-        for (fallback in listOf(false, true)) {
+        for (fallback in listOf(false, true)) for (finished in listOf(false, true)) {
             val offset = if (fallback) 15_000L else 0L
-            val call = deadline(start = 22_500, effect = 210_000, afterFallback = fallback)
+            val call = deadline(start = 22_500, effect = if (finished) 35_000 else 210_000, afterFallback = fallback)
             call.at(offset + 24_300) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "disputed", first)) }
             call.at(offset + 206_000) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "disputed", "other", "failure")) }
             call.run(untilMs = offset + 220_000)
             assertTrue(call.actions.single { it.value == CallAction.NoAnswer(otto, first) }.at < offset + 206_000)
-            assertEquals(listOf(offset + 206_000 to first), call.backend.stopped)
-            assertEquals(mapOf("timer" to 1), call.backend.effects)
+            if (finished) {
+                assertTrue(call.backend.stopped.isEmpty())
+                assertTrue(call.speaker.spoken.single { it.text.startsWith("The original run finished.") }.at >= offset + 206_000)
+                assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
+            } else {
+                assertEquals(listOf(offset + 206_000 to first), call.backend.stopped)
+                assertEquals(mapOf("timer" to 1), call.backend.effects)
+            }
         }
     }
 
