@@ -155,7 +155,7 @@ class CorrectionAdmissionTest {
     private fun deadline(
         start: Long = 24_000, effect: Long = 35_000, reject: Boolean = false,
         changeAt: Long = 20_000, reply: String = "Done.", afterFallback: Boolean = false,
-        timerStart: Long = 80,
+        timerStart: Long = 80, timerEffect: Long = 29_000,
     ) = CallTimeline(CallEngine("deadline")).apply {
         judge = FallbackJudge(Judge { q ->
             if (reject && q is JudgeQuestion.Addressed && q.transcript == changed) JudgeAnswer.Addressed(null, toABot = false)
@@ -178,7 +178,7 @@ class CorrectionAdmissionTest {
             at(10_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
         }
         backend.works("otto", "old", reply = reply, effectAfterMs = effect, startAfterMs = start, replyAfterMs = 300)
-        backend.works("otto", "timer", effectAfterMs = 29_000, startAfterMs = timerStart)
+        backend.works("otto", "timer", effectAfterMs = timerEffect, startAfterMs = timerStart)
         backend.works("otto", "replacement")
         burooj.says(original, offset + 1_000, offset + 1_800)
         burooj.says(timer, offset + 3_500, offset + 4_300)
@@ -454,9 +454,9 @@ class CorrectionAdmissionTest {
 
     @Test fun anUnassignedFinishCannotRedirectAnEmailCorrectionToTheTimer() {
         // A timer claims the email at 23.80 s and times out at 25 s on the phone.
-        // The email finishes on either side of that timeout, before admission at
+        // The email can finish before or after the timeout and admission at
         // 25.15 s. Its own start can even trail the timer's reply at 34.85 s.
-        for (effect in listOf(21_500L, 22_400L)) for (start in listOf(23_500L, 35_000L))
+        for (effect in listOf(21_500L, 22_400L, 23_000L)) for (start in listOf(23_500L, 35_000L))
             checkTimerOverlap(effect, start)
     }
 
@@ -524,6 +524,33 @@ class CorrectionAdmissionTest {
             assertEquals(expected, call.speaker.spoken.map { it.text }.filter { it == "Sent to Sam." })
             assertEquals(if (reject && withdraw) 1 else 0, call.actions.count { it.value == CallAction.NoAnswer(otto, first) })
             if (!reject) assertEquals(1, call.speaker.spoken.count { it.text.startsWith("The original run finished.") })
+        }
+    }
+
+    @Test fun aTimerFinishDuringAdmissionCannotSettleAnEmailCorrection() {
+        for (fallback in listOf(false, true)) for (reject in listOf(false, true)) for (extra in listOf(false, true)) {
+            val offset = if (fallback) 15_000L else 0L
+            val timerId = if (fallback) "t_3" else "t_2"
+            // The timer replies at 24.35 s under the wrong start. Its true
+            // start at 27.85 s distinguishes it from the email at 25.85 s.
+            val call = deadline(start = 23_500, effect = 35_000, reply = "Sent to Sam.", reject = reject,
+                afterFallback = fallback, timerStart = 23_000, timerEffect = 18_500)
+            call.at(offset + 23_800) { CallEvent.Run(it, RunEvent.TurnStarted("otto", timerId, first)) }
+            if (extra) call.at(offset + 24_000) {
+                CallEvent.Run(it, RunEvent.TurnCompleted("otto", "other", null, "success"))
+            }
+            call.run(untilMs = offset + 50_000)
+            assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
+            assertTrue(call.speaker.spoken.none { it.at >= offset && ("Done." in it.text || it.text.startsWith("The original run finished.")) })
+            if (reject) {
+                assertTrue(call.backend.stopped.isEmpty())
+                assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
+                assertEquals(listOf("Sent to Sam."), call.transcript.filter { it.turnId == first && it.speaker == Speaker.Bot("otto") }.map { it.text })
+            } else {
+                assertEquals(listOf(offset + 27_850L to first), call.backend.stopped)
+                assertEquals(mapOf("timer" to 1), call.backend.effects)
+                assertEquals(1, call.speaker.spoken.count { it.text.startsWith(Corrections.STOPPED) })
+            }
         }
     }
 
