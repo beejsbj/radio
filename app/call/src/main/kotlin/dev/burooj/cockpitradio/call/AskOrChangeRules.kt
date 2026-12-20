@@ -121,7 +121,8 @@ object AskOrChangeRules {
             // "Ask Otto if…" is a lookup. A yes cannot establish availability
             // or satisfy any other condition attached to a write.
             if (words.any { it == "if" || it == "whether" } &&
-                words.any { it in ACTION_WORDS && it !in LOOKS && it != "ask" }) return AskVerdict.Choice
+                words.any { it in ACTION_WORDS && it !in LOOKS && it != "ask" } &&
+                !availabilityLookup(words, called)) return AskVerdict.Choice
         }
         if (needsSelection(sentences, called)) return AskVerdict.Choice
         val verdicts = sentences.map { said ->
@@ -175,14 +176,20 @@ object AskOrChangeRules {
             """depending (?:on|upon)|(?:as|so) long as|the (?:moment|minute|instant)|on condition that)\b"""
     )
 
-    // An eligibility question about an unspecified booking and a time boundary
-    // can still get an offer. Never treat an arbitrary clause as a time boundary.
+    // In "ask Otto if the book is available", "book" is the subject. Match
+    // the whole lookup so it cannot conceal a conditional instruction.
+    private fun availabilityLookup(words: List<String>, names: Set<String>) =
+        words.size == 7 && words[0] == "ask" && words[1] in names &&
+            (words[2] == "if" || words[2] == "whether") && words[3] == "the" &&
+            words[5] == "is" && words[6] == "available"
+
+    // "Would you cancel" can be an instruction. Only an explicit question
+    // about whether cancellation is possible can be offered with a time limit.
     private fun timingQuestion(words: List<String>, names: Set<String>): Boolean {
         val question = open(words, names)
-        return question.interrogative && BOOKING_TIME.matches(question.words.joinToString(" "))
+        return question.asksIfPossible && BOOKING_TIME.matches(question.words.joinToString(" "))
     }
 
-    private val QUESTION_OPENERS = setOf("can", "could", "would", "will", "is")
     private val BOOKING_TIME = Regex(
         """cancel a (?:hotel )?(?:reservation|booking|ticket) (?:before|after) (?:check ?in|check ?out|the deadline|departure|arrival)"""
     )
@@ -621,7 +628,7 @@ object AskOrChangeRules {
     /** A sentence's [words] from its verb on, and which of the bots it may be said to it [named], if any. */
     private class Opened(
         val words: List<String>, val named: String?, val tentative: Boolean = false, val diverted: Boolean = false,
-        val payloadAt: Int = 0, val interrogative: Boolean = false,
+        val payloadAt: Int = 0, val asksIfPossible: Boolean = false,
     )
 
     /** An apparent address to somebody else after the bot can be a private aside. */
@@ -634,7 +641,7 @@ object AskOrChangeRules {
         var words = said
         var named: String? = null
         var tentative = false
-        var interrogative = false
+        var asksIfPossible = false
         var otherRecipientAt: Int? = null
         while (true) {
             val proposal = TENTATIVE.firstOrNull { words.startsWith(*it) }
@@ -652,8 +659,7 @@ object AskOrChangeRules {
                 lead != null -> words.drop(lead.size)
                 proposal != null -> words.drop(proposal.size).also {
                     tentative = true
-                    // A name like "Will Power" and a proposal like "maybe" are not questions.
-                    interrogative = proposal.first() in QUESTION_OPENERS
+                    asksIfPossible = "possible" in proposal
                 }
                 first in names && named != null && first != named -> return Opened(emptyList(), null, diverted = true)
                 first in names -> words.drop(1).also { named = first }
@@ -675,7 +681,7 @@ object AskOrChangeRules {
                 // What is left, from the verb on; "let Otto know …" names him too.
                 else -> return Opened(words.filter { it != "," },
                     if (first == "let" && words.getOrNull(1) in names) words[1] else named, tentative,
-                    payloadAt = otherRecipientAt ?: (said.size - words.size), interrogative = interrogative)
+                    payloadAt = otherRecipientAt ?: (said.size - words.size), asksIfPossible = asksIfPossible)
             }
         }
     }
