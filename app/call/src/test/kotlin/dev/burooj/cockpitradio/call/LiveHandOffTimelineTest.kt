@@ -1641,6 +1641,32 @@ class LiveHandOffTimelineTest {
         assertEquals(listOf(job, other), call.backend.received.map { it.text })
     }
 
+    @Test fun aStopDuringSynthesisCannotRepeatAnUnreadJob() {
+        for ((recipient, withdraw) in listOf("Sam" to false, "Pat" to false, "Sam" to true)) {
+            val call = call(cues = false)
+            val job = "Otto, send my draft to Sam"
+            call.liveVoice.ignores()
+            call.liveVoice.ignores()
+            call.backend.answers("otto", "Sent the draft to Sam.", afterMs = 800)
+            call.burooj.says(job, 1_000, 2_000)
+            call.at(4_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+            call.burooj.says("Stop, Otto, send my draft to $recipient", 4_600, 5_400)
+            if (withdraw) call.at(4_750) { CallEvent.Run(it, RunEvent.MessageDeleted("otto", "m_1")) }
+            call.run(12_000)
+
+            val reports = call.actions.mapNotNull { it.value as? CallAction.Speak }.filter { it.verifiedResult }
+            assertEquals(4_500L, call.actions.first { it.value == reports.first() }.at)
+            assertTrue(call.actions.any { it.at == 4_600L && it.value == CallAction.StopPlayback })
+            val starts = call.events.filterIsInstance<CallEvent.Playback>().filter { it.state == PlaybackState.Started }
+            assertTrue(starts.none { it.utteranceId == reports.first().utteranceId })
+            assertEquals(if (withdraw) 0 else 1, starts.count { event -> reports.any { it.utteranceId == event.utteranceId } })
+            val sent = call.backend.received.map { it.text }
+            assertEquals(job, sent.first())
+            if (recipient == "Sam") assertEquals(listOf(job), sent)
+            else assertTrue(sent.size == 2 && sent.last().endsWith("send my draft to Pat"))
+        }
+    }
+
     @Test fun aLateStopCannotRepeatTheJobWhoseResultWasPlaying() = interruptRecovery(5_400, "Sam")
 
     @Test fun aLateTranscriptCannotRepeatTheJobWhoseResultWasPlaying() = interruptRecovery(6_800, "Sam")
@@ -1792,6 +1818,9 @@ class LiveHandOffTimelineTest {
         assertEquals(listOf(job), call.backend.received.map { it.text })
         assertTrue(call.handOffs().single().at > 6_000)
     }
+
+    @Test fun aBookingPolicyQuestionCanStillBePassedWithConsent() =
+        checkConsent(null, listOf("Otto, could you cancel a booking before departure?"))
 
     @Test fun feasibilityIsNotPermissionToCancelEvenOnFallback() = bookingQuestion(ask = false)
 
@@ -2082,6 +2111,10 @@ class LiveHandOffTimelineTest {
             "$request as soon as Legal clears it", "Otto send the draft as soon as Legal clears it",
             "$request. As soon as Legal clears it.", "As soon as Legal clears it, send the draft, Otto",
             "$request as long as Legal clears it", "$request the moment Legal clears it",
+            "$request depending on whether Legal clears it", "$request depending upon Legal's reply",
+            "Otto, could you send the draft depending on whether Legal clears it?",
+            "Otto send the draft whether or not Legal clears it",
+            "Otto, maybe cancel a booking before departure", "Otto, let's cancel a booking after check-in",
             "$request only with the team's blessing", "$request only on my say-so",
             "Otto could you send the draft only with the teams blessing",
             "Only on my say so, send the draft, Otto",

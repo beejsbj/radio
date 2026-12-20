@@ -602,6 +602,41 @@ class HandOffSendTest {
         assertEquals(if (withdraw) 0 else 1, actions.count { it is CallAction.SendVoiceTurn })
     }
 
+    @Test fun twoRecoveredReadingsKeepTheirOrderThroughPostponementAndLateStop() {
+        start()
+        ask("eggs")
+        message("Added milk.")
+        finish()
+        stream(ConversationEvent.TurnStarted(4, "otto", "b", sends.last().clientTurnId))
+        stream(ConversationEvent.BotText(5, "otto", "eggs", "b", "Added eggs.", complete = true))
+        stream(ConversationEvent.TurnCompleted(6, "otto", "b", "success", verifiedResultSeq = 5))
+        step(CallEvent.SettingsChanged(++now, CallSettings(handsFree = true)))
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        fun reports() = actions.filterIsInstance<CallAction.Speak>().filter { it.verifiedResult }
+        step(CallEvent.Tick(++now))
+        val postponed = reports().single()
+        val from = ++now
+        step(CallEvent.SpeechStarted(from))
+        assertFalse(postponed.beginPlayback())
+        step(CallEvent.SpeechSegment(++now, from, now, ""))
+        step(CallEvent.Playback(++now, postponed.utteranceId, PlaybackState.Stopped))
+        for ((i, text) in listOf("Added milk.", "Added eggs.").withIndex()) {
+            step(CallEvent.Tick(++now))
+            assertEquals(i + 2, reports().size)
+            val reading = reports().last()
+            assertEquals(text, reading.text)
+            assertTrue(reading.beginPlayback())
+            step(CallEvent.Playback(++now, reading.utteranceId, PlaybackState.Started))
+            step(CallEvent.Tick(++now))
+            assertEquals(i + 2, reports().size)
+            step(CallEvent.Playback(++now, reading.utteranceId, PlaybackState.Finished))
+        }
+        step(CallEvent.SettingsChanged(++now, CallSettings()))
+        ask("milk")
+        ask("eggs")
+        assertEquals(2, actions.count { it is CallAction.SendVoiceTurn })
+    }
+
     @Test fun aGapRevokesAnUnclaimedReport() = revokeQueuedReport { report(RunEvent.ReplayGap("otto")) }
     @Test fun aGapAfterRestartRevokesAClaimedReport() =
         revokeQueuedReport(claimed = true) { report(RunEvent.BackendRestarted("otto", replayGap = true)) }

@@ -110,6 +110,7 @@ class VoiceFrontGapTest {
         var attempts = 0
         val timing = speak(verifiedResult = true) { ++attempts > 1 }
         assertEquals(1, attempts)
+        assertNull(timing.failed)
         assertNull(timing.firstAudioMs)
         assertTrue(writes.isEmpty())
         assertTrue(playbackEnded.await(5, TimeUnit.SECONDS))
