@@ -332,7 +332,7 @@ class CallEngine(private val callId: String) {
     // T-362: hold only the placed metadata while the spotter can still time this stretch.
     // A new stretch or End commits it first, even if the scheduled tick has not arrived.
     private var pendingMark: CallAction.MarkFeltOff? = null
-    private var markDeadline = 0L
+    private var markDeadline = Long.MIN_VALUE
 
     fun handle(event: CallEvent): List<CallAction> {
         if (ended) return emptyList()
@@ -384,7 +384,6 @@ class CallEngine(private val callId: String) {
         val mark = actions.filterIsInstance<CallAction.MarkFeltOff>().singleOrNull() ?: return actions
         if (mark.mark.spotted || mark.mark.interruption) return actions
         pendingMark = mark
-        markDeadline = event.endedAt + FeltOff.SPOT_LAG_MS
         return actions - mark + CallAction.ScheduleTick(markDeadline + 1)
     }
 
@@ -845,7 +844,7 @@ class CallEngine(private val callId: String) {
         val spotted = held?.takeIf { it >= event.startedAt && it <= event.endedAt + FeltOff.SPOT_LAG_MS }
         if (held != null && (spotted != null || held < event.startedAt)) spottedMarkAt = null
         val markAt = if (marked) spotted ?: event.at else spotted?.takeUnless {
-            midSentence || it - event.startedAt < HandsFreeTurns.MIN_PHRASE_MS
+            midSentence || it <= markDeadline || it - event.startedAt < HandsFreeTurns.MIN_PHRASE_MS
         }
         val stretch = if (text != event.transcript) event.copy(transcript = text) else event
         if (settings.handsFree) {
@@ -930,17 +929,17 @@ class CallEngine(private val callId: String) {
             // WaitClock places the replacement at the hit, including across a playback boundary.
             return listOf(CallAction.MarkFeltOff(it.mark.copy(at = at, spotted = true)))
         }
-        return markFeltOff(at, spotted = true)
+        return if (at <= markDeadline) emptyList() else markFeltOff(at, spotted = true)
     }
 
     /** A private moment. The spotter and the transcript may describe the same one. */
     private fun markFeltOff(at: Long, spotted: Boolean, interruption: Boolean = false): List<CallAction> {
         val current = bot ?: return emptyList()
-        // Two distinct stretches can be two marks even if only seconds apart. Treating them
-        // as one would silently resolve an ambiguous request for words.
+        // Keep the full lag after flushing. Only a second transcript match can distinguish overlapping markers.
         val heard = lastHeard ?: return emptyList()
         if (heard.startedAt == markedStretch) return emptyList()
         markedStretch = heard.startedAt
+        if (!interruption) markDeadline = heard.endedAt + FeltOff.SPOT_LAG_MS
         return listOf(CallAction.MarkFeltOff(FeltOffMark(
             at, current.id, settings, spotted = spotted, interruption = interruption,
             saidAt = heard.saidAt, verified = heard.verified && gate?.open == true && !asides.holding && verdicts.all.isEmpty(),

@@ -67,15 +67,15 @@ class PrivateFeelTest {
     }
 
     @Test fun transcriptBeforeSpotterUsesHitOnce() {
-        for (followUp in listOf(false, true)) {
+        for (hit in listOf(null, 2_650L, 3_250L, 4_000L)) {
             val call = call(CallMode.Direct)
             call.burooj.says("Radio, that felt off", 1_000, 2_000)
-            if (followUp) call.burooj.says("Otto, add bread", 2_600, 3_600)
-            call.at(2_650) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+            if (hit != null) call.burooj.says("Otto, add bread", 2_600, if (hit == 4_000L) 3_300L else 3_600L)
+            call.at(hit ?: 2_650L) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
             call.run(untilMs = 7_000)
-            assertEquals(if (followUp) 2_550L else 2_650L, call.marks.single().at)
-            assertEquals(!followUp, call.marks.single().spotted)
-            if (followUp) assertTrue(call.backend.received.single().text.endsWith("add bread"))
+            assertEquals(if (hit == null) 2_650L else 2_550L, call.marks.single().at)
+            assertEquals(hit == null, call.marks.single().spotted)
+            if (hit != null) assertTrue(call.backend.received.single().text.endsWith("add bread"))
         }
     }
 
@@ -130,8 +130,10 @@ class PrivateFeelTest {
         call.at(2_650) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
         call.at(2_660) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
         call.burooj.says("Radio, that felt off", fromMs = 3_000, toMs = 4_000)
-        call.run(untilMs = 7_000)
-        assertEquals(listOf(2_650L, 4_550L), call.marks.map { it.at })
+        call.at(3_850) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+        call.burooj.says("Radio, that felt off", 5_000, 6_000)
+        call.run(untilMs = 9_000)
+        assertEquals(listOf(2_650L, 3_850L, 6_550L), call.marks.map { it.at })
     }
 
     @Test fun aSplitRefusalOverPlaybackCannotAuthorizeWords() = duringReply("Please do not")
