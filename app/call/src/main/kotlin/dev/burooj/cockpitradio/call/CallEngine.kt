@@ -844,7 +844,9 @@ class CallEngine(private val callId: String) {
         val held = spottedMarkAt
         val spotted = held?.takeIf { it >= event.startedAt && it <= event.endedAt + FeltOff.SPOT_LAG_MS }
         if (held != null && (spotted != null || held < event.startedAt)) spottedMarkAt = null
-        val markAt = if (marked) spotted ?: event.at else spotted?.takeUnless { midSentence }
+        val markAt = if (marked) spotted ?: event.at else spotted?.takeUnless {
+            midSentence || it - event.startedAt < HandsFreeTurns.MIN_PHRASE_MS
+        }
         val stretch = if (text != event.transcript) event.copy(transcript = text) else event
         if (settings.handsFree) {
             if (!gateOpen) return emptyList()

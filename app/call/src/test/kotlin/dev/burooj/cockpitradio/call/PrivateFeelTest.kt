@@ -24,20 +24,26 @@ class PrivateFeelTest {
         burooj.says("Otto, synthetic question", 1_000, 2_000)
     }
 
-    private fun checkDefault(mode: CallMode) {
-        val call = answering(mode, reply = "Synthetic reply.")
-        call.burooj.says("Radio, that felt off", fromMs = 9_000, toMs = 10_000)
-        call.run(untilMs = 20_000)
-        assertTrue(call.transcript.any { "synthetic" in it.text })
-        val mark = call.marks.single()
-        assertEquals(mode, mark.mode)
-        assertTrue(mark.turnId != null)
-        assertFalse("the action must hold no words", mark.toString().contains("synthetic", ignoreCase = true))
-        assertEquals(1, call.backend.received.size + call.liveVoice.received.size)
+    @Test fun directPrivateByDefault() = checkMark(CallMode.Direct, false)
+    @Test fun livePrivateByDefault() = checkMark(CallMode.Live, false)
+    @Test fun explicitWordsAreASeparateLocalControlInBothModes() {
+        for (mode in listOf(CallMode.Direct, CallMode.Live)) checkMark(mode, true)
     }
 
-    @Test fun directPrivateByDefault() = checkDefault(CallMode.Direct)
-    @Test fun livePrivateByDefault() = checkDefault(CallMode.Live)
+    private fun checkMark(mode: CallMode, include: Boolean) {
+        val call = answering(mode, reply = "Synthetic reply.")
+        call.burooj.says("Radio, that felt off", 8_000, 9_000)
+        if (include) call.burooj.says("Include what we just said.", 11_000, 12_000)
+        call.run(untilMs = 20_000)
+        val mark = call.marks.single()
+        assertEquals(mode, mark.mode)
+        assertTrue(mark.verified && mark.turnId != null)
+        assertFalse(mark.toString().contains("synthetic", ignoreCase = true))
+        assertEquals(listOf("Otto, synthetic question", "Synthetic reply."), call.transcript.filter { it.turnId == mark.turnId }.map { it.text })
+        assertEquals(1, call.backend.received.size + call.liveVoice.received.size)
+        assertEquals(if (include) listOf(true) else emptyList(), call.actions.mapNotNull { (it.value as? CallAction.IncludeFeedbackWords)?.allowed })
+    }
+
     @Test fun liveMarkBeforePlaybackDrainsOnlyRequestsThePlayingTurnOnOptIn() {
         for (include in listOf(false, true)) for (split in listOf(false, true)) {
             val call = if (split) call(CallMode.Live, BargeInStyle.Off) else call(CallMode.Live)
@@ -61,12 +67,16 @@ class PrivateFeelTest {
     }
 
     @Test fun transcriptBeforeSpotterUsesHitOnce() {
-        val call = call(CallMode.Direct)
-        call.burooj.says("Radio, that felt off", fromMs = 1_000, toMs = 2_000)
-        call.at(2_650) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
-        call.run(untilMs = 5_000)
-        assertEquals(2_650L, call.marks.single().at)
-        assertTrue(call.marks.single().spotted)
+        for (followUp in listOf(false, true)) {
+            val call = call(CallMode.Direct)
+            call.burooj.says("Radio, that felt off", 1_000, 2_000)
+            if (followUp) call.burooj.says("Otto, add bread", 2_600, 3_600)
+            call.at(2_650) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+            call.run(untilMs = 7_000)
+            assertEquals(if (followUp) 2_550L else 2_650L, call.marks.single().at)
+            assertEquals(!followUp, call.marks.single().spotted)
+            if (followUp) assertTrue(call.backend.received.single().text.endsWith("add bread"))
+        }
     }
 
     @Test fun endFlushesOneMarkBeforeItsDeadline() {
@@ -99,17 +109,9 @@ class PrivateFeelTest {
         assertTrue(call.actions.none { it.value is CallAction.StopBotTurn })
     }
 
-    @Test fun ordinaryMarkerPreservesPlayback() {
-        val call = answering(CallMode.Direct)
-        call.burooj.says("Radio, that felt off", fromMs = 6_000, toMs = 7_000)
-        call.run(untilMs = 14_000)
-        assertTrue(call.speaker.stoppedAt.isEmpty())
-        assertEquals(1, call.marks.size)
-        assertTrue(call.actions.none { it.value is CallAction.StopBotTurn })
-    }
-
     @Test fun quotedAndOtherVoiceDoNotMarkEvenWithSpotter() {
-        val examples = listOf("She said, “Radio, that felt off”", "She said, rodeo that felt off", "“rodeo that felt off.”")
+        val examples = listOf("Radio, that felt off is the example she gave me.",
+            "She said, “Radio, that felt off”", "She said, rodeo that felt off", "“rodeo that felt off.”")
         for (example in examples) for (hit in listOf(2_200L, 2_650L)) {
             val call = call(CallMode.Direct)
             call.backend.answers("otto", "Fine.")
@@ -119,22 +121,6 @@ class PrivateFeelTest {
             call.burooj.someoneElseSays("Otto, you keep cutting me off", 10_000, 11_000)
             call.run(untilMs = 15_000)
             assertTrue("$example at $hit", call.marks.isEmpty())
-        }
-    }
-
-    @Test fun explicitWordsAreASeparateLocalControlInBothModes() {
-        for (mode in listOf(CallMode.Direct, CallMode.Live)) {
-            val call = answering(mode, reply = "Synthetic reply.")
-            call.burooj.says("Radio, that felt off", fromMs = 8_000, toMs = 9_000)
-            call.burooj.says("Include what we just said.", fromMs = 11_000, toMs = 12_000)
-            call.run(untilMs = 15_000)
-            val request = call.actions.mapNotNull { it.value as? CallAction.IncludeFeedbackWords }.single()
-            assertTrue(request.allowed)
-            val mark = call.marks.single()
-            assertTrue(mark.verified)
-            assertEquals(listOf("Otto, synthetic question", "Synthetic reply."),
-                call.transcript.filter { it.turnId == mark.turnId }.map { it.text })
-            assertEquals(1, call.backend.received.size + call.liveVoice.received.size)
         }
     }
 
@@ -189,18 +175,15 @@ class PrivateFeelTest {
         burooj.turnModelMs = 1_800
     }
 
-    @Test fun aReconnectBeforeTheTranscriptCannotAuthorizeWords() = unfinished {
-        at(9_200) { CallEvent.Connectivity(it, false) }
-        at(9_500) { CallEvent.Connectivity(it, true) }
-    }
-
     @Test fun aConditionAfterAPauseCannotAuthorizeWords() = unfinished {
         burooj.says("Only after I confirm", 9_700, 11_500)
     }
 
-    @Test fun aDisconnectCannotDeferPermissionUntilReconnect() = unfinished {
-        at(10_000) { CallEvent.Connectivity(it, false) }
-        at(10_500) { CallEvent.Connectivity(it, true) }
+    @Test fun reconnectBeforeOrAfterTheTranscriptCannotAuthorizeWords() {
+        for ((loss, back) in listOf(9_200L to 9_500L, 10_000L to 10_500L)) unfinished {
+            at(loss) { CallEvent.Connectivity(it, false) }
+            at(back) { CallEvent.Connectivity(it, true) }
+        }
     }
 
     @Test fun aHoldCancelsPendingPermission() = unfinished {
@@ -292,6 +275,9 @@ class PrivateFeelTest {
     }
 
     @Test fun aQuotedLeadInBeforeAPauseCannotMakeAMarkOrGiveConsent() {
+        val example = "Radio, that felt off is the example she gave me."
+        assertEquals(example to false, FeltOff.strip(example))
+        assertEquals(0, FeltOff.splitAt("Radio", example.substringAfter(", ")))
         assertEquals("Spell “Otto”." to true, FeltOff.strip("Radio, that felt off. Spell “Otto”."))
         for (lead in listOf("She said, hey", "She said…", "She said...", "“One moment.", "‘I’m ready.", "'I'm ready."))
             assertFalse(lead, FeltOff.strip("$lead Radio, that felt off").second)
@@ -398,13 +384,15 @@ class PrivateFeelTest {
         }
     }
 
-    @Test fun bystanderDuringOttosReplyCannotYieldOrMark() {
-        for (mode in listOf(CallMode.Direct, CallMode.Live)) {
+    @Test fun onlyTheCallerCanMarkAndAnOrdinaryMarkerPreservesPlayback() {
+        for (mode in listOf(CallMode.Direct, CallMode.Live)) for (caller in listOf(false, true)) {
             val call = answering(mode)
-            call.burooj.someoneElseSays("You keep cutting me off", 6_000, 7_000)
+            if (caller) call.burooj.says("Radio, that felt off", 6_000, 7_000)
+            else call.burooj.someoneElseSays("You keep cutting me off", 6_000, 7_000)
             call.run(untilMs = 14_000)
-            assertTrue(call.marks.isEmpty())
-            assertTrue(call.actions.none { it.value is CallAction.StopPlayback })
+            assertEquals(if (caller) 1 else 0, call.marks.size)
+            assertTrue(call.speaker.stoppedAt.isEmpty())
+            assertTrue(call.actions.none { it.value is CallAction.StopPlayback || it.value is CallAction.StopBotTurn })
         }
     }
 

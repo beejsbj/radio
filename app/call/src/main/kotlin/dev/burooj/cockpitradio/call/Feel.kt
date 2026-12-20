@@ -63,6 +63,10 @@ object FeltOff {
     fun complaint(text: String, overReply: Boolean = false) =
         COMPLAINT.matches(tidy(text)) || overReply && OVER_REPLY.matches(tidy(text))
     fun quoting(text: String) = QUOTING.containsMatchIn(text)
+    private fun attributed(text: String, match: MatchResult): Boolean {
+        val afterOff = match.range.first + match.value.trimEnd { !it.isLetter() }.length
+        return quoting(text.substring(afterOff).takeWhile { it !in ".!?" })
+    }
 
     private val SPACES = Regex("""\s+""")
 
@@ -99,6 +103,7 @@ object FeltOff {
      */
     fun strip(transcript: String): Pair<String, Boolean> {
         for (match in PHRASE.findAll(transcript)) {
+            if (attributed(transcript, match)) continue
             val from = markerStart(transcript, match.range.first) ?: continue
             val rest = transcript.substring(match.range.last + 1)
             return tidy(transcript.substring(0, from) + " " + rest) to true
@@ -116,7 +121,7 @@ object FeltOff {
      */
     fun splitAt(before: String, after: String): Int = (3 downTo 1).firstOrNull { k ->
         val head = HEADS.getValue(k).find(before)
-        head != null && markerStart(before, head.range.first) != null && TAILS.getValue(k).containsMatchIn(after)
+        head != null && markerStart(before, head.range.first) != null && TAILS.getValue(k).find(after)?.let { !attributed(after, it) } == true
     } ?: 0
 
     /** [before] without the phrase's first [k] words at its end, and their lead-ins. */
