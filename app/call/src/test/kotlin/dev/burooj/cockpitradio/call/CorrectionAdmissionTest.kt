@@ -341,16 +341,26 @@ class CorrectionAdmissionTest {
         }
     }
 
-    private fun rejectedReply(at: Long, rival: RunEvent, clearAt: Long, effect: Long) {
+    @Test fun rejectedCorrectionKeepsTheReplyWhenBothFinishAndStartArriveAfterTheVerdict() {
+        // Rejection at 25.15 s, clientless finish at 28.67 s, real start at 30.35 s.
+        // Resolve the rival before either event, between them, or after both.
+        val rival = RunEvent.TurnStarted("otto", "disputed", first)
+        for (clearAt in listOf(27_000L, 29_250L, 31_000L)) {
+            rejectedReply(23_200, rival, clearAt, effect = 26_000, start = 28_000)
+        }
+    }
+
+    private fun rejectedReply(at: Long, rival: RunEvent, clearAt: Long, effect: Long, start: Long = 21_000) {
         for (fallback in listOf(false, true)) {
             val offset = if (fallback) 15_000L else 0L
-            val call = deadline(start = 21_000, effect = effect, reject = true, reply = "Sent to Sam.", afterFallback = fallback)
+            val call = deadline(start = start, effect = effect, reject = true, reply = "Sent to Sam.", afterFallback = fallback)
             call.at(offset + at) { CallEvent.Run(it, rival) }
             call.at(offset + clearAt) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "disputed", "other")) }
             call.run(untilMs = offset + 215_000)
             val reply = call.speaker.spoken.single { it.text == "Sent to Sam." }
             val finishAt = 2_350L + effect + 320L
-            assertTrue(reply.at >= offset + maxOf(clearAt, 25_150L, finishAt))
+            assertTrue(reply.at >= offset + maxOf(clearAt, 25_150L, finishAt, 2_350L + start))
+            assertEquals(listOf(original, timer), call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
             assertTrue(call.actions.none { it.value == CallAction.NoAnswer(otto, first) })
             assertTrue(call.backend.stopped.isEmpty())
             assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })

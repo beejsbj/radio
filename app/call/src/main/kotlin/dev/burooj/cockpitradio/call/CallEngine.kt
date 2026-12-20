@@ -415,6 +415,17 @@ class CallEngine(private val callId: String) {
      *  a request can still claim it, including while a correction is being decided. */
     private val earlyMessages = mutableMapOf<Pair<String, String>, CompleteReply>()
 
+    // A rival start can make an unfinished Direct request look bound even
+    // after the judge has rejected its correction. Keep the early reply until
+    // the request resolves, then discard any unclaimed finished replies.
+    private fun discardUnclaimedReplies(botId: String) {
+        val canClaim = sentTurns.values.any {
+            it.bot.id == botId && !it.parked && (!it.handOff || it.backendId == null)
+        }
+        if (canClaim || corrections.waiting(botId) != null) return
+        earlyMessages.keys.removeAll { it.first == botId && it in runEnds }
+    }
+
     // Starts and explicit finishes both identify a run. A disputed or unidentified
     // owner stays unknown for this bot's epoch, even on replay.
     private val runOwners = mutableMapOf<Pair<String, String>, String?>()
@@ -2301,6 +2312,7 @@ class CallEngine(private val callId: String) {
         forget(correction.target)
         readyReplies.remove(correction.target)
         corrections.done(correction)
+        discardUnclaimedReplies(correction.bot.id)
         return listOfNotNull(timing?.let { CallAction.RecordTiming(it.copy(outcome = TimingOutcome.Unspoken)) })
     }
 
@@ -2666,8 +2678,7 @@ class CallEngine(private val callId: String) {
                 if (turn != null) {
                     if (turn.bot.id != run.botId || turn.parked) return emptyList()
                     turn.retireDisputedStart(client)
-                    if (!turn.handOff && turn.backendId != null && turn.backendId != run.turnId &&
-                        awaitingCorrection(client, event.at)) turn.awaitingOwner = true
+                    if (!turn.handOff && turn.backendId != null && turn.backendId != run.turnId) turn.awaitingOwner = true
                     if (turn.backendId != null || clientFor(run.botId, run.turnId) != null) return emptyList()
                     turn.backendId = run.turnId
                     // A clientless finish may have arrived before this start.
@@ -2837,20 +2848,13 @@ class CallEngine(private val callId: String) {
         // A competing start may have arrived second and never become the
         // active binding. Its finish still belongs in the ownership decision.
         val client = run.clientTurnId ?: mapped ?: run.turnId?.let { runOwners[run.botId to it] }?.takeIf {
-            val candidate = sentTurns[it]
-            candidate != null && !candidate.handOff && (candidate.awaitingOwner || awaitingCorrection(it, at))
+            sentTurns[it]?.handOff == false
         }
         if (mapped != null && mapped != client) return emptyList()
         val correction = client?.let { corrections.of(it) }
         val turn = client?.let { sentTurns[it] }
         if (client == null || (turn == null && correction == null)) {
-            // A competing start can make every request appear bound while
-            // the real run's clientless finish is still waiting for its start.
-            val awaitingStart = sentTurns.any { (id, pending) ->
-                pending.bot.id == run.botId && !pending.parked && (pending.backendId == null ||
-                    pending.awaitingOwner || (!pending.handOff && awaitingCorrection(id, at)))
-            }
-            if (!awaitingStart && corrections.waiting(run.botId) == null) run.turnId?.let { earlyMessages.remove(run.botId to it) }
+            discardUnclaimedReplies(run.botId)
             return emptyList()
         }
         if ((correction?.bot ?: turn?.bot)?.id != run.botId || turn?.parked == true) return emptyList()
@@ -2862,7 +2866,6 @@ class CallEngine(private val callId: String) {
             val key = run.botId to run.turnId
             val owned = runOwners[key] == client
             if (owned && correction?.turnId == null && turn?.handOff != true &&
-                (correction != null || turn?.awaitingOwner == true || awaitingCorrection(client, at)) &&
                 uniqueRun(run.botId, client) != run.turnId) {
                 turn?.awaitingOwner = true
                 return emptyList()
@@ -3152,6 +3155,7 @@ class CallEngine(private val callId: String) {
         if (!turn.handOff && bargeIn.active && client in interruptedJobs) answeredDuringSpeech[client] = turn
         turn.completion?.let { asides.finished(client, JudgeQueue.FinishedTarget(it, utteranceId)) }
         replies.remove(client)
+        discardUnclaimedReplies(turn.bot.id)
         return turn.bot
     }
 
