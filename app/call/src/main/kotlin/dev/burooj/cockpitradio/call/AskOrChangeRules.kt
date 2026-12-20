@@ -157,12 +157,11 @@ object AskOrChangeRules {
         }
     }
 
-    // The condition can span a clause ("after I have had a chance to approve").
-    // An explicit "only after" reserves the decision even without an approval verb.
+    // Don't try to guess the verb in a future decision ("once I ... sign it off").
+    // A possessive can be separated from the permission by qualifiers too.
     private val RESERVED_APPROVAL = Regex(
-        """\b(?:only (?:after|once|when|if)|(?:after|before|until|when|once|if|unless) (?:i|we)\b.*\b""" +
-            """(?:approved?|confirm(?:ed)?|sign(?:ed)? off|say|tell|give|ok|okay|consent|authorize)|""" +
-            """(?:my|our) (?:approval|permission|consent|authorization|confirmation|go ahead|sign off|ok|okay))\b"""
+        """\b(?:only (?:after|once|when|if)|(?:after|before|until|when|once|if|unless) (?:i|we|my|our)|""" +
+            """(?:my|our) (?:ok|okay|(?:.* )?(?:approval|permission|consent|authorization|confirmation|go ahead|sign off)))\b"""
     )
 
     // A name chooses the bot, not the object. Check before admitting a job
