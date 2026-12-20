@@ -251,7 +251,7 @@ object ContractCodec {
                     val choice = o.string("choice") ?: return@mapNotNull null
                     CardChoice(choice, o.string("label") ?: choice, o.string("style") ?: "")
                 },
-                at,
+                at, id("client_message_id"),
             )
             "approval.resolved" -> ConversationEvent.ApprovalResolved(
                 seq, bot, d.string("approval_id") ?: "", d.string("choice"), d.string("outcome") ?: "answered", at,
@@ -259,7 +259,7 @@ object ContractCodec {
             "question.asked" -> ConversationEvent.QuestionAsked(
                 seq, bot, d.string("question_id") ?: "", turnId, d.string("text") ?: "",
                 (d["choices"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
-                d.bool("multi_select") ?: false, at,
+                d.bool("multi_select") ?: false, at, id("client_message_id"),
             )
             "question.answered" -> ConversationEvent.QuestionAnswered(
                 seq, bot, d.string("question_id") ?: "", d.string("answer"), d.string("outcome") ?: "answered", at,

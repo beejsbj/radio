@@ -353,7 +353,7 @@ class CorrectionWorkTimelineTest {
         call.emailSam(finishesAnyway = true)
         call.backend.works("otto", "email Alex", reply = "Sending it to Alex instead.", effectAfterMs = 100)
         call.says("actually, send it to Alex instead", pressAt = 4_000)
-        call.at(5_500) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "retired", "call-1-turn-1", "cancelled")) }
+        call.at(5_500) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "retired", "another", "cancelled")) }
         call.at(5_600) { CallEvent.Run(it, RunEvent.TurnCompleted("rose", "t_1", "another", "failure")) }
         call.at(9_500) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", null, "success")) }
         call.says(freshEmail, 30_000)
@@ -374,7 +374,8 @@ class CorrectionWorkTimelineTest {
 
     @Test fun aDisputeAfterTheStopSignalCannotReleaseTheChange() {
         for (event in listOf(RunEvent.TurnStarted("otto", "t_1", "another"),
-            RunEvent.TurnCompleted("otto", "t_1", "another", "failure"))) {
+            RunEvent.TurnCompleted("otto", "t_1", "another", "failure"),
+            RunEvent.TurnCompleted("otto", "retired", "call-1-turn-1", "cancelled"))) {
             val call = call()
             call.emailSam(finishesAnyway = true)
             call.says("actually, send it to Alex instead", pressAt = 4_000)

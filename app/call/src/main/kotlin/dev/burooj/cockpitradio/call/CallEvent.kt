@@ -209,6 +209,7 @@ sealed interface RunEvent {
         val text: String,
         val choices: List<String> = listOf(SpokenApprovals.ONCE, SpokenApprovals.DENY),
         val turnId: String? = null,
+        val clientTurnId: String? = null,
     ) : RunEvent
 
     /** The bot asks Burooj something (T-218). [choices] are the answers it takes; empty means any words.
@@ -220,6 +221,7 @@ sealed interface RunEvent {
         val choices: List<String> = emptyList(),
         val multiSelect: Boolean = false,
         val turnId: String? = null,
+        val clientTurnId: String? = null,
     ) : RunEvent
 
     /** An approval or question stopped waiting, however it ended (T-218): answered with [answer] (the approval's

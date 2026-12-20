@@ -892,6 +892,14 @@ class CockpitAdapter(BasePlatformAdapter):
 
     # Approval and question cards (T-222) -------------------------------------------------------
 
+    def _card_run(self, bot_id: str) -> dict[str, Any]:
+        """Snapshot both IDs when publishing. A card can reach Radio long after a reset."""
+        turn_id = self._turn_id(bot_id)
+        event = self._turn_events.get(bot_id)
+        if turn_id and event and event.message_id:
+            return {"turn_id": turn_id, "client_message_id": event.message_id}
+        return {"turn_id": turn_id}
+
     async def _send_exec_approval_prompt(self, prompt: ExecApprovalPrompt) -> SendResult:
         """The gateway's dangerous-command approval, as a card on the bot's stream. The base class
         built the text and the choices; a tap comes back through ``answer_approval``."""
@@ -901,7 +909,7 @@ class CockpitAdapter(BasePlatformAdapter):
                                          tuple(prompt.choices))
         self.hub.publish(bot_id, contract.APPROVAL_REQUESTED, {
             "approval_id": approval_id,
-            "turn_id": self._turn_id(bot_id),
+            **self._card_run(bot_id),
             "text": prompt.text,
             "command": prompt.command,
             "description": prompt.description,
@@ -982,7 +990,7 @@ class CockpitAdapter(BasePlatformAdapter):
         labels = tuple(str(c) for c in (choices or []))
         self._cards[question_id] = _Card("question", bot_id, session_key, clarify_id, labels, multi=multi and bool(labels))
         self.hub.publish(bot_id, contract.QUESTION_ASKED, {
-            "question_id": question_id, "turn_id": self._turn_id(bot_id), "text": question,
+            "question_id": question_id, **self._card_run(bot_id), "text": question,
             "choices": list(labels), "multi_select": multi})
         return SendResult(success=True, message_id=question_id)
 

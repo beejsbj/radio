@@ -99,6 +99,7 @@ sealed interface ConversationEvent {
         val description: String,
         val choices: List<CardChoice>,
         override val at: String = "",
+        val clientMessageId: String? = null,
     ) : ConversationEvent
 
     /** The approval closed: answered with [choice] (null when answered elsewhere), expired or withdrawn ([outcome]). */
@@ -121,6 +122,7 @@ sealed interface ConversationEvent {
         val choices: List<String>,
         val multiSelect: Boolean,
         override val at: String = "",
+        val clientMessageId: String? = null,
     ) : ConversationEvent
 
     /**

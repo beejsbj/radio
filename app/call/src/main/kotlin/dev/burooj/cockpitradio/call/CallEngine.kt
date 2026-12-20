@@ -143,11 +143,16 @@ class CallEngine(private val callId: String) {
         override fun cue(cue: Cue) = this@CallEngine.cue(cue)
     }, ::currentRun)
 
-    private fun currentRun(botId: String, turnId: String, requestedAt: Long): Boolean {
+    private fun currentRun(botId: String, turnId: String, requestedAt: Long, cardClient: String?): Boolean {
         val key = botId to turnId
         if (key !in startedRuns || key in runEnds) return false
         val client = runOwners[key] ?: return false
         val turn = sentTurns[client] ?: return false
+        // Receipt time cannot distinguish a delayed old card from a new one.
+        // With an older plugin, wait for the two jobs to be distinguishable.
+        if (cardClient != null) {
+            if (cardClient != client) return false
+        } else if (corrections.awaitingStart(botId).isNotEmpty() || directRun(botId, client) != turnId) return false
         // A card already on the phone cannot belong to a later request.
         return turn.bot.id == botId && turn.sentAt <= requestedAt && uniqueRun(botId, client) == turnId &&
             corrections.of(client) == null && corrections.waiting(botId) == null
@@ -468,6 +473,11 @@ class CallEngine(private val callId: String) {
     private val addressedEnds = mutableSetOf<Pair<String, String>>()
 
     private fun recordOwner(key: Pair<String, String>, client: String?): Boolean {
+        // The stop route addresses a run, not a client. A second run for
+        // that client makes even an already-finished response ambiguous.
+        client?.let { corrections.of(it) }?.takeIf {
+            it.bot.id == key.first && it.turnId != null && it.turnId != key.second
+        }?.disputeTarget()
         if (key !in runOwners) runOwners[key] = client
         if (runOwners[key] == client) return true
         disputeRun(key)
@@ -477,10 +487,7 @@ class CallEngine(private val callId: String) {
     private fun disputeRun(key: Pair<String, String>) {
         runOwners[key] = null
         runEnds[key]?.dispute()
-        corrections.byTurn(key.first, key.second)?.apply {
-            disputedTarget = true
-            finishDeadline = null
-        }
+        corrections.byTurn(key.first, key.second)?.disputeTarget()
         // Retire the binding immediately. A clientless message or finish can
         // arrive before the surviving start, even after a rejected correction.
         val client = clientFor(key.first, key.second) ?: return
@@ -3061,7 +3068,7 @@ class CallEngine(private val callId: String) {
     private fun replyForRelease(client: String): RunEvent.BotMessage? {
         val turn = sentTurns[client] ?: return null
         val message = replies[client]?.latest ?: return null
-        if (turn.completion?.disputed == true) return null
+        if (turn.silentOutcome != null || turn.completion?.disputed == true) return null
         if (turn.parked && !turn.handOff && !turn.settledBeforeRestart) {
             val id = message.turnId ?: return null
             if (turn.completion == null) return null

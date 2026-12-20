@@ -31,7 +31,7 @@ class SpokenApprovalsUnitTest {
                 override fun say(at: Long, bot: CallBot, text: String, reading: Boolean) =
                     listOf<CallAction>(CallAction.Speak("prompt-" + ++said, text, bot.voice))
                 override fun cue(cue: Cue) = emptyList<CallAction>()
-            }) { _, id, _ -> id == owner }.apply { startedLocked = false }
+            }) { _, id, _, _ -> id == owner }.apply { startedLocked = false }
             prompts.replaced(100, "otto", "email", null)
             prompts.requested(200, otto, approval("a").copy(turnId = "old"))
             prompts.requested(300, otto, approval("b").copy(turnId = "timer"))
@@ -52,6 +52,16 @@ class SpokenApprovalsUnitTest {
             assertEquals(listOf(CallAction.AnswerApproval("otto", "b", true)),
                 prompts.judged(5_600, fresh.questionId, JudgeAnswer.YesOrNo.Yes)!!.filterIsInstance<CallAction.AnswerApproval>())
         }
+    }
+
+    @Test fun aSecondRunForTheReplacedRequestCannotAskForAnAnswer() {
+        cards.replaced(100, "otto", "email", "original")
+        cards.requested(200, otto, approval("late").copy(turnId = "other", clientTurnId = "email"))
+        cards.requested(300, otto, RunEvent.QuestionAsked("otto", "recipient", "Who?", turnId = "other",
+            clientTurnId = "email"))
+        assertTrue(cards.quiet(400).isEmpty())
+        cards.requested(500, otto, approval("fresh").copy(turnId = "timer", clientTurnId = "next"))
+        assertTrue(cards.quiet(600).filterIsInstance<CallAction.Speak>().single().text.contains("fresh"))
     }
 
     @Test fun anOverlappedReadingCannotRearmOnItsOldFinish() {

@@ -26,7 +26,16 @@ class CorrectionRecoveryTest {
         for (fallback in listOf(false, true)) freshApproval(4_000, reverse = true, fallback = fallback)
     }
 
-    private fun freshApproval(startDelay: Long, locked: Boolean = false, reverse: Boolean = false, fallback: Boolean = false) {
+    @Test fun aLateApprovalNeedsMoreThanTheOnlyStartAfterReset() {
+        for (fallback in listOf(false, true)) for (legacy in listOf(false, true)) {
+            freshApproval(10_000, reverse = true, fallback = fallback, delayed = true, legacy = legacy)
+        }
+    }
+
+    private fun freshApproval(
+        startDelay: Long, locked: Boolean = false, reverse: Boolean = false, fallback: Boolean = false,
+        delayed: Boolean = false, legacy: Boolean = false,
+    ) {
         val otto = CallBot("otto", "Otto")
         val first = "Otto, email Sam the report"
         val fresh = "Otto, set a timer"
@@ -41,7 +50,8 @@ class CorrectionRecoveryTest {
                 listOf(otto), ownVoice = true, startedLocked = locked, protectDirect = true) }
             if (fallback) at(100) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
             ticks(untilMs = 85_000)
-            backend.works("otto", "email", asks = "send to Sam", startAfterMs = 500_000)
+            backend.works("otto", "email", asks = "send to Sam", startAfterMs = 500_000,
+                cardAfterMs = if (delayed) 56_000 else 500, legacyCard = legacy)
             backend.works("otto", "timer", asks = "set a timer", startAfterMs = startDelay)
             burooj.says(first, 1_000, 1_800)
             burooj.says("Otto, actually, email Alex instead", 6_000, 6_800)
@@ -52,6 +62,9 @@ class CorrectionRecoveryTest {
                 at(58_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_1", "reset-turn-2")) }
                 at(64_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_1", "reset-turn-1")) }
             }
+            // Only the incorrect start is visible when the delayed card arrives
+            // at 58.35 s. This yes must not approve the old email.
+            if (delayed) burooj.says("yes", 62_000, 62_600)
             burooj.says("yes", 70_000, 70_600)
         }.run(untilMs = 85_000)
         assertEquals(listOf(first, fresh), call.backend.received.map { it.text })

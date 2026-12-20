@@ -37,6 +37,12 @@ internal class Corrections {
         // The stop was sent, but the run ID no longer identifies the request.
         // Keep this through restart even when the stream forgets the dispute.
         var disputedTarget = false
+            private set
+
+        fun disputeTarget() {
+            disputedTarget = true
+            finishDeadline = null
+        }
         var warned = false
         var released = false
     }

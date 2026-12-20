@@ -304,6 +304,7 @@ class ScriptedBackend {
         data class Job(
             val name: String, val asks: String?, val effectAfterMs: Long, val reply: String, val replyAfterMs: Long,
             val streamLagMs: Long, val finishesAnyway: Boolean, val startAfterMs: Long,
+            val cardAfterMs: Long, val legacyCard: Boolean,
         ) : Answer
     }
 
@@ -335,7 +336,7 @@ class ScriptedBackend {
     internal var report: (Long, (Long) -> CallEvent) -> Unit = { _, _ -> }
 
     /**
-     * [botId]'s next turn runs job [name] (T-313). It asks for approval of [asks] first, if given, half a second in;
+     * [botId]'s next turn runs job [name] (T-313). It asks for approval of [asks] first, if given, after [cardAfterMs];
      * its effect happens [effectAfterMs] after the turn was sent (or [CARD_ANSWER_MS] after an approval), unless it was
      * stopped first. [replyAfterMs] after the effect the run ends with [reply], which the stream carries [streamLagMs]
      * later. A denied approval ends it with no effect. With [finishesAnyway], a stop answered "stopping" comes too late:
@@ -344,8 +345,10 @@ class ScriptedBackend {
     fun works(
         botId: String, name: String, reply: String = "Done.", effectAfterMs: Long = 6_000, replyAfterMs: Long = 1_000,
         asks: String? = null, streamLagMs: Long = 0, finishesAnyway: Boolean = false, startAfterMs: Long = 80,
+        cardAfterMs: Long = 500, legacyCard: Boolean = false,
     ) {
-        queue(botId) += Answer.Job(name, asks, effectAfterMs, reply, replyAfterMs, streamLagMs, finishesAnyway, startAfterMs)
+        queue(botId) += Answer.Job(name, asks, effectAfterMs, reply, replyAfterMs, streamLagMs, finishesAnyway,
+            startAfterMs, cardAfterMs, legacyCard)
     }
 
     private val answers = mutableMapOf<String, ArrayDeque<Answer>>()
@@ -515,7 +518,8 @@ class ScriptedBackend {
                 val job = Running(botId, turnId, answer, turns.toLong().takeIf { kind == TurnKind.HandOff }).also { running[turnId] = it }
                 listOf(started) + if (answer.asks != null) {
                     job.cardId = "a_$turnId"
-                    listOf(now + 500 to RunEvent.ApprovalRequested(botId, "a_$turnId", answer.asks, turnId = turnId))
+                    listOf(now + answer.cardAfterMs to RunEvent.ApprovalRequested(botId, "a_$turnId", answer.asks,
+                        turnId = turnId, clientTurnId = clientTurnId.takeUnless { answer.legacyCard }))
                 } else {
                     listOf(now + answer.effectAfterMs to RunEvent.Tool(botId, turnId, EFFECT, finished = true))
                 }

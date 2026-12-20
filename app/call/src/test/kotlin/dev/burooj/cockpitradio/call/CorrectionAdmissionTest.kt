@@ -207,18 +207,23 @@ class CorrectionAdmissionTest {
     }
 
     @Test fun anInterruptedFinishAfterALostStopTargetCannotConfirmCancellation() {
-        for (fallback in listOf(false, true)) {
+        for (fallback in listOf(false, true)) for (secondRun in listOf(false, true)) for (late in listOf(false, true)) {
             val offset = if (fallback) 15_000L else 0L
             val id = if (fallback) "t_2" else "t_1"
             val call = deadline(start = 21_000, afterFallback = fallback)
+            call.backend.stopAnswerLost = late
             // The stop goes at 25.15 s. Dispute the ID before the backend's
             // interruption at 25.30 s, then replay that end with no client.
-            call.at(offset + 25_260) { CallEvent.Run(it, RunEvent.TurnStarted("otto", id, "other")) }
+            val rival = if (secondRun) RunEvent.TurnStarted("otto", "another", first)
+                else RunEvent.TurnStarted("otto", id, "other")
+            call.at(offset + 25_260) { CallEvent.Run(it, rival) }
+            if (late) call.at(offset + 29_000) { CallEvent.TurnStopped(it, "otto", id, TurnStopOutcome.AlreadyFinished) }
             call.at(offset + 26_000) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", id, null, "interrupted")) }
             call.run(untilMs = offset + 70_000)
             assertEquals(listOf((offset + 25_150) to first), call.backend.stopped)
             assertEquals(mapOf("timer" to 1), call.backend.effects)
-            assertTrue(call.speaker.spoken.none { it.text.startsWith(Corrections.STOPPED) })
+            assertTrue(call.speaker.spoken.none { it.text.startsWith(Corrections.STOPPED) ||
+                it.text.startsWith("The original run finished.") })
             assertEquals(1, call.speaker.spoken.count { it.text.startsWith(Corrections.RECOVERY) })
         }
     }
@@ -274,6 +279,20 @@ class CorrectionAdmissionTest {
                 assertTrue(call.backend.stopped.isEmpty())
                 assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
             }
+        }
+    }
+
+    @Test fun endDuringAdmissionCanSaveOnlyAPlayableReply() {
+        for (restart in listOf(false, true)) for (outcome in listOf("cancelled", "failure", "success")) {
+            val call = deadline(start = 21_000, reject = true)
+            val words = "Sent to Sam."
+            call.at(24_100) { CallEvent.Run(it, RunEvent.BotMessage("otto", "t_1", "draft", words, true)) }
+            call.at(24_150) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", first, outcome)) }
+            if (restart) call.at(24_200) { CallEvent.Run(it, RunEvent.BackendRestarted("otto")) }
+            call.at(24_500) { CallEvent.EndRequested(it) }
+            call.run(untilMs = 26_000)
+            assertTrue(call.speaker.spoken.none { it.text == words })
+            assertEquals(if (outcome == "success") 1 else 0, call.transcript.count { it.text == words })
         }
     }
 
