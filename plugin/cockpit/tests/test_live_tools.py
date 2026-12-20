@@ -95,6 +95,29 @@ def _call(tools, name, arguments=None):
 # The tools ----------------------------------------------------------------------------------------
 
 
+def test_calendar_text_cannot_be_forwarded_to_geocoding():
+    sources = Sources()
+    tools = sources.tools()
+    private = _call(tools, "calendar")["events"][0]["place"]
+    for place in (private, "Hamilton " + private, "Hamilton", "Confidential appointment"):
+        target = sources.tools(live_tools.ToolSettings()) if place == "Hamilton" else tools
+        with pytest.raises(live_tools.ToolBadArguments) as refused:
+            _call(target, "weather", {"place": place})
+        assert place not in str(refused.value)
+    assert not sources.fetched
+
+
+def test_weather_only_sends_the_configured_name():
+    settings, problems = live_tools.settings_from_config({"cities": ["Hamilton"]})
+    assert not problems
+    sources = Sources()
+    _call(sources.tools(settings), "weather", {"place": " HAMILTON "})
+    assert sources.fetched[0][1]["name"] == "Hamilton"
+    for invalid in ("Hamilton", ["Hamilton", None], [" "], ["x" * 101]):
+        settings, problems = live_tools.settings_from_config({"cities": invalid})
+        assert problems and not settings.cities
+
+
 def test_weather_units_request_matches_the_labels():
     sources = Sources()
     _call(sources.tools(), "weather")

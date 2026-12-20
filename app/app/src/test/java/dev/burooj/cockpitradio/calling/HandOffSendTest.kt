@@ -331,6 +331,43 @@ class HandOffSendTest {
     @Test fun aWithdrawalWithoutDataStillBreaksEvidence() = replay("complete", 1, damage = "empty")
     @Test fun aCorrectionWithoutDataStillBreaksEvidenceInDirect() = replay("complete", 1, direct = true, damage = "empty")
 
+    @Test fun aDraftCannotBorrowTheCorrectionsCursor() = revisionReplay(damaged = true)
+    @Test fun aDraftCannotBorrowTheCorrectionsCursorInDirect() = revisionReplay(damaged = true, direct = true)
+    @Test fun intactPositionsReadOnlyTheVerifiedCorrection() = revisionReplay(damaged = false)
+
+    private fun revisionReplay(damaged: Boolean, direct: Boolean = false) {
+        start()
+        if (direct) step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        MockWebServer().use { server ->
+            server.start()
+            fun response(body: String) = MockResponse.Builder().addHeader("X-Cockpit-Epoch", "e")
+                .addHeader("X-Cockpit-Replay", "complete").body(body).build()
+            fun words(id: Int, seq: Int, text: String) = "id: $id\nevent: message.completed\ndata: " +
+                """{"type":"message.completed","seq":$seq,"bot":"otto","data":{"message_id":"m","turn_id":"a","text":"$text"}}""" + "\n\n"
+            server.enqueue(response(words(2, if (damaged) 3 else 2, "Added milk.")))
+            val client = HermesBackend(server.url("/cockpit/v0").toString(), deviceKey = { "fixture" })
+            var cursor = 1L
+            fun follow() = runBlocking {
+                client.events("otto", StreamCursor("e", cursor)).collect { event ->
+                    if (event.seq > 0) cursor = event.seq
+                    report(event.toRunEvent())
+                }
+            }
+            follow()
+            assertEquals(if (damaged) 1L else 2L, cursor)
+            val finish = "id: 4\nevent: turn.completed\ndata: " +
+                """{"seq":4,"type":"turn.completed","bot":"otto","data":{"turn_id":"a","client_message_id":"$first","outcome":"success","outcome_confirmed":true,"verified_result_seq":3}}""" + "\n\n"
+            server.enqueue(response(words(3, 3, "Rejected.") + finish))
+            follow()
+            server.takeRequest()
+            assertTrue(server.takeRequest().target.endsWith(if (damaged) "?after=1" else "?after=2"))
+        }
+        val line = if (direct) actions.filterIsInstance<CallAction.Speak>().single().text else spoken.single()
+        if (damaged) assertTrue(line, "check before repeating" in line) else assertEquals("Otto says: Rejected.", line)
+        assertEquals(if (damaged) 0 else 1, marked.size)
+        assertEquals(1, sends.size)
+    }
+
     @Test fun aBooleanTypeCannotHideANamedWithdrawal() = replay("complete", 1, damage = "type")
     @Test fun aContradictoryTypeCannotHideANamedWithdrawalInDirect() =
         replay("complete", 1, direct = true, damage = "type")
