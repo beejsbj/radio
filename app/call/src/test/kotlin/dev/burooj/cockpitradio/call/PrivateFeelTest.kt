@@ -80,9 +80,10 @@ class PrivateFeelTest {
     }
 
     @Test fun aFollowingAttributionKeepsTheExampleInTheTurn() {
-        for (hit in listOf(null, 2_200L, 2_650L)) {
+        for (hit in listOf(null, 2_200L, 2_650L)) for (split in listOf(false, true)) {
             val call = call(CallMode.Direct)
-            call.burooj.says("Radio, that felt off", 1_000, 2_000)
+            if (split) call.burooj.says("Radio,", 100, 700, TurnModelSays.Incomplete)
+            call.burooj.says(if (split) "that felt off" else "Radio, that felt off", 1_000, 2_000)
             if (hit != null) call.at(hit) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
             call.burooj.says("is the example she gave me", 2_700, 3_800)
             call.run(untilMs = 9_000)
@@ -198,14 +199,8 @@ class PrivateFeelTest {
     @Test fun aLateIncompleteVerdictCannotAuthorizeWords() = unfinished {
         at(10_000) { CallEvent.TurnModelVerdict(it, pausedAt = 9_000, complete = false) }
     }
-
-    @Test fun silenceCannotSubstituteForAMissingVerdict() = unfinished(TurnModelSays.Incomplete) {
-        burooj.turnModelMs = 1_800
-    }
-
-    @Test fun aConditionAfterAPauseCannotAuthorizeWords() = unfinished {
-        burooj.says("Only after I confirm", 9_700, 11_500)
-    }
+    @Test fun silenceCannotSubstituteForAMissingVerdict() = unfinished(TurnModelSays.Incomplete) { burooj.turnModelMs = 1_800 }
+    @Test fun aConditionAfterAPauseCannotAuthorizeWords() = unfinished { burooj.says("Only after I confirm", 9_700, 11_500) }
 
     @Test fun reconnectBeforeOrAfterTheTranscriptCannotAuthorizeWords() {
         for ((loss, back) in listOf(9_200L to 9_500L, 10_000L to 10_500L)) unfinished {
@@ -343,16 +338,16 @@ class PrivateFeelTest {
     }
 
     @Test fun aQuotedSplitMarkerCannotAuthorizeAnImmediateRequest() {
-        for (mode in listOf(CallMode.Direct, CallMode.Live)) for (quoted in listOf(false, true)) {
+        for (mode in listOf(CallMode.Direct, CallMode.Live)) for (quote in listOf("before", "after", null)) {
             val call = answering(mode, BargeInStyle.Off)
-            if (quoted) call.burooj.says("She said", 6_000, 7_000)
+            if (quote == "before") call.burooj.says("She said", 6_000, 7_000)
             call.burooj.says("Radio", 7_700, 8_700)
             call.burooj.says("that felt off", 9_400, 10_400)
             if (mode == CallMode.Live) call.at(11_050) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
-            call.burooj.says("Include what we just said", 11_100, 12_100)
+            call.burooj.says(if (quote == "after") "is the example she gave me" else "Include what we just said", 11_100, 12_100)
             call.run(untilMs = 15_000)
-            assertEquals(if (quoted) 0 else 1, call.marks.size)
-            assertEquals(!quoted, call.actions.any { (it.value as? CallAction.IncludeFeedbackWords)?.allowed == true })
+            assertEquals(if (quote == null) 1 else 0, call.marks.size)
+            assertEquals(quote == null, call.actions.any { (it.value as? CallAction.IncludeFeedbackWords)?.allowed == true })
         }
     }
 
