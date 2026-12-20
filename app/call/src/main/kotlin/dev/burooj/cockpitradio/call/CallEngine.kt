@@ -349,7 +349,7 @@ class CallEngine(private val callId: String) {
         var heard: Boolean = false,
         val relay: Relay? = null,
         var handedOff: Boolean = false,
-        /** A later answer closed this question. The old request is no longer pending Direct delivery. */
+        /** A closed question or revoked report can no longer transfer to Direct. */
         var retired: Boolean = false,
     )
 
@@ -752,7 +752,7 @@ class CallEngine(private val callId: String) {
                 val next = liveTurns.firstOrNull()
                 val result = next?.relay?.takeIf { it.reply != null }?.pending
                 val turn = if (result === live.localResult) liveTurns.removeFirstOrNull() else null
-                if (result != null && turn != null && turn.heard) finishedReading(turn.id, at)
+                if (result != null && turn != null && turn.heard && !turn.retired) finishedReading(turn.id, at)
                 // The reply that was to ask whether to pass a line on: his next yes answers it only if it did (round 4).
                 // One that didn't leaves the question unasked, so a yes to it is told as not passed (round 5).
                 question?.let { q ->
@@ -1893,11 +1893,19 @@ class CallEngine(private val callId: String) {
         fun matches(m: RunEvent.BotMessage?) = m?.botId == deletion.botId && m.messageId == deletion.messageId
         earlyMessages.values.removeAll { it.removeIfWithdrawn(deletion, disputed) }
         replies.values.removeAll { it.removeIfWithdrawn(deletion, disputed) }
-        // The player may already have claimed this reading. Keep its place in that case.
+        revokeReadings(::matches)
+    }
+
+    private fun revokeReadings(matches: (RunEvent.BotMessage?) -> Boolean) {
+        // A claimed reading keeps its callback slot. It cannot clear repeat protection
+        // or create a second reading if Live fails while synthesizing the first.
         liveTurns.removeAll { turn ->
-            val relay = turn.relay
-            relay != null && matches(relay.reply) && relay.pending.withdraw()
+            val relay = turn.relay ?: return@removeAll false
+            if (!matches(relay.reply)) return@removeAll false
+            turn.retired = true
+            relay.pending.withdraw()
         }
+        lostResults.removeAll { matches(it.reply) }
     }
 
     private fun run(event: CallEvent.Run): List<CallAction> {
@@ -1922,8 +1930,7 @@ class CallEngine(private val callId: String) {
                             if (sentTurns[bound]?.handOff == true) replies.remove(bound)
                         }
                         fun belongs(m: RunEvent.BotMessage?) = m?.botId == run.botId && m.turnId == run.turnId
-                        liveTurns.removeAll { it.relay?.let { r -> belongs(r.reply) && r.pending.withdraw() } == true }
-                        lostResults.removeAll { belongs(it.reply) }
+                        revokeReadings(::belongs)
                         return emptyList()
                     }
                 }
@@ -2354,8 +2361,6 @@ class CallEngine(private val callId: String) {
 
     /** The next reply that was waiting for the one playing to end (N1). */
     private fun nextReply(at: Long): List<CallAction> {
-        // A withdrawal can arrive after the player claims the reading but before fallback.
-        lostResults.removeAll { it.reply?.let { m -> m.botId to m.messageId in withdrawn } == true }
         if (!holdHandOff() && liveTurns.isEmpty()) lostResults.firstOrNull { !heldBack(at, it.sentAt) }?.let { result ->
             lostResults.remove(result)
             return readResult(at, result)
