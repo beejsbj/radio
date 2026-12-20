@@ -821,6 +821,7 @@ class VoiceFront(
      */
     override fun speak(
         utteranceId: String, text: String, voice: String, cutIfDucked: Boolean, verifiedResult: Boolean,
+        beginPlayback: () -> Boolean,
     ) {
         val handedAt = clock()
         stopPlayback()
@@ -891,7 +892,7 @@ class VoiceFront(
                                     // its track was being made reports no start, plays nothing, doesn't touch
                                     // the track field (it may hold the next reply's) and frees what it made.
                                     val current = synchronized(playbackLock) {
-                                        (playingId.get() == utteranceId).also { current ->
+                                        (playingId.get() == utteranceId && beginPlayback()).also { current ->
                                             if (current) {
                                                 t = made
                                                 track = made
@@ -903,6 +904,7 @@ class VoiceFront(
                                         }
                                     }
                                     if (!current) {
+                                        failed = "Playback cancelled before first audio"
                                         runCatching { made.release() }
                                         return@renderPiece
                                     }

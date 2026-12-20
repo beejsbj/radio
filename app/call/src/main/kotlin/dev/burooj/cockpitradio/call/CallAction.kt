@@ -1,5 +1,6 @@
 package dev.burooj.cockpitradio.call
 
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /** Shared by the engine and the socket for one unanswered turn. A read can race
@@ -103,7 +104,13 @@ sealed interface CallAction {
         val utteranceId: String, val text: String, val voice: String, val cutIfDucked: Boolean = false,
         /** Only a verified Live hand-off carried over to Direct gets the same two notes. */
         val verifiedResult: Boolean = false,
-    ) : CallAction
+    ) : CallAction {
+        // Speech can start while the track is being made, or Started can still
+        // be on its way to the engine. Only one side can take the first frame.
+        private val pending = if (verifiedResult) AtomicBoolean(true) else null
+        fun beginPlayback() = pending?.getAndSet(false) ?: true
+        internal fun deferReport() = pending?.getAndSet(false) == true
+    }
 
     /**
      * The bot did not answer [clientTurnId]: its turn failed or was cancelled, ended with nothing

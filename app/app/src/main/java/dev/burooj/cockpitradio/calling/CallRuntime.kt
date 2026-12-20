@@ -631,7 +631,7 @@ class CallRuntime(
             }
             is CallAction.Speak -> voice.speak(
                 action.utteranceId, action.text, action.voice,
-                cutIfDucked = action.cutIfDucked, verifiedResult = action.verifiedResult,
+                cutIfDucked = action.cutIfDucked, verifiedResult = action.verifiedResult, beginPlayback = action::beginPlayback,
             )
             is CallAction.AskJudge -> scope.launch {
                 val answer = try {

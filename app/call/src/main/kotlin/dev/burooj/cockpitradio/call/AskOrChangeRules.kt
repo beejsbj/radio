@@ -191,7 +191,7 @@ object AskOrChangeRules {
     // without any particular conjunction. A bare "yes", "okay" or "go ahead" can also
     // be conversational, so require context for those words alone.
     private val RESERVED_APPROVAL = Regex(
-        """\b(?:only (?:after|once|when)|(?:after|before|until|when|once|if|unless) (?:i|we|my|our)|""" +
+        """\b(?:only (?:with|on|upon|at|after|once|when)|blessing|say so|(?:after|before|until|when|once|if|unless) (?:i|we|my|our)|""" +
             """subject to|pending|provided|assuming|contingent on|clearance|approv(?:al|es?|ed|ing)|permission|consent|""" +
             """authori[sz](?:ation|es?|ed|ing)|confirmation|green light|signoff|sign(?:s|ed|ing)? (?:it )?off|""" +
             """(?:say|says|said|saying) (?:yes|ok|okay)|(?:yes|ok|okay) in writing|""" +

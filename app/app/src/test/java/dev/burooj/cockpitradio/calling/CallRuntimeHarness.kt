@@ -167,9 +167,11 @@ class FakeCallVoice(
 
     override fun speak(
         utteranceId: String, text: String, voice: String, cutIfDucked: Boolean, verifiedResult: Boolean,
+        beginPlayback: () -> Boolean,
     ) {
         said += Said(utteranceId, text, voice, cutIfDucked, verifiedResult)
         player.execute {
+            if (!beginPlayback()) return@execute
             playing = utteranceId
             heard.onPlayback(utteranceId, started = true, finished = false)
             if (!holdPlayback) finish(utteranceId)

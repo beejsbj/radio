@@ -342,9 +342,11 @@ class CallEngine(private val callId: String) {
     private val finishes = mutableMapOf<Pair<String, Long>, RunEvent.TurnCompleted>()
 
     // Keep the message identity until Direct playback ends, including after transfer.
-    private var playingReport: RunEvent.BotMessage? = null
+    private class DirectReport(val action: CallAction.Speak, val result: LostResult)
+    private var playingReport: DirectReport? = null
     private var playing: String? = null
         set(value) {
+            playingReport?.action?.deferReport()
             playingReport = null
             field = value
         }
@@ -1602,6 +1604,14 @@ class CallEngine(private val callId: String) {
         // Direct replies only: the live voice (T-225) plays through its own player, which duck and cut don't reach.
         // Until that player can, speech over it is left to the turn rules, as before T-217 (noted on T-217).
         val reply = playing ?: return emptyList()
+        // Before the first frame there is nothing to interrupt. Keep the
+        // reading revocable and its job unread until the caller has finished.
+        val report = playingReport
+        if (report != null && startedReading != reply && report.action.deferReport()) {
+            lostResults.addFirst(report.result)
+            playing = null
+            return listOf(CallAction.StopPlayback)
+        }
         return when (settings.bargeIn) {
             BargeInStyle.Off -> emptyList()
             BargeInStyle.DuckThenJudge, BargeInStyle.StopAtOnce ->
@@ -1900,7 +1910,7 @@ class CallEngine(private val callId: String) {
         fun conflicts(m: RunEvent.BotMessage?) = m != null && m.botId == edit.botId &&
             m.messageId == edit.messageId && m.turnId != edit.turnId
         return replies.values.any { conflicts(it.latest) } || earlyMessages.values.any { conflicts(it.latest) } ||
-            liveTurns.any { conflicts(it.relay?.reply) } || lostResults.any { conflicts(it.reply) } || conflicts(playingReport)
+            liveTurns.any { conflicts(it.relay?.reply) } || lostResults.any { conflicts(it.reply) } || conflicts(playingReport?.result?.reply)
     }
 
     private fun withdraw(deletion: RunEvent.MessageDeleted, disputed: Boolean = false): List<CallAction> {
@@ -1926,7 +1936,7 @@ class CallEngine(private val callId: String) {
             relay.pending.withdraw()
         }
         lostResults.removeAll { matches(it.reply) }
-        if (!matches(playingReport)) return emptyList()
+        if (!matches(playingReport?.result?.reply)) return emptyList()
         // A late Finished for this utterance must never release its retry key.
         playing = null
         startedReading = null
@@ -2210,17 +2220,17 @@ class CallEngine(private val callId: String) {
     ): List<CallAction> {
         val utteranceId = "$callId-say-${++utteranceCount}"
         playing = utteranceId
-        playingReport = report
-        val verifiedResult = report != null
+        val speech = CallAction.Speak(utteranceId, reply, to.voice, verifiedResult = report != null)
+        if (report != null) playingReport = DirectReport(speech, LostResult(to, reply, at, report, readingId = utteranceId))
         unanswered = null
         lastActiveAt = at
         val line = TranscriptLine(at, Speaker.Bot(to.id), reply)
         playingLine = line
         timing?.let { awaitingAudio[utteranceId] = it }
         // "Done" closes a "working": a quick answer has neither.
-        return (if (worked && !verifiedResult) cue(Cue.Done) else emptyList()) + listOfNotNull(
+        return (if (worked && report == null) cue(Cue.Done) else emptyList()) + listOfNotNull(
             if (inTranscript) append(line) else null,
-            CallAction.Speak(utteranceId, reply, to.voice, verifiedResult = verifiedResult),
+            speech,
         )
     }
 

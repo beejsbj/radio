@@ -23,10 +23,11 @@ interface CallVoice {
     /**
      * Speak [text]. With [cutIfDucked], another app ducking it stops it so it can be read again.
      * Only a Live hand-off marked [verifiedResult] by the call engine gets Radio's result chime in Direct.
+     * Call [beginPlayback] once as the track starts. False means the caller spoke first, so play nothing.
      */
     fun speak(
         utteranceId: String, text: String, voice: String,
-        cutIfDucked: Boolean = false, verifiedResult: Boolean = false,
+        cutIfDucked: Boolean = false, verifiedResult: Boolean = false, beginPlayback: () -> Boolean = { true },
     )
     /** Buffer a mandatory Live reading off the audio thread. A prefix cannot authorize an answer. */
     fun synthesizeReading(config: SpeechSynthesizerConfig, text: String, voice: String): SpeechSynthesisResult? = null
