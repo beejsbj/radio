@@ -2058,8 +2058,13 @@ class LiveHandOffTimelineTest {
 
     @Test fun approvalReservedForLaterNeedsANewInstruction() {
         val request = "Otto, send the draft"
-        val reserved = "$request once I have had a chance to sign it off"
-        needsSelection(reserved, "$request only after I have had a chance to approve it",
+        val reserved = "Otto, could you send the draft after Legal clears it?"
+        needsSelection(reserved, "Otto could you send the draft after Legal clears it",
+            "Otto, could you send a draft after Legal clears it?",
+            "Could you send the draft. After Legal clears it, Otto?",
+            "Otto, would you send the draft once Legal gives its blessing?",
+            "Otto, send the draft after Legal clears it, okay?",
+            "$request once I have had a chance to sign it off", "$request only after I have had a chance to approve it",
             "$request once we have both had time to review and sign off",
             "$request after you get a written ‘OK’ from Legal", "$request after you get a written 'OK' from Legal",
             "$request pending \"clearance\" from Legal", "$request after you get my explicit OK in writing", "$request after you get the go ahead",
