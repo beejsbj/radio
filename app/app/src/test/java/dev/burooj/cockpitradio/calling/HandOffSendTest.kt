@@ -604,13 +604,39 @@ class HandOffSendTest {
         assertTrue(actions.none { it is CallAction.Speak && it.verifiedResult })
     }
 
+    @Test fun conflictingCopiesCannotEarnAReading() = copiedPosition(direct = false)
+    @Test fun conflictingEarlyCopiesCannotEarnAReadingInDirect() = copiedPosition(direct = true)
+    @Test fun identicalCopiesBeforeAndAfterCompletionKeepOneReport() =
+        copiedPosition(direct = false, identical = true)
+
+    private fun copiedPosition(direct: Boolean, identical: Boolean = false) {
+        if (!direct) start()
+        message("Added milk.")
+        message(if (identical) "Added milk." else "Rejected.")
+        if (direct) step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        finish(client = first)
+        message("Added milk.")
+        val line = if (direct) actions.filterIsInstance<CallAction.Speak>().single().text else spoken.single()
+        if (identical) {
+            assertEquals("Otto says: Added milk.", line)
+            assertTrue((marked.single() as CallAction.PassContextToLiveVoice).pendingResult!!.beginReading())
+        } else {
+            assertTrue(marked.isEmpty())
+            assertTrue(line, "check before repeating" in line)
+        }
+    }
+
+    @Test fun aDisputedCopyWhileTalkIsHeldRevokesTheReport() = parkedReport { message("Too late.") }
+    @Test fun aDisputedCopyRevokesTheQueuedLiveReading() = revokeQueuedReport { message("Rejected.") }
+    @Test fun aDisputedCopyRevokesTheTransferredReading() = waitingInDirect { message("Rejected.") }
+
     @Test fun aCorrectedBotReportMaySayTheActionFailed() {
         report(send())
         message("Added milk.")
-        message("I couldn't add milk.")
-        report(ConversationEvent.BotText(3, "otto", "notice", null, "News", true).toRunEvent())
+        stream(ConversationEvent.BotText(3, "otto", "message", "a", "I couldn't add milk.", complete = true))
+        report(ConversationEvent.BotText(4, "otto", "notice", null, "News", true).toRunEvent())
         start()
-        wireCompletion(""""outcome":"success","outcome_confirmed":true,"verified_result_seq":2""")
+        wireCompletion(""""outcome":"success","outcome_confirmed":true,"verified_result_seq":3""")
         assertEquals(listOf("Otto says: I couldn't add milk."), spoken)
         assertEquals(1, marked.size)
     }
@@ -719,7 +745,7 @@ class HandOffSendTest {
         message("Added milk.")
         finish()
         report(lost)
-        message("Too late.")
+        message("Added milk.") // A genuine duplicate retains both the position and the words.
         finish("failure")
         assertTrue(spoken.isEmpty())
         step(CallEvent.TalkReleased(++now))
