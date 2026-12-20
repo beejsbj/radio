@@ -207,6 +207,7 @@ class CorrectionAdmissionTest {
     }
 
     @Test fun anUnheardWithdrawnApprovalCannotSwallowALaterNamedCorrection() {
+        for (withdrawal in listOf(RunEvent.TurnStarted("otto", "other", "b"), RunEvent.CardClosed("otto", "old")))
         for (fallback in listOf(false, true)) for (room in listOf(null, OwnVoice.SomeoneElse, OwnVoice.Unjudged)) {
             val offset = if (fallback) 15_000L else 0L
             val call = deadline(start = 21_000, afterFallback = fallback, locked = false)
@@ -214,7 +215,7 @@ class CorrectionAdmissionTest {
             call.at(offset + 12_000) {
                 CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "old", "send stale email", turnId = "other"))
             }
-            call.at(offset + 12_100) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "other", "b")) }
+            call.at(offset + 12_100) { CallEvent.Run(it, withdrawal) }
             // The voice check arrives at 13.40 s, after withdrawal. No
             // intervening reading before the named correction at 20 s.
             if (room != null) call.burooj.stretch("Is the parcel here?", offset + 12_050, offset + 12_850,

@@ -1934,7 +1934,7 @@ class CallEngine(private val callId: String) {
         if (joinedNegation && change?.target == null) return emptyList()
         if (mode == CallMode.Direct && change == null && CorrectionRules.bareCancellation(request, botNames())) return emptyList()
         if (change != null) {
-            cards.hold(owner.id)
+            cards.hold(at, owner.id)
         } else if (!reserved) {
             // Keep the gate's answer guard, and hold questions as well as approvals.
             // A name claiming a hold must survive even a free-text question.

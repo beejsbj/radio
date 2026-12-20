@@ -114,7 +114,8 @@ class SpokenApprovals internal constructor(
     private var asking: Asking? = null
     /** Keep the next reply private even if the interrupted card closes during recognition. */
     private var interruptedCardId: String? = null
-    private class Retired(val cardId: String, val from: Long, val at: Long, val firstReading: String?) {
+    private val pastReadings = mutableListOf<Pair<String, LongRange>>()
+    private class Retired(val at: Long, val firstReading: String?) {
         var withdrawn = false
     }
     private var retired: Retired? = null
@@ -218,18 +219,30 @@ class SpokenApprovals internal constructor(
 
     internal fun renewStopHold(startedAt: Long, at: Long) = hold.turn(startedAt, at)
 
+    // A card can disappear before recognition identifies the speaker. Keep
+    // the intervals separately so speech between two prompts doesn't count.
+    private fun rememberReading(a: Asking, at: Long) {
+        if (a.judging == null) a.readAt?.let { pastReadings.add(a.card.id to (it..at)) }
+    }
+
+    private fun stopAsking(a: Asking, at: Long) {
+        rememberReading(a, at)
+        asking = null
+        lines.removeAll { it.reading === a }
+    }
+
     /** A failed voice check breaks the link between an audible question and the caller's next turn. */
     internal fun otherVoice(startedAt: Long, endedAt: Long) {
         val a = asking
-        if (a?.readAt != null && a.judging == null) {
+        val from = a?.readAt
+        if (a != null && from != null && a.judging == null && maxOf(startedAt, endedAt) >= from) {
             interruptedCardId = a.card.id
             return
         }
-        // Recognition can report the other speaker after the run dispute
-        // took the prompt away. Keep only the overlap, never their words.
-        val old = retired ?: return
-        if (minOf(startedAt, endedAt) <= old.at && maxOf(startedAt, endedAt) >= old.from)
-            interruptedCardId = old.cardId
+        val prior = pastReadings.lastOrNull { (_, interval) ->
+            minOf(startedAt, endedAt) <= interval.last && maxOf(startedAt, endedAt) >= interval.first
+        } ?: return
+        interruptedCardId = prior.first
     }
 
     /** Consume that turn without ever taking its words. Only a fresh reading can take another answer. */
@@ -239,6 +252,7 @@ class SpokenApprovals internal constructor(
         // Keep speech already in recognition private. If withdrawal won the
         // first frame, a later named correction still needs normal admission.
         // A room interruption always consumes a turn, even across a new reading.
+        pastReadings.clear()
         retired?.let { old ->
             retired = null
             val heard = asking?.heardAt
@@ -353,6 +367,7 @@ class SpokenApprovals internal constructor(
 
     /** Read the card again as [text], to be answered after it; or, past [MAX_REASKS], leave it on the phone. */
     private fun askAgain(at: Long, a: Asking, text: String): List<CallAction> {
+        if (a.cut) rememberReading(a, at)
         a.readAt = null
         a.heardAt = null
         a.readId = null
@@ -385,13 +400,11 @@ class SpokenApprovals internal constructor(
         if (needsOwner.isEmpty() && superseded.isEmpty()) return emptyList()
         val a = asking
         if (a != null && a.card.bot.id == bot && !identified(bot, a.card.id)) {
-            asking = null
-            lines.removeAll { it.reading === a }
-            val from = a.readAt
-            if (from != null && a.judging == null) {
+            stopAsking(a, at)
+            if (a.readAt != null && a.judging == null) {
                 // A cancelled re-reading cannot undo a prompt already heard.
                 val first = a.reasks == 0 && !a.started && retired?.withdrawn != false
-                retired = Retired(a.card.id, retired?.from ?: from, at, a.readId.takeIf { first })
+                retired = Retired(at, a.readId.takeIf { first })
             }
             if (cardTurns[a.card.id]?.let { bot to it.id in superseded } != true) waiting.addFirst(a.card)
         }
@@ -525,8 +538,7 @@ class SpokenApprovals internal constructor(
     internal fun stopped(at: Long, utteranceId: String, stretchFrom: Long): List<CallAction> {
         val a = asking?.takeIf { it.readId == utteranceId }
         if (a != null) {
-            asking = null
-            lines.removeAll { it.reading === a }
+            stopAsking(a, at)
             stoppedCard = Stopped(a.card, stretchFrom)
         } else if (utteranceId != cardLine) {
             // A reply was cut. A card behind it may still be waiting or already queued as a line (T-361).
@@ -590,7 +602,7 @@ class SpokenApprovals internal constructor(
             said?.let { lines.addLast(Line(card.bot, it)) }
             return next(at)
         }
-        if (asking?.card?.let { it.id == requestId && it.bot.id == botId } == true) asking = null
+        asking?.takeIf { it.card.id == requestId && it.card.bot.id == botId }?.let { stopAsking(it, at) }
         return next(at)
     }
 
@@ -615,7 +627,7 @@ class SpokenApprovals internal constructor(
         waiting.removeAll { it.bot.id == botId }
         sent.values.removeAll { it.card.bot.id == botId }
         lines.removeAll { it.bot.id == botId && it.cardId != null }
-        if (asking?.card?.bot?.id == botId) asking = null
+        asking?.takeIf { it.card.bot.id == botId }?.let { stopAsking(it, at) }
         return next(at)
     }
 
@@ -649,8 +661,7 @@ class SpokenApprovals internal constructor(
         lines.removeAll { it.bot.id == botId && it.cardId != null && obsolete(it.cardId) }
         if (stoppedCard?.card?.let { it.bot.id == botId && obsolete(it.id) } == true) stoppedCard = null
         asking?.takeIf { it.card.bot.id == botId }?.let { a ->
-            asking = null
-            lines.removeAll { it.reading === a }
+            stopAsking(a, at)
             // A different job of the same bot still needs its answer. Read it again so a late
             // yes to the changed request cannot authorise that job either.
             if (!obsolete(a.card.id)) waiting.addFirst(a.card)
@@ -805,13 +816,12 @@ class SpokenApprovals internal constructor(
 
     /** Retire the reading and any answer still with the judge. On rejection only a fresh
      *  reading of a still-open card can take an answer. On acceptance [replaced] removes it. */
-    internal fun hold(botId: String) {
+    internal fun hold(at: Long, botId: String) {
         if (botId in heldBots) return
         val prior = asking?.takeIf { it.card.bot.id == botId }
         heldBots[botId] = prior?.card
         if (prior != null) {
-            asking = null
-            lines.removeAll { it.reading === prior }
+            stopAsking(prior, at)
             waiting.addFirst(prior.card)
         }
     }

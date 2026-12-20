@@ -66,6 +66,25 @@ class SpokenApprovalsUnitTest {
         assertEquals(null, cards.reaskAfterRoomSpeech(heard + 1_000, heard + 800))
     }
 
+    @Test fun aLateVoiceCheckOnlyProtectsSpeechOverlappingTheClosedCard() {
+        for (restart in listOf(false, true)) for (overlap in listOf(false, true)) {
+            val id = "old-" + ++said
+            cards.requested(100, otto, approval(id))
+            readOut(500)
+            if (restart) cards.restarted(4_000, "otto") else cards.closed(4_000, "otto", id, null)
+            // A second card can come and go during recognition. Speech
+            // in the gap must not be counted as an interruption of either.
+            val next = "next-" + ++said
+            cards.requested(4_300, otto, approval(next))
+            cards.quiet(4_400)
+            cards.closed(4_500, "otto", next, null)
+            cards.otherVoice(if (overlap) 3_900 else 4_001, 4_200)
+            val held = cards.reaskAfterRoomSpeech(6_000, 5_500) { true }
+            assertEquals(overlap, held != null)
+            assertEquals(null, cards.reaskAfterRoomSpeech(7_000, 6_500))
+        }
+    }
+
     @Test fun aLegacyCardCanLoseItsRunWhileYesIsBeingJudged() {
         cards.replaced(100, "otto", "email", "old")
         cards.requested(200, otto, approval("late").copy(turnId = "rival"))
@@ -151,7 +170,7 @@ class SpokenApprovalsUnitTest {
 
     @Test
     fun `a held bot's cards are neither read nor answered until released (the hook for T-298)`() {
-        cards.hold("otto")
+        cards.hold(500, "otto")
         cards.requested(1_000, otto, approval("a_1"))
         assertEquals(emptyList<CallAction>(), cards.quiet(1_100))
 
@@ -160,7 +179,7 @@ class SpokenApprovalsUnitTest {
         assertTrue(cards.heard(heard + 500, "yes", spokenFrom = heard + 100)!!.any { it is CallAction.AskJudge })
 
         // Held again while it is asked: the next turn is the bot's, not the card's.
-        cards.hold("otto")
+        cards.hold(heard + 700, "otto")
         assertEquals(null, cards.heard(heard + 5_000, "yes", spokenFrom = heard + 4_000))
     }
 
