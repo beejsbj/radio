@@ -44,8 +44,7 @@ class FeedbackQueueCodecTest {
             ),
         )
 
-    @Test
-    fun `a tap, a marker and timings come back from storage exactly as they went in`() {
+    @Test fun `a tap, a marker and timings come back from storage exactly as they went in`() {
         for (record in listOf(tap(true), tap(false), marker(), marker(about = null), timings())) {
             val stored = FeedbackQueueCodec.encode(Stored.Pending(record, 1_000L, legacyShape = false))
             val back = FeedbackQueueCodec.decode(stored) as Stored.Pending
@@ -55,8 +54,7 @@ class FeedbackQueueCodecTest {
         }
     }
 
-    @Test
-    fun directAdmissionCuesSurviveRestartWithoutOpeningTheQueueToFreeText() {
+    @Test fun directAdmissionCuesSurviveRestartWithoutOpeningTheQueueToFreeText() {
         val direct = settings + mapOf("admission" to "isolated", "without_judge" to "name_while_busy")
         for (name in listOf("who_for", "repeat_request")) {
             val record = timings(cue = name).copy(settings = direct)
@@ -67,29 +65,25 @@ class FeedbackQueueCodecTest {
         assertNull(FeedbackQueueCodec.accept(timings(cue = "another_name")))
     }
 
-    @Test
-    fun `a stored marker has no transcript key at all`() {
+    @Test fun `a stored marker has no transcript key at all`() {
         val stored = FeedbackQueueCodec.encode(Stored.Pending(marker(), 1_000L, false))
         assertFalse(stored, stored.contains("transcript"))
         assertFalse(stored, stored.contains("\"text\""))
     }
 
-    @Test
-    fun `a marker with any transcript line is refused, however short`() {
+    @Test fun `a marker with any transcript line is refused, however short`() {
         val line = FeedbackRecord.Marker.Line(1_000, "burooj", null, "synthetic words")
         assertNull(FeedbackQueueCodec.accept(marker(transcript = listOf(line))))
         assertNotNull(FeedbackQueueCodec.accept(marker(transcript = emptyList())))
     }
 
-    @Test
-    fun `a stored entry that carries a transcript is not read back`() {
+    @Test fun `a stored entry that carries a transcript is not read back`() {
         val wire = FeedbackCodec.encode(marker(transcript = listOf(FeedbackRecord.Marker.Line(1_000, "burooj", null, "synthetic words"))))
         val entry = """{"v":1,"state":"pending","queued_at":5,"legacy":false,"record":$wire}"""
         assertNull(FeedbackQueueCodec.decode(entry))
     }
 
-    @Test
-    fun `fields are ids, numbers, times and the contract's names, never free text`() {
+    @Test fun `fields are ids, numbers, times and the contract's names, never free text`() {
         assertNotNull(FeedbackQueueCodec.accept(marker(botId = "a".repeat(128))))
         assertNull(FeedbackQueueCodec.accept(marker(botId = "a".repeat(129))))
         assertNull("a bot id with spaces", FeedbackQueueCodec.accept(marker(botId = "otto says hello")))
@@ -109,8 +103,7 @@ class FeedbackQueueCodecTest {
         assertNull("a cause in words", FeedbackQueueCodec.accept(timings(missing = mapOf("stalls" to "because I said so"))))
     }
 
-    @Test
-    fun `only known setting names and values are kept`() {
+    @Test fun `only known setting names and values are kept`() {
         assertNull(FeedbackQueueCodec.accept(marker(settings = settings + ("transcript" to "private"))))
         assertNull(FeedbackQueueCodec.accept(marker(settings = settings + ("voice_engine" to "private"))))
         val mixed = mapOf<String, Any?>("pause_ms" to 900, "hands_free" to false)
@@ -119,8 +112,7 @@ class FeedbackQueueCodecTest {
         assertEquals("what is stored is what is sent", kept, FeedbackQueueCodec.accept(kept))
     }
 
-    @Test
-    fun `an entry with a key nobody listed, a wrong version or a wrong shape is not read back`() {
+    @Test fun `an entry with a key nobody listed, a wrong version or a wrong shape is not read back`() {
         val good = FeedbackQueueCodec.encode(Stored.Pending(marker(), 5L, false))
         assertNotNull(FeedbackQueueCodec.decode(good))
         assertNull(FeedbackQueueCodec.decode(good.replace("\"v\":1", "\"v\":2")))
@@ -132,8 +124,7 @@ class FeedbackQueueCodecTest {
         assertNull("a number where text goes", FeedbackQueueCodec.decode(good.replace("\"bot\":\"otto\"", "\"bot\":7")))
     }
 
-    @Test
-    fun `what is left of a marker or a tap is its id, kind, outcome and two times`() {
+    @Test fun `what is left of a marker or a tap is its id, kind, outcome and two times`() {
         val settled = Stored.Settled("fb_marker_0001", "marker", received = true, queuedAtMs = 5, settledAtMs = 9)
         val text = FeedbackQueueCodec.encode(settled)
         assertEquals(settled, FeedbackQueueCodec.decode(text))
@@ -146,8 +137,7 @@ class FeedbackQueueCodecTest {
         assertEquals("tap", failed.kind)
     }
 
-    @Test
-    fun `timings leave no status, so none can be stored`() {
+    @Test fun `timings leave no status, so none can be stored`() {
         val failure = runCatching { FeedbackQueueCodec.encode(Stored.Settled("fb_timings_0001", "timings", true, 1, 2)) }
         assertTrue(failure.isFailure)
     }
