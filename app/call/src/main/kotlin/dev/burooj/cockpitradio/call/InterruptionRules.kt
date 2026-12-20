@@ -25,7 +25,9 @@ object InterruptionRules {
     private val STOP_PHRASE = PHRASES.joinToString("|", prefix = "(?:", postfix = ")$END")
 
     /** A stop phrase said again at once, in any of its spellings: "wait wait", "hold on hold-on" (PR #56 rounds 1 and 2). */
-    private val REPEATED_STOP = PHRASES.joinToString("|", prefix = "(?:", postfix = ")") { "$it$END(?:$SEP+$it$END)*" }
+    private fun repeatedStop(opening: String) = PHRASES.joinToString("|", prefix = "(?:", postfix = ")") {
+        "$it$END(?:$SEP+$opening$it$END)*"
+    }
 
     /** Said before the stop: "okay, stop", "um, wait", "please stop", "Otto, stop". Bot names come from the call. */
     private val LEAD_INS = listOf("okay", "ok", "no", "oh", "um", "uh", "er", "hey", "please", "sorry", "actually", "radio")
@@ -66,11 +68,12 @@ object InterruptionRules {
         // (PR #56 round 1).
         val ends = """(?=(?:$SEP+(?:$STOP_PHRASE|$TAIL))*(?:\s*[,.;:!?]|(?:$SEP+(?:$filler)$END)*$SEP*$))"""
         val opening = """(?:(?:${leads(names)})$END$SEP+){0,5}"""
-        // Compare "wait, Otto, wait," like "wait, wait, Otto,". The clause
-        // still has to end, so "wait, Otto, stop the timer" keeps its verb.
-        val nextStop = if (comparingJobs) "$opening$STOP_PHRASE" else STOP_PHRASE
+        // A repeated "wait" can straddle a name even without a transcribed pause.
+        // A different verb still needs a clause end: "wait, Otto, stop the timer".
+        val between = if (comparingJobs) opening else ""
+        val repeated = repeatedStop(between)
         return Regex(
-            """^$SEP*$opening$REPEATED_STOP(?:$SEP+(?:$nextStop|$TAIL)$ends)*$SEP*""",
+            """^$SEP*$opening$repeated(?:$SEP+(?:$between$STOP_PHRASE|$TAIL)$ends)*$SEP*""",
             RegexOption.IGNORE_CASE,
         )
     }
