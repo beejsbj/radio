@@ -609,6 +609,25 @@ class HandOffSendTest {
         assertTrue(actions.none { it is CallAction.Speak && it.verifiedResult })
     }
 
+    @Test fun anEmptyRevisionCannotBeFilledInByReplay() {
+        start()
+        message("")
+        message("Added milk.")
+        finish()
+        assertTrue(marked.isEmpty())
+        assertTrue("check before repeating" in spoken.single())
+    }
+
+    @Test fun aReplayCannotRollBackTheCorrectionBeforeCompletion() {
+        start()
+        message("Added milk.")
+        correction()
+        message("Added milk.")
+        wireCompletion(""""outcome":"success","outcome_confirmed":true,"verified_result_seq":2""")
+        assertTrue(marked.isEmpty())
+        assertTrue("check before repeating" in spoken.single())
+    }
+
     @Test fun conflictingCopiesCannotEarnAReading() = copiedPosition(direct = false)
     @Test fun conflictingEarlyCopiesCannotEarnAReadingInDirect() = copiedPosition(direct = true)
     @Test fun identicalCopiesBeforeAndAfterCompletionKeepOneReport() =

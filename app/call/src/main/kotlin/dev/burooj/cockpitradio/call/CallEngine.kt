@@ -305,8 +305,14 @@ class CallEngine(private val callId: String) {
     private class CompleteReply(message: RunEvent.BotMessage, previous: CompleteReply? = null) {
         var latest: RunEvent.BotMessage? = message
             private set
-        var ambiguous: Boolean = previous != null && (previous.ambiguous || previous.latest?.messageId != message.messageId)
+        var ambiguous: Boolean = previous?.conflictsWith(message) == true
             private set
+
+        private fun conflictsWith(next: RunEvent.BotMessage): Boolean {
+            val prior = latest ?: return true
+            return ambiguous || prior.messageId != next.messageId || prior.disputedBy(next) ||
+                (prior.seq != null && next.seq != null && next.seq < prior.seq)
+        }
 
         // Discard withdrawn words, but don't forget that a different answer also existed.
         // We cannot recover the order of competing drafts from their finalization order.
@@ -1983,7 +1989,7 @@ class CallEngine(private val callId: String) {
                 val revoked = if (run.complete) revokeReadings { prior ->
                     prior?.botId == run.botId && prior.turnId == turnId &&
                         (prior.messageId != run.messageId || run.seq == null || run.seq <= 0 ||
-                            prior.seq == null || run.seq > prior.seq)
+                            prior.seq == null || run.seq > prior.seq || prior.disputedBy(run))
                 } else emptyList()
                 if (client != null) {
                     val turn = sentTurns.getValue(client)
@@ -1993,8 +1999,9 @@ class CallEngine(private val callId: String) {
                 if (run.complete) {
                     val key = run.botId to turnId
                     val previous = if (client != null) replies[client] else earlyMessages[key]
-                    // A final empty edit clears the earlier words. Partial copies never reopen a reply.
-                    if (run.text.isNotBlank() || previous?.latest?.messageId == run.messageId) {
+                    // Even an empty first revision occupies its position. A later replay
+                    // cannot fill that position with an independently unobserved claim.
+                    if (previous == null || run.text.isNotBlank() || previous.latest?.messageId == run.messageId) {
                         val reply = CompleteReply(run.copy(text = run.text.trim()), previous)
                         if (client != null) replies[client] = reply else earlyMessages[key] = reply
                     }
@@ -2472,6 +2479,10 @@ class CallEngine(private val callId: String) {
     }
 
     companion object {
+        // A stream position identifies one revision. A replay may repeat its words, never change them.
+        private fun RunEvent.BotMessage.disputedBy(copy: RunEvent.BotMessage) =
+            seq != null && seq == copy.seq && text != copy.text.trim()
+
         /** The audio front keeps a little audio from before speech onset (soniqo's pre-speech
          *  ring), so a segment may start up to this long before the gate opened. */
         const val SEGMENT_HEAD_MS = 600L
