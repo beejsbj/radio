@@ -354,7 +354,7 @@ class CorrectionWorkTimelineTest {
         call.backend.works("otto", "email Alex", reply = "Sending it to Alex instead.", effectAfterMs = 100)
         call.says("actually, send it to Alex instead", pressAt = 4_000)
         call.at(5_500) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "retired", "call-1-turn-1", "cancelled")) }
-        call.at(5_600) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", "another", "failure")) }
+        call.at(5_600) { CallEvent.Run(it, RunEvent.TurnCompleted("rose", "t_1", "another", "failure")) }
         call.at(9_500) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", null, "success")) }
         call.says(freshEmail, 30_000)
         call.run(untilMs = 29_999)
@@ -366,12 +366,32 @@ class CorrectionWorkTimelineTest {
         assertEquals(mapOf("email Sam" to 1, "email Alex" to 1), call.backend.effects)
         val said = call.spoken()
         assertFalse("never replay the stale reply as the new answer", "Sent the report to Sam." in said)
-        // The other client's finish at 5.60 s disputes the words, without settling our stop.
-        val report = call.changeReport(uncertain, 9_270)
-        assertTrue(said.none { "Sent the report to Sam." in it })
+        val report = call.changeReport(reported, 9_270)
         assertTrue(said.toString(), said.indexOf(signalled) in 0 until said.indexOf(report))
         assertTrue(said.toString(), said.indexOf(report) < said.indexOf("Sending it to Alex instead."))
         assertFalse(said.any { it.startsWith(stopped) })
+    }
+
+    @Test fun aDisputeAfterTheStopSignalCannotReleaseTheChange() {
+        for (event in listOf(RunEvent.TurnStarted("otto", "t_1", "another"),
+            RunEvent.TurnCompleted("otto", "t_1", "another", "failure"))) {
+            val call = call()
+            call.emailSam(finishesAnyway = true)
+            call.says("actually, send it to Alex instead", pressAt = 4_000)
+            call.at(5_600) { CallEvent.Run(it, event) }
+            // The job still acts. Its unaddressed success at 9.27 s cannot
+            // settle the disputed stop, even if the stream replays it.
+            call.at(9_500) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", null, "success")) }
+            call.says(freshEmail, 30_000)
+            call.run(untilMs = 50_000)
+            assertEquals(listOf(5_250L to "call-1-turn-1"), call.backend.stopped)
+            call.onlySent(originalEmail)
+            assertEquals(mapOf("email Sam" to 1), call.backend.effects)
+            assertTrue(signalled in call.spoken())
+            assertEquals(1, call.spoken().count { it.startsWith(Corrections.RECOVERY) })
+            assertTrue(call.spoken().none { it.startsWith(stopped) || it.startsWith("The original run finished.") ||
+                "Sent the report to Sam." in it })
+        }
     }
 
     @Test fun signalWithoutCompletionCannotReleaseWork() {

@@ -34,6 +34,9 @@ internal class Corrections {
         var finishDeadline: Long? = null
         // The correction may outlive its original turn after a timeout or restart.
         var canQuote = true
+        // The stop was sent, but the run ID no longer identifies the request.
+        // Keep this through restart even when the stream forgets the dispute.
+        var disputedTarget = false
         var warned = false
         var released = false
     }

@@ -477,6 +477,10 @@ class CallEngine(private val callId: String) {
     private fun disputeRun(key: Pair<String, String>) {
         runOwners[key] = null
         runEnds[key]?.dispute()
+        corrections.byTurn(key.first, key.second)?.apply {
+            disputedTarget = true
+            finishDeadline = null
+        }
         // Retire the binding immediately. A clientless message or finish can
         // arrive before the surviving start, even after a rejected correction.
         val client = clientFor(key.first, key.second) ?: return
@@ -2354,6 +2358,7 @@ class CallEngine(private val callId: String) {
     /** Only the service's record that the run is over can settle a correction here.
      * A signal can arrive while a tool is still acting. Keep tracking the original and exclude its cards. */
     private fun resolve(correction: Corrections.Pending, outcome: TurnStopOutcome, at: Long): List<CallAction> {
+        if (correction.disputedTarget) return emptyList()
         correction.answered = true
         if (correction.timedOut && outcome != TurnStopOutcome.AlreadyFinished) return emptyList()
         when (outcome) {
@@ -2835,7 +2840,7 @@ class CallEngine(private val callId: String) {
                     if (turn.bot.id != run.botId || turn.handOff || !turn.parked) continue
                     if (!turn.settledBeforeRestart) {
                         turn.settledBeforeRestart = !run.replayGap && turn.evidence == Evidence.Intact &&
-                            turn.completion?.disputed == false && replyForRelease(client) != null
+                            replyForRelease(client) != null
                         if (!turn.settledBeforeRestart) replies.remove(client)
                     }
                     turn.backendId = null
@@ -2926,7 +2931,7 @@ class CallEngine(private val callId: String) {
             else -> conflict && report.turnId == prior?.turnId
         }
         // Observe both orders before routing can discard a second end for a parked
-        // or retired turn. Direct playback on rejection still uses its original reply.
+        // or retired turn. Rejection can release only an undisputed reply.
         val end = runEnds.getOrPut(key) { Corrections.End(run.botId, id, run.outcome) }
         if (end.outcome != run.outcome || (key in runOwners && runOwners[key] == null)) end.dispute()
         cards.withdrawQuotes(::invalidates)
@@ -2951,6 +2956,7 @@ class CallEngine(private val callId: String) {
         }
         if (mapped != null && mapped != client) return emptyList()
         val correction = client?.let { corrections.of(it) }
+        if (correction?.disputedTarget == true) return emptyList()
         val turn = client?.let { sentTurns[it] }
         if (client == null || (turn == null && correction == null)) {
             discardUnclaimedReplies(run.botId)
@@ -2992,7 +2998,9 @@ class CallEngine(private val callId: String) {
             if (turn?.handOff == true) readyReplies.remove(client)
             else {
                 turn?.awaitingOwner = false
-                turn?.completion = end
+                // An explicitly addressed legacy answer can play immediately
+                // without a binding, but cannot establish a reusable finish.
+                turn?.completion = end?.takeIf { runOwners[it.botId to it.turnId] == client }
             }
             if (early != null) replies.putIfAbsent(client, early)
             return completed(at, run, client)
@@ -3053,8 +3061,10 @@ class CallEngine(private val callId: String) {
     private fun replyForRelease(client: String): RunEvent.BotMessage? {
         val turn = sentTurns[client] ?: return null
         val message = replies[client]?.latest ?: return null
+        if (turn.completion?.disputed == true) return null
         if (turn.parked && !turn.handOff && !turn.settledBeforeRestart) {
             val id = message.turnId ?: return null
+            if (turn.completion == null) return null
             if (runEnds[turn.bot.id to id] !== turn.completion || directRun(turn.bot.id, client) != id) return null
         }
         return message

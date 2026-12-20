@@ -206,6 +206,23 @@ class CorrectionAdmissionTest {
         }
     }
 
+    @Test fun anInterruptedFinishAfterALostStopTargetCannotConfirmCancellation() {
+        for (fallback in listOf(false, true)) {
+            val offset = if (fallback) 15_000L else 0L
+            val id = if (fallback) "t_2" else "t_1"
+            val call = deadline(start = 21_000, afterFallback = fallback)
+            // The stop goes at 25.15 s. Dispute the ID before the backend's
+            // interruption at 25.30 s, then replay that end with no client.
+            call.at(offset + 25_260) { CallEvent.Run(it, RunEvent.TurnStarted("otto", id, "other")) }
+            call.at(offset + 26_000) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", id, null, "interrupted")) }
+            call.run(untilMs = offset + 70_000)
+            assertEquals(listOf((offset + 25_150) to first), call.backend.stopped)
+            assertEquals(mapOf("timer" to 1), call.backend.effects)
+            assertTrue(call.speaker.spoken.none { it.text.startsWith(Corrections.STOPPED) })
+            assertEquals(1, call.speaker.spoken.count { it.text.startsWith(Corrections.RECOVERY) })
+        }
+    }
+
     @Test fun `a real completion during admission reports finished before one replacement`() {
         val call = deadline(start = 21_000, effect = 21_500, reply = "Sent to Sam.")
         val fresh = "Otto, send the new report to Alex"
@@ -294,11 +311,12 @@ class CorrectionAdmissionTest {
                 val report = replay(stop, other).speaker.spoken.single { it.at > at }.text
                 assertTrue(report.startsWith(Corrections.STOPPED))
             }
-            // Rejection releases the original reply or silence once, without a correction notice.
-            assertEquals(listOf("Sent to Sam."), replay(success, stop, reject = true).speaker.spoken.filter { it.at > at }.map { it.text })
-            val silent = replay(stop, success, reject = true)
-            assertTrue(silent.speaker.spoken.none { it.at > at })
-            assertEquals(1, silent.actions.count { it.value == CallAction.NoAnswer(otto, first) })
+            val confirmed = replay(success, success.copy(seq = 82), reject = true)
+            assertEquals(listOf("Sent to Sam."), confirmed.speaker.spoken.filter { it.at > at }.map { it.text })
+            for (silent in listOf(replay(stop, success, reject = true), replay(success, stop, reject = true))) {
+                assertTrue(silent.speaker.spoken.none { it.at > at })
+                assertEquals(1, silent.actions.count { it.value == CallAction.NoAnswer(otto, first) })
+            }
         }
     }
 
@@ -667,7 +685,7 @@ class CorrectionAdmissionTest {
         }
     }
 
-    private enum class WaitingReply { Intact, Disputed, Withdrawn }
+    private enum class WaitingReply { Intact, Disputed, Contradictory, Withdrawn }
 
     @Test fun aReplyQueuedBehindRoseStillNeedsItsOwnerAtPlaybackAndEnd() {
         for (fallback in listOf(false, true)) for (end in listOf(false, true)) for (reply in WaitingReply.values()) {
@@ -687,6 +705,9 @@ class CorrectionAdmissionTest {
             when (reply) {
                 WaitingReply.Disputed -> call.at(offset + 25_500) {
                     CallEvent.Run(it, RunEvent.TurnStarted("otto", id, "other"))
+                }
+                WaitingReply.Contradictory -> call.at(offset + 25_500) {
+                    CallEvent.Run(it, RunEvent.TurnCompleted("otto", id, "deadline-turn-2", "failure", seq = 82))
                 }
                 WaitingReply.Withdrawn -> call.at(offset + 25_500) {
                     CallEvent.Run(it, RunEvent.MessageDeleted("otto", "waiting"))
