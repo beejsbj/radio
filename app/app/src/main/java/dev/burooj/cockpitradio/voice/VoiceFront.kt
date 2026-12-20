@@ -835,6 +835,7 @@ class VoiceFront(
             var frames = 0L
             var sampleRate = 0
             var failed: String? = null
+            var cancelledBeforeStart = false
             var firstAudioAt: Long? = null
             var renderedAt = handedAt
             var chunks = 0
@@ -865,7 +866,7 @@ class VoiceFront(
                         for (piece in tuning.pieces(text)) {
                             if (playingId.get() != utteranceId || failed != null) break
                             val complete = p.renderPiece(piece, speakIn, requireFullPlayback) { chunk ->
-                                if (playingId.get() != utteranceId || failed != null) return@renderPiece
+                                if (playingId.get() != utteranceId || failed != null || cancelledBeforeStart) return@renderPiece
                                 // An empty callback is neither the start of speech nor a reason to play the chime.
                                 if (requireFullPlayback && chunk.pcm16.isEmpty()) return@renderPiece
                                 // Do not count silence or the chime itself as speech. Once speech
@@ -904,7 +905,7 @@ class VoiceFront(
                                         }
                                     }
                                     if (!current) {
-                                        failed = "Playback cancelled before first audio"
+                                        cancelledBeforeStart = true
                                         runCatching { made.release() }
                                         return@renderPiece
                                     }
@@ -942,6 +943,7 @@ class VoiceFront(
                                     frames += written / 2
                                 }
                             }
+                            if (cancelledBeforeStart) break
                             if (!complete && failed == null && playingId.get() == utteranceId) failed = "Incomplete synthesis"
                         }
                     }

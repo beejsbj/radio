@@ -4,7 +4,9 @@ package dev.burooj.cockpitradio.call
  * The live voice in a scripted call (T-225): what it received, and how it answers each turn. A reply's
  * audio starts [firstAudioMs] after the turn and plays [msPerChar] a character; what it said arrives as
  * the audio starts, as the provider's transcript does. A refusal comes [refusalMs] after the turn,
- * instead of any reply.
+ * instead of any reply. For local readings this fake models cuts after playback starts.
+ * Use LiveSessionEngineTest for Talk or hands-free speech during synthesis: only the
+ * session waits for microphone release and recognition before the first write.
  */
 class ScriptedLiveVoice(var firstAudioMs: Long = 450, var msPerChar: Long = 60, var refusalMs: Long = 300) {
     private sealed interface Answer {
