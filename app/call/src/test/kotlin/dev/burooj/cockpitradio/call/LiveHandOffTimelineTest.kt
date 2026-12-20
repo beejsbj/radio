@@ -347,7 +347,7 @@ class LiveHandOffTimelineTest {
             "Otto, add milk then get me a ticket for Friday",
             "Otto, add milk plus send my draft to Sam", "Otto, add milk — get me a ticket for Friday",
             "Otto, add milk also send my draft", "Otto, add milk - get me a ticket for Friday",
-            "Otto, add milk & send my draft", "Otto, add milk but only if the shop is open",
+            "Otto, add milk & send my draft",
             "I’d like milk added to my list. Otto, check my email.",
             "Otto, add milk. There's a condition.",
             "Otto, add milk. Otto, add eggs.",
@@ -1306,6 +1306,7 @@ class LiveHandOffTimelineTest {
         for ((line, recipient) in listOf("Otto, invite Sam" to otto, "Invite Sam, Rose" to rose,
                 "Delete the draft, Otto" to otto, "Otto, delete the draft please" to otto,
                 "Otto, turn off the lights" to otto, "Ask Otto if the invoice came in" to otto,
+                "Ask Otto if the folder is available" to otto,
                 "Otto, don't forget the bins" to otto, "Otto, don’t let me forget the bins" to otto,
                 "Otto, delete the draft" to otto, "Otto, send my draft to Sam" to otto,
                 "Send my draft to Sam, Otto" to otto, "Send my draft to Sam please, Otto" to otto,
@@ -2100,6 +2101,13 @@ class LiveHandOffTimelineTest {
         call.run(6_000)
         assertEquals(listOf("Otto, add milk and eggs"), call.handOffs().map { it.value.text })
     }
+
+    @Test fun anAvailabilityCheckCannotAuthorizeAConditionalAction() = needsSelection(
+        "Otto, send my draft to Sam if the folder is available",
+        "Otto, could you send my draft to Sam if the folder is available?",
+        "Otto, add milk but only if the shop is open",
+        "If the office is closed, cancel my appointment, Otto",
+    )
 
     @Test fun approvalReservedForLaterNeedsANewInstruction() {
         val request = "Otto, send the draft"

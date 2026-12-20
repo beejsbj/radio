@@ -142,6 +142,14 @@ class AskOrChangeRulesTest {
         "it's late. add milk to the list",
     )
 
+    @Test fun aBotNameCannotSupplyTheQuestionAboutBookingTimes() {
+        val name = "Will Power"
+        for (line in listOf("$name, maybe cancel a booking before departure",
+                "$name, cancel a booking before departure", "$name, let's cancel a booking before departure")) {
+            assertEquals(line, AskVerdict.Choice, AskOrChangeRules.decide(line, listOf(name), name))
+        }
+    }
+
     @Test fun comparisonStripsTheAddressButPreservesTheJob() {
         fun key(line: String) = AskOrChangeRules.jobKey("Otto", line)
         val request = "log -3.50 for Sam-Jo"
