@@ -422,6 +422,15 @@ class CallEngine(private val callId: String) {
         runEnds[key]?.dispute()
     }
 
+    // A valid successor can arrive before the judge admits a correction. Only
+    // replace an unfinished Direct binding, never an end or a stop already sent.
+    private fun SentTurn.retireDisputedStart(client: String) {
+        val id = backendId ?: return
+        if (handOff || completion != null || corrections.of(client) != null || runOwners[bot.id to id] == client) return
+        backendId = null
+        replies.remove(client)
+    }
+
     // A finish may arrive before either its start or its client is known.
     // Keep only finish metadata, never the caller's words, through this bot's epoch.
     private val finishes = mutableMapOf<Pair<String, Long>, RunEvent.TurnCompleted>()
@@ -2155,13 +2164,7 @@ class CallEngine(private val callId: String) {
         if (!inTranscript) actions += append(TranscriptLine(at, Speaker.Burooj, turn.text))
         val finished = turn.finishedTarget
         val pending = sentTurns[target]
-        // A start may have been disputed while the judge considered the change.
-        // Keep the correction waiting for a run we can actually address.
-        val bound = pending?.backendId
-        if (pending != null && bound != null && pending.completion == null && runOwners[to.id to bound] != target) {
-            pending.backendId = null
-            replies.remove(target)
-        }
+        pending?.retireDisputedStart(target)
         val runId = finished?.run?.turnId ?: pending?.backendId
         // Only admission takes the job. Later lines already waiting on this same job
         // must not become independent requests when its stop settles before their verdicts.
@@ -2595,8 +2598,9 @@ class CallEngine(private val callId: String) {
                 }
                 val turn = client?.let { sentTurns[it] }
                 if (turn != null) {
-                    if (turn.bot.id != run.botId || turn.parked || turn.backendId != null ||
-                        clientFor(run.botId, run.turnId) != null) return emptyList()
+                    if (turn.bot.id != run.botId || turn.parked) return emptyList()
+                    turn.retireDisputedStart(client)
+                    if (turn.backendId != null || clientFor(run.botId, run.turnId) != null) return emptyList()
                     turn.backendId = run.turnId
                     if (turn.evidence == Evidence.NeedsFreshStart) turn.evidence = Evidence.Intact
                     progress(client, turn, event.at)
@@ -2788,11 +2792,16 @@ class CallEngine(private val callId: String) {
             if (correction != null || awaitingCorrection(client, at) ||
                 (turn?.handOff == true && turn.backendId != null)) return emptyList()
         } else {
+            val key = run.botId to run.turnId
+            val owned = runOwners[key] == client
+            if (owned) turn?.retireDisputedStart(client)
             val expected = correction?.turnId ?: turn?.backendId
             if (expected != null && expected != run.turnId) return emptyList()
-            val key = run.botId to run.turnId
-            if (runOwners[key] != client) {
+            if (!owned) {
                 if (turn?.handOff == true) return unansweredRun(at, client, turn)
+                // A dispute after a confirmed end can withdraw its words. An
+                // already disputed run cannot supply that end in the first place.
+                if (correction == null && awaitingCorrection(client, at)) return emptyList()
                 if (correction != null && correction.turnId == null) return emptyList()
             }
             turn?.backendId = run.turnId

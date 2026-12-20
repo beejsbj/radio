@@ -321,19 +321,33 @@ class CorrectionAdmissionTest {
     }
 
     @Test fun aDisputedStartCannotStealTheStopFromTheActualRun() {
-        for (outsideFirst in listOf(true, false)) {
-            val call = deadline()
-            // Dispute the first binding either before admission or while the stop awaits its ID.
-            val at = if (outsideFirst) 25_300L else 24_300L
-            val owners = if (outsideFirst) listOf("other", first) else listOf(first, "other")
-            for ((i, client) in owners.withIndex()) {
-                call.at(at + i) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "disputed", client)) }
+        // Admission is at 25.15 s. Neither a disputed end before that point nor
+        // an actual start on either side of it may cost the original job its stop.
+        for (fallback in listOf(false, true)) for (outsideFirst in listOf(false, true)) {
+            val offset = if (fallback) 15_000L else 0L
+            val actual = if (fallback) "t_2" else "t_1"
+            for ((conflict, finish, start) in listOf(
+                Triple(24_300L, 24_400L, 24_000L),
+                Triple(24_300L, 25_400L, 22_500L),
+                Triple(24_300L, 24_400L, 22_500L),
+                Triple(24_300L, 25_400L, 24_000L),
+                Triple(25_300L, 25_400L, 24_000L),
+            )) {
+                // A first undisputed start after admission would already have received the stop.
+                if (!outsideFirst && conflict > 25_150) continue
+                val call = deadline(start = start, afterFallback = fallback)
+                val owners = if (outsideFirst) listOf("other", first) else listOf(first, "other")
+                for ((i, client) in owners.withIndex()) {
+                    call.at(offset + conflict + i) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "disputed", client)) }
+                }
+                call.at(offset + finish) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "disputed", first, "success")) }
+                call.run(untilMs = offset + 45_000)
+                val stopAt = offset + maxOf(25_150L, 2_350L + start)
+                assertEquals(listOf(stopAt to first), call.backend.stopped)
+                assertEquals(listOf(actual), call.actions.mapNotNull { (it.value as? CallAction.StopBotTurn)?.turnId })
+                assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
+                assertEquals(mapOf("timer" to 1), call.backend.effects)
             }
-            call.at(25_400) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "disputed", first, "success")) }
-            call.run(untilMs = 45_000)
-            assertEquals(listOf(26_350L to first), call.backend.stopped)
-            call.checkDispatch(original, timer)
-            assertEquals(mapOf("timer" to 1), call.backend.effects)
         }
     }
 
