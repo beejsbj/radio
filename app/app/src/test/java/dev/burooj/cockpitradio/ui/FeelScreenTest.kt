@@ -210,4 +210,16 @@ class FeelScreenTest {
         assertEquals("turn_model", wire["end_of_turn"])
         assertEquals("kokoro", wire["voice_engine"])
     }
+
+    @Test fun oneTapKeepsAPositiveExample() {
+        val felt = mutableListOf<Boolean>()
+        compose.setContent { FeltPrompt("Otto", onFelt = { felt += it }, onDismiss = {}, onOpenFeel = {}) }
+        compose.onNodeWithText("Felt good").performClick()
+        assertEquals(listOf(true), felt)
+    }
+
+    @Test fun receiptIsVisibleOnFeel() {
+        compose.setContent { FeelScreen(settings = FeelSettings(), onChange = {}, onBack = {}, deliveryStatus = "Mark pending.") }
+        compose.onNodeWithText("Mark pending.").assertExists()
+    }
 }

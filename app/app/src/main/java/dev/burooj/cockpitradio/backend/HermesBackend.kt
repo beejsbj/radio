@@ -19,11 +19,13 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.BufferedSink
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -235,9 +237,56 @@ class HermesBackend(
             exchange(call, currentBotId) { ContractCodec.decodeJudgeAddressed(it) }
         }
 
-    override suspend fun sendFeedback(record: FeedbackRecord) = withContext(Dispatchers.IO) {
+    // Never follow a redirect with feedback, or let the HTTP client replay a words request.
+    private val feedbackHttp by lazy {
+        http.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+            .callTimeout(10, TimeUnit.SECONDS).build()
+    }
+
+    private fun postMetadata(record: FeedbackRecord): Boolean {
+        require(record !is FeedbackRecord.Marker || record.transcript.isEmpty())
+        // Check before reading the key. Plain HTTP is for the configured tailnet address
+        // (or a local test server), never an arbitrary host from a misconfigured build.
+        val endpoint = baseUrl.toHttpUrl()
+        val host = endpoint.host
+        val address = host.split('.')
+        val tailnet = address.size == 4 && address[0] == "100" && (address[1].toIntOrNull() ?: -1) in 64..127 &&
+            address.all { (it.toIntOrNull() ?: -1) in 0..255 }
+        if (!endpoint.isHttps && !tailnet && host !in setOf("localhost", "127.0.0.1", "::1"))
+            throw BackendException.NotPermitted("Feedback requires a private connection.")
         val body = FeedbackCodec.encode(record).toRequestBody(JSON)
-        checked(http.newCall(request("feedback").post(body).build()), null).close()
+        return exchange(feedbackHttp.newCall(request("feedback").post(body).build()), null) {
+            FeedbackCodec.receipt(it, record)
+        }
+    }
+
+    override suspend fun sendFeedback(record: FeedbackRecord) = withContext(Dispatchers.IO) {
+        postMetadata(record)
+        Unit
+    }
+
+    override suspend fun attachFeedbackWords(
+        marker: FeedbackRecord.Marker, onMarkerReceived: suspend () -> Unit,
+    ) = withContext(Dispatchers.IO) {
+        val supported = try {
+            postMetadata(marker.copy(transcript = emptyList()))
+        } catch (_: BackendException) {
+            // Nothing with words has left the phone. Only a lost answer on the next POST is uncertain.
+            throw BackendException.NotPermitted("Could not confirm this mark.")
+        }
+        onMarkerReceived()
+        if (!supported) throw BackendException.Http(404, "This plugin cannot attach words.")
+        // A 503 with Retry-After: 0 can prompt an HTTP follow-up even with connection retries off.
+        val payload = FeedbackCodec.encodeWords(marker).encodeToByteArray()
+        val body = object : RequestBody() {
+            override fun contentType() = JSON
+            override fun contentLength() = payload.size.toLong()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) { sink.write(payload) }
+        }
+        val call = feedbackHttp.newCall(request("feedback", "words").post(body).build())
+        exchange(call, null) { FeedbackCodec.receipt(it, marker, words = true) }
+        Unit
     }
 
     override suspend fun liveCredential(botId: String): LiveCredential = withContext(Dispatchers.IO) {

@@ -239,9 +239,11 @@ class CallService : Service() {
         startJob = scope.launch {
             try {
                 // Burooj's voice print is a file: read off the main thread (PR #45 round 2, Hydrogen 7).
-                val print = withContext(Dispatchers.IO) { OwnVoiceStore.of(applicationContext).usable() }
+                val (pairing, print) = withContext(Dispatchers.IO) {
+                    vault.pairingId() to OwnVoiceStore.of(applicationContext).usable()
+                }
                 val spoken = voice ?: withContext(Dispatchers.IO) { voiceLookup(backend, botId, engine) }
-                begin(backend, botId, botName, spoken, engine, proof, print)
+                begin(backend, botId, botName, spoken, engine, proof, print, pairing)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -292,7 +294,7 @@ class CallService : Service() {
     }
 
     private fun begin(backend: HermesBackend, botId: String, botName: String, voice: String, engine: VoiceEngine, proof: Proof,
-                      ownVoice: OwnVoiceProfile?) {
+                      ownVoice: OwnVoiceProfile?, pairing: String?) {
         val proofFiles = proof.files
         // A file input has no microphone to keep the CPU awake while the screen is off.
         proofWake = proofFiles?.let {
@@ -317,6 +319,8 @@ class CallService : Service() {
             // harness exists.
             dryRun = proof.dryRun,
             feedbackInDryRun = proof.feedback,
+            feedback = dev.burooj.cockpitradio.RadioGraph.get(applicationContext).feedback,
+            feedbackPairing = pairing,
             proofReply = proof.reply,
             ownVoice = proof.ownVoice(ownVoice),
             // Live or direct (T-225): the Feel page's choice, direct by default.
@@ -604,9 +608,7 @@ object Calls {
     }
 
     /** Burooj tapped how [call] felt, or passed: don't ask about it again. */
-    fun feltAnswered(call: EndedCall) {
-        _lastEnded.compareAndSet(call, null)
-    }
+    fun feltAnswered(call: EndedCall): Boolean = _lastEnded.compareAndSet(call, null)
 }
 
 /**

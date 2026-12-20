@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.calling
 
 import android.content.Context
+import android.net.ConnectivityManager
 import android.os.SystemClock
 import android.util.Log
 import dev.burooj.cockpitradio.backend.Backend
@@ -80,7 +81,13 @@ data class CallUiState(
     val held: Boolean = false,
     /** What the live voice is called, from the backend's live credential (T-225); null outside live mode. */
     val liveName: String? = null,
-)
+    val feedbackStatus: String? = null,
+    internal val feedbackMarkId: String? = null,
+) {
+    // Check the ID inside the StateFlow update. A newer mark can win while an upload returns.
+    internal fun receiptFor(id: String, message: String): CallUiState =
+        if (feedbackMarkId == id) copy(feedbackStatus = message) else this
+}
 
 sealed interface CallPhase {
     /** Getting the speech models ready; [percent] of the download. It carries on if the call ends. */
@@ -161,6 +168,8 @@ class CallRuntime(
      *  [VoiceFront]. Tests give a stand-in ([CallVoice]), so a whole runtime runs with no native speech library, and
      *  drive the listener as the microphone and the speaker would (T-345; `CallRuntimeHarness` in the tests). */
     voiceFront: ((VoiceFront.Listener) -> CallVoice)? = null,
+    private val feedback: FeedbackDelivery? = null,
+    private val feedbackPairing: String? = null,
 ) {
     private val radio = RadioSettings.of(context)
 
@@ -182,14 +191,16 @@ class CallRuntime(
     private val callId = "c_" + UUID.randomUUID().toString().replace("-", "").take(12)
     private val engine = CallEngine(callId)
     private val feel = CallFeedback(callId, voiceEngine, System.currentTimeMillis() - (SystemClock.elapsedRealtime() - startedAt))
-    private val feedback = FeedbackSender(backend, sends, log = { Log.i(TAG, it) })
+    private var receiptJob: Job? = null
     private val sendsFeedback = !dryRun || feedbackInDryRun
+    private val feedbackConnection = FeedbackConnection(::now)
     private val cardAnswers = CardAnswers(backend, startedLocked, lockedNow, dryRun, sends, ::now, ::post) { Log.i(TAG, it) }
 
     /** The lock state as the engine knows it (T-345): a card read while it is locked says it is on the phone. */
     private val lockChanges = LockChanges(startedLocked, lockedNow)
 
     private val _state = MutableStateFlow(CallUiState(bot.id, bot.name, handsFree = settings.handsFree))
+    private val feedbackWords = FeedbackWords(feel) { _state.value.mode }
     val state: StateFlow<CallUiState> = _state.asStateFlow()
 
     // Touched only on the serial queue.
@@ -295,7 +306,7 @@ class CallRuntime(
                 Log.i(TAG, "live: credential in hand")
                 serially {
                     if (ended) return@serially
-                    live = liveSessions(outcome.credential, liveEvents).also { it.open() }
+                    live = liveSessions(outcome.credential, liveEvents).also { it.clock = ::now; it.open() }
                     _state.update { it.copy(liveName = outcome.credential.personaName) }
                 }
                 begin(CallMode.Live, null)
@@ -319,6 +330,8 @@ class CallRuntime(
     private val liveEvents = object : LiveSession.Listener {
         override fun onSpeaking(started: Boolean) = liveEvent(LiveVoiceEvent.Speaking(started))
         override fun onSaid(text: String) = liveEvent(LiveVoiceEvent.Said(text))
+        override fun onSaidAt(text: String, readyAt: Long, turnId: String?) =
+            liveEvent(LiveVoiceEvent.Said(text, readyAt, turnId))
         override fun onRefused(reason: LiveRefusal) = liveEvent(LiveVoiceEvent.Refused(reason))
     }
 
@@ -332,6 +345,8 @@ class CallRuntime(
         _state.update { it.copy(mode = mode) }
         post {
             begun = true
+            if (sendsFeedback && feedback != null && checksVoice)
+                feedbackConnection.start(context.getSystemService(ConnectivityManager::class.java))
             callStarted(now(), bot, mode, callSettings, ownVoice = checksVoice, startedLocked = startedLocked)
         }
         if (refused != null) post { CallEvent.LiveVoice(now(), LiveVoiceEvent.Refused(refused)) }
@@ -540,13 +555,14 @@ class CallRuntime(
                 if (answer != null) post { CallEvent.JudgeAnswered(now(), action.questionId, answer) }
             }
             is CallAction.SwitchBot -> {
+                feedbackWords.invalidate()
                 Log.i(TAG, "the call moves to ${action.bot.id}")
                 _state.update { it.copy(botId = action.bot.id, botName = action.bot.name) }
                 if (!dryRun) follow(action.bot.id)
             }
-            CallAction.StopPlayback -> {
+            is CallAction.StopPlayback -> {
                 voice.stopPlayback()
-                live?.stop()
+                live?.stop(action.liveTurnId)
             }
             // T-217: speech over a reply turns it down until the judge says what it was. Numbers only in the log.
             CallAction.DuckPlayback -> {
@@ -558,6 +574,7 @@ class CallRuntime(
                 Log.i(TAG, "barge-in: the reply plays on")
             }
             is CallAction.SwitchMode -> {
+                feedbackWords.invalidate()
                 Log.i(TAG, "the call is in ${action.mode.name.lowercase()} mode")
                 _state.update { it.copy(mode = action.mode) }
                 if (action.mode == CallMode.Direct) closeLive()
@@ -567,7 +584,7 @@ class CallRuntime(
                 Log.i(TIMING, "turn-end atMs=$at chars=${action.text.length} live=true")
                 voice.turnEnded(at, action.text)
                 // No session (it never opened): as good as refused, so the engine moves to direct mode.
-                live?.say(action.text) ?: post { CallEvent.LiveVoice(now(), LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                live?.say(action.text, action.clientTurnId) ?: post { CallEvent.LiveVoice(now(), LiveVoiceEvent.Refused(LiveRefusal.Network)) }
             }
             is CallAction.KeepLiveExchange -> keepLiveExchange(action)
             is CallAction.PlayCue -> playCue(action, eventNs)
@@ -582,8 +599,38 @@ class CallRuntime(
             // T-301's route stops only that turn. Asked once: a 404, 503 or 501 is logged, never retried.
             is CallAction.StopBotTurn -> if (!dryRun) stopOutlivingTheCall(sends, backend, action) { Log.i(TAG, it) }
             is CallAction.MarkFeltOff -> {
-                Log.i(TAG, "marked: that felt off at ${action.mark.at} ms (${action.mark.transcript.size} lines)")
-                if (sendsFeedback) feedback.send(feel.marker(action.mark, playbackPlace(context)))
+                Log.i(TAG, "Feel mark at ${action.mark.at} ms")
+                if (sendsFeedback && feedback != null) {
+                    val marker = feel.marker(action.mark, playbackPlace(context))
+                    feedbackWords.marked(marker, action.mark.saidAt, action.mark.verified)
+                    receiptJob?.cancel()
+                    _state.update { it.copy(feedbackMarkId = marker.recordId, feedbackStatus = null) }
+                    feedback.send(marker, feedbackPairing)
+                    receiptJob = scope.launch(serial) {
+                        feedback.statuses.collect { statuses ->
+                            val status = feedbackSummary(statuses.filter { it.recordId == marker.recordId })
+                            if (status != null) _state.update { it.receiptFor(marker.recordId, status) }
+                        }
+                    }
+                }
+            }
+            is CallAction.IncludeFeedbackWords -> if (sendsFeedback && feedback != null) {
+                // A repeated command must not turn a confirmed or uncertain upload into a refusal.
+                if (feedbackWords.requested) return
+                val connected = { feedbackConnection.permits(action.requestedAt) }
+                val checked = if (connected()) action else action.copy(allowed = false)
+                val words = feedbackWords.request(checked, now(), _state.value.botId, _state.value.lines) {
+                    live?.currentWords()?.let { TranscriptLine(it.readyAt, Speaker.Hermes, it.text, it.turnId) }
+                }
+                receiptJob?.cancel()
+                val message = if (words == null) FeedbackWords.UNAVAILABLE else "Checking whether words can be attached…"
+                feedback.wordsStatus(_state.value.feedbackMarkId, message)
+                _state.update { it.copy(feedbackStatus = message) }
+                if (words != null) sends.launch {
+                    val result = feedback.attach(words, feedbackPairing, connected)
+                    feedback.wordsStatus(words.recordId, result)
+                    _state.update { it.receiptFor(words.recordId, result) }
+                }
             }
             is CallAction.RecordTiming -> action.timing.let {
                 // Numbers only: what was said is never logged.
@@ -711,9 +758,11 @@ class CallRuntime(
     private fun finish() {
         if (ended) return
         ended = true
+        feedbackConnection.stop()
         val last = _state.value
-        if (sendsFeedback) feel.timings(last.botId, settings, now())?.let { feedback.send(it) }
+        if (sendsFeedback) feel.timings(last.botId, settings, now())?.let { feedback?.send(it, feedbackPairing) }
         if (voiceReady && sendsFeedback) endedCall = feel.ended(last.botId, last.botName, settings, now(), streamOpen)
+            ?.copy(feedbackPairing = feedbackPairing)
         refresh()
         closeLive()
         voice.close()
