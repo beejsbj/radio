@@ -327,6 +327,11 @@ class CallEngine(private val callId: String) {
      *  a turn's message before its TurnStarted. Dropped when such a turn completes. */
     private val earlyMessages = mutableMapOf<Pair<String, String>, CompleteReply>()
 
+    // A missed start is recoverable. An observed start for another client is not.
+    // Retain identities through this bot's epoch, including starts outside the call.
+    // A null value means the starts disagree or do not identify their owner.
+    private val runOwners = mutableMapOf<Pair<String, String>, String?>()
+
     private var playing: String? = null
 
     /** Live turns awaiting playback, oldest first. A [relay] is a local reading with no [timing].
@@ -1908,6 +1913,15 @@ class CallEngine(private val callId: String) {
                 if (run.turnId.isBlank()) return emptyList()
                 val client = run.clientTurnId
                 val key = run.botId to run.turnId
+                if (key !in runOwners) runOwners[key] = client
+                if (runOwners[key] != client) {
+                    runOwners[key] = null
+                    // A report waiting for a pause is still revocable.
+                    clientFor(run.botId, run.turnId)?.let { bound ->
+                        if (sentTurns[bound]?.handOff == true) replies.remove(bound)
+                    }
+                    return emptyList()
+                }
                 // A turn taken back before it started: stop it now that it has an id (T-301).
                 client?.let { takenBack[it] }?.takeIf { it.id == run.botId }?.let { bot ->
                     takenBack.remove(client)
@@ -1974,6 +1988,7 @@ class CallEngine(private val callId: String) {
             }
             is RunEvent.BackendRestarted -> {
                 earlyMessages.keys.removeAll { it.first == run.botId }
+                runOwners.keys.removeAll { it.first == run.botId }
                 // A reply already in (parked: waiting for the judge or for the reply playing) is still spoken (T-342, N5).
                 cards.restarted(event.at, run.botId) + sentTurns.filterValues { it.bot.id == run.botId && !it.parked }
                     .flatMap { (client, turn) ->
@@ -2052,6 +2067,11 @@ class CallEngine(private val callId: String) {
         // A direct send can still fail locally after a start (T-342). A hand-off has stronger
         // evidence by then: only the matching backend run may finish it.
         if (turn.backendId != null && turn.backendId != run.turnId && (run.turnId != null || turn.handOff)) return emptyList()
+        if (turn.handOff && run.turnId != null) {
+            val key = run.botId to run.turnId
+            if (key in runOwners && runOwners[key] != client) return unansweredRun(at, client, turn)
+            runOwners[key] = client
+        }
         // A completion gets its own place in the queue, even if it replaces a pending warning.
         if (turn.handOff) readyReplies.remove(client)
         if (run.turnId != null) {
@@ -2129,7 +2149,7 @@ class CallEngine(private val callId: String) {
         playingLine = line
         timing?.let { awaitingAudio[utteranceId] = it }
         // "Done" closes a "working": a quick answer has neither.
-        return (if (worked) cue(Cue.Done) else emptyList()) + listOfNotNull(
+        return (if (worked && !verifiedResult) cue(Cue.Done) else emptyList()) + listOfNotNull(
             if (inTranscript) append(line) else null,
             CallAction.Speak(utteranceId, reply, to.voice, verifiedResult = verifiedResult),
         )
