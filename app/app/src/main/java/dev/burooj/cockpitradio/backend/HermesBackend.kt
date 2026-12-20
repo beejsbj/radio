@@ -461,7 +461,13 @@ class HermesBackend(
     private fun decode(botId: String, frame: SseParser.Frame): ConversationEvent =
         try {
             val event = ContractCodec.decodeEvent(frame.data, frame.event)
-            if (event.botId == botId) event else ConversationEvent.Unknown(event.seq, botId, "unreadable")
+            // Do not let a draft borrow a later edit's sequence or skip it on
+            // reconnect. Zero leaves the follower at its last trusted position.
+            when {
+                event.seq <= 0 || frame.id?.toLongOrNull() != event.seq -> ConversationEvent.Unknown(0, botId, "unreadable")
+                event.botId != botId -> ConversationEvent.Unknown(event.seq, botId, "unreadable")
+                else -> event
+            }
         } catch (e: IllegalArgumentException) {
             skipped(botId, frame, e)
         } catch (e: IllegalStateException) {

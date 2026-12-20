@@ -1903,6 +1903,11 @@ class CallEngine(private val callId: String) {
     }
 
     private fun revokeReadings(matches: (RunEvent.BotMessage?) -> Boolean): List<CallAction> {
+        // Leave the parked turn in order. Without its words it will warn before a retry.
+        replies.entries.removeAll { (client, reply) ->
+            val turn = sentTurns[client]
+            turn?.handOff == true && turn.parked && matches(reply.latest)
+        }
         // A claimed reading keeps its callback slot. It cannot clear repeat protection
         // or create a second reading if Live fails while synthesizing the first.
         liveTurns.removeAll { turn ->
@@ -1936,7 +1941,7 @@ class CallEngine(private val callId: String) {
                     if (key !in runOwners) runOwners[key] = client
                     if (runOwners[key] != client) {
                         runOwners[key] = null
-                        // Revoke parked and unclaimed readings, including those moving to Direct.
+                        // A conflicting start also disqualifies words waiting for the finish.
                         clientFor(run.botId, run.turnId)?.let { bound ->
                             if (sentTurns[bound]?.handOff == true) replies.remove(bound)
                         }
@@ -1973,9 +1978,16 @@ class CallEngine(private val callId: String) {
                 }
                 val turnId = run.turnId?.takeIf { it.isNotBlank() } ?: return emptyList()
                 val client = clientFor(run.botId, turnId)
+                // A later revision cannot earn the earlier observation. It can
+                // still invalidate that report anywhere before playback finishes.
+                val revoked = if (run.complete) revokeReadings { prior ->
+                    prior?.botId == run.botId && prior.turnId == turnId &&
+                        (prior.messageId != run.messageId || run.seq == null || run.seq <= 0 ||
+                            prior.seq == null || run.seq > prior.seq)
+                } else emptyList()
                 if (client != null) {
                     val turn = sentTurns.getValue(client)
-                    if (turn.parked) return emptyList()
+                    if (turn.parked) return revoked
                     progress(client, turn, event.at)
                 }
                 if (run.complete) {
@@ -1987,7 +1999,7 @@ class CallEngine(private val callId: String) {
                         if (client != null) replies[client] = reply else earlyMessages[key] = reply
                     }
                 }
-                emptyList()
+                revoked
             }
             is RunEvent.Tool -> toolRan(event.at, run)
             // Only the call's own bot's cards are read out; another bot's wait on the phone (T-218).
@@ -2002,13 +2014,15 @@ class CallEngine(private val callId: String) {
                 sentTurns.values.forEach { turn ->
                     if (turn.handOff && !turn.parked && turn.bot.id == run.botId) turn.evidence = Evidence.Incomplete
                 }
-                emptyList()
+                revokeReadings { it?.botId == run.botId }
             }
             is RunEvent.BackendRestarted -> {
                 earlyMessages.keys.removeAll { it.first == run.botId }
                 runOwners.keys.removeAll { it.first == run.botId }
-                // A reply already in (parked: waiting for the judge or for the reply playing) is still spoken (T-342, N5).
-                cards.restarted(event.at, run.botId) + sentTurns.filterValues { it.bot.id == run.botId && !it.parked }
+                // Ordinary Direct replies survive a restart. A replay gap can
+                // conceal a withdrawal of a marked hand-off on this bot only.
+                val revoked = if (run.replayGap) revokeReadings { it?.botId == run.botId } else emptyList()
+                revoked + cards.restarted(event.at, run.botId) + sentTurns.filterValues { it.bot.id == run.botId && !it.parked }
                     .flatMap { (client, turn) ->
                         // A known run ended with that backend. A request still in flight might reach the new one.
                         if (turn.handOff && turn.backendId != null) return@flatMap noAnswer(event.at, client, MissingResult.Unconfirmed)

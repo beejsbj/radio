@@ -18,6 +18,7 @@ class SseParser {
             // Missing payload on a named result event is damaged evidence. Send the
             // empty payload through the same decoder as broken JSON. Ignore heartbeats.
             val frame = if (hasData || isEvidence(event)) Frame(id, event, data.toString()) else null
+            id = null // Contract v0 requires each envelope to supply its own position.
             event = null
             data.clear()
             hasData = false
