@@ -265,11 +265,12 @@ internal class WaitClock {
         fun open(span: Span) = span.endedAt.let { it == null || t < it }
         val heard = playingAt(t)
         val waited = spans.lastOrNull { s -> s.sentAt <= t && s.firstAudioAt.let { it == null || t < it } && open(s) }
-        return when {
-            heard != null -> mark.copy(turnId = heard.turnId, during = MarkMoment.Playing, mode = modeAt(t))
-            waited != null -> mark.copy(turnId = waited.turnId, during = MarkMoment.Waiting, mode = modeAt(t))
-            else -> mark.copy(turnId = spans.lastOrNull { it.sentAt <= t }?.turnId, during = MarkMoment.Listening, mode = modeAt(t))
-        }
+        val turn = heard ?: waited ?: spans.lastOrNull { it.sentAt <= t }
+        val during = if (heard != null) MarkMoment.Playing else if (waited != null) MarkMoment.Waiting else MarkMoment.Listening
+        val placedMode = modeAt(t)
+        // Keep the hit's timing across fallback, but never carry words across that boundary.
+        val sameMode = placedMode == modeAt(mark.saidAt) && (turn == null || turn.live == (placedMode == CallMode.Live))
+        return mark.copy(turnId = turn?.turnId, during = during, mode = placedMode, verified = mark.verified && sameMode)
     }
 
     private companion object {

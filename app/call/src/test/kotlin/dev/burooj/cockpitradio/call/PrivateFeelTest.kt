@@ -381,17 +381,25 @@ class PrivateFeelTest {
         assertEquals(CallMode.Live, call.marks.single().mode)
     }
 
-    @Test fun aMarkerRecognizedAfterFallbackStaysInTheModeWhereItWasSpoken() {
-        val call = call(CallMode.Live)
-        call.liveVoice.answers("Synthetic reply.")
-        call.burooj.says("Otto, synthetic question", 1_000, 2_000)
-        call.burooj.says("Radio, that felt off", 6_000, 7_000)
-        call.at(7_200) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
-        call.run(untilMs = 10_000)
-        val switched = call.actions.single { it.value == CallAction.SwitchMode(CallMode.Direct) }
-        val mark = call.marks.single()
-        assertTrue(switched.at < mark.at && mark.verified)
-        assertEquals(CallMode.Live, mark.mode)
+    @Test fun aLiveTurnCannotProvideWordsForADirectMarkAfterFallback() {
+        for (hit in listOf(null, 7_300L, 9_100L)) {
+            val call = call(CallMode.Live)
+            call.liveVoice.ignores()
+            call.burooj.says("Otto, synthetic question", 1_000, 2_000)
+            call.at(4_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(true)) }
+            val start = if (hit == 9_100L) 8_000L else 6_000L
+            call.burooj.says("Radio, that felt off", start, start + 1_000)
+            call.at(7_050) { CallEvent.LiveVoice(it, LiveVoiceEvent.Said("Synthetic reply.")) }
+            call.at(7_100) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(false)) }
+            call.at(7_200) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+            if (hit != null) call.at(hit) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+            call.run(untilMs = 12_000)
+            val mark = call.marks.single()
+            assertEquals("call-1-live-1", mark.turnId)
+            assertEquals(hit ?: 7_550L, mark.at)
+            assertEquals(if (hit == null) CallMode.Live else CallMode.Direct, mark.mode)
+            assertEquals(hit == null, mark.verified)
+        }
     }
 
     @Test fun bystanderDuringOttosReplyCannotYieldOrMark() {
