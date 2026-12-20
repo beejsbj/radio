@@ -347,7 +347,7 @@ class CallEngine(private val callId: String) {
         /** A real completion without speech, retained only until a correction is decided. */
         var silentOutcome: String? = null,
         var completion: Corrections.End? = null,
-        /** A Direct finish is recorded, but several runs still claim the request. */
+        /** Several runs claim the Direct request. Keep resolving them across the judge's verdict. */
         var awaitingOwner: Boolean = false,
         /** A terminal outcome held during Talk, even if a bot message arrived first (T-226). */
         var missingResult: MissingResult? = null,
@@ -480,9 +480,11 @@ class CallEngine(private val callId: String) {
         }
         return stops + waiting.flatMap { (client, turn) ->
             val id = uniqueRun(run.botId, client) ?: return@flatMap emptyList<CallAction>()
-            val end = runEnds[run.botId to id] ?: return@flatMap emptyList<CallAction>()
+            // Restore the binding even if the judge's verdict beat the finish.
+            // The next message or finish may carry only the backend run ID.
             bindDirectRun(client, id)
             turn.awaitingOwner = false
+            val end = runEnds[run.botId to id] ?: return@flatMap emptyList<CallAction>()
             turn.completion = end
             completeReply(event.at, client, turn, end.outcome)
         }
@@ -2657,6 +2659,8 @@ class CallEngine(private val callId: String) {
                 if (turn != null) {
                     if (turn.bot.id != run.botId || turn.parked) return emptyList()
                     turn.retireDisputedStart(client)
+                    if (!turn.handOff && turn.backendId != null && turn.backendId != run.turnId &&
+                        awaitingCorrection(client, event.at)) turn.awaitingOwner = true
                     if (turn.backendId != null || clientFor(run.botId, run.turnId) != null) return emptyList()
                     turn.backendId = run.turnId
                     if (turn.evidence == Evidence.NeedsFreshStart) turn.evidence = Evidence.Intact

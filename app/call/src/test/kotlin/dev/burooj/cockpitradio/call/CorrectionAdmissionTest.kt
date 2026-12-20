@@ -322,14 +322,31 @@ class CorrectionAdmissionTest {
     }
 
     @Test fun aRejectedCorrectionReleasesTheOriginalReplyOnceOwnershipIsClear() {
-        for (fallback in listOf(false, true)) for (clearAt in listOf(24_900L, 25_400L)) {
+        val rivalEnd = RunEvent.TurnCompleted("otto", "disputed", first, "failure")
+        for (clearAt in listOf(24_900L, 25_400L)) {
+            rejectedReply(23_800, rivalEnd, clearAt, effect = 21_500)
+        }
+    }
+
+    @Test fun anUnboundStartCanFinishWithoutAClientIdAfterRejection() {
+        // The real start at 23.35 s comes second. Its finish at 26.67 s
+        // names only the run, after rejection at 25.15 s.
+        val rivalStart = RunEvent.TurnStarted("otto", "disputed", first)
+        for (clearAt in listOf(26_000L, 27_000L)) {
+            rejectedReply(23_200, rivalStart, clearAt, effect = 24_000)
+        }
+    }
+
+    private fun rejectedReply(at: Long, rival: RunEvent, clearAt: Long, effect: Long) {
+        for (fallback in listOf(false, true)) {
             val offset = if (fallback) 15_000L else 0L
-            val call = deadline(start = 21_000, effect = 21_500, reject = true, reply = "Sent to Sam.", afterFallback = fallback)
-            call.at(offset + 23_800) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "disputed", first, "failure")) }
+            val call = deadline(start = 21_000, effect = effect, reject = true, reply = "Sent to Sam.", afterFallback = fallback)
+            call.at(offset + at) { CallEvent.Run(it, rival) }
             call.at(offset + clearAt) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "disputed", "other")) }
             call.run(untilMs = offset + 215_000)
             val reply = call.speaker.spoken.single { it.text == "Sent to Sam." }
-            assertTrue(reply.at >= offset + maxOf(clearAt, 25_150L))
+            val finishAt = 2_350L + effect + 320L
+            assertTrue(reply.at >= offset + maxOf(clearAt, 25_150L, finishAt))
             assertTrue(call.actions.none { it.value == CallAction.NoAnswer(otto, first) })
             assertTrue(call.backend.stopped.isEmpty())
             assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
