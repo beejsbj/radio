@@ -2060,6 +2060,7 @@ class LiveHandOffTimelineTest {
         val reserved = "$request once I have had a chance to sign it off"
         needsSelection(reserved, "$request only after I have had a chance to approve it",
             "$request once we have both had time to review and sign off",
+            "$request after my approval", "$request after my explicit approval", "$request pending our final sign off",
             "$request only after I approve it", "$request, once I’ve signed off",
             "$request if I say yes", "$request pending my approval", "Only with my permission, send the draft, Otto")
         val call = pushToTalkCall()
@@ -2139,6 +2140,7 @@ class LiveHandOffTimelineTest {
                 call.run(12_000)
                 assertEquals("$text at $loss", emptyList<ReceivedTurn>(), call.backend.received)
                 assertTrue(call.handOffs().isEmpty())
+                assertTrue("$text at $loss", call.actions.none { (it.value as? CallAction.SendToLiveVoice)?.route?.question != null })
             }
         }
     }

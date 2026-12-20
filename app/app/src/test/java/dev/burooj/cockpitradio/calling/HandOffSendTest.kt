@@ -331,6 +331,11 @@ class HandOffSendTest {
     @Test fun aWithdrawalWithoutDataStillBreaksEvidence() = replay("complete", 1, damage = "empty")
     @Test fun aCorrectionWithoutDataStillBreaksEvidenceInDirect() = replay("complete", 1, direct = true, damage = "empty")
 
+    @Test fun aBooleanTypeCannotHideANamedWithdrawal() = replay("complete", 1, damage = "type")
+    @Test fun aContradictoryTypeCannotHideANamedWithdrawalInDirect() =
+        replay("complete", 1, direct = true, damage = "type")
+    @Test fun aFutureEventDoesNotBreakAnIntactReplay() = replay("complete", 1, damage = "future")
+
     private fun replay(
         header: String?, after: Long, direct: Boolean = false, restart: Boolean = false,
         freshStart: Boolean = false, epoch: String = "e", damage: String? = null,
@@ -355,6 +360,9 @@ class HandOffSendTest {
                 "id" -> frame(4, "message.completed", """"message_id":17,"text":"Correction."""")
                 "empty" -> "id: 4\nevent: message.${if (direct) "completed" else "deleted"}\n\n"
                 "cursor" -> "id: bad\nevent: message.${if (direct) "completed" else "deleted"}\ndata: {broken\n\n"
+                "type" -> frame(4, "message.deleted", """"message_id":"draft"""")
+                    .replace("\"type\":\"message.deleted\"", if (direct) "\"type\":\"status\"" else "\"type\":false")
+                "future" -> frame(4, "future.notice", """"name":"unrelated"""")
                 "frame" -> "id: 4\nevent: message.deleted\ndata: {broken\n\n"
                 "message.deleted" -> frame(4, damage, """"message_id":null""")
                 else -> ""
@@ -377,7 +385,7 @@ class HandOffSendTest {
             step(CallEvent.Playback(++now, warning.utteranceId, PlaybackState.Finished))
             step(CallEvent.Tick(++now))
         }
-        val complete = header == "complete" && epoch == "e" && (!restart || freshStart) && damage == null
+        val complete = header == "complete" && epoch == "e" && (!restart || freshStart) && (damage == null || damage == "future")
         assertEquals(if (complete) 1 else 0, marked.size)
         val lines = if (direct) actions.filterIsInstance<CallAction.Speak>().map { it.text } else spoken
         assertEquals(if (restart && complete) 2 else 1, lines.size)
@@ -482,6 +490,28 @@ class HandOffSendTest {
 
     @Test fun aWithdrawnReadingCannotStartAgainInDirectAfterSynthesisFails() =
         revokeQueuedReport(claimed = true) { delete() }
+
+    @Test fun aDisputeBeforeDirectStartsKeepsTheRepeatGuard() = directReading(dispute = true)
+    @Test fun aWithdrawalDuringDirectPlaybackKeepsTheRepeatGuard() = directReading(deleteDuring = true)
+    @Test fun anUndisputedDirectReadingAllowsAFreshRequest() = directReading()
+
+    private fun directReading(dispute: Boolean = false, deleteDuring: Boolean = false) {
+        start()
+        message("Added milk.")
+        if (!deleteDuring) finish()
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        if (deleteDuring) finish() // This report went straight to Direct.
+        val reading = actions.filterIsInstance<CallAction.Speak>().single { it.verifiedResult }
+        if (dispute) start(client = "other")
+        step(CallEvent.Playback(++now, reading.utteranceId, PlaybackState.Started))
+        if (deleteDuring) delete()
+        val revoked = dispute || deleteDuring
+        assertEquals(revoked, CallAction.StopPlayback in actions)
+        step(CallEvent.Playback(++now, reading.utteranceId, PlaybackState.Finished))
+        ask("milk")
+        assertEquals(1, sends.size)
+        assertEquals(if (revoked) 0 else 1, actions.count { it is CallAction.SendVoiceTurn })
+    }
 
     private fun revokeQueuedReport(claimed: Boolean = false, revoke: () -> Unit) {
         start()

@@ -551,6 +551,31 @@ class LiveSessionEngineTest {
         assertEquals(1, jobs.size)
     }
 
+    @Test fun aDisputeDuringSynthesisSkipsTheChimeAndKeepsTheNextReplyAligned() {
+        says("Otto, add milk to my list")
+        provider.takeTurn()
+        reply("Checking.")
+        relay(3)
+        beforeAudio = CountDownLatch(1)
+        val client = jobs.single().clientTurnId
+        handle(CallEvent.Run(++now, RunEvent.TurnStarted("otto", "run", client)))
+        handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", "run", "msg", "Added milk.", true, seq = 2)))
+        handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", "run", client, "success", verifiedResultSeq = 2)))
+        assertEquals("Otto says: Added milk.", prompts.poll(5, TimeUnit.SECONDS))
+        handle(CallEvent.Run(++now, RunEvent.TurnStarted("otto", "run", "other")))
+        beforeAudio!!.countDown()
+        relay(1)
+        assertArrayEquals(byteArrayOf(1, 2), player.audio())
+        says("How are you?")
+        provider.takeTurn()
+        reply("Fine.")
+        relay(3)
+        assertEquals(listOf("Checking.", "Fine."), answers)
+        assertEquals(listOf("How are you?", "Fine."), exchanges.last())
+        assertTrue(direct.isEmpty() && sentToBot.isEmpty())
+        assertEquals(1, jobs.size)
+    }
+
     @Test fun handsFreeSpeechDuringSynthesisHoldsTheFirstFrameThroughRecognition() {
         says("Otto, add milk to my list")
         provider.takeTurn()
