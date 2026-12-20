@@ -135,9 +135,14 @@ interface Backend {
     /**
      * Keep [record] in the backend's feedback intake (T-214): a tap after a call, the spoken marker,
      * or a call's timings. Never audio. Sending the same record again is harmless (its record id). A
-     * backend that keeps no feedback drops it.
+     * backend that keeps no feedback must report a refusal.
      */
-    suspend fun sendFeedback(record: FeedbackRecord) {}
+    suspend fun sendFeedback(record: FeedbackRecord): Unit =
+        throw BackendException.NotPermitted("Feedback unavailable")
+
+    /** Online only. Never send words to a backend that has not acknowledged this exact marker and capability. */
+    suspend fun attachFeedbackWords(marker: FeedbackRecord.Marker, onMarkerReceived: suspend () -> Unit = {}): Unit =
+        throw BackendException.Http(404, "Words unavailable")
 
     /**
      * Live mode (T-225): a short-lived credential for one live call with [botId]. Fails with [LiveUnavailable]

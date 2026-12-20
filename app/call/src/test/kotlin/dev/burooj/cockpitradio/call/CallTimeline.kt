@@ -117,7 +117,7 @@ class CallTimeline(val engine: CallEngine) {
             is CallAction.StartHandOff -> runs(backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.HandOff))
             is CallAction.Speak -> speaker.speak(now, action).forEach { (time, make) -> maybeAt(time, make) }
             is CallAction.SendToLiveVoice -> liveVoice.receive(now, action.text).forEach { (time, make) -> at(time, make) }
-            CallAction.StopPlayback -> speaker.stop(now)?.let { make -> at(now, make) }
+            is CallAction.StopPlayback -> speaker.stop(now)?.let { make -> at(now, make) }
             CallAction.DuckPlayback -> speaker.duck(now)
             CallAction.ResumePlayback -> speaker.resume(now)
             is CallAction.AskJudge -> {

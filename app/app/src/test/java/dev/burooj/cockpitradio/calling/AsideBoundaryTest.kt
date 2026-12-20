@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.calling
 
 import dev.burooj.cockpitradio.backend.FakeBackend
+import dev.burooj.cockpitradio.backend.FeedbackRecord
 import dev.burooj.cockpitradio.backend.Fixtures
 import dev.burooj.cockpitradio.call.Admission
 import dev.burooj.cockpitradio.call.CallAction
@@ -127,7 +128,7 @@ class AsideBoundaryTest {
         assertEquals("the mark still reached the intake", 1, call.fake.feedback.size)
     }
 
-    @Test fun `with the guard off, the aside is a turn, a stored message and part of the feedback`() = runTest {
+    @Test fun `with the guard off, the aside still reaches chat but the mark has no words`() = runTest {
         val call = aCall(guard = false)
 
         call.play(otto, untilMs = 60_000)
@@ -135,7 +136,8 @@ class AsideBoundaryTest {
         val reached = call.reached(aside)
         assertTrue("the failure T-312 fixes: $reached", call.fake.voiceTurns.any { it.second == aside })
         assertTrue(call.fake.history("otto", null, 100).messages.any { it.text == aside })
-        assertTrue(call.fake.feedback.any { aside in it.toString() })
+        val mark = call.fake.feedback.single() as FeedbackRecord.Marker
+        assertTrue(mark.transcript.isEmpty())
     }
 
     @Test fun `a stop before the aside times out sends nothing to the plugin even on reconnect`() = runTest {

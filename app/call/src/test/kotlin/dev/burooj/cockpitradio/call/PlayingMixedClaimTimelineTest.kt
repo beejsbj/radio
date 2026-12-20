@@ -56,8 +56,9 @@ class PlayingMixedClaimTimelineTest {
         assertTrue("separate thoughts went through one addressing decision: $addressed",
             addressed.none { customer in it && amendment in it })
         val mark = call.actions.mapNotNull { (it.value as? CallAction.MarkFeltOff)?.mark }.single()
-        assertTrue(mark.transcript.any { it.text == first })
-        assertTrue(mark.transcript.none { customer in it.text || amendment in it.text })
+        assertTrue(listOf(first, detail, customer, amendment).none { it in mark.toString() })
+        assertTrue(call.transcript.any { it.text == first })
+        assertTrue(call.transcript.none { customer in it.text || amendment in it.text })
 
         call.run(untilMs = 40_000)
         assertEquals(listOf(first, detail, fresh), call.backend.received.map { it.text })

@@ -61,11 +61,11 @@ class SpeechTimeAdmissionTest {
         val marks = call.actions.mapNotNull { (it.value as? CallAction.MarkFeltOff)?.mark }
         val appended = call.actions.mapNotNull { (it.value as? CallAction.AppendTranscript)?.line?.text }
         val evidence = "turns=${call.backend.received}, effects=${call.backend.toolCalls}, " +
-            "ever appended=${old in appended}, in mark=${marks.any { m -> m.transcript.any { it.text == old } }}"
+            "ever appended=${old in appended}, in mark=${marks.any { m -> old in m.toString() }}"
         assertTrue(evidence, call.backend.received.none { old in it.text })
         assertTrue(call.backend.toolCalls.none { it.second == "cancel" })
         assertTrue(appended.none { old in it })
-        assertTrue(marks.all { m -> m.transcript.none { old in it.text } })
+        assertTrue(marks.all { m -> old !in m.toString() })
         assertTrue(call.backend.cardAnswers.isEmpty() && call.backend.stopped.isEmpty())
         assertEquals(1, call.backend.received.count { it.text == first })
     }
@@ -125,7 +125,8 @@ class SpeechTimeAdmissionTest {
         assertEquals(listOf("cancel" to old), call.backend.toolCalls.map { it.second to it.third })
         assertEquals(listOf(old), call.transcript.map { it.text })
         val mark = call.actions.mapNotNull { (it.value as? CallAction.MarkFeltOff)?.mark }.single()
-        assertEquals(listOf(old), mark.transcript.map { it.text })
+        assertTrue(old !in mark.toString())
+        assertTrue("a claim is not permission to share", call.transcript.single().turnId == null)
     }
 
     @Test fun oneHeldRequestIsClaimedOnce() = assertClaimed(nameAt(6_000, 6_400))
@@ -144,7 +145,7 @@ class SpeechTimeAdmissionTest {
         assertTrue(call.backend.toolCalls.isEmpty())
         assertTrue(call.actions.none { (it.value as? CallAction.AppendTranscript)?.line?.text == old })
         val mark = call.actions.mapNotNull { (it.value as? CallAction.MarkFeltOff)?.mark }.single()
-        assertTrue(mark.transcript.none { old in it.text })
+        assertTrue(old !in mark.toString())
     }
 
     @Test fun aNameThatEndsJustPastTheDeadlineCannotReleaseOldSpeech() =

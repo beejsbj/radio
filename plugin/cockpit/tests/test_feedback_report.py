@@ -8,10 +8,12 @@ records are the contract fixtures (the app's tests send the same) and synthetic 
 
 from __future__ import annotations
 
+import hashlib
 import json
 
 from .conftest import run
-from .test_feedback import MARKER, MARKER_T214, SETTINGS, TIMINGS, TIMINGS_T214, _post, _report, _setup
+from .test_feedback import (MARKER, MARKER_T214, SECRET_WORDS, SETTINGS, TIMINGS, TIMINGS_T214, WORDS, WORDS_LINES, _files,
+                            _post, _report, _setup, _words)
 
 
 def _store(tmp_path, *bodies):
@@ -170,3 +172,56 @@ def test_each_places_line_says_its_estimated_and_pre_t310_waits_apart_from_the_m
     assert "estimated from the turn's end median 6320 ms" in speaker
     old = lines["- route and lock not recorded (before T-310)"]
     assert "before T-310 median 2070 ms" in old
+
+
+# T-394: one metadata-only mark goes through the grouping the agent already uses, and joins the wait of the turn
+# it was about, with no words, no filing and nothing new on disk. Synthetic; the record ids are invented.
+
+TURN_ONE = "c_0a1b2c3d4e5f-turn-1"
+
+
+def _tree(root):
+    return {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest() for p in _files(root)}
+
+
+def test_a_metadata_only_mark_joins_the_wait_it_was_about_without_any_words_and_files_nothing(tmp_path):
+    mark = {**MARKER, "record_id": "fb_mark_0394", "turn_id": TURN_ONE, "during": "playing", "transcript": []}
+    store = _store(tmp_path, TIMINGS, mark)
+    before = _tree(store.root)
+
+    first = _report(store.root)
+    again = _report(store.root)
+    as_json = json.loads(_report(store.root, "--json").stdout)
+    shown = _report(store.root, "--show-transcripts")
+
+    assert first.returncode == 0, first.stderr
+    assert first.stdout == again.stdout, "the exercise is not repeatable"
+    [group] = as_json
+    assert (group["calls"], group["markers"]) == (1, 1), "the mark is grouped under its call's arrangement"
+    [moment] = group["moments"]
+    assert moment["record_id"] == "fb_mark_0394" and moment["lines"] == 0
+    assert moment["turn"] == {"outcome": "spoken", "first_audio_ms": 6870, "wait_from": "speech_end",
+                              "stalls": 1, "stall_ms": 1500, "playback_end": "finished"}, \
+        "the mark joined the turn's own wait, not a cue's"
+    [line] = [text for text in first.stdout.splitlines() if "fb_mark_0394" in text]
+    assert "no words kept" in line and "wait 6870 ms from speech_end" in line
+    assert "transcript" not in moment and "transcript" not in json.dumps(as_json)
+    assert shown.stdout == first.stdout, "--show-transcripts found words that were never kept"
+    assert all("transcript" not in json.loads(p.read_text("utf-8")) for p in _files(store.root) if "mark" in p.name)
+    assert _tree(store.root) == before, "reading the report changed the store"
+
+
+def test_a_mark_that_asked_for_its_words_shows_only_that_it_has_them_until_the_agent_asks(tmp_path):
+    mark = {**MARKER, "record_id": "fb_mark_0001", "turn_id": TURN_ONE, "during": "playing", "transcript": []}
+    app, key, store = _setup(tmp_path)
+    for body in (TIMINGS, mark):
+        assert run(_post(app, key, body=body))[0] == 201
+    assert _words(app, key, {**WORDS, "record_id": "fb_mark_0001"})[0] == 201
+
+    plain = _report(store.root)
+    as_json = _report(store.root, "--json")
+    shown = _report(store.root, "--show-transcripts")
+
+    assert SECRET_WORDS not in plain.stdout + as_json.stdout, "the report printed the words without being asked"
+    assert f"words kept, {len(WORDS_LINES)} lines" in plain.stdout
+    assert SECRET_WORDS in shown.stdout

@@ -30,7 +30,7 @@ class ShiftClaimTest {
         if (interrupted) {
             at(returnAt + 2_000) { CallEvent.Connectivity(it, online = false) }
             at(returnAt + 2_500) { CallEvent.Connectivity(it, online = true) }
-            burooj.says("Radio, that felt off", returnAt + 3_000, returnAt + 3_900)
+            burooj.says("Radio, that felt off", returnAt + 3_500, returnAt + 4_400)
         }
         run(43_000)
     }
@@ -43,7 +43,7 @@ class ShiftClaimTest {
             assertTrue("disclosure at $time", call.backend.received.none { "fixture" in it.text })
             assertTrue(call.backend.toolCalls.isEmpty() && call.backend.stopped.isEmpty())
             val mark = call.actions.mapNotNull { (it.value as? CallAction.MarkFeltOff)?.mark }.single()
-            assertTrue(mark.transcript.none { "fixture" in it.text })
+            assertTrue(listOf(original, held, other).none { it in mark.toString() })
             assertTrue(call.backend.cardAnswers.isEmpty())
             assertTrue(call.transcript.none { "fixture" in it.text })
             assertTrue(call.actions.none { "fixture" in ((it.value as? CallAction.AppendTranscript)?.line?.text ?: "") })

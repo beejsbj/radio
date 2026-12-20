@@ -12,6 +12,7 @@ import dev.burooj.cockpitradio.backend.HermesBackend
 import dev.burooj.cockpitradio.botchat.BotChatOutbox
 import dev.burooj.cockpitradio.botchat.BotChatSends
 import dev.burooj.cockpitradio.security.DeviceKeyVault
+import dev.burooj.cockpitradio.calling.FeedbackDelivery
 import dev.burooj.cockpitradio.store.AndroidSqlDatabase
 import dev.burooj.cockpitradio.store.ConversationStore
 import dev.burooj.cockpitradio.store.Outbox
@@ -41,6 +42,7 @@ class RadioGraph(
     /** Burooj's Bot Chat sends and their outbox (T-268); null where a graph has no Bot Chat (tests). */
     val botChatSends: BotChatSends? = null,
     val botChatOutbox: BotChatOutbox? = null,
+    val feedback: FeedbackDelivery? = null,
 ) {
     companion object {
         @Volatile private var instance: RadioGraph? = null
@@ -78,10 +80,12 @@ class RadioGraph(
                 scope = scope,
                 botChatSends = botChatSends,
                 botChatOutbox = BotChatOutbox(botChatSends, backend),
+                feedback = FeedbackDelivery(context, scope),
             )
             // A file the phone holds that no queued message needs (a draft the process died on) is not kept. This is a
             // read like any other, so it is the store's own worker that opens the database for it, not this thread.
             graph.scope.launch { files.sweep(store.heldAttachmentPaths()) }
+            graph.feedback?.resume()
             return graph
         }
     }

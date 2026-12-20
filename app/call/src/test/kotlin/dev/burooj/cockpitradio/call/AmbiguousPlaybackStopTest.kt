@@ -290,7 +290,7 @@ class AmbiguousPlaybackStopTest {
         }.run(untilMs = 40_000)
         val restored = call.actions.single { it.value == CallAction.ResumePlayback }.at
         val done = call.events.filterIsInstance<CallEvent.Run>().single { (it.event as? RunEvent.TurnCompleted)?.turnId == "t_1" }.at
-        val cut = call.actions.single { it.value == CallAction.StopPlayback }.at
+        val cut = call.actions.single { it.value == CallAction.StopPlayback() }.at
         assertTrue("restored=$restored done=$done cut=$cut", restored < done && done < 22_500 && cut > 22_500)
         val sends = call.actions.mapNotNull { it.value as? CallAction.SendVoiceTurn }
         assertTrue(call.backend.cardAnswers.isEmpty())

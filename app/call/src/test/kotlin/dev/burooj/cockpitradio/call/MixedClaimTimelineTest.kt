@@ -42,7 +42,7 @@ class MixedClaimTimelineTest {
             call.burooj.says("Radio, that felt off", 18_000, 19_000)
             call.burooj.says(recovery, 21_000, 22_000)
 
-            call.run(untilMs = 20_000)
+            call.run(untilMs = 21_001)
             assertTrue("the caller was asked for a name", call.actions.any { (it.value as? CallAction.PlayCue)?.cue == Cue.WhoFor })
             assertEquals(1, call.actions.count { it.value == CallAction.PlayCue(Cue.RepeatRequest) })
             assertEquals("ambiguous claim, delay=$delay, effects=${call.backend.toolCalls}",
@@ -52,7 +52,8 @@ class MixedClaimTimelineTest {
             assertEquals(listOf("Noon."), call.speaker.spoken.map { it.text })
             val mark = call.actions.mapNotNull { (it.value as? CallAction.MarkFeltOff)?.mark }.single()
             assertEquals(settings, mark.settings)
-            assertEquals(listOf(first, "Noon."), mark.transcript.map { it.text })
+            assertEquals(listOf(first, "Noon."), call.transcript.map { it.text })
+            assertTrue(listOf(first, "Noon.", aside, change).none { it in mark.toString() })
 
             call.run(untilMs = 35_000)
             assertEquals(listOf(first, recovery), call.backend.received.map { it.text })

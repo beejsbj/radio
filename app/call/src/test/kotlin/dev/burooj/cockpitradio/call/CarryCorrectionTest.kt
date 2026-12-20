@@ -99,6 +99,29 @@ class CarryCorrectionTest {
         call.checkNoReuse(heard)
     }
 
+    @Test fun aMarkOnTheConfirmedTurnCannotCopyTheCarriedRequest() = markedConfirmation(split = false)
+    @Test fun aPauseInTheConfirmationDoesNotExposeTheCarriedRequest() = markedConfirmation(split = true)
+
+    private fun markedConfirmation(split: Boolean) {
+        val (call, heard) = stopped(askAgain = false)
+        if (split) {
+            call.say("Otto, I checked", heard + 1_000, complete = false)
+            call.say("use my correction", heard + 2_500)
+        } else call.say(use, heard + 1_000)
+        call.say("Radio, that felt off", heard + 9_000)
+        call.say("Include what we just said", heard + 12_000)
+        call.run(untilMs = heard + 22_000)
+        assertEquals(listOf(original, change), call.backend.received.map { it.text })
+        val mark = call.actions.mapNotNull { (it.value as? CallAction.MarkFeltOff)?.mark }.single()
+        assertEquals("carry-turn-2", mark.turnId)
+        assertTrue(listOf(original, change, "use my correction").none { it in mark.toString() })
+        assertTrue(call.actions.mapNotNull { it.value as? CallAction.IncludeFeedbackWords }.single().allowed)
+        // The call screen has the caller's actual words. The gateway payload is a different, earlier line.
+        val caller = call.transcript.filter { it.speaker == Speaker.Burooj && it.turnId == mark.turnId }
+        assertEquals(use.replace(",", ""), caller.single().text.replace(",", ""))
+        assertTrue(call.transcript.none { it.turnId == mark.turnId && it.text == change })
+    }
+
     @Test fun expiredConfirmationAloneCannotReuseTheWords() {
         val (call, heard) = stopped()
         call.say(use, heard + 12_001)
