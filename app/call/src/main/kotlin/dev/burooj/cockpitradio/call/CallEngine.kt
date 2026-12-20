@@ -843,6 +843,7 @@ class CallEngine(private val callId: String) {
                 // Its first audio answers the oldest turn not yet answered: that turn's time to first audio.
                 val turn = liveTurns.firstOrNull { !it.heard } ?: return emptyList()
                 turn.heard = true
+                if (turn.relay != null) waits.readingStarted(turn.id, at)
                 listOfNotNull(turn.timing?.let { CallAction.RecordTiming(it.copy(firstAudioAt = at)) })
             } else {
                 liveSpeaking = false

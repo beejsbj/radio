@@ -225,6 +225,13 @@ internal class WaitClock {
         return ended
     }
 
+    /** A local reading has no caller exchange or response latency. Track only its audible
+     *  interval, so marks and delayed complaints cannot select a neighbouring conversation. */
+    fun readingStarted(turnId: String, at: Long) {
+        spans += Span(turnId, at, live = true).apply { firstAudioAt = at }
+        while (spans.size > MAX_SPANS) spans.removeFirst()
+    }
+
     private fun span(turnId: String): Span? = spans.lastOrNull { it.turnId == turnId }
 
     private fun switched(at: Long, to: CallMode) {
