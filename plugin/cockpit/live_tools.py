@@ -5,7 +5,7 @@ none writes, starts a bot's run, or reaches a Hermes Agent session. Asks and cha
 which the call engine starts (ADR 0002), never a tool.
 
 - ``current_time``: the date and time where Burooj is (``extra.live.tools.timezone``).
-- ``weather``: Open-Meteo's forecast (free, no key) for a place he names, or the configured ``home``.
+- ``weather``: Open-Meteo's forecast (free, no key) for a configured city or ``home``.
 - ``calendar``: his Google Calendar events, through ``gog`` with ``--readonly`` and only ``calendar events``
   enabled. Off until ``tools.calendar`` is set.
 - ``todays_plan``: tududi's daily plan for a day (``GET /api/daily-plan``), with the owner token read from its
@@ -22,6 +22,7 @@ places, and the plan's task names. That is why calendar and tududi are off until
           live:
             tools:
               timezone: America/Toronto        # the default
+              cities: [Hamilton]  # city names allowed to reach the geocoder
               home: {name: Toronto, latitude: 43.65, longitude: -79.38}   # weather's place when none is named
               calendar: {gog: /home/admin/.local/bin/gog}               # off when absent
               tududi: {url: https://tududi.burooj.dev, token_file: ~/.config/tududi/agent.env}   # off when absent
@@ -105,6 +106,7 @@ class ToolSettings:
     gog: Optional[str] = None  # the gog wrapper's path: calendar is on
     tududi_url: Optional[str] = None  # with tududi_token_file: todays_plan is on
     tududi_token_file: Optional[str] = None
+    cities: tuple[str, ...] = ()  # Only these configured strings may leave for geocoding.
 
 
 def settings_from_config(raw: Any) -> tuple[ToolSettings, list[str]]:
@@ -141,7 +143,12 @@ def settings_from_config(raw: Any) -> tuple[ToolSettings, list[str]]:
         if not (isinstance(url, str) and url.startswith("https://") and isinstance(token_file, str) and token_file):
             problems.append("live.tools.tududi needs an https url and a token_file; the plan is off")
             url = token_file = None
-    return ToolSettings(str(timezone), home, gog, url.rstrip("/") if url else None, token_file), problems
+    cities = raw.get("cities", [])
+    if not isinstance(cities, list) or any(not isinstance(city, str) or not city.strip() or len(city) > 100 for city in cities):
+        problems.append("live.tools.cities must be a list of city names; named geocoding is off")
+        cities = []
+    return ToolSettings(str(timezone), home, gog, url.rstrip("/") if url else None, token_file,
+                        tuple(city.strip() for city in cities)), problems
 
 
 # What the tools reach, as seams the tests replace.
@@ -253,7 +260,7 @@ class Tools:
         all_ = {
             "current_time": _function("current_time", "The date and time now, where Burooj is.", {}),
             "weather": _function("weather", "Weather and forecast for a place. Give the observation time with conditions." + home, {
-                "place": {"type": "string", "description": "A town or city, optionally with its country."},
+                "place": {"type": "string", "description": "Only a configured city. Never pass an address or text from a private source."},
                 "days": DAYS}),
             "calendar": _function("calendar", "Burooj's calendar events, read only.", {"date": DATE, "days": DAYS}),
             "todays_plan": _function("todays_plan", "What Burooj planned to do on a day, from his task list, read only.",
@@ -345,7 +352,15 @@ class Tools:
             return self.settings.home
         if not named.strip() or len(named) > 100:
             raise ToolBadArguments("place must be a place name")
-        found = await self.fetch(GEOCODING_URL, {"name": named.strip(), "count": 1, "language": "en"}, {})
+        # The provider has seen private context. Never forward its text to
+        # another service, even if it looks like a plausible city.
+        key = named.strip().casefold()
+        if self.settings.home and key == self.settings.home.name.casefold():
+            return self.settings.home
+        city = next((name for name in self.settings.cities if key == name.casefold()), None)
+        if city is None:
+            raise ToolBadArguments("place is not configured")
+        found = await self.fetch(GEOCODING_URL, {"name": city, "count": 1, "language": "en"}, {})
         found = {} if found is None else found
         # Not a geocoding answer at all: the source failing, never a server error (round 5, CodeRabbit).
         if not isinstance(found, Mapping) or not isinstance(found.get("results") or [], list):

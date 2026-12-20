@@ -26,7 +26,7 @@ from .test_live import BOTS_WITH_HERMES, LiveBridge, _memories
 ZONE = ZoneInfo("America/Toronto")
 NOW = datetime(2026, 12, 15, 9, 30, tzinfo=ZONE)
 HOME = live_tools.Place("Toronto", 43.65, -79.38)
-CONFIGURED = live_tools.ToolSettings(home=HOME, gog="/opt/gog", tududi_url="https://tududi.example",
+CONFIGURED = live_tools.ToolSettings(home=HOME, cities=("Hamilton",), gog="/opt/gog", tududi_url="https://tududi.example",
                                      tududi_token_file="/secret/agent.env")
 TOKEN = "tududi-test-token"
 
