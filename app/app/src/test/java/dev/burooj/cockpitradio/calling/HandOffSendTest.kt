@@ -790,10 +790,34 @@ class HandOffSendTest {
         assertEquals(1, sends.size)
     }
 
+    @Test fun aDamagedStartIsNotAMissedStart() = damagedBoundary("turn.started", false)
+    @Test fun aDamagedStartIsNotAMissedStartInDirect() = damagedBoundary("turn.started", true)
+    @Test fun aDamagedFinishCannotBeIgnored() = damagedBoundary("turn.completed", false)
+    @Test fun aDamagedFinishCannotBeIgnoredInDirect() = damagedBoundary("turn.completed", true)
+
+    private fun damagedBoundary(type: String, direct: Boolean) {
+        report(loseResponse())
+        if (direct) step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        for (id in listOf("true", "17", "\"  \"", "null", null)) {
+            val field = id?.let { """"turn_id":$it,""" }.orEmpty()
+            val boundary = ContractCodec.decodeEvent(
+                """{"type":"$type","bot":"otto","seq":1,"data":{${field}"client_message_id":"other"}}""",
+            )
+            assertEquals("$type / $id", RunEvent.ReplayGap("otto"), boundary.toRunEvent())
+            stream(boundary)
+        }
+        message("Added milk.", id = "17")
+        finish(id = "17", client = first)
+        assertTrue(marked.isEmpty())
+        val line = if (direct) actions.filterIsInstance<CallAction.Speak>().single().text else spoken.single()
+        assertTrue(line, "check before repeating" in line)
+        assertEquals(1, sends.size)
+    }
+
     @Test fun aStringThatLooksLikeANumberIsStillAnOpaqueId() {
         report(loseResponse())
         report(ContractCodec.decodeEvent(
-            """{"seq":1,"type":"turn.started","bot":"otto","data":{"turn_id":true,"client_message_id":"$first"}}""",
+            """{"seq":1,"type":"turn.started","bot":"otto","data":{"turn_id":"17","client_message_id":"$first"}}""",
         ).toRunEvent())
         report(ContractCodec.decodeEvent(
             """{"seq":2,"type":"message.completed","bot":"otto","data":{"turn_id":"17","message_id":"m","text":"42"}}""",

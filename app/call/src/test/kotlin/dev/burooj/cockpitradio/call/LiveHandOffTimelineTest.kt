@@ -2057,15 +2057,17 @@ class LiveHandOffTimelineTest {
 
     @Test fun approvalReservedForLaterNeedsANewInstruction() {
         val request = "Otto, send the draft"
-        val reserved = "$request only after I have had a chance to approve it"
-        needsSelection(reserved, "$request once we have both had time to review and sign off",
+        val reserved = "$request once I have had a chance to sign it off"
+        needsSelection(reserved, "$request only after I have had a chance to approve it",
+            "$request once we have both had time to review and sign off",
             "$request only after I approve it", "$request, once I’ve signed off",
             "$request if I say yes", "$request pending my approval", "Only with my permission, send the draft, Otto")
         val call = pushToTalkCall()
         call.liveVoice.answers("Please ask again when ready.")
         call.pressAndSay(reserved, 500)
-        call.pressAndSay(request, 7_000)
-        call.run(12_000)
+        call.pressAndSay("yes", 7_000)
+        call.pressAndSay(request, 12_000)
+        call.run(18_000)
         assertEquals(null, call.questionFor(reserved))
         assertEquals(listOf(request), call.handOffs().map { it.value.text })
     }

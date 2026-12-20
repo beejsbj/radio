@@ -34,9 +34,9 @@ class RunEventsTest {
 
     @Test fun blankRunIdsAreNotEvidenceForTheCall() {
         for (id in listOf("", " \t")) {
-            assertEquals(null, ConversationEvent.TurnStarted(1, "otto", id, "job").toRunEvent())
+            assertEquals(RunEvent.ReplayGap("otto"), ConversationEvent.TurnStarted(1, "otto", id, "job").toRunEvent())
             assertEquals(null, ConversationEvent.BotText(2, "otto", "msg", id, "Other answer", true).toRunEvent())
-            assertEquals(null, ConversationEvent.TurnCompleted(3, "otto", id, "success", clientMessageId = "job").toRunEvent())
+            assertEquals(RunEvent.ReplayGap("otto"), ConversationEvent.TurnCompleted(3, "otto", id, "success", clientMessageId = "job").toRunEvent())
         }
     }
 
