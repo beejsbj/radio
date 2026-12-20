@@ -239,8 +239,8 @@ class HandOffSendTest {
     @Test fun aFailedRunCannotInviteASecondWrite() = checkUnknownEffect("failure")
     @Test fun aCancelledRunCannotInviteASecondWrite() = checkUnknownEffect("cancelled")
 
-    private fun wireCompletion(fields: String, client: String = first) = stream(ContractCodec.decodeEvent(
-        """{"type":"turn.completed","bot":"otto","seq":9,"data":{"turn_id":"a","client_message_id":"$client",$fields}}""",
+    private fun wireCompletion(fields: String, client: String = first, id: String = "a") = stream(ContractCodec.decodeEvent(
+        """{"type":"turn.completed","bot":"otto","seq":9,"data":{"turn_id":"$id","client_message_id":"$client",$fields}}""",
     ))
 
     private fun delete(id: String = "message", bot: String = "otto") {
@@ -801,12 +801,20 @@ class HandOffSendTest {
         finish()
         step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Said("Added milk.")))
         step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        // The provider's words did not consume the marked report. Hear it
+        // in Direct, then start a distinct run on the same bot's stream.
+        val reading = actions.filterIsInstance<CallAction.Speak>().single()
+        assertTrue(reading.verifiedResult)
+        assertEquals("Added milk.", reading.text)
+        step(CallEvent.Playback(++now, reading.utteranceId, PlaybackState.Started))
+        step(CallEvent.Playback(++now, reading.utteranceId, PlaybackState.Finished))
         ask("eggs")
         val client = actions.filterIsInstance<CallAction.SendVoiceTurn>().single().clientTurnId
-        start(client = client)
-        message("How many eggs?")
-        wireCompletion(""""outcome":"success"""", client)
-        assertEquals("How many eggs?", actions.filterIsInstance<CallAction.Speak>().last().text)
+        stream(ConversationEvent.TurnStarted(4, "otto", "b", client))
+        stream(ConversationEvent.BotText(5, "otto", "eggs", "b", "How many eggs?", complete = true))
+        wireCompletion(""""outcome":"success"""", client, "b")
+        val answer = actions.filterIsInstance<CallAction.Speak>().single { !it.verifiedResult }
+        assertEquals("How many eggs?", answer.text)
     }
 
     private fun checkUnknownEffect(outcome: String) = checkUnknownEffect { finish(outcome) }
