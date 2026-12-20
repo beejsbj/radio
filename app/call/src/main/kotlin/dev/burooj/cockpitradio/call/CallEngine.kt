@@ -220,7 +220,8 @@ class CallEngine(private val callId: String) {
 
     /** When the latest stretch of speech began: one that began after [lastHeard] ended has no
      *  transcript yet, and a spotter hit then belongs to it (PR #35 round 2). */
-    private var speechStartedAt: Long? = null
+    private val speechStarts = ArrayDeque<Long>()
+    private val speechStartedAt get() = speechStarts.lastOrNull()
 
     /** The reply playing now, for the barge-in echo check. */
     private var playingLine: TranscriptLine? = null
@@ -330,10 +331,11 @@ class CallEngine(private val callId: String) {
     private var cardBlockedThrough = Long.MIN_VALUE
 
     // T-362: hold only the placed metadata while the spotter can still time this stretch.
-    // A continuation can still identify the shortcut as an example. End commits it before teardown.
+    // A continuation can still identify the shortcut as an example. End commits only an unambiguous mark before teardown.
     private var pendingMark: CallAction.MarkFeltOff? = null
     private var markDeadline = Long.MIN_VALUE
     private var unclearMark = false
+    private fun continuing() = speechStarts.any { it in (markDeadline - FeltOff.SPOT_LAG_MS)..markDeadline }
 
     fun handle(event: CallEvent): List<CallAction> {
         if (ended) return emptyList()
@@ -343,8 +345,8 @@ class CallEngine(private val callId: String) {
         if (mode == CallMode.Direct && guarded && placementPending && bot?.let { cards.hasOpenCard(it.id) } == true)
             cardBlockedThrough = maxOf(cardBlockedThrough, event.at)
         val prior = pendingMark
-        val continuing = prior != null && speechStartedAt?.let { it > markDeadline - FeltOff.SPOT_LAG_MS && it <= markDeadline } == true
-        val flush = prior != null && (event.at > markDeadline && !continuing ||
+        val waiting = prior != null && continuing()
+        val flush = prior != null && (event.at > markDeadline && !waiting ||
             event is CallEvent.SpeechSegment || event is CallEvent.EndRequested)
         val example = prior != null && event is CallEvent.SpeechSegment && heldSince == null &&
             event.ownVoice == OwnVoice.Burooj && event.startedAt in (markDeadline - FeltOff.SPOT_LAG_MS)..markDeadline &&
@@ -363,11 +365,11 @@ class CallEngine(private val callId: String) {
             event.copy(transcript = "${prefix.transcript} ${event.transcript}") else event
         val words = settleWords(event)
         val actions = words + waits.saw(event, rules(input))
-        if (flush) return listOfNotNull(prior.takeUnless { example }) + deferMark(event, actions)
+        if (flush) return listOfNotNull(prior.takeUnless { example || waiting && event is CallEvent.EndRequested }) + deferMark(event, actions)
         // Mark first so a switch invalidates its words target even if its spotter timer was pending.
         if (pendingMark != null && (ended || actions.any { it is CallAction.SwitchMode || it is CallAction.SwitchBot })) {
             pendingMark = null
-            return listOfNotNull(prior) + actions
+            return listOfNotNull(prior.takeUnless { waiting }) + actions
         }
         return deferMark(event, actions)
     }
@@ -396,10 +398,10 @@ class CallEngine(private val callId: String) {
     }
 
     private fun deferMark(event: CallEvent, actions: List<CallAction>): List<CallAction> {
-        if (ended || event.at > markDeadline) return actions
-        val mark = actions.filterIsInstance<CallAction.MarkFeltOff>().singleOrNull() ?: return actions
+        val mark = actions.singleOrNull { it is CallAction.MarkFeltOff } as? CallAction.MarkFeltOff ?: return actions
+        if (ended || event.at > markDeadline && !continuing()) return actions
         pendingMark = mark
-        return actions - mark + CallAction.ScheduleTick(markDeadline + 1)
+        return if (event.at > markDeadline) actions - mark else actions - mark + CallAction.ScheduleTick(markDeadline + 1)
     }
 
     private fun rules(event: CallEvent): List<CallAction> {
@@ -420,7 +422,9 @@ class CallEngine(private val callId: String) {
             is CallEvent.Connectivity -> connectivity(event)
             is CallEvent.Credit -> credit(event)
             is CallEvent.SpeechStarted -> {
-                speechStartedAt = event.at
+                // Match the voice front's bounded backlog. A later start must not hide a pending attribution.
+                if (speechStarts.size == 16) speechStarts.removeFirst()
+                speechStarts.addLast(event.at)
                 if (listening) {
                     // Burooj talks again: the last turn's missing answer is old news (push-to-talk clears it at the press).
                     // With the own-voice gate, only once the stretch proves to be his ([segment]).

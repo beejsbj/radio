@@ -64,10 +64,14 @@ object FeltOff {
         COMPLAINT.matches(tidy(text)) || overReply && OVER_REPLY.matches(tidy(text))
     fun quoting(text: String) = QUOTING.containsMatchIn(text)
     private val CONTINUATION = Regex("""^(?:is|was|were|are|as|that|she|he|they|I|you|we)\b""", RegexOption.IGNORE_CASE)
-    fun attribution(text: String) = CONTINUATION.containsMatchIn(text.trimStart()) && quoting(text)
+    // Even an unfinished “is the …” can be the beginning of an attribution.
+    private val FRAGMENT = Regex("""^(?:(?:is|was|were|are|as)\b|(?:that|she|he|they|I|you|we)\W*$)""", RegexOption.IGNORE_CASE)
+    fun attribution(text: String) = FRAGMENT.containsMatchIn(text.trimStart()) ||
+        CONTINUATION.containsMatchIn(text.trimStart()) && quoting(text)
     private fun attributed(text: String, match: MatchResult): Boolean {
         val afterOff = match.range.first + match.value.trimEnd { !it.isLetter() }.length
-        return quoting(text.substring(afterOff).takeWhile { it !in ".!?" })
+        val tail = text.substring(afterOff).takeWhile { it !in ".!?" }
+        return quoting(tail) || FRAGMENT.containsMatchIn(tail.trimStart())
     }
 
     private val SPACES = Regex("""\s+""")

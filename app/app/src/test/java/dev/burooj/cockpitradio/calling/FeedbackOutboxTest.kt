@@ -109,6 +109,12 @@ class FeedbackOutboxTest {
         maxStatuses = maxStatuses,
     )
 
+    private fun TestScope.withMarker(link: Backend, scope: CoroutineScope = backgroundScope) =
+        outbox(link, scope).apply {
+            enqueue(marker())
+            runCurrent()
+        }
+
     private fun TestScope.pass(ms: Long) {
         advanceTimeBy(ms)
         runCurrent()
@@ -137,9 +143,7 @@ class FeedbackOutboxTest {
 
     @Test fun `timings leave nothing behind and never cover the status of a mark`() = runTest {
         val link = link()
-        val box = outbox(link)
-        box.enqueue(marker())
-        runCurrent()
+        val box = withMarker(link)
         val received = listOf(status("fb_m1", FeedbackKind.Marker, FeedbackState.Received))
         assertEquals(received, box.statuses.value)
 
@@ -154,10 +158,7 @@ class FeedbackOutboxTest {
 
     @Test fun `a mark made offline survives a disconnection of several minutes and is received once`() = runTest {
         val link = link(online = false)
-        val box = outbox(link)
-
-        box.enqueue(marker())
-        runCurrent()
+        val box = withMarker(link)
         assertEquals(1, link.attempts.size)
         pass(5 * minute)
 
@@ -174,9 +175,7 @@ class FeedbackOutboxTest {
 
     @Test fun `retryNow sends at once after a long outage, without waiting for the next delay`() = runTest {
         val link = link(online = false)
-        val box = outbox(link)
-        box.enqueue(marker())
-        runCurrent()
+        val box = withMarker(link)
         pass(10 * minute)
         val before = link.attempts.size
         link.inner.reachable = true
@@ -237,10 +236,7 @@ class FeedbackOutboxTest {
 
     @Test fun `a lost answer is sent again with the same id and the intake keeps one record`() = runTest {
         val link = link().apply { loseAnswers = 1 }
-        val box = outbox(link)
-
-        box.enqueue(marker())
-        runCurrent()
+        val box = withMarker(link)
         assertEquals("sent, kept by the intake, answer lost: not claimed as received", FeedbackState.Pending, box.statuses.value.single().state)
         assertEquals(1, link.inner.feedback.size)
 
@@ -254,9 +250,7 @@ class FeedbackOutboxTest {
     @Test fun `a lost answer followed by the process dying still ends in one record`() = runTest {
         val link = link().apply { loseAnswers = 1 }
         val first = process()
-        val before = outbox(link, first)
-        before.enqueue(marker())
-        runCurrent()
+        withMarker(link, first)
         first.cancel()
 
         val after = outbox(link, process())
@@ -372,9 +366,7 @@ class FeedbackOutboxTest {
             }
         }
         val first = process()
-        val before = outbox(link, first)
-        before.enqueue(marker())
-        runCurrent()
+        val before = withMarker(link, first)
 
         assertEquals("the T-310 shape, refused, then the T-214 shape at once", listOf(true, false), link.attempts.map { (it as FeedbackRecord.Marker).about != null })
         assertEquals(FeedbackState.Pending, before.statuses.value.single().state)
@@ -416,9 +408,7 @@ class FeedbackOutboxTest {
     @Test fun `any other 400 is not hidden by the T-214 fallback`() = runTest {
         val link = link()
         link.refuse = BackendException.Http(400, "settings.pause_ms must be a number")
-        val box = outbox(link)
-        box.enqueue(marker())
-        runCurrent()
+        val box = withMarker(link)
 
         assertEquals(FeedbackState.Failed, box.statuses.value.single().state)
         assertEquals(1, link.attempts.size)
@@ -427,10 +417,7 @@ class FeedbackOutboxTest {
     @Test fun `a failure nobody named is tried a few times and then given up`() = runTest {
         val link = link()
         link.refuse = IllegalStateException("the answer did not match the record")
-        val box = outbox(link)
-
-        box.enqueue(marker())
-        runCurrent()
+        val box = withMarker(link)
         pass(10 * minute)
 
         assertEquals(FeedbackOutbox.MAX_UNEXPLAINED, link.attempts.size)
@@ -476,9 +463,7 @@ class FeedbackOutboxTest {
     @Test fun `damaged entries are deleted and the rest are kept, with no words left at rest`() = runTest {
         val link = link(online = false)
         val first = process()
-        val before = outbox(link, first)
-        before.enqueue(marker())
-        runCurrent()
+        withMarker(link, first)
         first.cancel()
         val dir = pairingDir()
         File(dir, "fb_junk.json").writeText("not json {")
