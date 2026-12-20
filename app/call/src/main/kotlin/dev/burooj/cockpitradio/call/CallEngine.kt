@@ -254,6 +254,7 @@ class CallEngine(private val callId: String) {
     private class LostResult(
         val bot: CallBot, val text: String, val sentAt: Long,
         val reply: RunEvent.BotMessage? = null, val refusal: String? = null, val readingId: String? = null,
+        val warning: JobKey? = null,
     )
     private val lostResults = ArrayDeque<LostResult>()
 
@@ -417,9 +418,14 @@ class CallEngine(private val callId: String) {
     private class DirectReport(val action: CallAction.Speak, val result: LostResult)
     private var playingReport: DirectReport? = null
     private var playingJob: Pair<String, SentTurn>? = null
+    private var playingWarning: JobKey? = null
     private var playing: String? = null
         set(value) {
             playingJob = null
+            // Keep a warning's job only for speech that overlapped it, even if
+            // recognition finishes after a cut. Its repeat guard is independent.
+            playingWarning?.let { readDuringTurn[it] = now }
+            playingWarning = null
             playingReport?.action?.deferReport()
             playingReport = null
             field = value
@@ -445,7 +451,7 @@ class CallEngine(private val callId: String) {
     )
 
     /** A hand-off's result, failure or warning. A warning never becomes a failure at fallback. */
-    private class Relay(val reply: RunEvent.BotMessage?, val uncertain: Boolean, val pending: PendingLiveResult)
+    private class Relay(val reply: RunEvent.BotMessage?, val warning: JobKey?, val pending: PendingLiveResult)
 
     private val liveTurns = ArrayDeque<LiveTurn>()
     private var liveCount = 0
@@ -1028,7 +1034,7 @@ class CallEngine(private val callId: String) {
             val relay = turn.relay
             when {
                 // A refusal needs the same pause as a result. A cue during a phone hold is dropped.
-                relay?.uncertain == true -> lostResults.addLast(LostResult(turn.bot, checkFirst(turn.bot), turn.sentAt))
+                relay?.warning != null -> lostResults.addLast(LostResult(turn.bot, checkFirst(turn.bot), turn.sentAt, warning = relay.warning))
                 relay?.reply != null -> lostResults.addLast(LostResult(turn.bot, relay.reply.text, turn.sentAt, relay.reply, readingId = turn.id))
                 relay != null -> lostResults.addLast(refusal(turn.bot, turn.id, turn.sentAt))
                 // Its run is under way, and answers in the bot's voice: sending it again would be a second run.
@@ -1298,6 +1304,7 @@ class CallEngine(private val callId: String) {
     private fun readResult(at: Long, result: LostResult): List<CallAction> {
         val reading = speakReply(at, result.bot, result.text, timing = null, worked = false,
             inTranscript = false, report = result.reply)
+        playingWarning = result.warning
         result.readingId?.let { unreadJobs.remove(it) }?.let { unreadJobs[checkNotNull(playing)] = it }
         val id = result.refusal ?: return reading
         unanswered = result.bot
@@ -1343,15 +1350,15 @@ class CallEngine(private val callId: String) {
     }
 
     /** Queue the phone's reading in the same order as the Live conversation. */
-    private fun relay(at: Long, to: CallBot, reply: RunEvent.BotMessage?, uncertain: Boolean = false): List<CallAction> {
+    private fun relay(at: Long, to: CallBot, reply: RunEvent.BotMessage?, warning: JobKey? = null): List<CallAction> {
         // Read the actual outcome on the phone. A completed provider response
         // cannot establish that the caller heard the bot's words.
         val reading = when {
-            uncertain -> checkFirst(to)
+            warning != null -> checkFirst(to)
             reply != null -> "${to.name} says: ${reply.text}"
             else -> refused(to)
         }
-        val relay = Relay(reply, uncertain, PendingLiveResult(reading, verifiedResult = reply != null && !uncertain))
+        val relay = Relay(reply, warning, PendingLiveResult(reading, verifiedResult = reply != null && warning == null))
         val id = "$callId-live-${++liveCount}"
         liveTurns.addLast(LiveTurn(id, to, reading, sentAt = at, timing = null, relay = relay))
         return listOf(CallAction.PassContextToLiveVoice(reading, spoken = true, relayTurnId = id, pendingResult = relay.pending))
@@ -1674,7 +1681,7 @@ class CallEngine(private val callId: String) {
         val blocked = mode == CallMode.Direct && guarded &&
             ((spokenFrom ?: speechEndedAt ?: saidAt) <= cardBlockedThrough || (pending && cards.hasOpenCard(to.id)))
         val named = if (blocked || sentTurns.isNotEmpty() || answeredDuringSpeech.isNotEmpty() ||
-            unreadJobs.isNotEmpty() || readDuringTurn.isNotEmpty() || cards.hasReplacements)
+            playingWarning != null || unreadJobs.isNotEmpty() || readDuringTurn.isNotEmpty() || cards.hasReplacements)
             AddressingRules.addressed(addressingText, to.id, botsFor(to)).botId else null
         val claim = guarded && (asides.holding || verdicts.holding) && AsideGuard.bareName(text, botsFor(to)) != null
         // Even an unclear answer to an approval could enter a mark. Never admit overlapping unnamed speech.
@@ -2106,6 +2113,7 @@ class CallEngine(private val callId: String) {
         fun include(job: JobKey) {
             if (job.id == to.id) requests[job.client] = job.payload
         }
+        playingWarning?.let(::include)
         unreadJobs.values.forEach(::include)
         readDuringTurn.forEach { (job, end) -> if (began <= end) include(job) }
         if (requests.isEmpty()) return null
@@ -2937,10 +2945,9 @@ class CallEngine(private val callId: String) {
     private fun checkFirst(to: CallBot) =
         "I can't confirm whether ${to.name} finished that job. Please check before repeating it."
 
-    private fun warn(at: Long, to: CallBot): List<CallAction> {
-        return if (mode == CallMode.Live) relay(at, to, reply = null, uncertain = true)
-        else speakReply(at, to, checkFirst(to), timing = null, worked = false, inTranscript = false)
-    }
+    private fun warn(at: Long, to: CallBot, job: JobKey): List<CallAction> =
+        if (mode == CallMode.Live) relay(at, to, reply = null, warning = job)
+        else readResult(at, LostResult(to, checkFirst(to), at, warning = job))
 
     private fun noAnswer(at: Long, client: String, result: MissingResult = MissingResult.Failed): List<CallAction> {
         lastActiveAt = at
@@ -2959,18 +2966,16 @@ class CallEngine(private val callId: String) {
             return queueReply(at, client)
         }
         val warned = sentTurns[client]?.warned == true
-        if (result == MissingResult.Unconfirmed) {
-            val turn = sentTurns.getValue(client)
-            turn.job?.let { unconfirmedJobs += it }
-        }
+        val uncertainJob = if (result == MissingResult.Unconfirmed) sentTurns.getValue(client).job else null
+        if (uncertainJob != null) unconfirmedJobs += uncertainJob
         // A restart or quiet timeout can fall between the final text and the matching completion.
         corrections.of(client)?.let { pending ->
             val id = pending.turnId
             if (id != null) replies[client]?.let { earlyMessages[pending.bot.id to id] = it }
         }
         val to = forget(client) ?: return emptyList()
-        if (result == MissingResult.Unconfirmed) {
-            val warning = if (warned) emptyList() else warn(at, to)
+        if (uncertainJob != null) {
+            val warning = if (warned) emptyList() else warn(at, to, uncertainJob)
             return warning + nextHandOff(at, to)
         }
         // Only a definitive refusal before a hand-off started reaches this branch.
@@ -3063,10 +3068,10 @@ class CallEngine(private val callId: String) {
             val missing = turn.missingResult
             actions += when {
                 turn.silentOutcome != null -> noAnswer(at, client)
-                !turn.parked -> {
+                !turn.parked && turn.job != null -> {
                     turn.warned = true
                     lastActiveAt = at
-                    warn(at, turn.bot)
+                    warn(at, turn.bot, turn.job)
                 }
                 missing != null -> noAnswer(at, client, missing)
                 else -> speakReply(at, client)

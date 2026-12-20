@@ -1679,7 +1679,11 @@ class LiveHandOffTimelineTest {
         }
     }
 
-    @Test fun aCorrectionOverARecoveredEmailCannotSendAnotherEmail() {
+    @Test fun aCorrectionOverARecoveredEmailCannotSendAnotherEmail() = correctRecoveredEmail(verified = true)
+
+    @Test fun aCorrectionOverAnUnconfirmedEmailCannotSendAnotherEmail() = correctRecoveredEmail(verified = false)
+
+    private fun correctRecoveredEmail(verified: Boolean) {
         // The result can reach Direct either side of fallback. Recognition can outlast playback.
         for (afterMs in listOf(800L, 2_500L)) for (delay in listOf(100L, 3_000L)) {
             val original = "Otto, email Sam the report"
@@ -1694,20 +1698,32 @@ class LiveHandOffTimelineTest {
                 liveVoice.answers(namedPrompt)
                 liveVoice.ignores()
                 liveVoice.ignores()
-                backend.answers("otto", "Sent the report to Sam.", afterMs = afterMs)
+                if (verified) backend.answers("otto", "Sent the report to Sam.", afterMs = afterMs)
+                else {
+                    // The run finished, but the destination did not corroborate the words.
+                    backend.ignores("otto")
+                    at(10_200) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_1", "recovery-handoff-1")) }
+                    at(10_000 + afterMs) { CallEvent.Run(it,
+                        RunEvent.BotMessage("otto", "t_1", "m_1", "Sent the report to Sam.", true, seq = 2)) }
+                    at(10_020 + afterMs) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", null, "success")) }
+                }
                 backend.answers("otto", "Sent it to Alex.")
                 burooj.says(original, 1_000, 2_000)
                 burooj.says("Otto, yes", 8_500, 9_000)
                 at(11_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
-                val over = if (afterMs == 800L) 12_000L else 13_000L
+                val start = if (afterMs == 800L) 12_000L else 13_000L
+                // The warning is longer. Let the late verdict follow the final audio in both cases.
+                val over = if (verified) start else start + 2_000
                 burooj.says("Otto, actually, email Alex the report instead", over, over + 350)
                 burooj.says(fresh, 33_000, 34_000)
                 ticks(untilMs = 39_000)
             }.run(39_000)
 
             assertTrue(call.handOffs().single().at > 9_000)
-            val report = call.actions.mapNotNull { it.value as? CallAction.Speak }.single { it.verifiedResult }
-            assertEquals("Sent the report to Sam.", report.text)
+            val lines = call.actions.mapNotNull { it.value as? CallAction.Speak }
+            val report = lines.single { it.text == if (verified) "Sent the report to Sam." else failure }
+            assertEquals(verified, report.verifiedResult)
+            if (!verified) assertTrue(lines.none { it.verifiedResult || "Sent the report to Sam." in it.text })
             val played = call.events.filterIsInstance<CallEvent.Playback>().filter { it.utteranceId == report.utteranceId }
             assertEquals(PlaybackState.Started, played.first().state)
             val duck = call.actions.single { it.value == CallAction.DuckPlayback }.at

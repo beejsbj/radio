@@ -126,9 +126,13 @@ class RunEventsTest {
         correction(true, gap = "otto") // the reply is still waiting for a start
     }
 
+    @Test fun aConfirmedFinishCannotChooseBetweenConflictingDrafts() {
+        for (stopFirst in listOf(true, false, null)) correction(true, stopFirst = stopFirst, conflict = true)
+    }
+
     private fun correction(
         confirmed: Boolean?, outcome: String = "success", stopFirst: Boolean? = null, lost: Boolean = false,
-        gap: String? = null, restart: Boolean = false,
+        gap: String? = null, restart: Boolean = false, conflict: Boolean = false,
     ) = runTest {
         val engine = CallEngine("wire")
         val otto = CallBot("otto", "Otto")
@@ -173,6 +177,9 @@ class RunEventsTest {
         if (!started) timer(6_200)
         val words = if (started && confirmed != true) "Unrelated notice." else "Sent to Sam."
         wire(6_300, "message.completed", """{"turn_id":"email","message_id":"result","text":"$words"}""")
+        // The adapter can flush an older open message after finalizing a newer one.
+        if (conflict) wire(6_350, "message.completed",
+            """{"turn_id":"email","message_id":"older","text":"I didn't send it."}""")
         // Matching ids on another bot cannot settle Otto's run.
         wire(6_400, "turn.completed", """{"turn_id":"email","client_message_id":"$email","outcome":"failure"}""", bot = "rose")
         assertTrue(actions.none { it is CallAction.Speak })
@@ -199,14 +206,15 @@ class RunEventsTest {
         }
         val result = actions.filterIsInstance<CallAction.Speak>().single()
         val expected = when {
-            lost || gap == "otto" -> "The original run finished. I can't tell which changes took effect."
+            lost || gap == "otto" || conflict -> "The original run finished. I can't tell which changes took effect."
             confirmed != true -> "I can't confirm what happened to the original job."
             outcome == "success" -> "The original run finished. It reported, Sent to Sam."
             outcome == "failure" -> "That run failed. I can't tell what it already did."
             else -> "Stopped that one. Anything already done stays done."
         }
         assertTrue(result.text, result.text.startsWith(expected))
-        if (confirmed != true || outcome != "success" || gap == "otto") assertTrue(words !in result.text)
+        if (confirmed != true || outcome != "success" || gap == "otto" || conflict) assertTrue(words !in result.text)
+        assertTrue("I didn't send it." !in result.text)
         val delay = if (lost) 3_000L else 0L
         if (started) timer(6_600 + delay)
         play(6_800 + delay, result)

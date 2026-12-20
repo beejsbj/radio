@@ -207,6 +207,18 @@ class CorrectionAdmissionTest {
         assertEquals(mapOf("old" to 1, "timer" to 1, "replacement" to 1), call.backend.effects)
     }
 
+    @Test fun aFinishDuringAdmissionCannotChooseBetweenDrafts() {
+        val call = deadline(start = 21_000, effect = 21_500, reply = "I didn't send it.")
+        call.at(24_100) { CallEvent.Run(it, RunEvent.BotMessage("otto", "t_1", "newer", "Sent to Sam.", true)) }
+        call.run(untilMs = 45_000)
+        call.checkDispatch(original, timer)
+        assertTrue(call.backend.stopped.isEmpty())
+        val words = call.speaker.spoken.map { it.text }
+        assertEquals(1, words.count { it.startsWith("The original run finished. I can't tell which changes took effect.") })
+        assertTrue(words.none { "Sent to Sam." in it || "I didn't send it." in it })
+        assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
+    }
+
     @Test fun `completion without a spoken reply is still proof the admitted target finished`() {
         val call = deadline(start = 21_000, effect = 21_500, reply = "")
         call.run(untilMs = 45_000)
