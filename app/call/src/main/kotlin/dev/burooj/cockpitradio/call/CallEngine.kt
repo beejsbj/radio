@@ -330,9 +330,10 @@ class CallEngine(private val callId: String) {
     private var cardBlockedThrough = Long.MIN_VALUE
 
     // T-362: hold only the placed metadata while the spotter can still time this stretch.
-    // A new stretch or End commits it first, even if the scheduled tick has not arrived.
+    // A continuation can still identify the shortcut as an example. End commits it before teardown.
     private var pendingMark: CallAction.MarkFeltOff? = null
     private var markDeadline = Long.MIN_VALUE
+    private var unclearMark = false
 
     fun handle(event: CallEvent): List<CallAction> {
         if (ended) return emptyList()
@@ -342,12 +343,26 @@ class CallEngine(private val callId: String) {
         if (mode == CallMode.Direct && guarded && placementPending && bot?.let { cards.hasOpenCard(it.id) } == true)
             cardBlockedThrough = maxOf(cardBlockedThrough, event.at)
         val prior = pendingMark
-        val flush = prior != null && (event.at > markDeadline || event is CallEvent.SpeechStarted ||
+        val continuing = prior != null && speechStartedAt?.let { it > markDeadline - FeltOff.SPOT_LAG_MS && it <= markDeadline } == true
+        val flush = prior != null && (event.at > markDeadline && !continuing ||
             event is CallEvent.SpeechSegment || event is CallEvent.EndRequested)
-        if (flush) pendingMark = null
+        val prefix = if (prior?.mark?.verified == true && event is CallEvent.SpeechSegment && heldSince == null &&
+            event.ownVoice == OwnVoice.Burooj && event.startedAt <= markDeadline && FeltOff.attribution(event.transcript))
+            lastStretch?.takeIf { it.startedAt == markedStretch && it.ownVoice == OwnVoice.Burooj &&
+                it.endedAt <= event.startedAt && FeltOff.strip(it.transcript) == ("" to true) } else null
+        if (flush) {
+            pendingMark = null
+            if (lastStretch?.startedAt == markedStretch) lastStretch = null
+        }
+        if (prefix != null) {
+            unclearMark = true
+            quotedThrough = maxOf(quotedThrough, markDeadline)
+        }
+        val input = if (prefix != null && event is CallEvent.SpeechSegment)
+            event.copy(transcript = "${prefix.transcript} ${event.transcript}") else event
         val words = settleWords(event)
-        val actions = words + waits.saw(event, rules(event))
-        if (flush) return listOfNotNull(prior) + deferMark(event, actions)
+        val actions = words + waits.saw(event, rules(input))
+        if (flush) return listOfNotNull(prior.takeIf { prefix == null }) + deferMark(event, actions)
         // Mark first so a switch invalidates its words target even if its spotter timer was pending.
         if (pendingMark != null && (ended || actions.any { it is CallAction.SwitchMode || it is CallAction.SwitchBot })) {
             pendingMark = null
@@ -356,7 +371,7 @@ class CallEngine(private val callId: String) {
         return deferMark(event, actions)
     }
 
-    private fun canIncludeWords() = listening && heldSince == null && !offline && gate?.open == true &&
+    private fun canIncludeWords() = !unclearMark && listening && heldSince == null && !offline && gate?.open == true &&
         !asides.holding && verdicts.all.isEmpty()
 
     // A continuation such as "only if I confirm" can start before its transcript arrives.
@@ -380,9 +395,9 @@ class CallEngine(private val callId: String) {
     }
 
     private fun deferMark(event: CallEvent, actions: List<CallAction>): List<CallAction> {
-        if (ended || event !is CallEvent.SpeechSegment || event.at >= event.endedAt + FeltOff.SPOT_LAG_MS) return actions
+        if (ended || event.at > markDeadline) return actions
         val mark = actions.filterIsInstance<CallAction.MarkFeltOff>().singleOrNull() ?: return actions
-        if (mark.mark.spotted || mark.mark.interruption) return actions
+        if (mark.mark.interruption) return actions
         pendingMark = mark
         return actions - mark + CallAction.ScheduleTick(markDeadline + 1)
     }
@@ -835,7 +850,8 @@ class CallEngine(private val callId: String) {
             before != null && FeltOff.saidMidSentence("$before ${event.transcript}"))
         // A pause inside the marker cannot make new words eligible. Keep spotter timing on the current stretch.
         val saidAt = if (split > 0) checkNotNull(lastStretch).startedAt else event.startedAt
-        lastStretch = if (marked) null else event.copy(transcript = text)
+        // Keep only the existing standalone command in the turn parser, never in a feedback record.
+        lastStretch = if (!marked) event else event.takeIf { text.isBlank() && split == 0 }
         if (marked && text.isBlank()) consentAfter = event.endedAt
         lastHeard = Heard(event.startedAt, event.endedAt, midSentence, verified && marked, saidAt)
         // The spotter's hit counts if it was heard in this stretch, unless its transcript has the
@@ -843,6 +859,7 @@ class CallEngine(private val callId: String) {
         val held = spottedMarkAt
         val spotted = held?.takeIf { it >= event.startedAt && it <= event.endedAt + FeltOff.SPOT_LAG_MS }
         if (held != null && (spotted != null || held < event.startedAt)) spottedMarkAt = null
+        if (!marked && spotted != null && spotted <= markDeadline) unclearMark = true
         val markAt = if (marked) spotted ?: event.at else spotted?.takeUnless {
             midSentence || it <= markDeadline || it - event.startedAt < HandsFreeTurns.MIN_PHRASE_MS
         }
@@ -925,10 +942,12 @@ class CallEngine(private val callId: String) {
         }
         if (heard.saidAsWords) return emptyList()
         pendingMark?.let {
+            if (it.mark.spotted) return emptyList()
             pendingMark = null
             // WaitClock places the replacement at the hit, including across a playback boundary.
             return listOf(CallAction.MarkFeltOff(it.mark.copy(at = at, spotted = true)))
         }
+        if (at <= markDeadline && heard.startedAt != markedStretch) unclearMark = true
         return if (at <= markDeadline) emptyList() else markFeltOff(at, spotted = true)
     }
 
@@ -939,6 +958,7 @@ class CallEngine(private val callId: String) {
         val heard = lastHeard ?: return emptyList()
         if (heard.startedAt == markedStretch) return emptyList()
         markedStretch = heard.startedAt
+        unclearMark = !heard.verified
         if (!interruption) markDeadline = heard.endedAt + FeltOff.SPOT_LAG_MS
         return listOf(CallAction.MarkFeltOff(FeltOffMark(
             at, current.id, settings, spotted = spotted, interruption = interruption,

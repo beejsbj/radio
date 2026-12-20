@@ -63,6 +63,8 @@ object FeltOff {
     fun complaint(text: String, overReply: Boolean = false) =
         COMPLAINT.matches(tidy(text)) || overReply && OVER_REPLY.matches(tidy(text))
     fun quoting(text: String) = QUOTING.containsMatchIn(text)
+    private val CONTINUATION = Regex("""^(?:is|was|were|are|as|that|she|he|they|I|you|we)\b""", RegexOption.IGNORE_CASE)
+    fun attribution(text: String) = CONTINUATION.containsMatchIn(text.trimStart()) && quoting(text)
     private fun attributed(text: String, match: MatchResult): Boolean {
         val afterOff = match.range.first + match.value.trimEnd { !it.isLetter() }.length
         return quoting(text.substring(afterOff).takeWhile { it !in ".!?" })

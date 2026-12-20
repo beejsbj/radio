@@ -79,6 +79,32 @@ class PrivateFeelTest {
         }
     }
 
+    @Test fun aFollowingAttributionKeepsTheExampleInTheTurn() {
+        for (hit in listOf(null, 2_200L, 2_650L)) {
+            val call = call(CallMode.Direct)
+            call.burooj.says("Radio, that felt off", 1_000, 2_000)
+            if (hit != null) call.at(hit) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+            call.burooj.says("is the example she gave me", 2_700, 3_800)
+            call.run(untilMs = 9_000)
+            assertTrue(call.marks.isEmpty())
+            assertEquals("Radio, that felt off is the example she gave me", call.backend.received.single().text)
+        }
+    }
+
+    @Test fun anOverlappingHitCannotAuthorizeTheEarlierExchange() {
+        for (hit in listOf(8_850L, 9_000L, 9_001L)) {
+            val call = answering(CallMode.Direct, BargeInStyle.Off)
+            call.burooj.says("Radio, that felt off", 6_000, 7_000)
+            call.at(7_500) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+            call.burooj.says("rodeo that felt off", 7_600, 8_350)
+            call.at(hit) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+            call.burooj.says("Include what we just said", 11_000, 12_000)
+            call.run(untilMs = 15_000)
+            assertEquals(if (hit > 9_000) 2 else 1, call.marks.size)
+            assertFalse(call.actions.mapNotNull { it.value as? CallAction.IncludeFeedbackWords }.single().allowed)
+        }
+    }
+
     @Test fun endFlushesOneMarkBeforeItsDeadline() {
         val call = call(CallMode.Direct)
         call.burooj.says("Radio, that felt off", fromMs = 1_000, toMs = 2_000)
