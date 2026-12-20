@@ -49,6 +49,7 @@ internal class Corrections {
     fun byTurn(botId: String, turnId: String): Pending? = pending.firstOrNull { it.bot.id == botId && it.turnId == turnId }
 
     fun waiting(botId: String) = pending.firstOrNull { it.bot.id == botId && !it.released }
+    fun awaitingStart(botId: String) = pending.filter { it.bot.id == botId && it.turnId == null }
     fun expiredFinishes(at: Long) = pending.filter { it.finishDeadline?.let { end -> at >= end } == true }
     fun missing(at: Long) = pending.filter { it.finishDeadline == null && !it.warned && at - it.since >= RECOVERY_MS }
 

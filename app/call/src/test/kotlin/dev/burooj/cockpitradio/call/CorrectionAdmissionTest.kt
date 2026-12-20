@@ -320,6 +320,28 @@ class CorrectionAdmissionTest {
         assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
     }
 
+    @Test fun aRealStartBetweenCompetingClaimsNeedsNoReplayForTheStop() {
+        val disputes = listOf(
+            RunEvent.TurnStarted("otto", "disputed", "other"),
+            RunEvent.TurnCompleted("otto", "disputed", "other", "failure"),
+        )
+        for (fallback in listOf(false, true)) for (disputeAt in listOf(24_900L, 25_300L)) for (dispute in disputes) {
+            val offset = if (fallback) 15_000L else 0L
+            val actual = if (fallback) "t_2" else "t_1"
+            val call = deadline(start = 22_500, afterFallback = fallback)
+            // The real start at 24.85 s falls between the two claims on a different run.
+            // Admission at 25.15 s must wait if both starts still look possible.
+            call.at(offset + 24_300) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "disputed", first)) }
+            call.at(offset + disputeAt) { CallEvent.Run(it, dispute) }
+            call.at(offset + 25_400) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "disputed", first, "success")) }
+            call.run(untilMs = offset + 45_000)
+            assertEquals(listOf(offset + maxOf(25_150L, disputeAt) to first), call.backend.stopped)
+            assertEquals(listOf(actual), call.actions.mapNotNull { (it.value as? CallAction.StopBotTurn)?.turnId })
+            assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
+            assertEquals(mapOf("timer" to 1), call.backend.effects)
+        }
+    }
+
     @Test fun aDisputedStartCannotStealTheStopFromTheActualRun() {
         // Admission is at 25.15 s. Neither a disputed end before that point nor
         // an actual start on either side of it may cost the original job its stop.

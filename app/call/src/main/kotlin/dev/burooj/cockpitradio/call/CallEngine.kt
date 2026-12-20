@@ -352,6 +352,8 @@ class CallEngine(private val callId: String) {
         var evidence: Evidence = Evidence.Intact,
     ) {
         val handOff get() = job != null
+        // Starts are evidence for a stop. A finish naming the client is not a start.
+        val directStarts = mutableSetOf<String>()
     }
 
     // Direct corrections can still receive the first run id after a stream delay. Keep their
@@ -429,6 +431,43 @@ class CallEngine(private val callId: String) {
         if (handOff || completion != null || corrections.of(client) != null || runOwners[bot.id to id] == client) return
         backendId = null
         replies.remove(client)
+    }
+
+    private fun SentTurn.liveStart(client: String, id: String): Boolean {
+        val key = bot.id to id
+        return runOwners[key] == client && key !in runEnds
+    }
+
+    // A second start can precede the dispute that rules out the first one.
+    // Never guess by arrival order, and never redirect an issued stop.
+    private fun SentTurn.selectStopTarget(client: String): String? {
+        completion?.let { return it.turnId }
+        val candidate = directStarts.singleOrNull { liveStart(client, it) }
+        if (candidate != backendId) {
+            replies.remove(client)
+            backendId = candidate
+            if (candidate != null) earlyMessages.remove(bot.id to candidate)?.let { replies[client] = it }
+        }
+        return candidate
+    }
+
+    // A competing owner can resolve the ambiguity after admission, without
+    // another start for the surviving run. Recheck only stops with no target yet.
+    private fun pendingStops(event: CallEvent.Run): List<CallAction> {
+        val run = event.event
+        if (run !is RunEvent.TurnStarted && run !is RunEvent.TurnCompleted) return emptyList()
+        return corrections.awaitingStart(run.botId).flatMap { correction ->
+            val client = correction.target
+            val turn = sentTurns[client]
+            val id = if (turn != null) turn.selectStopTarget(client) else {
+                // After NoAnswer the correction alone can still receive a late start.
+                (run as? RunEvent.TurnStarted)?.takeIf { it.clientTurnId == client &&
+                    runOwners[it.botId to it.turnId] == client && (it.botId to it.turnId) !in runEnds }?.turnId
+            }
+            if (id == null) return@flatMap emptyList<CallAction>()
+            correction.turnId = id
+            cards.replaced(event.at, run.botId, client, id) + CallAction.StopBotTurn(correction.bot, id)
+        }
     }
 
     // A finish may arrive before either its start or its client is known.
@@ -689,7 +728,7 @@ class CallEngine(private val callId: String) {
             is CallEvent.SpeechSegment -> segment(event)
             is CallEvent.EndOfTurn -> endOfTurn(event.at)
             is CallEvent.Run -> {
-                val actions = run(event)
+                val actions = run(event) + pendingStops(event)
                 if (cards.replaceDisputedCorrection()) {
                     playing = null
                     actions + CallAction.StopPlayback()
@@ -2164,8 +2203,7 @@ class CallEngine(private val callId: String) {
         if (!inTranscript) actions += append(TranscriptLine(at, Speaker.Burooj, turn.text))
         val finished = turn.finishedTarget
         val pending = sentTurns[target]
-        pending?.retireDisputedStart(target)
-        val runId = finished?.run?.turnId ?: pending?.backendId
+        val runId = finished?.run?.turnId ?: pending?.selectStopTarget(target)
         // Only admission takes the job. Later lines already waiting on this same job
         // must not become independent requests when its stop settles before their verdicts.
         for (line in verdicts.all) {
@@ -2599,6 +2637,7 @@ class CallEngine(private val callId: String) {
                 val turn = client?.let { sentTurns[it] }
                 if (turn != null) {
                     if (turn.bot.id != run.botId || turn.parked) return emptyList()
+                    if (!turn.handOff) turn.directStarts += run.turnId
                     turn.retireDisputedStart(client)
                     if (turn.backendId != null || clientFor(run.botId, run.turnId) != null) return emptyList()
                     turn.backendId = run.turnId
@@ -2608,13 +2647,8 @@ class CallEngine(private val callId: String) {
                 } else if (client != null && verdicts.watching(client)) {
                     untrackedStarts[client] = run.turnId
                 }
-                // Even after NoAnswer, issue the first stop and exclude the run's late cards.
-                // A late already-finished answer or the matching completion can still settle it.
-                client?.let { corrections.of(it) }?.takeIf { it.turnId == null && it.bot.id == run.botId }?.let { correction ->
-                    correction.turnId = run.turnId
-                    return cards.replaced(event.at, run.botId, correction.target, run.turnId) + CallAction.StopBotTurn(correction.bot, run.turnId)
-                }
-                if (turn != null) cards.runIdentified(event.at, run.botId) else emptyList()
+                if (turn != null && client != null && corrections.of(client) == null)
+                    cards.runIdentified(event.at, run.botId) else emptyList()
             }
             is RunEvent.MessageDeleted -> withdraw(run)
             is RunEvent.BotMessage -> {
@@ -2681,6 +2715,7 @@ class CallEngine(private val callId: String) {
                 runOwners.keys.removeAll { it.first == run.botId }
                 finishes.keys.removeAll { it.first == run.botId }
                 runEnds.keys.removeAll { it.first == run.botId }
+                for (turn in sentTurns.values) if (turn.bot.id == run.botId) turn.directStarts.clear()
                 val revoked = lostEvidence(run.botId, completeNewEpoch = !run.replayGap)
                 revoked + cards.restarted(event.at, run.botId) + sentTurns.filter { (client, turn) -> turn.bot.id == run.botId && !turn.parked && !awaitingCorrection(client, event.at) }
                     .flatMap { (client, turn) ->
@@ -2794,6 +2829,9 @@ class CallEngine(private val callId: String) {
         } else {
             val key = run.botId to run.turnId
             val owned = runOwners[key] == client
+            if (owned && turn != null && correction?.turnId == null &&
+                (correction != null || awaitingCorrection(client, at)) &&
+                turn.directStarts.any { it != run.turnId && turn.liveStart(client, it) }) return emptyList()
             if (owned) turn?.retireDisputedStart(client)
             val expected = correction?.turnId ?: turn?.backendId
             if (expected != null && expected != run.turnId) return emptyList()
