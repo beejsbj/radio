@@ -245,14 +245,20 @@ class RunEventsTest {
         val disputed = lost || deleted || gap == "otto" || conflict ||
             heldFinish == HeldFinish.Rival || heldFinish == HeldFinish.Contradiction
         val expected = when {
+            // A competing owner leaves even the identity of the finished job uncertain.
+            heldFinish == HeldFinish.Rival -> "I couldn't stop that one, so it may still go through."
             disputed -> "The original run finished. I can't tell which changes took effect."
             confirmed != true -> "I can't confirm what happened to the original job."
             outcome == "success" -> "The original run finished. It reported, Sent to Sam."
             outcome == "failure" -> "That run failed. I can't tell what it already did."
             else -> "Stopped that one. Anything already done stays done."
         }
-        assertTrue(result.text, result.text.startsWith(expected))
-        if (held) assertTrue("I didn't send the change." in result.text)
+        if (heldFinish == HeldFinish.Rival) {
+            assertEquals("$expected I didn't send the change. Check first, then ask Otto again.", result.text)
+        } else {
+            assertTrue(result.text, result.text.startsWith(expected))
+            if (held) assertTrue("I didn't send the change." in result.text)
+        }
         if (confirmed != true || outcome != "success" || disputed) assertTrue(words !in result.text)
         assertTrue("I didn't send it." !in result.text)
         val delay = if (lost) 3_000L else 0L
