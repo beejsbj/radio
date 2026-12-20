@@ -4,9 +4,7 @@ import dev.burooj.cockpitradio.backend.*
 import dev.burooj.cockpitradio.backend.FeedbackQueueCodec.Stored
 import dev.burooj.cockpitradio.call.*
 import dev.burooj.cockpitradio.voice.VoiceEngine
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -111,13 +109,10 @@ class FeedbackOutboxTest {
     @Test fun `a mark made online is received and only a few bytes of status stay on disk`() = runTest {
         val link = link()
         val box = outbox(link)
-
         assertEquals(Enqueued.Saved, box.enqueue(marker()))
         assertEquals("on disk before enqueue returned", listOf("fb_m1.json"), filesIn())
         assertEquals(listOf(status("fb_m1", FeedbackKind.Marker, FeedbackState.Pending)), box.statuses.value)
-
         runCurrent()
-
         assertEquals(listOf(status("fb_m1", FeedbackKind.Marker, FeedbackState.Received)), box.statuses.value)
         assertEquals(listOf("fb_m1"), link.inner.feedback.map { it.recordId })
         val left = onDisk()
@@ -130,11 +125,9 @@ class FeedbackOutboxTest {
         val box = withMarker(link)
         val received = listOf(status("fb_m1", FeedbackKind.Marker, FeedbackState.Received))
         assertEquals(received, box.statuses.value)
-
         assertEquals(Enqueued.Saved, box.enqueue(timings()))
         assertEquals("a pending timings record is no status", received, box.statuses.value)
         runCurrent()
-
         assertEquals(received, box.statuses.value)
         assertEquals(listOf("fb_m1", "fb_x1"), link.inner.feedback.map { it.recordId })
         assertEquals("the timings record's metadata is gone, the mark's status stays", listOf("fb_m1.json"), filesIn())
@@ -145,14 +138,11 @@ class FeedbackOutboxTest {
         val box = withMarker(link)
         assertEquals(1, link.attempts.size)
         pass(5 * minute)
-
         assertEquals(listOf(status("fb_m1", FeedbackKind.Marker, FeedbackState.Pending)), box.statuses.value)
         assertEquals("tried again at 2 s, 12 s, 42 s, 102 s and 222 s, each wait longer", 6, link.attempts.size)
         assertTrue(link.inner.feedback.isEmpty())
-
         link.inner.reachable = true
         pass(5 * minute)
-
         assertEquals(listOf(status("fb_m1", FeedbackKind.Marker, FeedbackState.Received)), box.statuses.value)
         assertEquals(1, link.inner.feedback.size)
     }
@@ -163,10 +153,8 @@ class FeedbackOutboxTest {
         pass(10 * minute)
         val before = link.attempts.size
         link.inner.reachable = true
-
         box.retryNow()
         runCurrent()
-
         assertEquals(FeedbackState.Received, box.statuses.value.single().state)
         assertEquals(before + 1, link.attempts.size)
     }
@@ -184,20 +172,15 @@ class FeedbackOutboxTest {
         first.cancel() // the process dies, the network still down
         link.attempts.clear()
         link.inner.reachable = true
-
         val after = outbox(link, process())
-        assertEquals(
-            "back at construction, before anything is sent; timings is no status",
-            listOf(
-                status("fb_m_marker", FeedbackKind.Marker, FeedbackState.Pending),
-                status("fb_a_tap", FeedbackKind.Tap, FeedbackState.Pending),
-            ),
-            after.statuses.value,
-        )
+        val pending = listOf(status("fb_m_marker", FeedbackKind.Marker, FeedbackState.Pending),
+            status("fb_a_tap", FeedbackKind.Tap, FeedbackState.Pending))
+        assertEquals(pending, after.statuses.value)
         runCurrent()
 
-        assertEquals(listOf("fb_z_timings", "fb_m_marker", "fb_a_tap"), link.inner.feedback.map { it.recordId })
-        assertEquals(listOf("fb_z_timings", "fb_m_marker", "fb_a_tap"), link.attempts.map { it.recordId })
+        val ids = listOf("fb_z_timings", "fb_m_marker", "fb_a_tap")
+        assertEquals(ids, link.inner.feedback.map { it.recordId })
+        assertEquals(ids, link.attempts.map { it.recordId })
         assertEquals(listOf(FeedbackState.Received, FeedbackState.Received), after.statuses.value.map { it.state })
         assertEquals(listOf("fb_a_tap.json", "fb_m_marker.json"), filesIn())
     }
@@ -210,10 +193,8 @@ class FeedbackOutboxTest {
         runCurrent()
         first.cancel()
         link.attempts.clear()
-
         val after = outbox(link, process())
         runCurrent()
-
         assertEquals(listOf(status("fb_t1", FeedbackKind.Tap, FeedbackState.Received)), after.statuses.value)
         assertTrue(link.attempts.isEmpty())
     }
@@ -246,12 +227,9 @@ class FeedbackOutboxTest {
         box.enqueue(timings())
         runCurrent()
         pass(24 * hour - minute)
-
         assertEquals(FeedbackState.Pending, box.statuses.value.single().state)
         assertEquals(listOf("fb_m1.json", "fb_x1.json"), filesIn())
-
         pass(2 * minute)
-
         assertEquals(listOf(status("fb_m1", FeedbackKind.Marker, FeedbackState.Failed)), box.statuses.value)
         assertEquals("the timings record is gone, the mark is a status", listOf("fb_m1.json"), filesIn())
         val left = onDisk()
@@ -299,10 +277,8 @@ class FeedbackOutboxTest {
         advanceTimeBy(25 * hour) // nothing is running
         link.inner.reachable = true
         link.attempts.clear()
-
         val after = outbox(link, process())
         runCurrent()
-
         assertEquals(listOf(status("fb_m1", FeedbackKind.Marker, FeedbackState.Failed)), after.statuses.value)
         assertTrue("never sent after a day", link.attempts.isEmpty())
         assertEquals(listOf("fb_m1.json"), filesIn())
@@ -332,7 +308,6 @@ class FeedbackOutboxTest {
         }
         val first = process()
         val before = withMarker(link, first)
-
         assertEquals("the T-310 shape, refused, then the T-214 shape at once", listOf(true, false), link.attempts.map { (it as FeedbackRecord.Marker).about != null })
         assertEquals(FeedbackState.Pending, before.statuses.value.single().state)
         assertTrue(onDisk().contains("\"legacy\":true"))
@@ -340,10 +315,8 @@ class FeedbackOutboxTest {
         link.onSend = null
         link.inner.reachable = true
         link.attempts.clear()
-
         val after = outbox(link, process())
         runCurrent()
-
         assertEquals("not asked with the T-310 shape again", listOf(false), link.attempts.map { (it as FeedbackRecord.Marker).about != null })
         assertEquals(FeedbackState.Received, after.statuses.value.single().state)
         assertNull((link.inner.feedback.single() as FeedbackRecord.Marker).about)
@@ -374,7 +347,6 @@ class FeedbackOutboxTest {
         val link = link()
         link.refuse = BackendException.Http(400, "settings.pause_ms must be a number")
         val box = withMarker(link)
-
         assertEquals(FeedbackState.Failed, box.statuses.value.single().state)
         assertEquals(1, link.attempts.size)
     }
@@ -384,7 +356,6 @@ class FeedbackOutboxTest {
         link.refuse = IllegalStateException("the answer did not match the record")
         val box = withMarker(link)
         pass(10 * minute)
-
         assertEquals(FeedbackOutbox.MAX_UNEXPLAINED, link.attempts.size)
         assertEquals(FeedbackState.Failed, box.statuses.value.single().state)
     }
@@ -432,9 +403,7 @@ class FeedbackOutboxTest {
         val wire = dev.burooj.cockpitradio.backend.FeedbackCodec.encode(marker("fb_words", transcript = listOf(FeedbackRecord.Marker.Line(1_000, "burooj", null, synthetic))))
         File(dir, "fb_words.json").writeText("""{"v":1,"state":"pending","queued_at":$base,"legacy":false,"record":$wire}""")
         link.inner.reachable = true
-
         val after = outbox(link, process())
-
         assertEquals(listOf(status("fb_m1", FeedbackKind.Marker, FeedbackState.Pending)), after.statuses.value)
         assertEquals(listOf("fb_m1.json", "notes.txt"), filesIn())
         assertFalse("words left at rest", onDisk().contains(synthetic))
@@ -447,16 +416,13 @@ class FeedbackOutboxTest {
         val link = link(online = false)
         val blocked = folder.newFile("blocked") // a file where the directory should be
         val box = outbox(link, dir = blocked)
-
         assertEquals(Enqueued.KeptInMemory, box.enqueue(marker()))
         runCurrent()
         assertEquals(1, link.attempts.size)
         assertEquals(FeedbackState.Pending, box.statuses.value.single().state)
-
         assertTrue(blocked.delete())
         box.retryNow()
         assertEquals("written now that the disk allows", listOf("fb_m1.json"), filesIn(blocked))
-
         link.inner.reachable = true
         box.retryNow()
         runCurrent()
@@ -467,10 +433,8 @@ class FeedbackOutboxTest {
     @Test fun `a disk that never works still sends and reports truthfully`() = runTest {
         val link = link()
         val box = outbox(link, dir = folder.newFile("blocked"))
-
         assertEquals(Enqueued.KeptInMemory, box.enqueue(tap()))
         runCurrent()
-
         assertEquals(listOf(status("fb_t1", FeedbackKind.Tap, FeedbackState.Received)), box.statuses.value)
         assertEquals(1, link.inner.feedback.size)
     }
@@ -483,11 +447,9 @@ class FeedbackOutboxTest {
         box.enqueue(timings("fb_a"))
         runCurrent()
         assertEquals("one try for the whole queue, not one each", 1, link.attempts.size)
-
         link.inner.reachable = true
         box.retryNow()
         runCurrent()
-
         assertEquals(listOf("fb_c", "fb_b", "fb_a"), link.inner.feedback.map { it.recordId })
     }
 
@@ -495,31 +457,24 @@ class FeedbackOutboxTest {
         val link = link()
         link.onSend = { if (it.recordId == "fb_a") throw BackendException.Http(503, "busy") }
         val box = outbox(link)
-
         box.enqueue(marker("fb_a"))
         box.enqueue(marker("fb_b"))
         runCurrent()
 
-        assertEquals(
-            listOf(
-                status("fb_a", FeedbackKind.Marker, FeedbackState.Pending),
-                status("fb_b", FeedbackKind.Marker, FeedbackState.Received),
-            ),
-            box.statuses.value,
-        )
+        val expected = listOf(status("fb_a", FeedbackKind.Marker, FeedbackState.Pending),
+            status("fb_b", FeedbackKind.Marker, FeedbackState.Received))
+        assertEquals(expected, box.statuses.value)
         assertEquals(listOf("fb_b"), link.inner.feedback.map { it.recordId })
     }
 
     @Test fun `the same record id twice is one record, also after it was received`() = runTest {
         val link = link()
         val box = outbox(link)
-
         assertEquals(Enqueued.Saved, box.enqueue(marker()))
         assertEquals(Enqueued.AlreadyHere, box.enqueue(marker()))
         runCurrent()
         assertEquals(Enqueued.AlreadyHere, box.enqueue(marker()))
         runCurrent()
-
         assertEquals(1, link.attempts.size)
         assertEquals(1, box.statuses.value.size)
     }
@@ -530,10 +485,8 @@ class FeedbackOutboxTest {
         assertEquals(Enqueued.Saved, box.enqueue(timings("fb_x")))
         assertEquals(Enqueued.Saved, box.enqueue(marker("fb_m1")))
         assertEquals(Enqueued.Saved, box.enqueue(marker("fb_m2")))
-
         assertEquals(Enqueued.Saved, box.enqueue(marker("fb_m3")))
         assertEquals(listOf("fb_m1.json", "fb_m2.json", "fb_m3.json"), filesIn())
-
         assertEquals(Enqueued.Full, box.enqueue(marker("fb_m4")))
         assertEquals(listOf("fb_m1.json", "fb_m2.json", "fb_m3.json", "fb_m4.json"), filesIn())
         assertEquals(status("fb_m4", FeedbackKind.Marker, FeedbackState.Failed), box.statuses.value.last())
@@ -547,7 +500,6 @@ class FeedbackOutboxTest {
         box.enqueue(marker("fb_m2"))
         box.enqueue(tap("fb_t3"))
         runCurrent()
-
         assertEquals(listOf("fb_m2", "fb_t3"), box.statuses.value.map { it.recordId })
         assertEquals(listOf("fb_m2.json", "fb_t3.json"), filesIn())
         assertEquals(3, link.inner.feedback.size)

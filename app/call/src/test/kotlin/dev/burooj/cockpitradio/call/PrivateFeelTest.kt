@@ -94,6 +94,37 @@ class PrivateFeelTest {
             }
     }
 
+    @Test fun aVerifiedExampleSurvivesAPauseOrAnEarlierRepeatRequest() {
+        for (mode in modes) for (repeat in listOf(false, true)) for (split in listOf(false, true)) {
+            val call = call(mode)
+            val lead = "Can you repeat that?"
+            if (repeat) call.burooj.says(lead, 1_000, 2_000, TurnModelSays.Incomplete)
+            call.burooj.says("Radio, that felt off", 2_700, 3_800)
+            val attribution = if (repeat) "were the words she used" else "is the example she gave me"
+            if (split) {
+                call.burooj.says(attribution.substringBefore(" the ") + " the", 4_500, 5_100, TurnModelSays.Incomplete)
+                call.burooj.says(attribution.substringAfter(" the "), 5_800, 6_900)
+            } else call.burooj.says(attribution, 4_500, 5_500)
+            call.run(untilMs = 11_000)
+            assertTrue(call.marks.isEmpty())
+            val expected = "Radio, that felt off $attribution"
+            assertEquals(if (repeat) "$lead $expected" else expected, call.sent.joinToString(" "))
+        }
+    }
+
+    @Test fun aCompletedRequestNeverMakesTheNextComplaintAnExample() {
+        for (split in listOf(false, true)) {
+            val call = call(CallMode.Direct, BargeInStyle.Off)
+            call.backend.answers("otto", "Synthetic reply. ".repeat(60), afterMs = 300)
+            if (split) call.burooj.says("Otto, read me", 1_000, 2_000, TurnModelSays.Incomplete)
+            call.burooj.says(if (split) "the forecast." else "Otto, read me the forecast.", 2_700, 3_700)
+            call.burooj.says("Otto, you keep cutting me off", 5_500, 6_500)
+            call.run(untilMs = 10_000)
+            assertEquals(listOf(7_050L), call.speaker.stoppedAt)
+            assertEquals(7_050L, call.marks.single().at)
+        }
+    }
+
     @Test fun anOverlappingHitCannotAuthorizeTheEarlierExchange() {
         for (hit in listOf(8_850L, 9_000L, 9_001L)) {
             val call = answering(CallMode.Direct, BargeInStyle.Off)

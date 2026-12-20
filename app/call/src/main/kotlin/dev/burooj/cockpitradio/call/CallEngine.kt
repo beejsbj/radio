@@ -193,7 +193,9 @@ class CallEngine(private val callId: String) {
     /** When the last "Radio, that felt off" was marked (T-214). */
     private var markedStretch: Long? = null
 
-    /** The last stretch of speech, without any marker, for a marker split across a pause (T-214). */
+    // Only a verified shortcut while its possible attribution is unfinished. Never part of feedback.
+    private var possibleExample: String? = null
+    /** The last stretch of speech for a marker split across a pause (T-214). */
     private var lastStretch: CallEvent.SpeechSegment? = null
     private var quotedThrough = Long.MIN_VALUE
     private var wordsBlockedThrough = Long.MIN_VALUE
@@ -359,9 +361,8 @@ class CallEngine(private val callId: String) {
         val waiting = prior != null && continuing()
         val flush = prior != null && (event.at > markDeadline && !waiting ||
             event is CallEvent.SpeechSegment && !ignored || event is CallEvent.EndRequested)
-        val prefix = lastStretch?.takeIf { ambiguous && next?.ownVoice == OwnVoice.Burooj && FeltOff.attribution(next.transcript) &&
-            prior?.mark?.verified == true && it.startedAt == markedStretch && it.ownVoice == OwnVoice.Burooj &&
-            FeltOff.strip(it.transcript) == ("" to true) }
+        val prefix = lastStretch?.takeIf { ambiguous && next?.ownVoice == OwnVoice.Burooj && gate != null &&
+            it.startedAt == markedStretch && it.ownVoice == OwnVoice.Burooj && FeltOff.strip(it.transcript) == ("" to true) }
         if (flush) {
             pendingMark = null
             if (lastStretch?.startedAt == markedStretch) lastStretch = null
@@ -370,7 +371,18 @@ class CallEngine(private val callId: String) {
             unclearMark = true
             quotedThrough = maxOf(quotedThrough, markDeadline)
         }
-        val input = if (prefix != null && event is CallEvent.SpeechSegment)
+        // Only verified dictation can regain the shortcut. Attachment eligibility is a separate decision.
+        val attributed = next != null && FeltOff.attribution(next.transcript)
+        if (event is CallEvent.SpeechSegment || event is CallEvent.PhoneHold || event is CallEvent.TalkReleased) {
+            val phrase = possibleExample
+            possibleExample = prefix?.transcript?.takeUnless { attributed }
+            val last = lastStretch
+            if (phrase != null && last?.ownVoice == OwnVoice.Burooj && heldSince == null &&
+                event is CallEvent.SpeechSegment && event.ownVoice == OwnVoice.Burooj &&
+                event.startedAt - last.endedAt in 0..FeltOff.SPLIT_GAP_MS && FeltOff.attribution("${last.transcript} ${event.transcript}"))
+                handsFree.editLast { if (it == last.transcript.trim()) "$phrase $it" else it }
+        }
+        val input = if (attributed && prefix != null && event is CallEvent.SpeechSegment)
             event.copy(transcript = "${prefix.transcript} ${event.transcript}") else event
         val words = settleWords(event)
         val actions = words + waits.saw(event, rules(input))
@@ -871,7 +883,8 @@ class CallEngine(private val callId: String) {
             }
         }
         if (continued) unclearMark = true
-        if (ambiguous || continued || FeltOff.introducesQuote(text)) quotedThrough = maxOf(quotedThrough, consentAfter)
+        if (ambiguous || continued && FeltOff.markerHead(text) || FeltOff.introducesQuote(text))
+            quotedThrough = maxOf(quotedThrough, consentAfter)
         val midSentence = suppressed || !marked && (FeltOff.quoting(event.transcript) || FeltOff.saidMidSentence(event.transcript) ||
             before != null && FeltOff.saidMidSentence("$before ${event.transcript}"))
         // A pause inside the marker cannot make new words eligible. Keep spotter timing on the current stretch.

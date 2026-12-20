@@ -58,6 +58,9 @@ object FeltOff {
         RegexOption.IGNORE_CASE,
     )
 
+    fun markerHead(text: String) = HEADS.values.any { head ->
+        head.find(text)?.let { markerStart(text, it.range.first) } != null
+    }
     fun includeWords(text: String) = INCLUDE.matches(text.trim())
     // A bare “you” needs the reply it interrupts. The call being open is insufficient.
     fun complaint(text: String, overReply: Boolean = false) =
