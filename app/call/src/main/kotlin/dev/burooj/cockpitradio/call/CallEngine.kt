@@ -195,6 +195,7 @@ class CallEngine(private val callId: String) {
 
     /** The last stretch of speech, without any marker, for a marker split across a pause (T-214). */
     private var lastStretch: CallEvent.SpeechSegment? = null
+    private var quoting = false
 
     /** Speech over playback can be absent from the pending turn. Keep its boundary for consent. */
     private var consentAfter = Long.MIN_VALUE
@@ -775,7 +776,8 @@ class CallEngine(private val callId: String) {
             }
         }
         val previous = lastStretch?.takeIf { event.startedAt - it.endedAt in 0..FeltOff.SPLIT_GAP_MS }?.transcript
-        val quoting = previous != null && FeltOff.quoting(previous)
+        // A quotation can span several short pauses, including one inside the marker itself.
+        quoting = previous != null && (quoting || FeltOff.quoting(previous))
         val verified = gate != null && event.ownVoice == OwnVoice.Burooj
         val standalone = !quoting && handsFree.pending().isBlank()
         val include = !quoting && FeltOff.includeWords(event.transcript)

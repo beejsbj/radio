@@ -80,9 +80,7 @@ class PrivateFeelTest {
     }
 
     @Test fun offlineComplaintYieldsWithoutSendingOrEndingTheTask() {
-        val call = call(CallMode.Direct)
-        call.backend.answers("otto", "Long reply. ".repeat(60))
-        call.burooj.says("Otto, how does it work", fromMs = 1_000, toMs = 2_000)
+        val call = answering(CallMode.Direct)
         call.at(5_000) { CallEvent.Connectivity(it, online = false) }
         call.burooj.says("Otto, you keep cutting me off!", fromMs = 6_000, toMs = 7_000)
         call.run(untilMs = 14_000)
@@ -115,9 +113,7 @@ class PrivateFeelTest {
     }
 
     @Test fun ordinaryMarkerPreservesPlayback() {
-        val call = call(CallMode.Direct)
-        call.backend.answers("otto", "Long reply. ".repeat(60))
-        call.burooj.says("Otto, how does it work", fromMs = 1_000, toMs = 2_000)
+        val call = answering(CallMode.Direct)
         call.burooj.says("Radio, that felt off", fromMs = 6_000, toMs = 7_000)
         call.run(untilMs = 14_000)
         assertTrue(call.speaker.stoppedAt.isEmpty())
@@ -273,7 +269,7 @@ class PrivateFeelTest {
     }
 
     @Test fun aCustomerAsideDuringPlaybackNeverCreatesATarget() {
-        val call = call(CallMode.Direct)
+        val call = answering(CallMode.Direct)
         call.judge = FallbackJudge(Judge { question ->
             when (question) {
                 is JudgeQuestion.Interruption -> JudgeAnswer.Interruption.PlaysOn
@@ -282,8 +278,6 @@ class PrivateFeelTest {
                 else -> error("unexpected question")
             }
         })
-        call.backend.answers("otto", "Long reply. ".repeat(60))
-        call.burooj.says("Otto, synthetic question", fromMs = 1_000, toMs = 2_000)
         call.burooj.says("You keep interrupting me", fromMs = 6_000, toMs = 7_000)
         call.run(untilMs = 14_000)
         assertTrue(call.marks.isEmpty())
@@ -291,9 +285,7 @@ class PrivateFeelTest {
     }
 
     @Test fun liveComplaintYieldsLocallyAndKeepsTheTask() {
-        val call = call(CallMode.Live)
-        call.liveVoice.answers("Long reply. ".repeat(60))
-        call.burooj.says("Otto, synthetic question", fromMs = 1_000, toMs = 2_000)
+        val call = answering(CallMode.Live)
         call.burooj.says("Otto, you keep cutting me off", fromMs = 6_000, toMs = 7_000)
         call.run(untilMs = 14_000)
         assertEquals(listOf(7_550L), call.actions.filter { it.value is CallAction.StopPlayback }.map { it.at })
@@ -317,18 +309,10 @@ class PrivateFeelTest {
         }
     }
 
-    @Test fun aQuotedExampleCannotConsumeAnOptInAndLaterQuotesDoNotHideAMarker() {
-        val call = call(CallMode.Direct)
-        call.burooj.says("She said", 1_000, 2_000)
-        call.burooj.says("Include what we just said", 2_700, 3_800)
-        call.run(untilMs = 6_000)
-        assertTrue(call.actions.none { it.value is CallAction.IncludeFeedbackWords })
+    @Test fun aQuotedLeadInBeforeAPauseCannotMakeAMarkOrGiveConsent() {
         assertEquals("Spell “Otto”." to true, FeltOff.strip("Radio, that felt off. Spell “Otto”."))
         assertFalse(FeltOff.strip("“One moment. Radio, that felt off.”").second)
         assertFalse(FeltOff.strip("She said, hey Radio, that felt off").second)
-    }
-
-    @Test fun aQuotedLeadInBeforeAPauseCannotMakeAMarkOrGiveConsent() {
         for (mode in listOf(CallMode.Direct, CallMode.Live)) {
             val call = call(mode)
             call.burooj.says("She said, hey", 1_000, 2_000)
@@ -336,9 +320,25 @@ class PrivateFeelTest {
             call.at(4_500) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
             call.burooj.says("For example, okay", 8_000, 9_000)
             call.burooj.says("Include what we just said", 9_700, 10_700)
-            call.run(untilMs = 14_000)
+            call.burooj.says("She said", 14_000, 15_000)
+            call.burooj.says("Include what we just said", 15_700, 16_800)
+            call.run(untilMs = 20_000)
             assertTrue(call.marks.isEmpty())
             assertTrue(call.actions.none { it.value is CallAction.IncludeFeedbackWords })
+        }
+    }
+
+    @Test fun aQuotedSplitMarkerCannotAuthorizeAnImmediateRequest() {
+        for (mode in listOf(CallMode.Direct, CallMode.Live)) for (quoted in listOf(false, true)) {
+            val call = answering(mode, BargeInStyle.Off)
+            if (quoted) call.burooj.says("She said", 6_000, 7_000)
+            call.burooj.says("Radio", 7_700, 8_700)
+            call.burooj.says("that felt off", 9_400, 10_400)
+            if (mode == CallMode.Live) call.at(11_050) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+            call.burooj.says("Include what we just said", 11_100, 12_100)
+            call.run(untilMs = 15_000)
+            assertEquals(if (quoted) 0 else 1, call.marks.size)
+            assertEquals(!quoted, call.actions.any { (it.value as? CallAction.IncludeFeedbackWords)?.allowed == true })
         }
     }
 
