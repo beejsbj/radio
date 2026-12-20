@@ -257,7 +257,10 @@ class LiveSessionEngineTest {
     @Test fun aYesReportsOnlyAnAttemptUntilTheMatchingRunFinishes() = answerOffer("yes", "Trying Otto.")
     @Test fun aNoCannotGetAFabricatedSuccessFromTheProvider() = answerOffer("no", "Nothing was passed to Otto.")
 
-    private fun answerOffer(answer: String, expected: String) {
+    @Test fun aRivalFinishCannotEarnTheChimeEvenAfterTheRightClientReplays() =
+        answerOffer("yes", "Trying Otto.", rival = true)
+
+    private fun answerOffer(answer: String, expected: String, rival: Boolean = false) {
         val request = "Add buy cat food to my list"
         val prompt = "Want me to pass that to Otto?"
         val falseClaim = "Done! I added cat food."
@@ -282,7 +285,7 @@ class LiveSessionEngineTest {
         handle(CallEvent.Run(++now, RunEvent.TurnStarted("otto", "run", id)))
         handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", "other", "wrong", falseClaim, true, seq = 2)))
         handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", "other", id, "success", verifiedResultSeq = 2)))
-        handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", "run", "foreign", "success", verifiedResultSeq = 2)))
+        if (rival) handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", "run", "foreign", "success", verifiedResultSeq = 2)))
         assertArrayEquals(attempts, player.audio())
         handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", "run", "msg", "Added one item.", true, seq = 2)))
         assertEquals(2, prompts.size)
@@ -291,8 +294,14 @@ class LiveSessionEngineTest {
         handle(CallEvent.Run(++now, done))
         relay(3)
         handle(CallEvent.Run(++now, done))
-        assertArrayEquals(attempts + ResultChime.prepend(speech, LiveProtocol.SAMPLE_RATE), player.audio())
-        assertEquals(listOf(prompt, expected, "Otto says: Added one item."), answers)
+        if (rival) {
+            assertArrayEquals(attempts + speech, player.audio())
+            assertEquals(listOf(prompt, expected, "I can't confirm whether Otto finished that job. Please check before repeating it."), answers)
+            assertTrue(transcript.none { "Added one item." in it })
+        } else {
+            assertArrayEquals(attempts + ResultChime.prepend(speech, LiveProtocol.SAMPLE_RATE), player.audio())
+            assertEquals(listOf(prompt, expected, "Otto says: Added one item."), answers)
+        }
         assertEquals(answers, prompts.toList())
         assertEquals(1, jobs.size)
     }
