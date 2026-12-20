@@ -439,6 +439,7 @@ class CallEngine(private val callId: String) {
             // recognition finishes after a cut. Its repeat guard is independent.
             playingWarning?.let { readDuringTurn[it] = now }
             playingWarning = null
+            cards.cancelPreparation()
             playingReport?.action?.deferReport()
             playingReport = null
             field = value
@@ -678,7 +679,13 @@ class CallEngine(private val callId: String) {
             is CallEvent.TalkReleased -> talkReleased(event)
             is CallEvent.SpeechSegment -> segment(event)
             is CallEvent.EndOfTurn -> endOfTurn(event.at)
-            is CallEvent.Run -> run(event)
+            is CallEvent.Run -> {
+                val actions = run(event)
+                if (cards.replaceDisputedCorrection()) {
+                    playing = null
+                    actions + CallAction.StopPlayback()
+                } else actions
+            }
             is CallEvent.Playback -> playback(event)
             is CallEvent.EndRequested -> end(event.at, EndReason.Burooj)
             is CallEvent.PhoneHold -> phoneHold(event)
@@ -3062,10 +3069,12 @@ class CallEngine(private val callId: String) {
     private fun playback(event: CallEvent.Playback): List<CallAction> {
         // A reply beginning or ending is the exchange still going: the idle quiet counts from it (T-220).
         lastActiveAt = event.at
+        var correction: CallAction.AppendTranscript? = null
         if (event.utteranceId == playing) {
             asides.playback(event)
             cards.reportPlayback(event)
             if (event.state == PlaybackState.Started) {
+                correction = cards.startedCorrection(event.utteranceId)
                 if (event.utteranceId in unreadJobs) startedReading = event.utteranceId
                 question?.asked = false
                 // A yes can now be for this reply. Only the card's own reading
@@ -3086,7 +3095,7 @@ class CallEngine(private val callId: String) {
                 else timing.copy(outcome = TimingOutcome.Unspoken),
             ))
         }.orEmpty()
-        return recorded + nextReply(event.at)
+        return listOfNotNull(correction) + recorded + nextReply(event.at)
     }
 
     /** Push-to-talk, and Burooj has the talk control down or the turn he said is still being recognised: no reply plays over

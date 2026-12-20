@@ -376,7 +376,8 @@ class SpokenApprovals internal constructor(
         }
         // An approval read while locked or dark invites only a no, whatever this reading would have said (T-345 item 3).
         val actions = line.cue?.let { mouth.cue(it) }.orEmpty() + mouth.say(at, line.bot, noOnly ?: line.words(), reading = reading != null)
-        val id = actions.filterIsInstance<CallAction.Speak>().lastOrNull()?.utteranceId
+        val speech = actions.filterIsInstance<CallAction.Speak>().lastOrNull()
+        val id = speech?.utteranceId
         if (line.stopNotice) stopNoticeId = id
         line.report?.utterance = id
         if (line.cardId != null) cardLine = id
@@ -385,7 +386,38 @@ class SpokenApprovals internal constructor(
             a.readId = id
             a.readLocked = noOnly != null
         }
+        if (speech != null && line.end != null) {
+            // Keep the same report and guidance through synthesis. Only the version
+            // that actually starts belongs in the transcript.
+            val append = actions.filterIsInstance<CallAction.AppendTranscript>().singleOrNull()
+            preparing = Preparing(line, speech, append)
+            return again + actions.filterNot { it === append }
+        }
         return again + actions
+    }
+
+    private class Preparing(val line: Line, val speech: CallAction.Speak, val append: CallAction.AppendTranscript?)
+    private var preparing: Preparing? = null
+
+    internal fun startedCorrection(id: String): CallAction.AppendTranscript? {
+        val current = preparing?.takeIf { it.speech.utteranceId == id } ?: return null
+        preparing = null
+        return current.append
+    }
+
+    internal fun cancelPreparation() {
+        preparing?.speech?.deferReport()
+        preparing = null
+    }
+
+    /** The audio front can win the first frame before its Started callback arrives. */
+    internal fun replaceDisputedCorrection(): Boolean {
+        val current = preparing ?: return false
+        if (current.line.words() == current.speech.text || !current.speech.deferReport()) return false
+        preparing = null
+        current.line.report?.utterance = null
+        lines.addFirst(current.line)
+        return true
     }
 
     /**
@@ -573,9 +605,11 @@ class SpokenApprovals internal constructor(
         lines.addLast(Line(bot, text, quote = quote, end = end))
     }
 
-    internal fun hasQuote(matches: (RunEvent.BotMessage) -> Boolean) = lines.any { it.quote?.let(matches) == true }
+    internal fun hasQuote(matches: (RunEvent.BotMessage) -> Boolean) =
+        preparing?.line?.quote?.let(matches) == true || lines.any { it.quote?.let(matches) == true }
 
     internal fun withdrawQuotes(matches: (RunEvent.BotMessage) -> Boolean) {
+        preparing?.line?.let { if (it.quote?.let(matches) == true) it.quote = null }
         for (line in lines) if (line.quote?.let(matches) == true) line.quote = null
     }
 

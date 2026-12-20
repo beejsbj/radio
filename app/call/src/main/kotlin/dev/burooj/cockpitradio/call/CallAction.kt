@@ -118,9 +118,11 @@ sealed interface CallAction {
     ) : CallAction {
         // Speech can start while the track is being made, or Started can still
         // be on its way to the engine. Only one side can take the first frame.
-        private val pending = if (verifiedResult) AtomicBoolean(true) else null
-        fun beginPlayback() = pending?.getAndSet(false) ?: true
-        internal fun deferReport() = pending?.getAndSet(false) == true
+        // The reservation is independent of the chime. Direct correction notices
+        // can lose their quotation before the track starts, too.
+        private val pending = AtomicBoolean(true)
+        fun beginPlayback() = pending.getAndSet(false)
+        internal fun deferReport() = pending.getAndSet(false)
     }
 
     /**

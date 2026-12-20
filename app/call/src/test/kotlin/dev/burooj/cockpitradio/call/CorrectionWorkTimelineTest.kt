@@ -237,6 +237,50 @@ class CorrectionWorkTimelineTest {
         }
     }
 
+    @Test fun aCorrectionCanLoseItsQuoteBetweenSynthesisAndFirstAudio() {
+        val deletion = RunEvent.MessageDeleted("otto", "m_t_1")
+        val updates = listOf(deletion, RunEvent.ReplayGap("otto"),
+            RunEvent.TurnCompleted("otto", "t_1", "call-1-turn-1", "failure"),
+            RunEvent.BotMessage("otto", "other", "m_t_1", "Different job.", true),
+            RunEvent.MessageDeleted("rose", "m_t_1"))
+        for (update in updates) for (change in listOf(false, true)) {
+            val call = call()
+            call.emailSam(effectAfterMs = 2_050, finishesAnyway = true)
+            call.says(if (change) "actually, email Alex instead" else "scratch that", 4_000)
+            // Synthesis starts at 5.32 s. The scripted track starts 300 ms later.
+            call.run(untilMs = 5_450)
+            val original = call.actions.mapNotNull { it.value as? CallAction.Speak }.single()
+            assertTrue(original.text.startsWith(reported))
+            assertTrue(call.transcript.none { it.text == original.text })
+            call.at(5_500) { CallEvent.Run(it, update) }
+            call.run(untilMs = 5_510)
+            val revoked = update.botId == "otto"
+            assertEquals(!revoked, original.beginPlayback())
+            if (revoked) call.at(5_550) { CallEvent.Playback(it, original.utteranceId, PlaybackState.Finished) }
+            call.run(untilMs = 20_000)
+            val started = call.events.filterIsInstance<CallEvent.Playback>().single { it.state == PlaybackState.Started }
+            val reading = call.actions.mapNotNull { it.value as? CallAction.Speak }.single { it.utteranceId == started.utteranceId }
+            assertEquals(revoked, reading.utteranceId != original.utteranceId)
+            val prefix = if (revoked) uncertain else reported
+            assertEquals(prefix + if (change) " " + Corrections.askAgain(otto) else "", reading.text)
+            assertEquals(listOf(reading.text), call.transcript.filter { it.speaker is Speaker.Bot }.map { it.text })
+            call.onlySent(originalEmail)
+        }
+    }
+
+    @Test fun aCorrectionWhoseTrackAlreadyStartedCannotBeReplacedByALateWithdrawal() {
+        val call = call()
+        call.emailSam(effectAfterMs = 2_050, finishesAnyway = true)
+        call.says("scratch that", 4_000)
+        call.run(untilMs = 5_450)
+        // The audio thread wins the reservation before the engine gets Started.
+        assertTrue(call.actions.mapNotNull { it.value as? CallAction.Speak }.single().beginPlayback())
+        call.at(5_500) { CallEvent.Run(it, RunEvent.MessageDeleted("otto", "m_t_1")) }
+        call.run(untilMs = 20_000)
+        assertEquals(listOf(reported), call.spoken())
+        assertEquals(listOf(reported), call.transcript.filter { it.speaker is Speaker.Bot }.map { it.text })
+    }
+
     @Test fun resultBeforeAlreadyFinished() {
         // The complete message at 5.30 s beats the stop answer, which beats the 5.32 s stream event.
         for (result in listOf("I didn't send it.", "x".repeat(161), "")) {
