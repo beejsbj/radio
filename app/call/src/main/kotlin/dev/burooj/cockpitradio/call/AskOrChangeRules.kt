@@ -120,8 +120,9 @@ object AskOrChangeRules {
             if (DEFERRED.containsMatchIn(line) && !timingQuestion(words, called)) return AskVerdict.Choice
             // "Ask Otto if…" is a lookup. For a conditional action we need
             // a fresh request unless the condition is an ordinary availability check.
-            if ("if" in words && words.any { it in ACTION_WORDS && it !in LOOKS && it != "ask" } &&
-                !AVAILABILITY.matches(words.dropWhile { it != "if" }.joinToString(" "))) return AskVerdict.Choice
+            val condition = words.indexOfFirst { it == "if" || it == "whether" }
+            if (condition >= 0 && words.any { it in ACTION_WORDS && it !in LOOKS && it != "ask" } &&
+                !AVAILABILITY.matches(words.drop(condition).joinToString(" "))) return AskVerdict.Choice
         }
         if (needsSelection(sentences, called)) return AskVerdict.Choice
         val verdicts = sentences.map { said ->
@@ -172,7 +173,7 @@ object AskOrChangeRules {
     // Match the condition even across a pause. A final "as soon as possible" is urgency.
     private val DEFERRED = Regex(
         """\b(?:after|before|once|until|when|whenever|upon|following|unless|as soon as(?! possible$)|""" +
-            """(?:as|so) long as|the (?:moment|minute|instant)|on condition that)\b"""
+            """depending (?:on|upon)|(?:as|so) long as|the (?:moment|minute|instant)|on condition that)\b"""
     )
     private val AVAILABILITY = Regex("""if the \p{L}+ is (?:open|closed|available)""")
 
@@ -180,9 +181,12 @@ object AskOrChangeRules {
     // can still get an offer. Never treat an arbitrary clause as a time boundary.
     private fun timingQuestion(words: List<String>, names: Set<String>): Boolean {
         val question = open(words, names)
-        return question.tentative && BOOKING_TIME.matches(question.words.joinToString(" "))
+        // A proposal ("maybe", "let's") and a compound bot name are tentative too.
+        return question.tentative && words.takeWhile { it != "cancel" }.any { it in QUESTION_OPENERS } &&
+            BOOKING_TIME.matches(question.words.joinToString(" "))
     }
 
+    private val QUESTION_OPENERS = setOf("can", "could", "would", "will", "is")
     private val BOOKING_TIME = Regex(
         """cancel a (?:hotel )?(?:reservation|booking|ticket) (?:before|after) (?:check ?in|check ?out|the deadline|departure|arrival)"""
     )

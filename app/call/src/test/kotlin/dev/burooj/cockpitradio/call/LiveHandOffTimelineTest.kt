@@ -2113,7 +2113,7 @@ class LiveHandOffTimelineTest {
             "$request as long as Legal clears it", "$request the moment Legal clears it",
             "$request depending on whether Legal clears it", "$request depending upon Legal's reply",
             "Otto, could you send the draft depending on whether Legal clears it?",
-            "Otto send the draft whether or not Legal clears it",
+            "Otto decide whether to send the draft",
             "Otto, maybe cancel a booking before departure", "Otto, let's cancel a booking after check-in",
             "$request only with the team's blessing", "$request only on my say-so",
             "Otto could you send the draft only with the teams blessing",

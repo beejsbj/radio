@@ -1859,8 +1859,16 @@ class CallEngine(private val callId: String) {
             if (answersPassQuestion(turn.text, name)) return cue(Cue.RepeatRequest)
         }
         val began = turn.spokenFrom ?: turn.spokenAt
-        if (alreadySent(to, turn.text, began)) {
-            val notice = if (unreadWhenSpoken(to, turn.text, began))
+        // A stop during synthesis postpones the report before it can count as a
+        // barge-in. Compare the remaining request too, but never rewrite a new job.
+        val repeat = when {
+            alreadySent(to, turn.text, began) -> turn.text
+            leftLiveAt != null && handOffCount > 0 -> InterruptionRules.withoutStop(turn.text, botNames())
+                .takeIf { it.isNotEmpty() && it != turn.text && alreadySent(to, it, began) }
+            else -> null
+        }
+        if (repeat != null) {
+            val notice = if (unreadWhenSpoken(to, repeat, began))
                 "I didn't send that again. Please check the earlier result." else checkFirst(to)
             lostResults.addLast(LostResult(to, notice, at))
             return nextReply(at)
