@@ -473,11 +473,18 @@ class HandOffSendTest {
 
     @Test fun aConflictingStartRevokesAnUnclaimedReading() = revokeQueuedReport { start(client = "other") }
 
-    private fun revokeQueuedReport(revoke: () -> Unit) {
+    @Test fun aDisputedReadingCannotStartAgainInDirectAfterSynthesisFails() =
+        revokeQueuedReport(claimed = true) { start(client = "other") }
+
+    @Test fun aWithdrawnReadingCannotStartAgainInDirectAfterSynthesisFails() =
+        revokeQueuedReport(claimed = true) { delete() }
+
+    private fun revokeQueuedReport(claimed: Boolean = false, revoke: () -> Unit) {
         start()
         message("Added milk.")
         finish()
         val queued = (marked.single() as CallAction.PassContextToLiveVoice).pendingResult!!
+        if (claimed) assertTrue(queued.beginReading()) // Rendering, no audio yet.
         revoke()
         assertFalse(queued.beginReading())
         step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
