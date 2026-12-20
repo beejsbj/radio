@@ -210,6 +210,9 @@ class CorrectionWorkTimelineTest {
             RunEvent.BackendRestarted("otto", replayGap = true),
             RunEvent.BackendRestarted("otto"), RunEvent.BackendRestarted("rose"),
             RunEvent.TurnStarted("otto", "t_1", "other"),
+            RunEvent.TurnCompleted("otto", "t_1", "other", "success", seq = 81),
+            RunEvent.TurnCompleted("otto", "t_1", "call-1-turn-1", "success", seq = 81),
+            RunEvent.TurnCompleted("otto", "t_1", "call-1-turn-1", "failure", seq = 81),
             RunEvent.MessageDeleted("otto", "m_t_1"),
             RunEvent.BotMessage("otto", "t_1", "older", "I didn't send it.", true),
             RunEvent.BotMessage("otto", "t_1", "m_t_1", "I didn't send it.", true),
@@ -224,7 +227,9 @@ class CorrectionWorkTimelineTest {
             call.at(5_500) { CallEvent.Run(it, update) }
             call.at(6_000) { CallEvent.PhoneHold(it, false) }
             call.run(untilMs = 30_000)
-            val expected = if (update.botId == "rose") reported else uncertain
+            val intact = update.botId == "rose" ||
+                (update is RunEvent.TurnCompleted && update.clientTurnId == "call-1-turn-1" && update.outcome == "success")
+            val expected = if (intact) reported else uncertain
             if (change) call.changeReport(expected, 6_000) else assertEquals(listOf(expected), call.spoken())
             assertTrue(call.speaker.spoken.all { it.at >= 6_000 })
             call.onlySent(originalEmail)
@@ -317,7 +322,9 @@ class CorrectionWorkTimelineTest {
         assertEquals(mapOf("email Sam" to 1, "email Alex" to 1), call.backend.effects)
         val said = call.spoken()
         assertFalse("never replay the stale reply as the new answer", "Sent the report to Sam." in said)
-        val report = call.changeReport(reported, 9_270)
+        // The other client's finish at 5.60 s disputes the words, without settling our stop.
+        val report = call.changeReport(uncertain, 9_270)
+        assertTrue(said.none { "Sent the report to Sam." in it })
         assertTrue(said.toString(), said.indexOf(signalled) in 0 until said.indexOf(report))
         assertTrue(said.toString(), said.indexOf(report) < said.indexOf("Sending it to Alex instead."))
         assertFalse(said.any { it.startsWith(stopped) })

@@ -406,10 +406,17 @@ class CallEngine(private val callId: String) {
      *  a turn's message before its TurnStarted. Dropped when such a turn completes. */
     private val earlyMessages = mutableMapOf<Pair<String, String>, CompleteReply>()
 
-    // A missed start is recoverable. An observed start for another client is not.
-    // Retain identities through this bot's epoch, including starts outside the call.
-    // A null value means the starts disagree or do not identify their owner.
+    // Starts and explicit finishes both identify a run. A disputed or unidentified
+    // owner stays unknown for this bot's epoch, even on replay.
     private val runOwners = mutableMapOf<Pair<String, String>, String?>()
+
+    private fun recordOwner(key: Pair<String, String>, client: String?): Boolean {
+        if (key !in runOwners) runOwners[key] = client
+        if (runOwners[key] == client) return true
+        runOwners[key] = null
+        return false
+    }
+
     // A finish may arrive before either its start or its client is known.
     // Keep only finish metadata, never the caller's words, through this bot's epoch.
     private val finishes = mutableMapOf<Pair<String, Long>, RunEvent.TurnCompleted>()
@@ -2495,6 +2502,10 @@ class CallEngine(private val callId: String) {
 
     private fun revokeReadings(matches: (RunEvent.BotMessage?) -> Boolean): List<CallAction> {
         cards.withdrawQuotes(matches)
+        return revokeHandOffReadings(matches)
+    }
+
+    private fun revokeHandOffReadings(matches: (RunEvent.BotMessage?) -> Boolean): List<CallAction> {
         // Leave the parked turn in order. Without its words it will warn before a retry.
         replies.entries.removeAll { (client, reply) ->
             val turn = sentTurns[client]
@@ -2544,9 +2555,7 @@ class CallEngine(private val callId: String) {
                 if (run.turnId.isBlank()) return emptyList()
                 val client = run.clientTurnId
                 val key = run.botId to run.turnId
-                if (key !in runOwners) runOwners[key] = client
-                if (runOwners[key] != client) {
-                    runOwners[key] = null
+                if (!recordOwner(key, client)) {
                     fun belongs(m: RunEvent.BotMessage?) = m?.botId == run.botId && m.turnId == run.turnId
                     if (mode == CallMode.Live || handOffCount > 0) {
                         clientFor(run.botId, run.turnId)?.let { bound ->
@@ -2703,8 +2712,11 @@ class CallEngine(private val callId: String) {
     }
 
     private fun checkFinish(run: RunEvent.TurnCompleted): List<CallAction> {
-        val id = run.turnId ?: return emptyList()
-        if (mode != CallMode.Live && handOffCount == 0) return emptyList()
+        val id = run.turnId?.takeIf { it.isNotBlank() } ?: return emptyList()
+        // A finish rejected for routing can still dispute the owner before admission.
+        // A finish without a client ID relies on the existing binding.
+        val key = run.botId to id
+        val disputed = run.clientTurnId != null && !recordOwner(key, run.clientTurnId)
         val prior = run.seq?.let { finishes.putIfAbsent(run.botId to it, run) }
         val conflict = prior != null && prior != run
         if (conflict) {
@@ -2713,13 +2725,22 @@ class CallEngine(private val callId: String) {
             prior?.turnId?.let { runOwners[run.botId to it] = null }
             runOwners[run.botId to id] = null
         }
-        // A marked report can outlive its SentTurn, even after transfer to Direct.
-        return revokeReadings { report ->
-            report?.botId == run.botId && when (report.turnId) {
-                id -> conflict || run.outcome != "success" || run.verifiedResultSeq != report.seq ||
-                    (run.clientTurnId != null && runOwners[run.botId to id] != run.clientTurnId)
-                else -> conflict && report.turnId == prior?.turnId
-            }
+        // Direct can quote a bot's words without the destination evidence needed
+        // for a marked report. A matching replay must not remove that quotation.
+        fun invalidates(report: RunEvent.BotMessage) = report.botId == run.botId && when (report.turnId) {
+            id -> conflict || disputed || run.outcome != "success"
+            else -> conflict && report.turnId == prior?.turnId
+        }
+        // A later failure can contradict a parked success before it has any queued line.
+        if (run.outcome != "success") {
+            val bound = clientFor(run.botId, id)?.let(sentTurns::get)
+            if (bound?.completion?.outcome == "success") bound.evidence = Evidence.Incomplete
+        }
+        cards.withdrawQuotes(::invalidates)
+        if (mode != CallMode.Live && handOffCount == 0) return emptyList()
+        return revokeHandOffReadings { report ->
+            report != null && (invalidates(report) || (report.botId == run.botId &&
+                report.turnId == id && run.verifiedResultSeq != report.seq))
         }
     }
 
@@ -2749,8 +2770,6 @@ class CallEngine(private val callId: String) {
             val expected = correction?.turnId ?: turn?.backendId
             if (expected != null && expected != run.turnId) return emptyList()
             val key = run.botId to run.turnId
-            // A matching finish can supply a missed start, never overwrite a dispute.
-            if (key !in runOwners) runOwners[key] = client
             if (turn?.handOff == true && runOwners[key] != client) return unansweredRun(at, client, turn)
             turn?.backendId = run.turnId
         }

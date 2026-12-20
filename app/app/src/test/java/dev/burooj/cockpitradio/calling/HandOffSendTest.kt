@@ -830,7 +830,10 @@ class HandOffSendTest {
         assertEquals(listOf(first), backend.delivered.map { it.clientMessageId })
     }
 
-    @Test fun wrongBotOrRunCannotSupplyTheResultOrReleaseTheQueue() {
+    @Test fun wrongBotOrRunCannotSupplyTheResultOrReleaseTheQueue() = competingFinish("unrelated")
+    @Test fun aCompetingClientCannotReleaseTheQueueOrCertifyTheReply() = competingFinish("a")
+
+    private fun competingFinish(run: String) {
         report(loseResponse())
         ask("eggs")
         start("wrong", bot = "rose")
@@ -838,14 +841,20 @@ class HandOffSendTest {
         start()
         start("other")
         finish("failure", id = "other", seq = 3)
-        finish("failure", client = "foreign", seq = 4)
+        finish("failure", id = run, client = "foreign", seq = 4)
         finish("failure", bot = "rose", seq = 4)
         assertTrue(spoken.isEmpty())
         message("Added milk.")
         message("Wrong bot.", bot = "rose")
         finish(seq = 5)
-        assertEquals(listOf("Otto says: Added milk."), spoken)
-        assertEquals(2, sends.size)
+        if (run == "a") {
+            assertTrue(marked.isEmpty())
+            assertTrue("check before repeating" in spoken.single())
+            assertEquals(1, sends.size)
+        } else {
+            assertEquals(listOf("Otto says: Added milk."), spoken)
+            assertEquals(2, sends.size)
+        }
     }
 
     private fun failedFinish() = stream(ConversationEvent.TurnCompleted(3, "otto", "a", "failure", clientMessageId = first))

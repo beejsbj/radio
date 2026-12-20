@@ -219,21 +219,33 @@ class CorrectionAdmissionTest {
     }
 
     @Test fun aParkedCorrectionNeedsTheSameRunOwnerThroughAdmission() {
-        for (fallback in listOf(false, true)) for (owner in listOf(first, "other")) {
-            val call = deadline(start = 21_000, effect = 21_500, reply = "Sent to Sam.", afterFallback = fallback)
+        for (fallback in listOf(false, true)) {
             val run = if (fallback) "t_2" else "t_1"
-            // Replay the start after the email finished, before the judge admits the correction.
-            val replayAt = if (fallback) 39_300L else 24_300L
-            call.at(replayAt) { CallEvent.Run(it, RunEvent.TurnStarted("otto", run, owner)) }
-            call.run(untilMs = 60_000)
-            assertEquals(if (fallback) 1 else 0, call.backend.received.count { it.kind == TurnKind.HandOff })
-            assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
-            val report = call.speaker.spoken.single { it.text.startsWith("The original run finished.") }
-            assertTrue(report.at > replayAt)
-            assertEquals(owner == first, "It reported, Sent to Sam." in report.text)
-            assertEquals(owner != first, "I can't tell which changes took effect." in report.text)
-            assertTrue(call.backend.stopped.isEmpty())
-            assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
+            val cases = listOf(
+                RunEvent.TurnStarted("otto", run, first) to true,
+                RunEvent.TurnStarted("otto", run, "other") to false,
+                RunEvent.TurnCompleted("otto", run, first, "success", seq = 81) to true,
+                RunEvent.TurnCompleted("otto", run, "other", "success", seq = 81) to false,
+                RunEvent.TurnCompleted("otto", run, first, "failure", seq = 81) to false,
+                RunEvent.TurnCompleted("otto", "unrelated", "other", "success", seq = 81) to true,
+                RunEvent.TurnCompleted("rose", run, "other", "success", seq = 81) to true,
+            )
+            for ((event, canQuote) in cases) {
+                val call = deadline(start = 21_000, effect = 21_500, reply = "Sent to Sam.", afterFallback = fallback)
+                // The email has finished, but the judge has not admitted the correction yet.
+                val replayAt = if (fallback) 39_300L else 24_300L
+                call.at(replayAt) { CallEvent.Run(it, event) }
+                call.at(replayAt + 50) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", run, first, "success", seq = 82)) }
+                call.run(untilMs = 60_000)
+                assertEquals(if (fallback) 1 else 0, call.backend.received.count { it.kind == TurnKind.HandOff })
+                assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
+                val report = call.speaker.spoken.single { it.text.startsWith("The original run finished.") }
+                assertTrue(report.at > replayAt + 50)
+                assertEquals(event.toString(), canQuote, "It reported, Sent to Sam." in report.text)
+                assertEquals(!canQuote, "I can't tell which changes took effect." in report.text)
+                assertTrue(call.backend.stopped.isEmpty())
+                assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
+            }
         }
     }
 
