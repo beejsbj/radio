@@ -65,7 +65,7 @@ object FeltOff {
     fun quoting(text: String) = QUOTING.containsMatchIn(text)
     // Only a completed report or request can separate a cue from a following marker.
     private val REPORT = Regex("""\b(?:heard|repeat)\s+(?!after\b|to\b|the following\b)[^:!?…]+[.!?]\s*$""", RegexOption.IGNORE_CASE)
-    fun introducesQuote(text: String) = QUOTING.findAll(text).any {
+    fun introducesQuote(text: String) = text.trimEnd().endsWith(':') || QUOTING.findAll(text).any {
         it.value.length == 1 || !REPORT.matches(text.substring(it.range.first))
     }
     // Only clear attribution can restore a spoken example. A fragment can only veto the mark.

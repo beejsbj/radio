@@ -218,31 +218,25 @@ class FeedbackOutboxTest {
         assertTrue(link.attempts.isEmpty())
     }
 
-    @Test fun `a lost answer is sent again with the same id and the intake keeps one record`() = runTest {
+    @Test fun lostReceiptRetriesTheSameId() = lostReceipt(restart = false)
+    @Test fun lostReceiptSurvivesProcessDeath() = lostReceipt(restart = true)
+
+    private fun lostReceipt(restart: Boolean) = runTest {
         val link = link().apply { loseAnswers = 1 }
-        val box = withMarker(link)
-        assertEquals("sent, kept by the intake, answer lost: not claimed as received", FeedbackState.Pending, box.statuses.value.single().state)
+        val first = process()
+        var box = withMarker(link, first)
+        assertEquals(FeedbackState.Pending, box.statuses.value.single().state)
         assertEquals(1, link.inner.feedback.size)
-
-        pass(3_000)
-
+        if (restart) {
+            first.cancel()
+            box = outbox(link)
+            assertEquals(FeedbackState.Pending, box.statuses.value.single().state)
+            runCurrent()
+        } else pass(3_000)
         assertEquals(FeedbackState.Received, box.statuses.value.single().state)
         assertEquals(listOf("fb_m1", "fb_m1"), link.attempts.map { it.recordId })
         assertEquals(1, link.inner.feedback.size)
-    }
-
-    @Test fun `a lost answer followed by the process dying still ends in one record`() = runTest {
-        val link = link().apply { loseAnswers = 1 }
-        val first = process()
-        withMarker(link, first)
         first.cancel()
-
-        val after = outbox(link, process())
-        assertEquals(FeedbackState.Pending, after.statuses.value.single().state)
-        runCurrent()
-
-        assertEquals(FeedbackState.Received, after.statuses.value.single().state)
-        assertEquals(1, link.inner.feedback.size)
     }
 
     @Test fun `a record not received within a day is let go, its metadata deleted and its status Failed`() = runTest {
@@ -408,33 +402,23 @@ class FeedbackOutboxTest {
         assertEquals(FeedbackState.Failed, box.statuses.value.single().state)
     }
 
-    @Test fun `a marker with any words is refused, and nothing reaches the disk or the backend`() = runTest {
+    @Test fun wordsAndFreeTextAreRefusedBeforeDiskOrNetwork() = runTest {
         val link = link()
         val box = outbox(link)
         val line = FeedbackRecord.Marker.Line(1_000, "burooj", null, synthetic)
-
-        assertEquals(Enqueued.Refused, box.enqueue(marker(transcript = listOf(line))))
-        assertEquals(Enqueued.Refused, box.enqueue(marker(transcript = listOf(line.copy(text = "")))))
+        val invalid = listOf(
+            marker(transcript = listOf(line)), marker(transcript = listOf(line.copy(text = ""))),
+            marker().copy(botId = synthetic.lowercase().replace("-", " ")),
+            marker().copy(settings = settings + ("end_of_turn" to "$synthetic said hello")),
+            marker().copy(about = marker().about!!.copy(route = "in $synthetic")),
+            tap().copy(at = "a while ago"), tap(id = "../escape"),
+            timings().copy(turns = timings().turns.map { it.copy(outcome = synthetic) }),
+        )
+        for (record in invalid) assertEquals(Enqueued.Refused, box.enqueue(record))
         runCurrent()
-
         assertTrue(box.statuses.value.isEmpty())
         assertTrue(filesIn().isEmpty())
         assertTrue(link.attempts.isEmpty())
-    }
-
-    @Test fun `fields that are free text are refused`() = runTest {
-        val box = outbox(link())
-        val about = FeedbackRecord.Marker.About("c_test-turn-1", "playing", "direct", "bluetooth", true)
-
-        assertEquals(Enqueued.Refused, box.enqueue(marker().copy(botId = synthetic.lowercase().replace("-", " "))))
-        assertEquals(Enqueued.Refused, box.enqueue(marker().copy(settings = settings + ("end_of_turn" to "$synthetic said hello"))))
-        assertEquals(Enqueued.Refused, box.enqueue(marker().copy(about = about.copy(route = "in $synthetic"))))
-        assertEquals(Enqueued.Refused, box.enqueue(tap().copy(at = "a while ago")))
-        assertEquals(Enqueued.Refused, box.enqueue(tap(id = "../escape")))
-        assertEquals(Enqueued.Refused, box.enqueue(timings().copy(turns = timings().turns.map { it.copy(outcome = synthetic) })))
-
-        assertTrue(filesIn().isEmpty())
-        assertTrue(box.statuses.value.isEmpty())
     }
 
     @Test fun `a record over the intake's size is refused`() = runTest {

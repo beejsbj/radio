@@ -14,6 +14,7 @@ class PrivateFeelTest {
         ticks(untilMs = 25_000)
     }
 
+    private val CallTimeline.sent get() = backend.received.map { it.text } + liveVoice.received.map { it.second }
     private val CallTimeline.marks get() = actions.mapNotNull { (it.value as? CallAction.MarkFeltOff)?.mark }
 
     private fun answering(
@@ -74,20 +75,22 @@ class PrivateFeelTest {
         }
     }
 
-    @Test fun onlyAnAttributedExampleCanPutTheShortcutBackInTheTurn() {
+    @Test fun onlyTheCallersAttributionCanPutTheShortcutBackInTheTurn() {
         val question = "Is my train on time?"
         val examples = listOf("is the example she gave me", "she said.")
-        for (mode in modes) for (hit in listOf(null, 2_200L, 2_650L))
-            for (split in listOf(false, true)) for (next in examples + question) {
+        for (mode in modes) for (hit in listOf(null, 2_200L, 2_650L)) for (split in listOf(false, true))
+            for (other in listOf(false, true)) for (next in examples + listOf(question, null)) {
                 val call = call(mode)
                 if (split) call.burooj.says("Radio,", 100, 700, TurnModelSays.Incomplete)
                 call.burooj.says(if (split) "that felt off" else "Radio, that felt off", 1_000, 2_000)
                 if (hit != null) call.at(hit) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
-                call.burooj.says(next, 2_700, 3_800)
+                if (other) call.burooj.someoneElseSays("okay", 2_600, 3_250)
+                if (next != null) call.burooj.says(next, if (other) 3_900 else 2_700, if (other) 4_800 else 3_800)
                 call.run(untilMs = 9_000)
-                assertEquals(if (next == question) listOf(hit ?: 2_550L) else emptyList(), call.marks.map { it.at })
-                val sent = call.backend.received.map { it.text } + call.liveVoice.received.map { it.second }
-                assertEquals(if (next == question) question else "Radio, that felt off $next", sent.single())
+                val marked = next == null || next == question
+                val at = if (other && hit == 2_650L) 2_550L else hit ?: 2_550L
+                assertEquals(if (marked) listOf(at) else emptyList(), call.marks.map { it.at })
+                assertEquals(if (marked) listOfNotNull(next) else listOf("Radio, that felt off $next"), call.sent)
             }
     }
 
@@ -315,8 +318,7 @@ class PrivateFeelTest {
             call.burooj.says(if (split) marker else "$lead $marker", 2_700, 3_800)
             call.run(untilMs = 9_000)
             if (lead == prompt) assertTrue(call.marks.isEmpty()) else assertFalse(call.marks.single().verified)
-            val sent = call.backend.received.map { it.text } + call.liveVoice.received.map { it.second }
-            assertEquals(if (lead == prompt) "$lead $marker" else lead, sent.joinToString(" "))
+            assertEquals(if (lead == prompt) "$lead $marker" else lead, call.sent.joinToString(" "))
         }
     }
 
@@ -347,11 +349,12 @@ class PrivateFeelTest {
     }
 
     @Test fun neitherAHesitationNorAPauseInsideQuotesEndsTheExample() {
-        val leads = listOf("Repeat after me:", "She said to me:", "She said, hey", "She said", "She said…", "She said...", "“One moment.", "‘I’m ready.", "'I'm ready.")
+        val leads = listOf("Her exact words were:", "Repeat after me:", "She said to me:", "She said, hey", "She said", "She said…", "She said...", "“One moment.", "‘I’m ready.", "'I'm ready.")
         for (lead in leads) assertFalse(lead, FeltOff.strip("$lead Radio, that felt off").second)
-        for (mode in modes) for (lead in leads) for (voice in listOf(OwnVoice.Unjudged, OwnVoice.Burooj)) {
+        val unfinished = "My line was"
+        for (mode in modes) for (lead in leads + unfinished) for (voice in listOf(OwnVoice.Unjudged, OwnVoice.Burooj)) {
             val call = answering(mode, BargeInStyle.Off)
-            call.burooj.says(lead, 6_000, 7_000)
+            call.burooj.says(lead, 6_000, 7_000, if (lead == unfinished || lead.endsWith(":")) TurnModelSays.Incomplete else TurnModelSays.Complete)
             call.burooj.says("Radio, that felt off", 7_700, 8_700)
             call.burooj.says("Include what we just said", 9_400, 10_400)
             call.burooj.stretch(lead, 13_000, 14_000, voice = voice).forEach { (t, make) -> call.at(t, make) }
@@ -361,7 +364,8 @@ class PrivateFeelTest {
             call.burooj.says("Include what we just said", 17_500, 18_500)
             call.run(untilMs = 22_000)
             assertTrue(call.marks.isEmpty())
-            assertTrue(call.actions.none { it.value is CallAction.IncludeFeedbackWords })
+            val requests = call.actions.mapNotNull { it.value as? CallAction.IncludeFeedbackWords }
+            assertTrue(if (lead == unfinished) requests.none { it.allowed } else requests.isEmpty())
         }
     }
 
