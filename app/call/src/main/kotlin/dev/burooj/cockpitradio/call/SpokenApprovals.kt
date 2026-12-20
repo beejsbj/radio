@@ -103,6 +103,7 @@ class SpokenApprovals internal constructor(
     private var asking: Asking? = null
     /** Keep the next reply private even if the interrupted card closes during recognition. */
     private var interruptedCardId: String? = null
+    private var retiredReading = false
     private val waiting = ArrayDeque<Card>()
     private val lines = ArrayDeque<Line>()
 
@@ -118,6 +119,9 @@ class SpokenApprovals internal constructor(
     // Resolving the old stop cannot by itself validate another card
     // that was waiting while the stop had no run ID.
     private val needsOwner = mutableSetOf<String>()
+    // The old start can arrive before the new card. Keep checking that
+    // bot's cards through the answer, even once the stop has a target.
+    private val resetBots = mutableSetOf<String>()
 
     /** Cards announced and not yet closed, by id: the bot each one's run waits on, and since when. */
     private val open = mutableMapOf<String, Pair<String, Long>>()
@@ -153,7 +157,7 @@ class SpokenApprovals internal constructor(
                 (owner.client != null && bot.id to owner.client in supersededClients)) return emptyList()
             cardTurns[card.id] = owner
         }
-        if (bot.id in awaitingRunId) needsOwner.add(card.id)
+        if (bot.id in awaitingRunId || bot.id in resetBots) needsOwner.add(card.id)
         open[card.id] = bot.id to at
         waiting.addLast(card)
         return next(at)
@@ -203,7 +207,16 @@ class SpokenApprovals internal constructor(
     }
 
     /** Consume that turn without ever taking its words. Only a fresh reading can take another answer. */
-    internal fun reaskAfterRoomSpeech(at: Long): List<CallAction>? {
+    internal fun reaskAfterRoomSpeech(at: Long, spokenFrom: Long?): List<CallAction>? {
+        // A retired prompt can still have speech in recognition. Only an
+        // answer begun after a fresh reading can pass this guard. A room
+        // interruption always consumes a turn, even across a new reading.
+        if (retiredReading) {
+            retiredReading = false
+            val heard = asking?.heardAt
+            if (interruptedCardId == null && (heard == null || spokenFrom == null || spokenFrom < heard))
+                return emptyList()
+        }
         val interrupted = interruptedCardId ?: return null
         val a = asking?.takeIf { it.card.id == interrupted }
         if (a != null && a.card.bot.id in heldBots) return emptyList()
@@ -343,7 +356,7 @@ class SpokenApprovals internal constructor(
         if (a != null && a.card.bot.id == bot && !identified(bot, a.card.id)) {
             asking = null
             lines.removeAll { it.reading === a }
-            if (a.readAt != null && a.judging == null) interruptedCardId = a.card.id
+            if (a.readAt != null && a.judging == null) retiredReading = true
             waiting.addFirst(a.card)
         }
         return next(at)
@@ -671,6 +684,8 @@ class SpokenApprovals internal constructor(
         val report = reports[bot] ?: return false
         if (!report.recovery || target != report.target || from == null || from <= (report.heardAt ?: return false)) return false
         report.heardAt = at
+        resetBots.add(bot)
+        for ((id, request) in open) if (request.first == bot) needsOwner.add(id)
         return true
     }
 

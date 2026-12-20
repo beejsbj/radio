@@ -25,7 +25,7 @@ class SpokenApprovalsUnitTest {
     private fun approval(id: String) = RunEvent.ApprovalRequested("otto", id, "run touch /tmp/$id")
 
     @Test fun disputedOwnershipRetiresBothTheReadingAndAnyPendingAnswer() {
-        for (judging in listOf(false, true)) {
+        for (judging in listOf(false, true)) for (silent in listOf(false, true)) {
             var owner = "old"
             val prompts = SpokenApprovals("reset", object : SpokenApprovals.Mouth {
                 override fun say(at: Long, bot: CallBot, text: String, reading: Boolean) =
@@ -46,12 +46,24 @@ class SpokenApprovalsUnitTest {
             owner = "timer"
             prompts.recheckOwner(3_000, "otto")
             if (stale != null) assertTrue(prompts.judged(3_100, stale.questionId, JudgeAnswer.YesOrNo.Yes)!!.isEmpty())
-            else assertTrue(prompts.reaskAfterRoomSpeech(3_100)!!.isEmpty())
+            else if (!silent) assertTrue(prompts.reaskAfterRoomSpeech(3_100, 2_900)!!.isEmpty())
             read(4_000)
+            assertEquals(null, prompts.reaskAfterRoomSpeech(5_500, 5_400))
             val fresh = yes(5_500)
             assertEquals(listOf(CallAction.AnswerApproval("otto", "b", true)),
                 prompts.judged(5_600, fresh.questionId, JudgeAnswer.YesOrNo.Yes)!!.filterIsInstance<CallAction.AnswerApproval>())
         }
+    }
+
+    @Test fun aRoomInterruptionStillConsumesTheNextTurnAcrossCards() {
+        cards.requested(100, otto, approval("previous"))
+        cards.requested(200, otto, approval("next"))
+        readOut(500)
+        cards.otherVoice()
+        cards.closed(4_000, "otto", "previous", null)
+        val heard = readOut(5_000)
+        assertTrue(cards.reaskAfterRoomSpeech(heard + 500, heard + 200)!!.isEmpty())
+        assertEquals(null, cards.reaskAfterRoomSpeech(heard + 1_000, heard + 800))
     }
 
     @Test fun aSecondRunForTheReplacedRequestCannotAskForAnAnswer() {

@@ -1853,7 +1853,7 @@ class CallEngine(private val callId: String) {
         cards.renewStopHold(spokenFrom ?: at, at)
         // The caller may be answering the other speaker. Keep this turn out of
         // the transcript, feedback, the judge and both send paths, even after fallback.
-        cards.reaskAfterRoomSpeech(at)?.let { return it }
+        cards.reaskAfterRoomSpeech(at, spokenFrom)?.let { return it }
         if (unclearRecipient(text)) return repeatRecipient()
         // "Bye" ends the call; it is never sent to the bot (T-220). With a voice enrolled it is one more line
         // the own-voice gate must pass, or a goodbye to someone in the room would end the call (PR #8, round 3).

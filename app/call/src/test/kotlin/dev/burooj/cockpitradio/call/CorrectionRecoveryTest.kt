@@ -32,9 +32,17 @@ class CorrectionRecoveryTest {
         }
     }
 
+    private enum class OldStart { Missing, Identified, DisputeDuringReading, DisputeDuringJudgment }
+
+    @Test fun theOldStartBeforeTheTimerCardCannotExemptItsAnswerFromOwnershipChecks() {
+        for (fallback in listOf(false, true)) for (old in OldStart.values()) {
+            if (old != OldStart.Missing) freshApproval(80, fallback = fallback, old = old)
+        }
+    }
+
     private fun freshApproval(
         startDelay: Long, locked: Boolean = false, reverse: Boolean = false, fallback: Boolean = false,
-        delayed: Boolean = false, legacy: Boolean = false,
+        delayed: Boolean = false, legacy: Boolean = false, old: OldStart = OldStart.Missing,
     ) {
         val otto = CallBot("otto", "Otto")
         val first = "Otto, email Sam the report"
@@ -50,14 +58,25 @@ class CorrectionRecoveryTest {
                 listOf(otto), ownVoice = true, startedLocked = locked, protectDirect = true) }
             if (fallback) at(100) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
             ticks(untilMs = 85_000)
+            // Keep the speaker free of a stop notice in the mid-reading case.
+            backend.stopAnswerLost = old == OldStart.DisputeDuringReading
             backend.works("otto", "email", asks = "send to Sam", startAfterMs = 500_000,
-                cardAfterMs = if (delayed) 56_000 else 500, legacyCard = legacy)
+                finishesAnyway = backend.stopAnswerLost, cardAfterMs = if (delayed) 56_000 else 500, legacyCard = legacy)
             backend.works("otto", "timer", asks = "set a timer", startAfterMs = startDelay)
             burooj.says(first, 1_000, 1_800)
             burooj.says("Otto, actually, email Alex instead", 6_000, 6_800)
             burooj.says("Otto, I checked, start fresh", 50_000, 50_800)
             at(52_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "other", "unidentified", turnId = "other")) }
             burooj.says(fresh, 55_000, 55_800)
+            if (old != OldStart.Missing) {
+                // The timer starts at 56.43 s and its approval arrives at 56.85 s.
+                at(56_550) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_1", "reset-turn-1")) }
+                if (old != OldStart.Identified) {
+                    judgeLatencyFor = { if (it is JudgeQuestion.YesOrNo) 3_000L else null }
+                    val dispute = if (old == OldStart.DisputeDuringReading) 57_500L else 72_000L
+                    at(dispute) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_2", "reset-turn-1")) }
+                }
+            }
             if (reverse) {
                 at(58_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_1", "reset-turn-2")) }
                 at(64_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_1", "reset-turn-1")) }
@@ -74,9 +93,23 @@ class CorrectionRecoveryTest {
         assertEquals(1, reading.size)
         assertTrue(reading.single().at >= call.backend.received.last().at + startDelay)
         val approval = CallAction.AnswerApproval("otto", "a_t_2", true)
-        assertEquals(if (locked) emptyList() else listOf(approval), call.backend.cardAnswers)
-        assertEquals(if (locked) emptyMap() else mapOf("timer" to 1), call.backend.effects)
-        assertTrue(call.backend.stopped.isEmpty())
+        if (old != OldStart.Missing) {
+            val sent = call.backend.received.last().at
+            assertTrue(sent + startDelay < 56_550 && sent + 500 > 56_550)
+        }
+        if (old == OldStart.DisputeDuringReading) {
+            val prompt = reading.single()
+            assertTrue(prompt.at < 57_500 && prompt.at + prompt.text.length * call.speaker.msPerChar > 57_500)
+        }
+        if (old == OldStart.DisputeDuringJudgment) {
+            val judge = call.actions.single { (it.value as? CallAction.AskJudge)?.question is JudgeQuestion.YesOrNo }
+            assertTrue(judge.at < 72_000 && judge.at + 3_000 > 72_000)
+        }
+        val allowed = !locked && (old == OldStart.Missing || old == OldStart.Identified)
+        assertEquals(if (allowed) listOf(approval) else emptyList(), call.backend.cardAnswers)
+        assertEquals(if (allowed) mapOf("timer" to 1) else emptyMap(), call.backend.effects)
+        assertEquals(if (old == OldStart.Missing) emptyList() else listOf("reset-turn-1"),
+            call.backend.stopped.map { it.second })
     }
 
     private enum class ResetStart { Correct, TimerAsEmail, EmailAsTimer }
