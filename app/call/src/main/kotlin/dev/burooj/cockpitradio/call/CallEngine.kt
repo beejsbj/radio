@@ -1913,14 +1913,19 @@ class CallEngine(private val callId: String) {
                 if (run.turnId.isBlank()) return emptyList()
                 val client = run.clientTurnId
                 val key = run.botId to run.turnId
-                if (key !in runOwners) runOwners[key] = client
-                if (runOwners[key] != client) {
-                    runOwners[key] = null
-                    // A report waiting for a pause is still revocable.
-                    clientFor(run.botId, run.turnId)?.let { bound ->
-                        if (sentTurns[bound]?.handOff == true) replies.remove(bound)
+                if (mode == CallMode.Live || handOffCount > 0) {
+                    if (key !in runOwners) runOwners[key] = client
+                    if (runOwners[key] != client) {
+                        runOwners[key] = null
+                        // Revoke parked and unclaimed readings, including those moving to Direct.
+                        clientFor(run.botId, run.turnId)?.let { bound ->
+                            if (sentTurns[bound]?.handOff == true) replies.remove(bound)
+                        }
+                        fun belongs(m: RunEvent.BotMessage?) = m?.botId == run.botId && m.turnId == run.turnId
+                        liveTurns.removeAll { it.relay?.let { r -> belongs(r.reply) && r.pending.withdraw() } == true }
+                        lostResults.removeAll { belongs(it.reply) }
+                        return emptyList()
                     }
-                    return emptyList()
                 }
                 // A turn taken back before it started: stop it now that it has an id (T-301).
                 client?.let { takenBack[it] }?.takeIf { it.id == run.botId }?.let { bot ->

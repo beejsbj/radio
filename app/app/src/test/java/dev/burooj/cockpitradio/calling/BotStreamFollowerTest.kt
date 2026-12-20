@@ -27,9 +27,11 @@ class BotStreamFollowerTest {
             )
         }
         val seen = mutableListOf<ConversationEvent>()
-        val follower = BotStreamFollower(backend, "otto", isDone = { seen.size == 2 }, onOpened = {},
+        val follower = BotStreamFollower(backend, "otto", isDone = { false }, onOpened = {},
             onEvent = { seen += it }, onUnauthorized = {}, log = {})
-        follower.run()
+        val job = launch { follower.run() }
+        runCurrent()
+        job.cancel()
         assertEquals(StreamCursor("e1", 7), follower.cursor)
         assertEquals(dev.burooj.cockpitradio.call.RunEvent.ReplayGap("otto"), seen.last().toRunEvent())
     }

@@ -467,12 +467,18 @@ class HandOffSendTest {
         assertTrue("check before repeating" in spoken.single())
     }
 
-    @Test fun aConversationCopyCannotLeaveAnOlderDraftQueuedForPlayback() {
+    @Test fun aConversationCopyCannotLeaveAnOlderDraftQueuedForPlayback() = revokeQueuedReport {
+        stream(ConversationEvent.BotText(4, "otto", "message", "a", "Never mind.", true, kind = "live_voice"))
+    }
+
+    @Test fun aConflictingStartRevokesAnUnclaimedReading() = revokeQueuedReport { start(client = "other") }
+
+    private fun revokeQueuedReport(revoke: () -> Unit) {
         start()
         message("Added milk.")
         finish()
         val queued = (marked.single() as CallAction.PassContextToLiveVoice).pendingResult!!
-        stream(ConversationEvent.BotText(4, "otto", "message", "a", "Never mind.", true, kind = "live_voice"))
+        revoke()
         assertFalse(queued.beginReading())
         step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
         assertTrue(actions.none { it is CallAction.Speak && it.verifiedResult })
