@@ -2342,7 +2342,8 @@ class CallEngine(private val callId: String) {
         val finished = turn.finishedTarget ?: pending?.takeIf { it.settledBeforeRestart }?.completion?.let {
             JudgeQueue.FinishedTarget(it, null)
         }
-        val runId = finished?.run?.turnId ?: directRun(to.id, target)
+        val current = directRun(to.id, target)
+        val runId = finished?.run?.turnId ?: current
         if (finished == null) {
             if (runId == null) pending?.unpark(target)
             bindDirectRun(target, runId)
@@ -2352,18 +2353,32 @@ class CallEngine(private val callId: String) {
         for (line in verdicts.all) {
             if (line.correction == target || line.mentioned == target) line.correctionSuperseded = true
         }
+        // A reply may already have played while the correction waited for a name.
+        // Its cached end must still belong to this request in this stream epoch.
+        val disputed = finished != null && (current != finished.run.turnId ||
+            runEnds[to.id to finished.run.turnId] !== finished.run)
+        if (disputed) {
+            for ((key, owner) in runOwners) {
+                if (key.first == to.id && owner == target) cards.excludeRun(to.id, key.second)
+            }
+        }
         actions += cards.replaced(at, to.id, target, runId)
         val correction = corrections.start(target, to, !CorrectionRules.cancelOnly(turn.correctionText, botNames()), at)
         correction.canQuote = pending?.evidence == Evidence.Intact
-        proposal = if (protectDirect && guarded && correction.change && !offline && !cards.activePrompt &&
+        proposal = if (!disputed && protectDirect && guarded && correction.change && !offline && !cards.activePrompt &&
             to == bot && !turn.quiet && !verdicts.holding && !asides.holding) {
             Proposal(target, to, turn.text)
         } else null
-        if (finished != null) {
+        if (disputed) {
+            // Never redirect this stop to a competing start. Keep the ordinary
+            // warning and explicit reset path, even if the old finish replays.
+            pending?.unpark(target)
+            correction.turnId = runId
+            correction.disputeTarget()
+        } else if (finished != null) {
             val report = if (finished.announced && finished.run.outcome == "success") Corrections.FINISHED else Corrections.report(finished.run.outcome)
             return actions + finishCorrection(correction, report, end = finished.run)
-        }
-        if (runId != null) {
+        } else if (runId != null) {
             actions += stopOrReport(correction, runId)
             if (corrections.of(target) == null) return actions
         }

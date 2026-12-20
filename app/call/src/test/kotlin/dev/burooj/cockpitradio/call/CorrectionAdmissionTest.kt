@@ -1221,24 +1221,62 @@ class CorrectionAdmissionTest {
     }
 
     // The original finishes before the name claim, either before or after the name prompt.
+    private fun heldUntilName(
+        words: String, reply: String, delay: Long = 100, failure: ScriptedSpeaker.Failure? = null, fallback: Boolean = false,
+    ) = CallTimeline(CallEngine("finished")).apply {
+        judge = FallbackJudge(null)
+        judgeLatencyMs = 100
+        judgeLatencyFor = { if (it is JudgeQuestion.Addressed && it.transcript == words) delay else null }
+        burooj.handsFree = true
+        burooj.checksVoice = true
+        val mode = if (fallback) CallMode.Live else CallMode.Direct
+        at(0) { CallEvent.CallStarted(it, otto, mode, CallSettings(handsFree = true, cues = true),
+            roster = listOf(otto), ownVoice = true, startedLocked = true, protectDirect = true) }
+        if (fallback) at(50) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+        ticks(untilMs = 45_000)
+        if (failure != null) speaker.fails(failure) { it == reply }
+        backend.works("otto", "original", reply = reply, effectAfterMs = 4_500)
+        backend.works("otto", "new", effectAfterMs = 300)
+        burooj.says(original, 1_000, 1_800)
+        burooj.says(words, 4_000, 4_800)
+        burooj.says("Otto", 11_000, 11_500)
+    }
+
+    @Test fun aHeldChangeNeedsTheSameRunWhenTheCallerNamesTheBot() {
+        val client = "finished-turn-1"
+        val claims = listOf(null, RunEvent.BackendRestarted("otto"),
+            RunEvent.TurnStarted("otto", "other", client),
+            RunEvent.TurnStarted("otto", "t_1", "other"),
+            RunEvent.TurnCompleted("otto", "other", client, "success"),
+            RunEvent.TurnCompleted("otto", "t_1", "other", "success"))
+        for (fallback in listOf(false, true)) for (claim in claims) {
+            val call = heldUntilName(correction, "Sent.", fallback = fallback)
+            if (claim != null) call.at(10_000) { CallEvent.Run(it, claim) }
+            call.burooj.says("Otto, I checked, use my correction", 24_000, 24_800)
+            call.run(untilMs = 45_000)
+            assertEquals(fallback, call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+            assertEquals(1, call.actions.count { it.value == CallAction.PlayCue(Cue.WhoFor) })
+            assertEquals(1, call.speaker.spoken.count { it.at < 10_000 && it.text == "Sent." })
+            assertTrue(call.backend.stopped.isEmpty())
+            val reports = call.speaker.spoken.filter { it.at > 11_500 }.map { it.text }
+            if (claim == null) {
+                assertTrue(reports.any { it.startsWith(Corrections.FINISHED) && "use my correction" in it })
+                call.checkDispatch(original, correction)
+                assertEquals(mapOf("original" to 1, "new" to 1), call.backend.effects)
+            } else {
+                assertTrue(Corrections.UNKNOWN in reports)
+                assertTrue(reports.any { it.startsWith(Corrections.RECOVERY) })
+                assertTrue(reports.none { "finished" in it || "use my correction" in it })
+                call.checkDispatch(original)
+                assertEquals(mapOf("original" to 1), call.backend.effects)
+            }
+        }
+    }
+
     private fun claimAfterDone(
         words: String, reply: String, ordinary: Boolean = false, delay: Long = 100, failure: ScriptedSpeaker.Failure? = null,
     ) {
-        val call = CallTimeline(CallEngine("finished")).apply {
-            judge = FallbackJudge(null)
-            judgeLatencyMs = 100
-            judgeLatencyFor = { if (it is JudgeQuestion.Addressed && it.transcript == words) delay else null }
-            burooj.handsFree = true
-            burooj.checksVoice = true
-            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, cues = true),
-                roster = listOf(otto), ownVoice = true, startedLocked = true, protectDirect = true) }
-            ticks(untilMs = 35_000)
-            if (failure != null) speaker.fails(failure) { it == reply }
-            backend.works("otto", "original", reply = reply, effectAfterMs = 4_500)
-            backend.works("otto", "new", effectAfterMs = 300)
-            burooj.says(original, 1_000, 1_800)
-            burooj.says(words, 4_000, 4_800)
-            burooj.says("Otto", 11_000, 11_500)
+        val call = heldUntilName(words, reply, delay, failure).apply {
             if (!ordinary) {
                 at(17_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "old", "send the email", turnId = "t_1")) }
                 at(17_500) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "other", "set a timer", turnId = "timer")) }
