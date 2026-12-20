@@ -433,8 +433,8 @@ class CorrectionAdmissionTest {
     @Test fun anUnrelatedFinishCannotSilenceTwoIdentifiedDirectReplies() {
         for (fallback in listOf(false, true)) for (lateStart in listOf(false, true)) {
             val offset = if (fallback) 15_000L else 0L
-            // Both requests have been sent by 5 s. Their own starts come at
-            // 6.35 and 8.85 s. No correction before the end of this test.
+            // Both requests have left before the unrelated finish.
+            // Neither has its own start yet. No correction during this test.
             val call = deadline(start = 4_000, timerStart = 4_000, effect = 10_000,
                 reply = "Sent to Sam.", changeAt = 230_000, afterFallback = fallback)
             call.at(offset + 5_500) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "other", null, "success")) }
@@ -452,10 +452,40 @@ class CorrectionAdmissionTest {
         }
     }
 
+    @Test fun twoLocalClaimsOnAnEarlyTimerReplyCannotAnswerTheEmail() {
+        for (fallback in listOf(false, true)) for (timerFirst in listOf(false, true)) {
+            val offset = if (fallback) 15_000L else 0L
+            val timerId = if (fallback) "t_3" else "t_2"
+            val call = deadline(start = 18_000, timerStart = 15_000, timerEffect = 10_000,
+                reply = "Sent to Sam.", changeAt = 230_000, afterFallback = fallback)
+            // Place both claims in the 20 ms between the timer message
+            // and its clientless finish. The second send waits for the judge.
+            call.run(untilMs = offset + 6_000)
+            val timerMessage = call.backend.received.single { it.text == timer }.at + 10_000L + 1_000L
+            call.run(untilMs = timerMessage)
+            assertTrue(call.events.filterIsInstance<CallEvent.Run>().any {
+                it.at == timerMessage && (it.event as? RunEvent.BotMessage)?.turnId == timerId
+            })
+            val owners = listOf("deadline-turn-2", first)
+            for ((i, client) in (if (timerFirst) owners else owners.reversed()).withIndex()) {
+                call.at(timerMessage + 10L + i * 5L) {
+                    CallEvent.Run(it, RunEvent.TurnCompleted("otto", timerId, client, "success"))
+                }
+            }
+            call.run(untilMs = offset + 50_000)
+            val replies = call.transcript.filter { it.at >= offset && it.speaker == Speaker.Bot("otto") }
+            assertEquals(listOf(first to "Sent to Sam."), replies.map { it.turnId to it.text })
+            assertEquals(listOf("Sent to Sam."), call.speaker.spoken.filter { it.at >= offset }.map { it.text })
+            assertTrue(call.backend.stopped.isEmpty())
+            assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
+            assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
+        }
+    }
+
     @Test fun anUnassignedFinishCannotRedirectAnEmailCorrectionToTheTimer() {
         // A timer claims the email at 23.80 s and times out at 25 s on the phone.
         // The email can finish before or after the timeout and admission at
-        // 25.15 s. Its own start can even trail the timer's reply at 34.85 s.
+        // 25.15 s. Its own start can even trail the timer's reply.
         for (effect in listOf(21_500L, 22_400L, 23_000L)) for (start in listOf(23_500L, 35_000L))
             checkTimerOverlap(effect, start)
     }
@@ -464,7 +494,7 @@ class CorrectionAdmissionTest {
         for (fallback in listOf(false, true)) for (finish in listOf(5_500L, 25_500L)) {
             val offset = if (fallback) 15_000L else 0L
             // The phone gives up on the timer at 25 s. The email finishes at
-            // 26.67 s and the timer finally identifies its own run at 27.85 s.
+            // 26.67 s and the timer finally identifies its own run later.
             val call = deadline(start = 4_000, timerStart = 23_000, effect = 24_000,
                 reply = "Sent to Sam.", changeAt = 230_000, afterFallback = fallback)
             call.at(offset + finish) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "other", null, "success")) }
@@ -472,7 +502,7 @@ class CorrectionAdmissionTest {
             val reply = call.transcript.single { it.speaker == Speaker.Bot("otto") && it.at >= offset }
             assertEquals(first, reply.turnId)
             assertEquals("Sent to Sam.", reply.text)
-            assertTrue(reply.at >= offset + 27_850)
+            assertTrue(reply.at >= call.timerStartAt())
             assertEquals(1, call.speaker.spoken.count { it.text == reply.text })
             assertEquals(listOf(CallAction.NoAnswer(otto, "deadline-turn-2")), call.actions.mapNotNull { it.value as? CallAction.NoAnswer })
             assertTrue(call.backend.stopped.isEmpty())
@@ -481,7 +511,7 @@ class CorrectionAdmissionTest {
     }
 
     @Test fun aTimerReplyBeforeEitherTrueStartCannotAnswerTheEmail() {
-        // Timer words at 34.85 s, timer start at 36.85 s, email start at 37.35 s.
+        // Timer words arrive before the timer start, then the email start.
         for (effect in listOf(21_500L, 22_400L)) checkTimerOverlap(effect, start = 35_000, timerStart = 32_000)
     }
 
@@ -570,12 +600,17 @@ class CorrectionAdmissionTest {
             checkEarlyTimerFinish(stray)
     }
 
+    private fun CallTimeline.timerStartAt() = events.filterIsInstance<CallEvent.Run>().single {
+        val start = it.event as? RunEvent.TurnStarted
+        start?.clientTurnId == "deadline-turn-2" && start.turnId != "stray"
+    }.at
+
     private fun checkEarlyTimerFinish(stray: Stray?) {
         for (fallback in listOf(false, true)) for (reject in listOf(false, true)) for (extra in listOf(false, true)) {
             val offset = if (fallback) 15_000L else 0L
             val timerId = if (fallback) "t_3" else "t_2"
-            // The timer replies at 24.35 s under the wrong start. Its true
-            // start at 27.85 s distinguishes it from the email at 25.85 s.
+            // The timer replies under the wrong start. Its true start
+            // distinguishes it from the email after admission.
             val call = deadline(start = 23_500, effect = 35_000, reply = "Sent to Sam.", reject = reject,
                 afterFallback = fallback, timerStart = 23_000, timerEffect = 18_500)
             call.at(offset + 23_800) { CallEvent.Run(it, RunEvent.TurnStarted("otto", timerId, first)) }
@@ -591,7 +626,7 @@ class CorrectionAdmissionTest {
                 assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
                 assertEquals(listOf("Sent to Sam."), call.transcript.filter { it.turnId == first && it.speaker == Speaker.Bot("otto") }.map { it.text })
             } else {
-                assertEquals(listOf(offset + 27_850L to first), call.backend.stopped)
+                assertEquals(listOf(call.timerStartAt() to first), call.backend.stopped)
                 assertEquals(mapOf("timer" to 1), call.backend.effects)
                 assertEquals(1, call.speaker.spoken.count { it.text.startsWith(Corrections.STOPPED) })
             }
