@@ -13,6 +13,7 @@ import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallEngine
 import dev.burooj.cockpitradio.call.CallEvent
 import dev.burooj.cockpitradio.call.CallMode
+import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.Cue
 import dev.burooj.cockpitradio.call.EndReason
 import dev.burooj.cockpitradio.call.JudgeAnswer
@@ -557,6 +558,48 @@ class HandOffSendTest {
         ask("milk")
         assertEquals(1, sends.size)
         assertEquals(if (revoked) 0 else 1, actions.count { it is CallAction.SendVoiceTurn })
+    }
+
+    @Test fun speechBeforeTheFirstDirectFramePostponesTheChime() = speechDuringRecovery()
+    @Test fun aPostponedDirectReportCanStillBeWithdrawn() = speechDuringRecovery(withdraw = true)
+    @Test fun speechAfterFirstFrameAdmissionStillDucks() = speechDuringRecovery(audible = true)
+
+    private fun speechDuringRecovery(withdraw: Boolean = false, audible: Boolean = false) {
+        start()
+        message("Added milk.")
+        finish()
+        step(CallEvent.SettingsChanged(++now, CallSettings(handsFree = true)))
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        fun reports() = actions.filterIsInstance<CallAction.Speak>().filter { it.verifiedResult }
+        val original = reports().single()
+        // The player can have admitted the first frame with Started still on its way.
+        if (audible) assertTrue(original.beginPlayback())
+        val from = ++now
+        step(CallEvent.SpeechStarted(from))
+        assertEquals(audible, CallAction.DuckPlayback in actions)
+        if (audible) {
+            assertFalse(CallAction.StopPlayback in actions)
+            return
+        }
+        assertTrue(CallAction.StopPlayback in actions)
+        assertFalse(original.beginPlayback())
+        step(CallEvent.Playback(++now, original.utteranceId, PlaybackState.Stopped))
+        if (withdraw) delete()
+        step(CallEvent.Tick(++now))
+        assertEquals(1, reports().size)
+        step(CallEvent.SpeechSegment(++now, from, now, ""))
+        if (withdraw) {
+            assertEquals(1, reports().size)
+        } else {
+            val resumed = reports().single { it.utteranceId != original.utteranceId }
+            assertEquals(original.text, resumed.text)
+            assertTrue(resumed.beginPlayback())
+            step(CallEvent.Playback(++now, resumed.utteranceId, PlaybackState.Started))
+            step(CallEvent.Playback(++now, resumed.utteranceId, PlaybackState.Finished))
+        }
+        step(CallEvent.SettingsChanged(++now, CallSettings()))
+        ask("milk")
+        assertEquals(if (withdraw) 0 else 1, actions.count { it is CallAction.SendVoiceTurn })
     }
 
     @Test fun aGapRevokesAnUnclaimedReport() = revokeQueuedReport { report(RunEvent.ReplayGap("otto")) }

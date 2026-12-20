@@ -92,14 +92,28 @@ class VoiceFrontGapTest {
 
     private fun speak(
         id: String = "u1", cutIfDucked: Boolean = false, verifiedResult: Boolean = false, text: String = "A reply.",
+        beginPlayback: () -> Boolean = { true },
     ): SpokenTiming = runBlocking {
         assertTrue(voice.adopt(pipeline))
         withTimeout(10_000) {
             voice.spoken.onSubscription {
-                voice.speak(id, text, "", cutIfDucked = cutIfDucked, verifiedResult = verifiedResult)
+                voice.speak(id, text, "", cutIfDucked = cutIfDucked, verifiedResult = verifiedResult, beginPlayback = beginPlayback)
             }
                 .first { it.utteranceId == id }
         }
+    }
+
+    @Test fun aPostponedReportWritesNeitherChimeNorSpeech() {
+        pipeline.chunks = listOf(0L to 960, 20L to 960)
+        val writes = mutableListOf<Int>()
+        track.capture = { writes += it.size }
+        var attempts = 0
+        val timing = speak(verifiedResult = true) { ++attempts > 1 }
+        assertEquals(1, attempts)
+        assertNull(timing.firstAudioMs)
+        assertTrue(writes.isEmpty())
+        assertTrue(playbackEnded.await(5, TimeUnit.SECONDS))
+        assertEquals(false, stopped.single().second)
     }
 
     @Test fun aDrainedPrefixCannotFinishACard() = prefix(card = true)
