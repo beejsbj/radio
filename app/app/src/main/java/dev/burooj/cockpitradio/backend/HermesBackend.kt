@@ -454,9 +454,8 @@ class HermesBackend(
     }
 
     /**
-     * One frame as an event. A frame the app can't read is skipped rather than ending the stream,
-     * because reconnecting would replay the same frame forever; when its id is a seq it still
-     * counts, as an [ConversationEvent.Unknown], so the next reconnect starts after it.
+     * Keep reading after a damaged frame, but never advance the replay cursor or admit a
+     * hand-off on the frame ID alone. A later intact event can establish a new position.
      */
     private fun decode(botId: String, frame: SseParser.Frame): ConversationEvent =
         try {
@@ -464,8 +463,8 @@ class HermesBackend(
             // Do not let a draft borrow a later edit's sequence or skip it on
             // reconnect. Zero leaves the follower at its last trusted position.
             when {
-                event.seq <= 0 || frame.id?.toLongOrNull() != event.seq -> ConversationEvent.Unknown(0, botId, "unreadable")
-                event.botId != botId -> ConversationEvent.Unknown(event.seq, botId, "unreadable")
+                event.seq <= 0 || frame.id?.toLongOrNull() != event.seq || event.botId != botId ->
+                    ConversationEvent.Unknown(0, botId, "unreadable")
                 else -> event
             }
         } catch (e: IllegalArgumentException) {
@@ -478,7 +477,7 @@ class HermesBackend(
         // A damaged envelope can conceal a withdrawal regardless of its event label.
         val seq = frame.id?.toLongOrNull()?.takeIf { it > 0 } ?: 0L
         log("skipped an unreadable frame (seq $seq) on $botId's stream: ${e.javaClass.simpleName}")
-        return ConversationEvent.Unknown(seq, botId, "unreadable")
+        return ConversationEvent.Unknown(0, botId, "unreadable")
     }
 
     private fun openStream(botId: String, segments: Array<String>, after: Long?, inFlight: AtomicReference<Call?>): Response {
