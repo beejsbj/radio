@@ -482,6 +482,34 @@ class CorrectionAdmissionTest {
         }
     }
 
+    @Test fun twoLocalFinishesOnTheEmailCannotStopTheTimer() {
+        for (fallback in listOf(false, true)) for (timerFirst in listOf(false, true)) {
+            val offset = if (fallback) 15_000L else 0L
+            val emailId = if (fallback) "t_2" else "t_1"
+            val timerId = if (fallback) "t_3" else "t_2"
+            val call = deadline(start = 35_000, effect = 21_500, timerStart = 23_000,
+                reply = "Sent to Sam.", afterFallback = fallback)
+            call.at(offset + 23_800) { CallEvent.Run(it, RunEvent.TurnStarted("otto", timerId, first)) }
+            // Both claims land between the email reply and its clientless end.
+            val owners = listOf("deadline-turn-2", first)
+            for ((i, client) in (if (timerFirst) owners else owners.reversed()).withIndex()) {
+                call.at(offset + 24_160L + i * 5L) {
+                    CallEvent.Run(it, RunEvent.TurnCompleted("otto", emailId, client, "success"))
+                }
+            }
+            call.run(untilMs = offset + 65_000)
+            assertTrue(call.events.filterIsInstance<CallEvent.Run>().any {
+                it.at == offset + 24_150 && (it.event as? RunEvent.BotMessage)?.turnId == emailId
+            })
+            assertTrue(call.backend.stopped.isEmpty())
+            assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
+            assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
+            assertTrue(call.speaker.spoken.any { it.text.startsWith(Corrections.RECOVERY) })
+            assertTrue(call.speaker.spoken.none { it.at >= offset && (it.text.startsWith(Corrections.STOPPED) ||
+                it.text.startsWith("The original run finished.") || "Sent to Sam." in it.text || "Done." in it.text) })
+        }
+    }
+
     @Test fun anUnassignedFinishCannotRedirectAnEmailCorrectionToTheTimer() {
         // A timer claims the email at 23.80 s and times out at 25 s on the phone.
         // The email can finish before or after the timeout and admission at

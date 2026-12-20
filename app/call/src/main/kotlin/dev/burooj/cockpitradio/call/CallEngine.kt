@@ -513,6 +513,9 @@ class CallEngine(private val callId: String) {
             val peer = overlap.peer(client) ?: continue
             val prior = overlap.priorRun
             if (prior != null && runOwners[botId to prior] == overlap.earlier) continue
+            // While a change is being judged, an early finish for the
+            // other job could be a competing claim on the same words.
+            if (awaitingAdmission(peer) && client !in traces[botId to id]?.starts.orEmpty()) return null
             if (uniqueRun(botId, peer) != null) continue
             if (runOwners.any { it.key.first == botId && it.value == peer }) return null
             // Conflicting claims cannot release a stop. A separate run
@@ -564,20 +567,24 @@ class CallEngine(private val callId: String) {
             bindDirectRun(client, id)
             cards.replaced(event.at, run.botId, client, id) + stopOrReport(correction, id)
         }
-        // A rejected correction never becomes a stop. Give the surviving end
-        // back to normal reply handling, which waits for any outstanding verdict.
+        return stops + resolveReplies(event.at, run.botId)
+    }
+
+    // A rejected correction never becomes a stop. Give the surviving end
+    // back to normal reply handling, which waits for any outstanding verdict.
+    private fun resolveReplies(at: Long, botId: String): List<CallAction> {
         val waiting = sentTurns.filter { (client, turn) ->
-            turn.bot.id == run.botId && turn.awaitingOwner && corrections.of(client) == null
+            turn.bot.id == botId && turn.awaitingOwner && corrections.of(client) == null
         }
-        return stops + waiting.flatMap { (client, turn) ->
-            val id = directRun(run.botId, client) ?: return@flatMap emptyList<CallAction>()
+        return waiting.flatMap { (client, turn) ->
+            val id = directRun(botId, client) ?: return@flatMap emptyList<CallAction>()
             // Restore the binding even if the judge's verdict beat the finish.
             // The next message or finish may carry only the backend run ID.
             bindDirectRun(client, id)
             turn.awaitingOwner = false
-            val end = runEnds[run.botId to id] ?: return@flatMap emptyList<CallAction>()
+            val end = runEnds[botId to id] ?: return@flatMap emptyList<CallAction>()
             turn.completion = end
-            completeReply(event.at, client, turn, end.outcome)
+            completeReply(at, client, turn, end.outcome)
         }
     }
 
@@ -1964,6 +1971,7 @@ class CallEngine(private val callId: String) {
             val done = if (head.sent != null) watchDecided(at, head, head.sent!!, answer) else decided(at, head, answer)
             askedNow += done.filter { (it as? CallAction.PlayCue)?.cue == Cue.WhoFor }
             actions += done
+            if (!ended && head.correction != null) actions += resolveReplies(at, current.id)
         }
         if (!ended) actions += askFirstHeld(at)
         return actions
