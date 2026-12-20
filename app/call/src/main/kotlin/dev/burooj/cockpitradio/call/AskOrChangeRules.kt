@@ -511,7 +511,12 @@ object AskOrChangeRules {
         // Scan the whole utterance so “Otto. Please.” can't leave a name or
         // separator behind. Admission still checks each sentence separately.
         val scan = END.replace(pauses(line)) { ",".padEnd(it.value.length) }
-        val tokens = WORD.findAll(scan).toList()
+        // A stop followed by the same job is a repeat even before playback
+        // starts or after a Live offer. Only the comparison skips the stop.
+        val stop = InterruptionRules.stopPrefixLength(scan, names.toList())
+        // The stop rule accepts a trailing dash. Keep a minus attached to a value.
+        val prefix = if (stop > 0 && scan[stop - 1] == '-' && scan.getOrNull(stop)?.isDigit() == true) stop - 1 else stop
+        val tokens = WORD.findAll(scan, prefix).toList()
         val words = tokens.map { it.value }
         val pause = words.indexOf(",")
         val skip = if (pause > 0 && isPreface(words.take(pause))) pause + 1 else 0
@@ -519,7 +524,7 @@ object AskOrChangeRules {
         val start = if (first in 1 until tokens.size) {
             val before = tokens[first - 1].range.last + 1
             before + scan.substring(before).takeWhile { it.isWhitespace() }.length
-        } else 0
+        } else if (tokens.isEmpty()) 0 else prefix
         val cut = words.withoutClosingAddressAndCourtesy(names).size
         val end = tokens.getOrNull(cut)?.range?.first?.takeIf { it > start } ?: line.length
         // A second transcription may spell out a conjunction. Compare the spoken

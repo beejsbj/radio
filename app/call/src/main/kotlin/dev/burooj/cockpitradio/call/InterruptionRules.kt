@@ -39,6 +39,14 @@ object InterruptionRules {
     private const val TAIL =
         """(?:(?:(?:just\s+)?(?:a|one)|for\s+a)\s+(?:sec|second|moment|minute)|a\s+bit|talking|please|right\s+now|it|that|there|now|up)$END"""
 
+    private val possibleStop = Regex(STOP_PHRASE, RegexOption.IGNORE_CASE)
+
+    /** Also used on a pause-normalized copy when comparing jobs. Keep offsets into the original words. */
+    internal fun stopPrefixLength(transcript: String, names: List<String>): Int {
+        if (!possibleStop.containsMatchIn(transcript)) return 0
+        return stop(names).find(transcript)?.value?.length ?: 0
+    }
+
     /** Words that ask for nothing: what is left after the stop, if only these, is not a turn. */
     private val FILLER = setOf("um", "uh", "er", "erm", "hmm", "mm", "so", "well", "okay", "ok", "oh", "like", "yeah", "and")
 
@@ -77,7 +85,7 @@ object InterruptionRules {
      * filler. A stretch with no stop phrase is all his words.
      */
     fun withoutStop(transcript: String, names: List<String> = emptyList()): String {
-        val rest = transcript.replaceFirst(stop(names), "").trim()
+        val rest = transcript.drop(stopPrefixLength(transcript, names)).trim()
         return if (words(rest).all { it in FILLER }) "" else rest
     }
 

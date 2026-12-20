@@ -208,6 +208,7 @@ class AskOrChangeRulesTest {
     @Test fun anOpeningStopDoesNotChangeTheJobOrItsValues() {
         fun key(line: String) = AskOrChangeRules.jobKey("Otto", line)
         val job = "log -3.50 for Sam-Jo"
+        assertEquals(key("-3.50 for Sam-Jo"), key("Stop, -3.50 for Sam-Jo"))
         for (pause in listOf(", ", "…", " — ", "–", "...", " - ")) {
             val prefix = "Okay${pause}stop${pause}Otto, "
             assertEquals(prefix, key(job), key(prefix + job))
