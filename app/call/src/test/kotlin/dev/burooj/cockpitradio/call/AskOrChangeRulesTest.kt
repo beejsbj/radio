@@ -218,6 +218,9 @@ class AskOrChangeRulesTest {
             "Wait, Otto, hmm, wait, Otto, stop")) {
             assertEquals(prefix, key(job), key("$prefix, $job"))
         }
+        for (prefix in listOf("Wait, Otto, wait", "Wait Otto wait", "Wait, hmm, Otto, wait", "Hold on, Otto, hold-on")) {
+            assertEquals(prefix, key(job), key("$prefix $job"))
+        }
         assertEquals("stop the timer", key("Wait, Otto, stop the timer"))
         assertEquals("stop the timer", key("Wait, stop the timer"))
         assertEquals(key(job), key("Stop, hmmm, Otto, $job"))

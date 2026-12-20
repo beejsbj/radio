@@ -1648,9 +1648,10 @@ class LiveHandOffTimelineTest {
 
     @Test fun aStopDuringSynthesisCannotRepeatAnUnreadJob() {
         for (stop in listOf("Stop", "Okay, stop", "Okay…stop", "Okay—stop", "Well, stop", "Hi…stop", "Hmm, stop"))
-            checkStopDuringSynthesis("$stop, Otto")
-        checkStopDuringSynthesis("Wait, wait, Otto")
-        checkStopDuringSynthesis("Wait, Otto, wait")
+            checkStopDuringSynthesis("$stop, Otto, ")
+        checkStopDuringSynthesis("Wait, wait, Otto, ")
+        checkStopDuringSynthesis("Wait, Otto, wait, ")
+        checkStopDuringSynthesis("Wait, Otto, wait ")
     }
 
     private fun checkStopDuringSynthesis(prefix: String) {
@@ -1662,7 +1663,7 @@ class LiveHandOffTimelineTest {
             call.backend.answers("otto", "Sent the draft to Sam.", afterMs = 800)
             call.burooj.says(job, 1_000, 2_000)
             call.at(4_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
-            val retry = "$prefix, send my draft to $recipient"
+            val retry = "${prefix}send my draft to $recipient"
             call.burooj.says(retry, 4_600, 5_400)
             if (withdraw) call.at(4_750) { CallEvent.Run(it, RunEvent.MessageDeleted("otto", "m_1")) }
             call.run(12_000)
