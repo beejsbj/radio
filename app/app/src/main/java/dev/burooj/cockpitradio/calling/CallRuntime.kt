@@ -343,7 +343,8 @@ class CallRuntime(
         override fun onInterruptedBeforeStart() = liveEvent(LiveVoiceEvent.InterruptedBeforeStart)
         override fun onSaid(text: String) = liveEvent(LiveVoiceEvent.Said(text))
         override suspend fun renderLocalSpeech(text: String) =
-            CueLibrary.renderLocalSpeech(context, voiceEngine, radio.cueVoice.value, text, LiveProtocol.SAMPLE_RATE)
+            CueLibrary.renderLocalSpeech(context, voiceEngine, radio.cueVoice.value, text, LiveProtocol.SAMPLE_RATE,
+                voice::synthesizeReading)
         override fun onResultPlayed(result: PendingLiveResult) =
             liveEvent(LiveVoiceEvent.Said(result.reading, localResult = result))
         override fun onQuestionPlayed(route: LiveTurnRoute) =

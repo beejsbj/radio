@@ -9,6 +9,7 @@ import audio.soniqo.speech.PipelineState
 import audio.soniqo.speech.SpeechEvent
 import audio.soniqo.speech.SpeechPipeline
 import audio.soniqo.speech.SpeechSynthesisResult
+import audio.soniqo.speech.SpeechSynthesizerConfig
 import dev.burooj.cockpitradio.call.Stalls
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -90,15 +91,49 @@ class VoiceFrontGapTest {
     }
 
     private fun speak(
-        id: String = "u1", cutIfDucked: Boolean = false, verifiedResult: Boolean = false,
+        id: String = "u1", cutIfDucked: Boolean = false, verifiedResult: Boolean = false, text: String = "A reply.",
     ): SpokenTiming = runBlocking {
         assertTrue(voice.adopt(pipeline))
         withTimeout(10_000) {
             voice.spoken.onSubscription {
-                voice.speak(id, "A reply.", "", cutIfDucked = cutIfDucked, verifiedResult = verifiedResult)
+                voice.speak(id, text, "", cutIfDucked = cutIfDucked, verifiedResult = verifiedResult)
             }
                 .first { it.utteranceId == id }
         }
+    }
+
+    @Test fun aDrainedPrefixCannotFinishACard() = prefix(card = true)
+    @Test fun aDrainedPrefixCannotReleaseARepeat() = prefix(card = false)
+
+    private fun prefix(card: Boolean) {
+        pipeline.chunks = listOf(0L to 24_000)
+        pipeline.truncated = "A reply."
+        val timing = speak(cutIfDucked = card, verifiedResult = !card)
+        assertNotNull(timing.firstAudioMs)
+        assertNotNull(timing.failed)
+        assertTrue(playbackEnded.await(5, TimeUnit.SECONDS))
+        assertEquals(false, stopped.single().second)
+    }
+
+    @Test fun eachSentenceOfACardNeedsItsOwnFinalChunk() {
+        voice.tuning = SpeechTuning(firstSentenceAlone = true)
+        pipeline.chunks = listOf(0L to 24_000)
+        pipeline.truncated = "Allow it?"
+        val timing = speak(cutIfDucked = true, text = "Otto wants to send the draft. Allow it?")
+        assertEquals(2, timing.chunks)
+        assertTrue(playbackEnded.await(5, TimeUnit.SECONDS))
+        assertEquals(false, stopped.single().second)
+    }
+
+    @Test fun liveBuffersOnlyACompleteLocalReading() {
+        assertTrue(voice.adopt(pipeline))
+        pipeline.chunks = listOf(0L to 960, 10L to 480)
+        pipeline.truncated = "Allow it?"
+        val config = SpeechSynthesizerConfig()
+        assertNull(voice.synthesizeReading(config, "Allow it?", ""))
+        val report = checkNotNull(voice.synthesizeReading(config, "Otto reported a failure.", ""))
+        assertEquals(24_000, report.sampleRate)
+        assertArrayEquals(samples(960) + samples(480), report.pcm16)
     }
 
     @Test fun silenceCannotFinishAnApproval() = silentReading(card = true)
@@ -338,6 +373,7 @@ class VoiceFrontGapTest {
     private class ScriptedPipeline(private val now: AtomicLong) : SpeechPipeline {
         /** (the time the chunk arrives, its size in bytes), in order. */
         @Volatile var chunks: List<Pair<Long, Int>> = emptyList()
+        @Volatile var truncated: String? = null
         @Volatile var silentChunks = 0
         /** When synthesis throws, after its last chunk, if it does (T-351). */
         @Volatile var throwsAt: Long? = null
@@ -362,7 +398,7 @@ class VoiceFrontGapTest {
                 beforeChunk?.invoke(i)
                 now.set(start + at)
                 val pcm = if (i < silentChunks) ByteArray(bytes) else samples(bytes)
-                onChunk(SpeechSynthesisResult(sampleRate = 24_000, pcm16 = pcm), i == chunks.lastIndex)
+                onChunk(SpeechSynthesisResult(sampleRate = 24_000, pcm16 = pcm), i == chunks.lastIndex && text != truncated)
             }
             throwsAt?.let { now.set(start + it); throw IllegalStateException("synthesis failed") }
         }

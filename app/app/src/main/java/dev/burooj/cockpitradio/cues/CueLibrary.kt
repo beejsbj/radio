@@ -91,13 +91,14 @@ object CueLibrary {
 
     /** Read each offer or hand-off outcome with the models the call prepared, even with cues off.
      * Never start a download, cache the words or reuse a clip for another recipient. */
-    suspend fun renderLocalSpeech(context: Context, engine: VoiceEngine, voice: String, text: String, rate: Int): ByteArray? =
+    suspend fun renderLocalSpeech(
+        context: Context, engine: VoiceEngine, voice: String, text: String, rate: Int,
+        synthesize: (SpeechSynthesizerConfig, String, String) -> SpeechSynthesisResult?,
+    ): ByteArray? =
         withContext(Dispatchers.IO) {
             renderReadySpeech(engine, voice, text, rate, readyModelDir = { selected ->
                 if (SpeechModels.ready(context, selected)) ModelManager.modelDir(context, ttsModel = selected.model) else null
-            }) { config, words, preset ->
-                SpeechSynthesizer(config).use { it.synthesize(words, "en", preset) }
-            }
+            }, synthesize = synthesize)
         }
 
     internal suspend fun renderReadySpeech(
@@ -106,11 +107,12 @@ object CueLibrary {
         text: String,
         rate: Int,
         readyModelDir: (VoiceEngine) -> String?,
-        synthesize: (SpeechSynthesizerConfig, String, String) -> SpeechSynthesisResult,
+        synthesize: (SpeechSynthesizerConfig, String, String) -> SpeechSynthesisResult?,
     ): ByteArray? = speech.withLock {
         val modelDir = readyModelDir(engine) ?: return@withLock null
         val preset = VoiceChoice(VoiceAssets.availableVoices(engine, File(modelDir))).resolve(voice)
         val result = synthesize(SpeechSynthesizerConfig(modelDir = modelDir, ttsModel = engine.model), text, preset)
+            ?: return@withLock null
         if (result.pcm16.size % 2 != 0) return@withLock null
         // Supertonic speaks at 44.1 kHz. Live plays raw mono PCM16 at 24 kHz.
         val pcm = when {
