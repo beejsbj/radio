@@ -159,13 +159,15 @@ object AskOrChangeRules {
         }
     }
 
-    // The caller can reserve approval without naming the person who grants
-    // it ("after getting clearance"), or put the condition before the request.
+    // Explicit permission language can occur on either side of the request,
+    // without any particular conjunction. A bare "okay" or "go ahead" can also
+    // be conversational, so require context for those words alone.
     private val RESERVED_APPROVAL = Regex(
         """\b(?:only (?:after|once|when)|(?:after|before|until|when|once|if|unless) (?:i|we|my|our)|""" +
-            """subject to|pending|""" +
-            """(?:after|before|until|when|once|unless|if|upon|with|without|following|my|our) (?:.* )?""" +
-            """(?:ok|okay|clearance|approval|approves?|approved|permission|consent|authorization|confirmation|green light|go ahead|signoff|sign(?:s|ed)? (?:it )?off))\b"""
+            """subject to|pending|clearance|approval|approves?|approved|approving|permission|consent|""" +
+            """authorization|confirmation|green light|signoff|sign(?:s|ed|ing)? (?:it )?off|""" +
+            """(?:after|before|until|when|once|unless|if|upon|with|without|following|my|our|the|their|written) """ +
+            """(?:.* )?(?:ok|okay|go ahead))\b"""
     )
 
     // A name chooses the bot, not the object. Check before admitting a job
