@@ -91,6 +91,11 @@ class SpokenApprovals internal constructor(
         fun words(): String {
             if (stop?.rival == true) return if (report == null) Corrections.UNKNOWN
                 else Corrections.UNKNOWN + " " + Corrections.askAgain(bot)
+            if (stop?.competing == true) {
+                val known = if (text == Corrections.STOPPED && end?.disputed != true) "One run stopped."
+                    else Corrections.finished(null)
+                return "$known Another run may still act." + guidance
+            }
             val result = if (end?.disputed == true) Corrections.finished(null)
                 else quote?.let { Corrections.finished(it.text) } ?: text
             return result + guidance
@@ -125,6 +130,7 @@ class SpokenApprovals internal constructor(
     private val superseded = mutableSetOf<Pair<String, String>>()
     private class ReplacedRun(val id: String?) {
         var rival = false
+        var competing = false
     }
     private val supersededClients = mutableMapOf<Pair<String, String>, ReplacedRun>()
     private val awaitingRunId = mutableMapOf<String, MutableSet<String>>()
@@ -650,6 +656,11 @@ class SpokenApprovals internal constructor(
             if (!obsolete(a.card.id)) waiting.addFirst(a.card)
         }
         return next(at)
+    }
+
+    /** A different run was disputed before a single stop target emerged. */
+    internal fun competingRun(bot: String, client: String) {
+        supersededClients[bot to client]?.competing = true
     }
 
     /** The same run can also be claimed by a different request, even

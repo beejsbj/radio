@@ -916,7 +916,7 @@ class CorrectionAdmissionTest {
             } else {
                 assertEquals(listOf(call.timerStartAt() to first), call.backend.stopped)
                 assertEquals(mapOf("timer" to 1), call.backend.effects)
-                assertEquals(1, call.speaker.spoken.count { it.text.startsWith(Corrections.STOPPED) })
+                assertEquals(1, call.speaker.spoken.count { it.text.startsWith("One run stopped. Another run may still act.") })
             }
         }
     }
@@ -1254,9 +1254,10 @@ class CorrectionAdmissionTest {
         assertTrue(call.speaker.spoken.none { it.text == stale })
     }
 
-    // The original finishes before the name claim, either before or after the name prompt.
+    // By default the original finishes before the name, on either side of the name prompt.
     private fun heldUntilName(
         words: String, reply: String, delay: Long = 100, failure: ScriptedSpeaker.Failure? = null, fallback: Boolean = false,
+        effect: Long = 4_500,
     ) = CallTimeline(CallEngine("finished")).apply {
         judge = FallbackJudge(null)
         judgeLatencyMs = 100
@@ -1269,11 +1270,37 @@ class CorrectionAdmissionTest {
         if (fallback) at(50) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
         ticks(untilMs = 45_000)
         if (failure != null) speaker.fails(failure) { it == reply }
-        backend.works("otto", "original", reply = reply, effectAfterMs = 4_500)
+        backend.works("otto", "original", reply = reply, effectAfterMs = effect)
         backend.works("otto", "new", effectAfterMs = 300)
         burooj.says(original, 1_000, 1_800)
         burooj.says(words, 4_000, 4_800)
         burooj.says("Otto", 11_000, 11_500)
+    }
+
+    @Test fun stoppingOneRunDoesNotAuthoriseReuseAfterACompetingClaim() {
+        val client = "finished-turn-1"
+        for (fallback in listOf(false, true)) for (clearAt in listOf(10_100L, 13_000L)) {
+            val call = heldUntilName(correction, "Sent.", fallback = fallback, effect = 30_000)
+            call.at(10_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "other", client)) }
+            call.at(clearAt) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "other", "another")) }
+            call.run(untilMs = 18_000)
+            assertEquals(listOf(client), call.backend.stopped.map { it.second })
+            assertEquals(listOf("t_1"), call.actions.mapNotNull { (it.value as? CallAction.StopBotTurn)?.turnId })
+            val report = call.actions.mapNotNull { it.value as? CallAction.Speak }.single {
+                it.text == "One run stopped. Another run may still act. " + Corrections.askAgain(otto)
+            }
+            val heard = call.speaker.spoken.single { it.text == report.text }.at + report.text.length * call.speaker.msPerChar
+            call.run(untilMs = heard)
+            assertTrue(call.events.filterIsInstance<CallEvent.Playback>().any {
+                it.utteranceId == report.utteranceId && it.state == PlaybackState.Finished && it.at == heard
+            })
+            call.burooj.stretch("Otto, I checked, use my correction", heard + 2_000, heard + 2_800,
+                voice = OwnVoice.Burooj).forEach { (at, make) -> call.at(at, make) }
+            call.run(untilMs = 45_000)
+            assertTrue(call.transcript.none { "use my correction" in it.text || it.text.startsWith(Corrections.STOPPED) })
+            call.checkDispatch(original)
+            assertTrue(call.backend.effects.isEmpty())
+        }
     }
 
     @Test fun aHeldChangeNeedsTheSameRunWhenTheCallerNamesTheBot() {

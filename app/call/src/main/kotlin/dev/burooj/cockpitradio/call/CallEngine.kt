@@ -443,7 +443,8 @@ class CallEngine(private val callId: String) {
     // owner stays unknown for this bot's epoch, even on replay.
     private val runOwners = mutableMapOf<Pair<String, String>, String?>()
     // Losing a disputed run can leave a single stop target again. It cannot
-    // prove that the other run did no work while a change waited for a name.
+    // prove that the other run did no work. Client IDs last for the call,
+    // so a restart cannot make the saved words safe to reuse either.
     private val disputedClients = mutableSetOf<Pair<String, String>>()
 
     // Keep the overlap through NoAnswer. A run known before the second
@@ -2365,7 +2366,8 @@ class CallEngine(private val callId: String) {
         }
         // A reply may already have played while the correction waited for a name.
         // Its cached end must still belong to this request in this stream epoch.
-        val disputed = finished != null && (current != finished.run.turnId || to.id to target in disputedClients ||
+        val competing = to.id to target in disputedClients
+        val disputed = finished != null && (current != finished.run.turnId || competing ||
             runEnds[to.id to finished.run.turnId] !== finished.run)
         if (disputed) {
             for ((key, owner) in runOwners) {
@@ -2375,7 +2377,7 @@ class CallEngine(private val callId: String) {
         actions += cards.replaced(at, to.id, target, runId)
         val correction = corrections.start(target, to, !CorrectionRules.cancelOnly(turn.correctionText, botNames()), at)
         correction.canQuote = pending?.evidence == Evidence.Intact
-        proposal = if (!disputed && protectDirect && guarded && correction.change && !offline && !cards.activePrompt &&
+        proposal = if (!disputed && !competing && protectDirect && guarded && correction.change && !offline && !cards.activePrompt &&
             to == bot && !turn.quiet && !verdicts.holding && !asides.holding) {
             Proposal(target, to, turn.text)
         } else null
@@ -2429,6 +2431,12 @@ class CallEngine(private val callId: String) {
         correction: Corrections.Pending, report: String, quote: RunEvent.BotMessage? = null,
         end: Corrections.End? = null,
     ): List<CallAction> {
+        // A rival can lose its owner while we wait for the stop target.
+        // The surviving run's end says nothing about that rival's effects.
+        if (correction.bot.id to correction.target in disputedClients) {
+            cards.competingRun(correction.bot.id, correction.target)
+            if (proposal?.target == correction.target) proposal = null
+        }
         // A late result still matters, but cannot replace a newer warning or reopen old instructions.
         if (correction.released || !correction.change) cards.tell(correction.bot, report, quote, end, correction.target)
         else cards.reportChange(correction.bot, report, correction.target, offer = proposal?.target == correction.target,
@@ -2887,7 +2895,6 @@ class CallEngine(private val callId: String) {
                 }
                 earlyMessages.keys.removeAll { it.first == run.botId }
                 runOwners.keys.removeAll { it.first == run.botId }
-                disputedClients.removeAll { it.first == run.botId }
                 finishes.keys.removeAll { it.first == run.botId }
                 runEnds.keys.removeAll { it.first == run.botId }
                 overlaps.remove(run.botId)
