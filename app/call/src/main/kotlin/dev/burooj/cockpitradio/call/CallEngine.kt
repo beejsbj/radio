@@ -337,6 +337,9 @@ class CallEngine(private val callId: String) {
     // Retain identities through this bot's epoch, including starts outside the call.
     // A null value means the starts disagree or do not identify their owner.
     private val runOwners = mutableMapOf<Pair<String, String>, String?>()
+    // A finish may arrive before either its start or its client is known.
+    // Keep only finish metadata, never the caller's words, through this bot's epoch.
+    private val finishes = mutableMapOf<Pair<String, Long>, RunEvent.TurnCompleted>()
 
     // Keep the message identity until Direct playback ends, including after transfer.
     private var playingReport: RunEvent.BotMessage? = null
@@ -2015,13 +2018,7 @@ class CallEngine(private val callId: String) {
             is RunEvent.CardClosed -> cards.closed(event.at, run.botId, run.requestId, run.answer)
             is RunEvent.AnswerNotTaken -> cards.notTaken(event.at, run.botId, run.requestId, run.locked)
             is RunEvent.TurnCompleted -> {
-                // A marked report can outlive its SentTurn. Recheck every finish for
-                // this run before ignoring duplicates, even after transfer to Direct.
-                val revoked = if (run.turnId == null) emptyList() else revokeReadings { report ->
-                    report?.botId == run.botId && report.turnId == run.turnId &&
-                        (run.outcome != "success" || run.verifiedResultSeq != report.seq ||
-                            (run.clientTurnId != null && runOwners[run.botId to run.turnId] != run.clientTurnId))
-                }
+                val revoked = checkFinish(run)
                 revoked + turnCompleted(event.at, run)
             }
             is RunEvent.ReplayGap -> {
@@ -2035,6 +2032,7 @@ class CallEngine(private val callId: String) {
             is RunEvent.BackendRestarted -> {
                 earlyMessages.keys.removeAll { it.first == run.botId }
                 runOwners.keys.removeAll { it.first == run.botId }
+                finishes.keys.removeAll { it.first == run.botId }
                 // Ordinary Direct replies survive a restart. A replay gap can
                 // conceal a withdrawal of a marked hand-off on this bot only.
                 val revoked = if (run.replayGap) revokeReadings { it?.botId == run.botId } else emptyList()
@@ -2094,6 +2092,27 @@ class CallEngine(private val callId: String) {
         val line = TranscriptLine(at, Speaker.Bot(to.id), text)
         playingLine = line
         return listOf(append(line), CallAction.Speak(utteranceId, text, to.voice, cutIfDucked))
+    }
+
+    private fun checkFinish(run: RunEvent.TurnCompleted): List<CallAction> {
+        val id = run.turnId ?: return emptyList()
+        if (mode != CallMode.Live && handOffCount == 0) return emptyList()
+        val prior = run.seq?.let { finishes.putIfAbsent(run.botId to it, run) }
+        val conflict = prior != null && prior != run
+        if (conflict) {
+            // Neither version can establish ownership. Keep the dispute through
+            // a late start or an identical replay of the first finish.
+            prior?.turnId?.let { runOwners[run.botId to it] = null }
+            runOwners[run.botId to id] = null
+        }
+        // A marked report can outlive its SentTurn, even after transfer to Direct.
+        return revokeReadings { report ->
+            report?.botId == run.botId && when (report.turnId) {
+                id -> conflict || run.outcome != "success" || run.verifiedResultSeq != report.seq ||
+                    (run.clientTurnId != null && runOwners[run.botId to id] != run.clientTurnId)
+                else -> conflict && report.turnId == prior?.turnId
+            }
+        }
     }
 
     private fun turnCompleted(at: Long, run: RunEvent.TurnCompleted): List<CallAction> {

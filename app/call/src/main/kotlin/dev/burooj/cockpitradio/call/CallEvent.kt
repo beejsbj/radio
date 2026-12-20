@@ -232,6 +232,8 @@ sealed interface RunEvent {
         val outcome: String,
         /** Sequence of the exact final reply corroborated by the destination, if any. */
         val verifiedResultSeq: Long? = null,
+        /** Stream position of this finish, distinct from the reply it verifies. Local failures have none. */
+        val seq: Long? = null,
     ) : RunEvent
 }
 

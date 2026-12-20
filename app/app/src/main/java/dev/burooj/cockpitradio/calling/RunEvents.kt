@@ -26,7 +26,7 @@ fun ConversationEvent.toRunEvent(): RunEvent? = when (this) {
     // A completion naming both ids can recover a missed start. Without a backend id it cannot
     // identify a run (a local refusal is the only completion the runtime sends with no turn id).
     is ConversationEvent.TurnCompleted -> turnId?.takeIf { it.isNotBlank() }?.let {
-        RunEvent.TurnCompleted(botId, it, clientMessageId, outcome, verifiedResultSeq)
+        RunEvent.TurnCompleted(botId, it, clientMessageId, outcome, verifiedResultSeq, seq)
     } ?: RunEvent.ReplayGap(botId)
     // A restarted backend lost the turn it was running; a fresh stream is no news.
     is ConversationEvent.StreamOpened -> when {
