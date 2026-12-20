@@ -190,10 +190,15 @@ class CallEngine(private val callId: String) {
         var end: Corrections.End? = null
     }
 
+    // A change can wait for a name past the original reply's playback.
+    // Only a fresh send can establish continuity after a missing boundary.
+    private val uninterruptedRequests = mutableSetOf<Pair<String, String>>()
+
     // A later finish can dispute the same object even after the offer played.
     private fun Proposal.canReuse(): Boolean {
         val result = end ?: return false
-        return !result.disputed && result.botId == bot.id && bot.id to target !in disputedClients &&
+        return bot.id to target in uninterruptedRequests && !result.disputed && result.botId == bot.id &&
+            bot.id to target !in disputedClients &&
             runEnds[bot.id to result.turnId] === result && directRun(bot.id, target) == result.turnId
     }
     private var proposal: Proposal? = null
@@ -2705,6 +2710,7 @@ class CallEngine(private val callId: String) {
         lastActiveAt = at
         val timing = TurnTiming(clientTurnId, to.id, turn.speechEndedAt, turn.endedAt, sentAt = at,
             firstAudioAt = null, outcome = TimingOutcome.Spoken)
+        if (protectDirect) uninterruptedRequests.add(to.id to clientTurnId)
         trackOverlap(to.id, clientTurnId)
         sentTurns[clientTurnId] = SentTurn(to, payload, lastHeardAt = at, timing = timing, quiet = turn.quiet)
         val line = TranscriptLine(at, Speaker.Burooj, turn.text, clientTurnId.takeIf { !claimed && eligibleForWords(turn, to) })
@@ -2778,6 +2784,8 @@ class CallEngine(private val callId: String) {
     // A missed withdrawal can invalidate words even when the finish is confirmed.
     // Cover both sides of correction admission. Ordinary Direct conversation is unchanged.
     private fun lostEvidence(botId: String, completeNewEpoch: Boolean = false): List<CallAction> {
+        uninterruptedRequests.removeAll { it.first == botId }
+        if (proposal?.bot?.id == botId) proposal = null
         for (turn in sentTurns.values) {
             if (turn.bot.id != botId) continue
             // A replay from zero covers the new process only. A hand-off still in transit

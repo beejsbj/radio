@@ -1332,6 +1332,30 @@ class CorrectionAdmissionTest {
         }
     }
 
+    @Test fun aGapOnlyRetiresSavedChangesForRequestsAlreadySentToThatBot() {
+        for (fallback in listOf(false, true)) for (bot in listOf("otto", "rose")) {
+            // Before send, before finish, before naming, during synthesis, after playback and mid-confirmation.
+            for (at in listOf(500L, 3_500L, 10_000L, 12_200L, 23_500L, 24_500L)) {
+                val call = heldUntilName(correction, "Sent.", fallback = fallback)
+                call.at(at) { CallEvent.Run(it, RunEvent.ReplayGap(bot)) }
+                call.burooj.says("Otto, I checked, use my correction", 24_000, 24_800)
+                call.run(untilMs = 45_000)
+                val reports = call.transcript.filter { it.speaker == Speaker.Bot("otto") && it.at > 11_500 }
+                val retired = bot == "otto" && at > 1_000
+                val offered = reports.any { "use my correction" in it.text }
+                assertEquals(!retired || at >= 23_500, offered)
+                if (retired) {
+                    if (!offered) assertTrue(reports.any { it.text.endsWith(Corrections.askAgain(otto)) })
+                    call.checkDispatch(original)
+                    assertEquals(mapOf("original" to 1), call.backend.effects)
+                } else {
+                    call.checkDispatch(original, correction)
+                    assertEquals(mapOf("original" to 1, "new" to 1), call.backend.effects)
+                }
+            }
+        }
+    }
+
     @Test fun aContradictoryFinishRetiresReuseBeforeOrAfterTheOfferPlays() {
         // Before the name, during synthesis, after playback and during the spoken confirmation.
         for (fallback in listOf(false, true)) for (at in listOf(10_000L, 12_200L, 23_500L, 24_500L)) {
