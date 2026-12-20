@@ -51,7 +51,7 @@ object FeltOff {
         """(?:you keep cutting me off|you['’]re cutting me off|you are cutting me off|(?:please )?stop cutting me off)[.!]*""",
         RegexOption.IGNORE_CASE,
     )
-    // A quote cue before a marker makes the clause ambiguous regardless of punctuation.
+    // The spotter needs only a possible quotation to abstain. For a new clause, check the lead-in.
     // Ignore apostrophes inside words, never use one to close an earlier quote.
     private val QUOTING = Regex(
         """\b(?:said|says|say|saying|example|quote|quoted|repeat|phrase|called|heard|told me)\b|["“”‘«»]|(?<!\p{L})['’]|['’](?!\p{L})""",
@@ -63,14 +63,23 @@ object FeltOff {
     fun complaint(text: String, overReply: Boolean = false) =
         COMPLAINT.matches(tidy(text)) || overReply && OVER_REPLY.matches(tidy(text))
     fun quoting(text: String) = QUOTING.containsMatchIn(text)
+    fun introducesQuote(text: String): Boolean {
+        val cues = QUOTING.findAll(text)
+        if (cues.any { it.value.length == 1 }) return true
+        val cue = cues.lastOrNull() ?: return false
+        return WORD.findAll(text, cue.range.last + 1).all {
+            it.value.lowercase() in LEAD_INS || it.value.equals(OWN_NAME, ignoreCase = true)
+        }
+    }
     // Only clear attribution can restore a spoken example. A fragment can only veto the mark.
     private const val VERB = "(?:is|was|were|are|as)"
     private const val SUBJECT = "(?:that|she|he|they|I|you|we)"
     private const val ARTICLE = "(?:the|an?|my|your|his|her|their)"
+    private const val REPORTED = """$SUBJECT\s+(?:said|says|quoted|told me)"""
     private val ATTRIBUTION = Regex(
-        """^$VERB\s+(?:(?:$ARTICLE\s+)?(?:example|quote|phrase|words)|what)(?:\s+$SUBJECT\b|\s*$)""", RegexOption.IGNORE_CASE,
+        """^$REPORTED\s*$|^$VERB\s+(?:(?:$ARTICLE\s+)?(?:example|quote|phrase|words)|what)(?:\s+$SUBJECT\b|\s*$)""", RegexOption.IGNORE_CASE,
     )
-    private val CONTINUATION = Regex("""^(?:$VERB|$SUBJECT\s+(?:said|says|quoted)|example|quote|phrase)\b""", RegexOption.IGNORE_CASE)
+    private val CONTINUATION = Regex("""^(?:$VERB|$REPORTED|example|quote|phrase)\b""", RegexOption.IGNORE_CASE)
     private val FRAGMENT = Regex("""(?:$VERB(?:\s+(?:$ARTICLE|what))?|$SUBJECT)[.,…!]*""", RegexOption.IGNORE_CASE)
     private fun clause(text: String) = text.trimStart { it.isWhitespace() || it == ',' }.takeWhile { it !in ".,!;…" }
     fun attribution(text: String) = clause(text).let { '?' !in it && ATTRIBUTION.containsMatchIn(it) && quoting(it) }
@@ -95,7 +104,7 @@ object FeltOff {
      */
     private fun markerStart(text: String, radioAt: Int): Int? {
         val prefix = text.substring(0, radioAt)
-        if (quoting(prefix)) return null
+        if (introducesQuote(prefix)) return null
         var words = WORD.findAll(text.substring(0, radioAt)).toList()
         var start = radioAt
         // "Cockpit Radio" is the app's own name: it counts as "Radio", and comes off with it.

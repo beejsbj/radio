@@ -76,9 +76,9 @@ class PrivateFeelTest {
 
     @Test fun onlyAnAttributedExampleCanPutTheShortcutBackInTheTurn() {
         val question = "Is my train on time?"
-        val example = "is the example she gave me"
+        val examples = listOf("is the example she gave me", "she said.")
         for (mode in modes) for (hit in listOf(null, 2_200L, 2_650L))
-            for (split in listOf(false, true)) for (next in listOf(question, example)) {
+            for (split in listOf(false, true)) for (next in examples + question) {
                 val call = call(mode)
                 if (split) call.burooj.says("Radio,", 100, 700, TurnModelSays.Incomplete)
                 call.burooj.says(if (split) "that felt off" else "Radio, that felt off", 1_000, 2_000)
@@ -87,7 +87,7 @@ class PrivateFeelTest {
                 call.run(untilMs = 9_000)
                 assertEquals(if (next == question) listOf(hit ?: 2_550L) else emptyList(), call.marks.map { it.at })
                 val sent = call.backend.received.map { it.text } + call.liveVoice.received.map { it.second }
-                assertEquals(if (next == question) question else "Radio, that felt off $example", sent.single())
+                assertEquals(if (next == question) question else "Radio, that felt off $next", sent.single())
             }
     }
 
@@ -135,7 +135,7 @@ class PrivateFeelTest {
     }
 
     @Test fun quotedAndOtherVoiceDoNotMarkEvenWithSpotter() {
-        val examples = listOf("Radio, that felt off is the example she gave me.",
+        val examples = listOf("Radio, that felt off is the example she gave me.", "Radio, that felt off, she said.",
             "She said, “Radio, that felt off”", "She said, rodeo that felt off", "“rodeo that felt off.”")
         for (example in examples) for (hit in listOf(2_200L, 2_650L)) {
             val call = call(CallMode.Direct)
@@ -307,9 +307,14 @@ class PrivateFeelTest {
     }
 
     @Test fun aQuotedLeadInBeforeAPauseCannotMakeAMarkOrGiveConsent() {
-        val example = "Radio, that felt off is the example she gave me."
-        assertEquals(example to false, FeltOff.strip(example))
-        assertEquals(0, FeltOff.splitAt("Radio", example.substringAfter(", ")))
+        for (example in listOf("Radio, that felt off is the example she gave me.", "Radio, that felt off, she said.")) {
+            assertEquals(example to false, FeltOff.strip(example))
+            assertEquals(0, FeltOff.splitAt("Radio", example.substringAfter(", ")))
+        }
+        for (report in listOf("I heard an echo.", "Can you repeat that?", "There was an echo.")) {
+            assertEquals(report to true, FeltOff.strip("$report Radio, that felt off."))
+            assertFalse(FeltOff.introducesQuote(report))
+        }
         assertEquals("Spell “Otto”." to true, FeltOff.strip("Radio, that felt off. Spell “Otto”."))
         for (pause in listOf(",", ".")) assertEquals("can you repeat that?" to true, FeltOff.strip("Radio, that felt off$pause can you repeat that?"))
         for (lead in listOf("She said, hey", "She said…", "She said...", "“One moment.", "‘I’m ready.", "'I'm ready."))
