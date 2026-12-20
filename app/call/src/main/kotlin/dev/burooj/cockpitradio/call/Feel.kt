@@ -74,14 +74,14 @@ object FeltOff {
     private const val ARTICLE = "(?:the|an?|my|your|his|her|their)"
     private const val REPORTED = """$SUBJECT\s+(?:said|says|quoted|told me)"""
     private val ATTRIBUTION = Regex(
-        """^$REPORTED\s*$|^$VERB\s+(?:(?:$ARTICLE\s+)?(?:example|quote|phrase|words)|what)(?:\s+$SUBJECT\b|\s*$)""", RegexOption.IGNORE_CASE,
+        """^$REPORTED\s*$|^$VERB\s+(?:(?:$ARTICLE\s+)?(?:example|quote|phrase|words)(?:\s+$SUBJECT\b|\s*$)|what\s+$REPORTED\b)""", RegexOption.IGNORE_CASE,
     )
     private val CONTINUATION = Regex("""^(?:$VERB|$REPORTED|example|quote|phrase)\b""", RegexOption.IGNORE_CASE)
     private val FRAGMENT = Regex("""(?:$VERB(?:\s+(?:$ARTICLE|what))?|$SUBJECT)[.,…!]*""", RegexOption.IGNORE_CASE)
     private fun clause(text: String) = text.trimStart { it.isWhitespace() || it == ',' }.takeWhile { it !in ".,!;…" }
-    fun attribution(text: String) = clause(text).let { '?' !in it && ATTRIBUTION.containsMatchIn(it) && quoting(it) }
+    fun attribution(text: String) = clause(text).let { '?' !in it && ATTRIBUTION.containsMatchIn(it) }
     fun ambiguous(text: String) = clause(text).let {
-        FRAGMENT.matches(it.trim()) || '?' !in it && CONTINUATION.containsMatchIn(it) && quoting(it)
+        attribution(it) || FRAGMENT.matches(it.trim()) || '?' !in it && CONTINUATION.containsMatchIn(it) && quoting(it)
     }
     private fun attributed(text: String, match: MatchResult): Boolean {
         val tail = text.substring(match.range.first + match.value.trimEnd { !it.isLetter() }.length)

@@ -203,7 +203,7 @@ class CallEngine(private val callId: String) {
     private var consentAfter = Long.MIN_VALUE
     private var phraseStart = Long.MIN_VALUE
     private var placedEnd: Long? = null
-    private var incompleteAt: Long? = null
+    private val incompleteEnds = ArrayDeque<Long>()
     private var completeAt: Long? = null
     private class WordsRequest(val startedAt: Long, val endedAt: Long, val liveTurnId: String?)
     private var pendingWords: WordsRequest? = null
@@ -390,7 +390,11 @@ class CallEngine(private val callId: String) {
     // Hold only a timestamp and Live turn id. A refusal consumes the original target.
     private fun settleWords(event: CallEvent): List<CallAction> {
         if (event is CallEvent.TurnModelVerdict) {
-            if (event.complete) completeAt = event.pausedAt else incompleteAt = event.pausedAt
+            if (event.complete) completeAt = event.pausedAt else {
+                // The next verdict can arrive before its transcript. Keep the preceding pause too.
+                if (incompleteEnds.size == 16) incompleteEnds.removeFirst()
+                incompleteEnds.addLast(event.pausedAt)
+            }
         }
         if (event is CallEvent.Connectivity || event is CallEvent.PhoneHold || event is CallEvent.TalkReleased)
             consentAfter = maxOf(consentAfter, event.at)
@@ -399,7 +403,7 @@ class CallEngine(private val callId: String) {
         val cancel = event is CallEvent.SpeechStarted || event is CallEvent.SpeechSegment ||
             event is CallEvent.KeywordHit || event is CallEvent.TalkReleased || event is CallEvent.PhoneHold ||
             event is CallEvent.EndRequested || event is CallEvent.Connectivity && !event.online ||
-            incompleteAt == request.endedAt || !canIncludeWords()
+            request.endedAt in incompleteEnds || !canIncludeWords()
         if (!cancel && !due) return emptyList()
         pendingWords = null
         val finished = settings.endOfTurn == EndOfTurnMethod.Pause || completeAt == request.endedAt
@@ -816,7 +820,7 @@ class CallEngine(private val callId: String) {
         val previous = lastStretch?.takeIf { event.startedAt - it.endedAt in 0..FeltOff.SPLIT_GAP_MS }?.transcript
         val verified = gate != null && event.ownVoice == OwnVoice.Burooj
         val ambiguous = quoting || event.startedAt <= discardedThrough
-        val unfinished = previous != null && incompleteAt == lastStretch?.endedAt && !previous.trimEnd().endsWith('?')
+        val unfinished = previous != null && incompleteEnds.any { it == lastStretch?.endedAt } && !previous.trimEnd().endsWith('?')
         val standalone = !ambiguous && !unfinished && handsFree.pending().isBlank()
         val include = !quoting && FeltOff.includeWords(event.transcript)
         val interrupted = waits.replyAt(event.startedAt, "otto")
@@ -837,7 +841,7 @@ class CallEngine(private val callId: String) {
             if (include) {
                 val resumed = speechStartedAt?.let { it >= event.endedAt } == true
                 val control = if (verified && !wordsBlocked && standalone && separateRequest && !resumed &&
-                    incompleteAt != event.endedAt && canIncludeWords()) {
+                    event.endedAt !in incompleteEnds && canIncludeWords()) {
                     pendingWords = WordsRequest(event.startedAt, event.endedAt, liveTurns.firstOrNull()?.takeIf { it.heard }?.id)
                     CallAction.ScheduleTick(event.endedAt + FeltOff.SPLIT_GAP_MS + 1)
                 } else CallAction.IncludeFeedbackWords(false, null, event.startedAt)
@@ -853,7 +857,9 @@ class CallEngine(private val callId: String) {
         }
         // "Radio, that felt off" comes off the stretch before any turn rule sees it (T-214), and
         // a start of it the last stretch ended with comes off the turn's words too.
-        val suppressed = ambiguous || event.ownVoice == OwnVoice.SomeoneElse || event.ownVoice == OwnVoice.Unjudged
+        // Test the boundary before stripping anything. A split shortcut can complete its own first half.
+        val continued = unfinished && previous != null && FeltOff.splitAt(previous, event.transcript) == 0
+        val suppressed = ambiguous || continued || event.ownVoice == OwnVoice.SomeoneElse || event.ownVoice == OwnVoice.Unjudged
         var (text, marked) = if (suppressed) event.transcript to false else FeltOff.strip(event.transcript)
         val before = previous.takeUnless { suppressed }
         var split = 0
@@ -864,12 +870,9 @@ class CallEngine(private val callId: String) {
                 marked = true
             }
         }
-        if (unfinished && split == 0 && marked) {
-            unclearMark = true
-            marked = false
-        }
-        if (ambiguous || FeltOff.introducesQuote(text)) quotedThrough = maxOf(quotedThrough, consentAfter)
-        val midSentence = suppressed || !marked && (unfinished || FeltOff.quoting(event.transcript) || FeltOff.saidMidSentence(event.transcript) ||
+        if (continued) unclearMark = true
+        if (ambiguous || continued || FeltOff.introducesQuote(text)) quotedThrough = maxOf(quotedThrough, consentAfter)
+        val midSentence = suppressed || !marked && (FeltOff.quoting(event.transcript) || FeltOff.saidMidSentence(event.transcript) ||
             before != null && FeltOff.saidMidSentence("$before ${event.transcript}"))
         // A pause inside the marker cannot make new words eligible. Keep spotter timing on the current stretch.
         val saidAt = if (split > 0) checkNotNull(lastStretch).startedAt else event.startedAt

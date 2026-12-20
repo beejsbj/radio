@@ -308,31 +308,18 @@ class FeedbackOutboxTest {
         assertEquals(listOf("fb_m1.json"), filesIn())
     }
 
-    @Test fun `a refusal that can't change is Failed at once, with its metadata gone`() = runTest {
-        val link = link()
-        link.refuse = BackendException.Http(413, "too large")
-        val box = outbox(link)
+    @Test fun permanentRefusalRemovesMetadata() = refusedTap(413, 10 * minute, FeedbackState.Failed, 1)
+    @Test fun serverErrorRetriesWithBackoff() = refusedTap(503, minute, FeedbackState.Pending, 4)
 
+    private fun refusedTap(code: Int, duration: Long, state: FeedbackState, attempts: Int) = runTest {
+        val link = link().apply { refuse = BackendException.Http(code, "synthetic refusal") }
+        val box = outbox(link)
         box.enqueue(tap())
         runCurrent()
-        pass(10 * minute)
-
-        assertEquals(listOf(status("fb_t1", FeedbackKind.Tap, FeedbackState.Failed)), box.statuses.value)
-        assertEquals("not tried again", 1, link.attempts.size)
-        assertFalse(onDisk().contains("settings"))
-    }
-
-    @Test fun `a server error is tried again, each wait longer, and stays pending`() = runTest {
-        val link = link()
-        link.refuse = BackendException.Http(503, "busy")
-        val box = outbox(link)
-
-        box.enqueue(tap())
-        runCurrent()
-        pass(minute)
-
-        assertEquals(FeedbackState.Pending, box.statuses.value.single().state)
-        assertEquals("at 0 s, 2 s, 12 s and 42 s", 4, link.attempts.size)
+        pass(duration)
+        assertEquals(listOf(status("fb_t1", FeedbackKind.Tap, state)), box.statuses.value)
+        assertEquals(attempts, link.attempts.size) // 503 retries at 2 s, 12 s and 42 s.
+        assertEquals(state == FeedbackState.Pending, onDisk().contains("settings"))
     }
 
     @Test fun `an intake from before T-310 gets the T-214 shape, at once, and the outbox remembers across a restart`() = runTest {

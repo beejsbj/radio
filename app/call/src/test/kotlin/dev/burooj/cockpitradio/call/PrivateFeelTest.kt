@@ -77,7 +77,7 @@ class PrivateFeelTest {
 
     @Test fun onlyTheCallersAttributionCanPutTheShortcutBackInTheTurn() {
         val question = "Is my train on time?"
-        val examples = listOf("is the example she gave me", "she said.")
+        val examples = listOf("is the example she gave me", "she said.", "were the words she used")
         for (mode in modes) for (hit in listOf(null, 2_200L, 2_650L)) for (split in listOf(false, true))
             for (other in listOf(false, true)) for (next in examples + listOf(question, null)) {
                 val call = call(mode)
@@ -280,13 +280,14 @@ class PrivateFeelTest {
     @Test fun complaintsYieldImmediatelyEvenOfflineAndOnlyUnquotedOnesMarkTheMoment() {
         val phrases = listOf("Otto, you keep cutting me off!", "You keep cutting me off.", "Radio, that felt off")
         val scenarios = listOf(7_550L, 9_000L, 9_001L).flatMap { listOf(it to null, it to "whole") } +
-            listOf("split", "unjudged", "blank", "question").map { 7_550L to it }
+            listOf("split", "unjudged", "blank", "question", "words").map { 7_550L to it }
         for (mode in modes) for (text in phrases) for ((at, quote) in scenarios) {
             val call = answering(mode)
             if (mode == CallMode.Direct) call.at(5_000) { CallEvent.Connectivity(it, online = false) }
             call.burooj.stretch(text, 6_000, 7_000, voice = OwnVoice.Burooj).forEach { (t, make) ->
                 call.at(if (t == 7_550L) at else t, make)
             }
+            if (quote == "words") call.burooj.says("were the words she used", 7_700, 9_200)
             if (quote == "whole") call.burooj.says("is the example she gave me", 7_700, 9_200)
             if (quote == "question") call.burooj.says("is the example she gave me. How should I reply?", 7_700, 10_500)
             if (quote in listOf("split", "unjudged", "blank")) {
@@ -312,13 +313,16 @@ class PrivateFeelTest {
     @Test fun repeatRequestAndQuotationStayDistinctAcrossPauses() {
         val prompt = "Repeat after me:"
         val marker = "Radio, that felt off."
-        for (mode in modes) for (lead in listOf(prompt, "Can you repeat that?")) for (split in listOf(false, true)) {
+        for (mode in modes) for (lead in listOf(prompt, "Can you repeat that?", "Otto, my line was")) for (parts in 1..3) {
             val call = call(mode)
-            if (split) call.burooj.says(lead, 1_000, 2_000, TurnModelSays.Incomplete)
-            call.burooj.says(if (split) marker else "$lead $marker", 2_700, 3_800)
+            if (parts > 1) call.burooj.says(lead, 1_000, 2_000, TurnModelSays.Incomplete)
+            if (parts == 3) {
+                call.burooj.says("Radio,", 2_700, 3_700, TurnModelSays.Incomplete)
+                call.burooj.says("that felt off.", 4_400, 5_400)
+            } else call.burooj.says(if (parts == 2) marker else "$lead $marker", 2_700, 3_800)
             call.run(untilMs = 9_000)
-            if (lead == prompt) assertTrue(call.marks.isEmpty()) else assertFalse(call.marks.single().verified)
-            assertEquals(if (lead == prompt) "$lead $marker" else lead, call.sent.joinToString(" "))
+            if (lead.endsWith("?")) assertFalse(call.marks.single().verified) else assertTrue(call.marks.isEmpty())
+            assertEquals(if (lead.endsWith("?")) lead else "$lead $marker", call.sent.joinToString(" "))
         }
     }
 
@@ -355,8 +359,13 @@ class PrivateFeelTest {
         for (mode in modes) for (lead in leads + unfinished) for (voice in listOf(OwnVoice.Unjudged, OwnVoice.Burooj)) {
             val call = answering(mode, BargeInStyle.Off)
             call.burooj.says(lead, 6_000, 7_000, if (lead == unfinished || lead.endsWith(":")) TurnModelSays.Incomplete else TurnModelSays.Complete)
-            call.burooj.says("Radio, that felt off", 7_700, 8_700)
-            call.burooj.says("Include what we just said", 9_400, 10_400)
+            if (lead == unfinished && voice == OwnVoice.Burooj) {
+                call.burooj.says("Radio", 7_700, 8_700)
+                call.burooj.says("that felt off", 9_400, 10_400)
+            } else {
+                call.burooj.says("Radio, that felt off", 7_700, 8_700)
+                call.burooj.says("Include what we just said", 9_400, 10_400)
+            }
             call.burooj.stretch(lead, 13_000, 14_000, voice = voice).forEach { (t, make) -> call.at(t, make) }
             if (voice == OwnVoice.Burooj)
                 call.burooj.stretch("", 14_700, 15_100, voice = OwnVoice.Unjudged).forEach { (t, make) -> call.at(t, make) }
