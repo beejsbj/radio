@@ -13,6 +13,7 @@ import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallEngine
 import dev.burooj.cockpitradio.call.CallEvent
 import dev.burooj.cockpitradio.call.CallMode
+import dev.burooj.cockpitradio.call.Cue
 import dev.burooj.cockpitradio.call.EndReason
 import dev.burooj.cockpitradio.call.JudgeAnswer
 import dev.burooj.cockpitradio.call.LiveRefusal
@@ -323,6 +324,10 @@ class HandOffSendTest {
     @Test fun anUnreadableFrameCannotCertifyTheDraft() = replay("complete", 1, damage = "frame")
     @Test fun unreadableWithdrawalCannotCertifyTheDraft() = replay("complete", 1, damage = "message.deleted")
 
+    @Test fun unreadableWithdrawalWithoutACursorStillBreaksEvidence() = replay("complete", 1, damage = "cursor")
+    @Test fun unreadableCorrectionWithoutACursorStillBreaksEvidenceInDirect() =
+        replay("complete", 1, direct = true, damage = "cursor")
+
     private fun replay(
         header: String?, after: Long, direct: Boolean = false, restart: Boolean = false,
         freshStart: Boolean = false, epoch: String = "e", damage: String? = null,
@@ -345,6 +350,7 @@ class HandOffSendTest {
             val correction = when (damage) {
                 "message.completed" -> frame(4, damage, """"message_id":"${if (direct) "other" else "draft"}","text":false""")
                 "id" -> frame(4, "message.completed", """"message_id":17,"text":"Correction."""")
+                "cursor" -> "id: bad\nevent: message.${if (direct) "completed" else "deleted"}\ndata: {broken\n\n"
                 "frame" -> "id: 4\nevent: message.deleted\ndata: {broken\n\n"
                 "message.deleted" -> frame(4, damage, """"message_id":null""")
                 else -> ""
@@ -800,6 +806,50 @@ class HandOffSendTest {
         assertEquals("Otto says: Added milk.", spoken.last())
         assertEquals(2, spoken.size)
         assertEquals(1, sends.size)
+    }
+
+    @Test fun aForeignStartCannotBeTreatedAsAMissedStart() = foreignStart(false)
+    @Test fun aForeignStartStillOwnsTheRunInDirect() = foreignStart(true)
+
+    private fun foreignStart(direct: Boolean) {
+        report(loseResponse())
+        ask("eggs")
+        if (direct) step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        start(client = "other")
+        message("Added milk.")
+        finish(client = first)
+        start() // A repeated start with our ID cannot rewrite the owner either.
+        finish(client = first)
+        assertTrue(marked.isEmpty())
+        assertEquals(1, sends.size)
+        val line = if (direct) actions.filterIsInstance<CallAction.Speak>().single().text else spoken.single()
+        assertTrue(line, "check before repeating" in line)
+    }
+
+    @Test fun aConflictingStartInvalidatesAReportWaitingBehindTalk() {
+        report(send())
+        start()
+        step(CallEvent.TalkPressed(++now))
+        message("Added milk.")
+        finish()
+        start(client = "other")
+        step(CallEvent.TalkReleased(++now))
+        step(CallEvent.EndOfTurn(++now))
+        assertTrue(marked.isEmpty())
+        assertTrue(spoken.single().contains("check before repeating"))
+    }
+
+    @Test fun aVerifiedRefusalAfterFallbackIsNeverPrefacedWithDone() {
+        report(send())
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        start()
+        report(RunEvent.Tool("otto", "a", "list", false))
+        message("The list refused the change.")
+        finish()
+        val cues = actions.filterIsInstance<CallAction.PlayCue>().map { it.cue }
+        assertTrue(Cue.Working in cues)
+        assertFalse(Cue.Done in cues)
+        assertTrue((marked.single() as CallAction.Speak).text.contains("refused"))
     }
 
     @Test fun aCompletionWithBothIdsCanRecoverAMissedStart() {
