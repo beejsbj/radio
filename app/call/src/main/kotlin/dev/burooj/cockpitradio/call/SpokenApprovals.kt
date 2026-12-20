@@ -82,13 +82,19 @@ class SpokenApprovals internal constructor(
         val bot: CallBot, val text: String, val cue: Cue? = null, val reading: Asking? = null,
         val cardId: String? = null, val report: Report? = null, val end: Corrections.End? = null,
         var quote: RunEvent.BotMessage? = null, val guidance: String = "",
+        val stop: ReplacedRun? = null,
     ) {
         // A second finish can arrive during a phone hold, even after the job left the queue.
-        val stopNotice get() = text == Corrections.SIGNALLED || (text == Corrections.STOPPED && end?.disputed != true)
-        fun words() = when {
-            end?.disputed == true -> Corrections.finished(null)
-            else -> quote?.let { Corrections.finished(it.text) } ?: text
-        } + guidance
+        val stopNotice get() = text == Corrections.SIGNALLED ||
+            (text == Corrections.STOPPED && stop?.rival != true && end?.disputed != true)
+
+        fun words(): String {
+            if (stop?.rival == true) return if (report == null) Corrections.UNKNOWN
+                else Corrections.UNKNOWN + " " + Corrections.askAgain(bot)
+            val result = if (end?.disputed == true) Corrections.finished(null)
+                else quote?.let { Corrections.finished(it.text) } ?: text
+            return result + guidance
+        }
     }
 
     /** An answer sent, waiting for the stream to say its card closed. */
@@ -103,7 +109,7 @@ class SpokenApprovals internal constructor(
     private var asking: Asking? = null
     /** Keep the next reply private even if the interrupted card closes during recognition. */
     private var interruptedCardId: String? = null
-    private var retiredReading = false
+    private var retiredAt: Long? = null
     private val waiting = ArrayDeque<Card>()
     private val lines = ArrayDeque<Line>()
 
@@ -114,7 +120,10 @@ class SpokenApprovals internal constructor(
     private class CardRun(val id: String, val client: String?)
     private val cardTurns = mutableMapOf<String, CardRun>()
     private val superseded = mutableSetOf<Pair<String, String>>()
-    private val supersededClients = mutableSetOf<Pair<String, String>>()
+    private class ReplacedRun(val id: String?) {
+        var rival = false
+    }
+    private val supersededClients = mutableMapOf<Pair<String, String>, ReplacedRun>()
     private val awaitingRunId = mutableMapOf<String, MutableSet<String>>()
     // Resolving the old stop cannot by itself validate another card
     // that was waiting while the stop had no run ID.
@@ -207,14 +216,15 @@ class SpokenApprovals internal constructor(
     }
 
     /** Consume that turn without ever taking its words. Only a fresh reading can take another answer. */
-    internal fun reaskAfterRoomSpeech(at: Long, spokenFrom: Long?): List<CallAction>? {
+    internal fun reaskAfterRoomSpeech(at: Long, spokenFrom: Long?, farewell: Boolean = false): List<CallAction>? {
         // A retired prompt can still have speech in recognition. Only an
         // answer begun after a fresh reading can pass this guard. A room
         // interruption always consumes a turn, even across a new reading.
-        if (retiredReading) {
-            retiredReading = false
+        retiredAt?.let { retired ->
+            retiredAt = null
             val heard = asking?.heardAt
-            if (interruptedCardId == null && (heard == null || spokenFrom == null || spokenFrom < heard))
+            val freshBye = farewell && spokenFrom != null && spokenFrom > retired
+            if (!freshBye && interruptedCardId == null && (heard == null || spokenFrom == null || spokenFrom < heard))
                 return emptyList()
         }
         val interrupted = interruptedCardId ?: return null
@@ -343,21 +353,22 @@ class SpokenApprovals internal constructor(
     // A reset leaves the original ID unresolved. Only the engine can establish
     // that this card belongs to a different active run of the same bot.
     private fun identified(bot: String, card: String): Boolean {
+        val run = cardTurns[card] ?: return card !in needsOwner
+        if (bot to run.id in superseded) return false
         if (card !in needsOwner) return true
-        val run = cardTurns[card] ?: return false
         return currentRun(bot, run.id, open[card]?.second ?: return false, run.client)
     }
 
     // A later claim can change the owner while the prompt plays or a
     // yes is being judged. Discard that reading and its judge question.
     internal fun recheckOwner(at: Long, bot: String): List<CallAction> {
-        if (needsOwner.isEmpty()) return emptyList()
+        if (needsOwner.isEmpty() && superseded.isEmpty()) return emptyList()
         val a = asking
         if (a != null && a.card.bot.id == bot && !identified(bot, a.card.id)) {
             asking = null
             lines.removeAll { it.reading === a }
-            if (a.readAt != null && a.judging == null) retiredReading = true
-            waiting.addFirst(a.card)
+            if (a.readAt != null && a.judging == null) retiredAt = at
+            if (cardTurns[a.card.id]?.let { bot to it.id in superseded } != true) waiting.addFirst(a.card)
         }
         return next(at)
     }
@@ -421,7 +432,7 @@ class SpokenApprovals internal constructor(
             a.readId = id
             a.readLocked = noOnly != null
         }
-        if (speech != null && line.end != null) {
+        if (speech != null && (line.end != null || line.stop != null)) {
             // Keep the same report and guidance through synthesis. Only the version
             // that actually starts belongs in the transcript.
             val append = actions.filterIsInstance<CallAction.AppendTranscript>().singleOrNull()
@@ -592,7 +603,7 @@ class SpokenApprovals internal constructor(
      */
     internal fun replaced(at: Long, botId: String, client: String, turnId: String?): List<CallAction> {
         replaced[botId] = at
-        supersededClients += botId to client
+        supersededClients[botId to client] = ReplacedRun(turnId)
         if (turnId == null) {
             // Hold tagged cards until a start or completion identifies this job.
             awaitingRunId.getOrPut(botId) { mutableSetOf() }.add(client)
@@ -618,6 +629,20 @@ class SpokenApprovals internal constructor(
         return next(at)
     }
 
+    /** A late claimant can have an older plugin's card with only a run ID.
+     * Keep the original stop binding after settlement, through the first audio write. */
+    internal fun rivalRun(bot: String, client: String, id: String): Boolean {
+        val original = supersededClients[bot to client] ?: return false
+        if (original.id == null || original.id == id) return false
+        original.rival = true
+        superseded += bot to id
+        fun matches(card: Card) = card.bot.id == bot && cardTurns[card.id]?.id == id
+        waiting.removeAll(::matches)
+        lines.removeAll { it.bot.id == bot && it.cardId != null && cardTurns[it.cardId]?.id == id }
+        if (stoppedCard?.card?.let(::matches) == true) stoppedCard = null
+        return true
+    }
+
     internal val hasReplacements get() = replaced.isNotEmpty()
 
     internal fun staleAnswer(at: Long, bot: CallBot, text: String): Boolean {
@@ -640,8 +665,10 @@ class SpokenApprovals internal constructor(
     }
 
     /** Say [text] as [bot] once the call is quiet, one line at a time with the cards' own (T-313). */
-    internal fun tell(bot: CallBot, text: String, quote: RunEvent.BotMessage? = null, end: Corrections.End? = null) {
-        lines.addLast(Line(bot, text, quote = quote, end = end))
+    internal fun tell(
+        bot: CallBot, text: String, quote: RunEvent.BotMessage? = null, end: Corrections.End? = null, target: String? = null,
+    ) {
+        lines.addLast(Line(bot, text, quote = quote, end = end, stop = target?.let { supersededClients[bot.id to it] }))
     }
 
     internal fun hasQuote(matches: (RunEvent.BotMessage) -> Boolean) =
@@ -673,7 +700,8 @@ class SpokenApprovals internal constructor(
         val report = Report(target, recovery)
         reports[bot.id] = report
         lines.addLast(Line(bot, outcome, report = report, end = end,
-            quote = quote, guidance = " $guidance"))
+            quote = quote, guidance = " $guidance",
+            stop = target?.takeUnless { recovery }?.let { supersededClients[bot.id to it] }))
     }
 
     internal fun heardReport(botId: String, target: String): Long? =

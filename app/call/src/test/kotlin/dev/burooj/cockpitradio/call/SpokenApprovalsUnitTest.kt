@@ -62,8 +62,30 @@ class SpokenApprovalsUnitTest {
         cards.otherVoice()
         cards.closed(4_000, "otto", "previous", null)
         val heard = readOut(5_000)
-        assertTrue(cards.reaskAfterRoomSpeech(heard + 500, heard + 200)!!.isEmpty())
+        assertTrue(cards.reaskAfterRoomSpeech(heard + 500, heard + 200, farewell = true)!!.isEmpty())
         assertEquals(null, cards.reaskAfterRoomSpeech(heard + 1_000, heard + 800))
+    }
+
+    @Test fun aLegacyCardCanLoseItsRunWhileYesIsBeingJudged() {
+        cards.replaced(100, "otto", "email", "old")
+        cards.requested(200, otto, approval("late").copy(turnId = "rival"))
+        val heard = readOut(500)
+        val judge = cards.heard(heard + 500, "yes", heard + 200)!!.filterIsInstance<CallAction.AskJudge>().single()
+        assertTrue(cards.rivalRun("otto", "email", "rival"))
+        cards.recheckOwner(heard + 600, "otto")
+        assertTrue(cards.judged(heard + 700, judge.questionId, JudgeAnswer.YesOrNo.Yes)!!.isEmpty())
+        cards.requested(heard + 800, otto, RunEvent.QuestionAsked("otto", "which", "Which one?", turnId = "rival"))
+        cards.requested(heard + 900, otto, approval("timer").copy(turnId = "other"))
+        assertTrue(cards.quiet(heard + 1_000).filterIsInstance<CallAction.Speak>().single().text.contains("timer"))
+    }
+
+    @Test fun aFreshFarewellCanEndTheCallAfterARetiredReading() {
+        cards.replaced(100, "otto", "email", "old")
+        cards.requested(200, otto, approval("late").copy(turnId = "rival"))
+        readOut(500)
+        cards.rivalRun("otto", "email", "rival")
+        cards.recheckOwner(4_000, "otto")
+        assertEquals(null, cards.reaskAfterRoomSpeech(6_000, 5_500, farewell = true))
     }
 
     @Test fun aSecondRunForTheReplacedRequestCannotAskForAnAnswer() {

@@ -155,7 +155,7 @@ class CorrectionAdmissionTest {
     private fun deadline(
         start: Long = 24_000, effect: Long = 35_000, reject: Boolean = false,
         changeAt: Long = 20_000, reply: String = "Done.", afterFallback: Boolean = false,
-        timerStart: Long = 80, timerEffect: Long = 29_000,
+        timerStart: Long = 80, timerEffect: Long = 29_000, locked: Boolean = true,
     ) = CallTimeline(CallEngine("deadline")).apply {
         judge = FallbackJudge(Judge { q ->
             if (reject && q is JudgeQuestion.Addressed && q.transcript == changed) JudgeAnswer.Addressed(null, toABot = false)
@@ -167,7 +167,7 @@ class CorrectionAdmissionTest {
         burooj.checksVoice = true
         val mode = if (afterFallback) CallMode.Live else CallMode.Direct
         at(0) { CallEvent.CallStarted(it, otto, mode, CallSettings(handsFree = true),
-            roster = listOf(otto, rose), ownVoice = true, startedLocked = true) }
+            roster = listOf(otto, rose), ownVoice = true, startedLocked = locked) }
         ticks(untilMs = 225_000)
         val offset = if (afterFallback) 15_000L else 0L
         if (afterFallback) {
@@ -203,6 +203,28 @@ class CorrectionAdmissionTest {
             val reports = call.speaker.spoken.map { it.text }.filter { it.endsWith(Corrections.askAgain(otto)) }
             assertEquals(listOf(expected + " " + Corrections.askAgain(otto)), reports)
             assertTrue(call.actions.none { it.value == CallAction.NoAnswer(otto, first) })
+        }
+    }
+
+    @Test fun aSecondClaimAfterInterruptionCannotKeepTheHeldStopOrApproveTheOldJob() {
+        for (fallback in listOf(false, true)) for (cardFirst in listOf(false, true)) {
+            val offset = if (fallback) 15_000L else 0L
+            val call = deadline(start = 21_000, afterFallback = fallback, locked = false)
+            call.backend.stopAnswerLost = true
+            call.at(offset + 25_200) { CallEvent.PhoneHold(it, true) }
+            // Original interruption at 25.30 s. The legacy card has no client ID.
+            call.at(offset + 25_400) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "another", first)) }
+            call.at(offset + (if (cardFirst) 25_350 else 25_450)) {
+                CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "late", "send stale email", turnId = "another"))
+            }
+            call.at(offset + 26_000) { CallEvent.PhoneHold(it, false) }
+            call.burooj.says("yes", offset + 43_000, offset + 43_800)
+            call.run(untilMs = offset + 49_000)
+            assertEquals(listOf((offset + 25_150) to first), call.backend.stopped)
+            assertTrue(call.speaker.spoken.none { "send stale email" in it.text || it.text.startsWith(Corrections.STOPPED) })
+            assertEquals(1, call.speaker.spoken.count { it.text == Corrections.UNKNOWN + " " + Corrections.askAgain(otto) })
+            assertTrue(call.backend.cardAnswers.isEmpty())
+            call.checkDispatch(original, timer)
         }
     }
 

@@ -475,9 +475,10 @@ class CallEngine(private val callId: String) {
     private fun recordOwner(key: Pair<String, String>, client: String?): Boolean {
         // The stop route addresses a run, not a client. A second run for
         // that client makes even an already-finished response ambiguous.
-        client?.let { corrections.of(it) }?.takeIf {
-            it.bot.id == key.first && it.turnId != null && it.turnId != key.second
-        }?.disputeTarget()
+        if (client != null && cards.rivalRun(key.first, client, key.second)) {
+            corrections.of(client)?.disputeTarget()
+            if (proposal?.target == client) proposal = null
+        }
         if (key !in runOwners) runOwners[key] = client
         if (runOwners[key] == client) return true
         disputeRun(key)
@@ -1853,11 +1854,12 @@ class CallEngine(private val callId: String) {
         cards.renewStopHold(spokenFrom ?: at, at)
         // The caller may be answering the other speaker. Keep this turn out of
         // the transcript, feedback, the judge and both send paths, even after fallback.
-        cards.reaskAfterRoomSpeech(at, spokenFrom)?.let { return it }
+        val isFarewell = Goodbye.isGoodbye(text, to, roster)
+        cards.reaskAfterRoomSpeech(at, spokenFrom, isFarewell)?.let { return it }
         if (unclearRecipient(text)) return repeatRecipient()
         // "Bye" ends the call; it is never sent to the bot (T-220). With a voice enrolled it is one more line
         // the own-voice gate must pass, or a goodbye to someone in the room would end the call (PR #8, round 3).
-        if (Goodbye.isGoodbye(text, to, roster)) {
+        if (isFarewell) {
             if (gate == null) return farewell(at, text)
             verdicts.add(JudgeQueue.Line(text, endedAt = at, speechEndedAt = speechEndedAt, quiet = quiet, farewell = true,
                 addressingText = addressingText))
@@ -2397,7 +2399,7 @@ class CallEngine(private val callId: String) {
         end: Corrections.End? = null,
     ): List<CallAction> {
         // A late result still matters, but cannot replace a newer warning or reopen old instructions.
-        if (correction.released || !correction.change) cards.tell(correction.bot, report, quote, end)
+        if (correction.released || !correction.change) cards.tell(correction.bot, report, quote, end, correction.target)
         else cards.reportChange(correction.bot, report, correction.target, offer = proposal?.target == correction.target,
             quote = quote, end = end)
         // Its run's later words, its reply included, are never spoken.
