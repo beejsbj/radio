@@ -650,13 +650,15 @@ class LiveSessionEngineTest {
     @Test fun localSynthesisFailureLeavesOneDirectReading() = resultRelay("synthesis")
     @Test fun localWriteFailureLeavesOneDirectReading() = resultRelay("write")
     @Test fun localDrainFailureLeavesOneDirectReading() = resultRelay("drain")
+    @Test fun firstWriteStillBlockedAfterPhoneResumeFallsBackOnce() = resultRelay("stalled")
+    @Test fun aReturnedWriteDoesNotTimeOutDuringPlayback() = resultRelay("completed", hold = Hold.LongPlayback)
 
     @Test fun phoneHoldBeforeTheFirstResultFrame() = resultRelay("completed", hold = Hold.BeforeAudio)
     @Test fun phoneHoldEndingWithTalkOpenKeepsTheResultWaiting() = resultRelay("completed", hold = Hold.ThenTalk)
     @Test fun phoneHoldBetweenResultFrames() = resultRelay("completed", hold = Hold.BetweenFrames)
     @Test fun phoneHoldDuringTheResultDrain() = resultRelay("completed", hold = Hold.DuringDrain)
 
-    private enum class Hold { BeforeAudio, ThenTalk, BetweenFrames, DuringDrain }
+    private enum class Hold { BeforeAudio, ThenTalk, BetweenFrames, DuringDrain, LongPlayback }
 
     private fun resultRelay(outcome: String, hold: Hold? = null, transcriptJson: String? = null) {
         says("Otto, add milk to my list")
@@ -674,7 +676,8 @@ class LiveSessionEngineTest {
             locallyRendered = ByteArray(LiveProtocol.SAMPLE_RATE / 5 + 2) { 1 }
             player.blockWrite = true
         }
-        player.block = hold == Hold.DuringDrain
+        player.block = hold == Hold.DuringDrain || hold == Hold.LongPlayback
+        player.stallBeforeSamples = outcome == "stalled"
         player.failWrite = outcome == "write"
         player.failDrain = outcome == "drain"
         if (outcome == "synthesis") locallyRendered = null
@@ -691,6 +694,11 @@ class LiveSessionEngineTest {
                     relay(1)
                     if (player.block) check(player.draining.await(5, TimeUnit.SECONDS))
                     if (player.blockWrite) check(player.writing.await(5, TimeUnit.SECONDS))
+                }
+                if (hold == Hold.LongPlayback) {
+                    now += 32_000
+                    handle(CallEvent.Tick(now))
+                    assertTrue(switches.isEmpty())
                 }
                 handle(CallEvent.PhoneHold(++now, held = true))
                 val before = player.writes
@@ -716,6 +724,26 @@ class LiveSessionEngineTest {
             assertEquals(listOf("Checking.", "Otto says: Added milk."), answers)
             provider.socket.close(1011, null)
             relay(1)
+        } else if (outcome == "stalled") {
+            relay(1) // Feedback already belongs to the reading. No samples have been accepted.
+            check(player.writing.await(5, TimeUnit.SECONDS))
+            val before = player.writes
+            handle(CallEvent.PhoneHold(++now, held = true))
+            now += 32_000
+            handle(CallEvent.Tick(now))
+            assertTrue(switches.isEmpty() && direct.isEmpty())
+            handle(CallEvent.PhoneHold(++now, held = false))
+            now += 29_999
+            handle(CallEvent.Tick(now))
+            assertTrue(switches.isEmpty() && direct.isEmpty())
+            handle(CallEvent.Tick(++now))
+            assertEquals(listOf(CallMode.Direct), switches)
+            session.close() // CallRuntime closes Live on SwitchMode, releasing the stalled write.
+            check(player.closed.await(5, TimeUnit.SECONDS))
+            assertEquals(before, player.writes)
+            assertTrue(heard.isEmpty())
+            assertEquals(listOf("Checking."), answers)
+            assertEquals(listOf(listOf("Otto, add milk to my list", "Checking.")), exchanges)
         } else if (providerFails) {
             provider.send(audio())
             relay(1)
@@ -1011,13 +1039,16 @@ class LiveSessionEngineTest {
             if (complaint) {
                 assertEquals(id, actions.filterIsInstance<CallAction.StopPlayback>().single().liveTurnId)
                 session.stop(id)
+                assertEquals("stop must release the write", 0L, player.release.count)
             }
         } finally {
             player.release.countDown()
         }
         if (fallback) event(CallEvent.Playback(11_000, id, PlaybackState.Finished))
         else repeat(if (complaint) 1 else 2) {
-            event(CallEvent.LiveVoice(11_000L + it, checkNotNull(heard.poll(5, TimeUnit.SECONDS))))
+            val next = checkNotNull(heard.poll(5, TimeUnit.SECONDS))
+            if (complaint) assertEquals(LiveVoiceEvent.Speaking(false), next)
+            event(CallEvent.LiveVoice(11_000L + it, next))
         }
         event(CallEvent.Tick(13_000))
         val mark = actions.filterIsInstance<CallAction.MarkFeltOff>().single().mark
@@ -1121,12 +1152,19 @@ class LiveSessionEngineTest {
         @Volatile var writes = 0
         val writing = CountDownLatch(1)
         var blockWrite = false
+        var stallBeforeSamples = false
+        val closed = CountDownLatch(1)
         var failWrite = false
         var failDrain = false
         override fun write(pcm16: ByteArray, beforeWrite: () -> Unit, current: () -> Boolean) {
             if (!current()) return
             beforeWrite()
             check(!failWrite)
+            if (stallBeforeSamples) {
+                writing.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                if (!current()) return
+            }
             samples.write(pcm16)
             writes++
             if (blockWrite) {
@@ -1145,6 +1183,6 @@ class LiveSessionEngineTest {
             }
         }
         override fun stop() { release.countDown() }
-        override fun close() = Unit
+        override fun close() = closed.countDown()
     }
 }
