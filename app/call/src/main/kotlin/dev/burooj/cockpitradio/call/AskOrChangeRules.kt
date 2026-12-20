@@ -118,11 +118,10 @@ object AskOrChangeRules {
             // Check the whole turn before an opener or tag can turn the instruction
             // into an offer. A yes to passing it on cannot satisfy a future condition.
             if (DEFERRED.containsMatchIn(line) && !timingQuestion(words, called)) return AskVerdict.Choice
-            // "Ask Otto if…" is a lookup. For a conditional action we need
-            // a fresh request unless the condition is an ordinary availability check.
-            val condition = words.indexOfFirst { it == "if" || it == "whether" }
-            if (condition >= 0 && words.any { it in ACTION_WORDS && it !in LOOKS && it != "ask" } &&
-                !AVAILABILITY.matches(words.drop(condition).joinToString(" "))) return AskVerdict.Choice
+            // "Ask Otto if…" is a lookup. A yes cannot establish availability
+            // or satisfy any other condition attached to a write.
+            if (words.any { it == "if" || it == "whether" } &&
+                words.any { it in ACTION_WORDS && it !in LOOKS && it != "ask" }) return AskVerdict.Choice
         }
         if (needsSelection(sentences, called)) return AskVerdict.Choice
         val verdicts = sentences.map { said ->
@@ -175,15 +174,12 @@ object AskOrChangeRules {
         """\b(?:after|before|once|until|when|whenever|upon|following|unless|as soon as(?! possible$)|""" +
             """depending (?:on|upon)|(?:as|so) long as|the (?:moment|minute|instant)|on condition that)\b"""
     )
-    private val AVAILABILITY = Regex("""if the \p{L}+ is (?:open|closed|available)""")
 
     // An eligibility question about an unspecified booking and a time boundary
     // can still get an offer. Never treat an arbitrary clause as a time boundary.
     private fun timingQuestion(words: List<String>, names: Set<String>): Boolean {
         val question = open(words, names)
-        // A proposal ("maybe", "let's") and a compound bot name are tentative too.
-        return question.tentative && words.takeWhile { it != "cancel" }.any { it in QUESTION_OPENERS } &&
-            BOOKING_TIME.matches(question.words.joinToString(" "))
+        return question.interrogative && BOOKING_TIME.matches(question.words.joinToString(" "))
     }
 
     private val QUESTION_OPENERS = setOf("can", "could", "would", "will", "is")
@@ -620,7 +616,7 @@ object AskOrChangeRules {
     /** A sentence's [words] from its verb on, and which of the bots it may be said to it [named], if any. */
     private class Opened(
         val words: List<String>, val named: String?, val tentative: Boolean = false, val diverted: Boolean = false,
-        val payloadAt: Int = 0,
+        val payloadAt: Int = 0, val interrogative: Boolean = false,
     )
 
     /** An apparent address to somebody else after the bot can be a private aside. */
@@ -633,6 +629,7 @@ object AskOrChangeRules {
         var words = said
         var named: String? = null
         var tentative = false
+        var interrogative = false
         var otherRecipientAt: Int? = null
         while (true) {
             val proposal = TENTATIVE.firstOrNull { words.startsWith(*it) }
@@ -648,7 +645,11 @@ object AskOrChangeRules {
                 first == "," -> words.drop(1)
                 // Match the explicit "can you please" before the tentative "can you".
                 lead != null -> words.drop(lead.size)
-                proposal != null -> words.drop(proposal.size).also { tentative = true }
+                proposal != null -> words.drop(proposal.size).also {
+                    tentative = true
+                    // A name like "Will Power" and a proposal like "maybe" are not questions.
+                    interrogative = proposal.first() in QUESTION_OPENERS
+                }
                 first in names && named != null && first != named -> return Opened(emptyList(), null, diverted = true)
                 first in names -> words.drop(1).also { named = first }
                 // "tell Otto to add milk", "ask Rose to …", "get Otto to …": the ask is what follows "to".
@@ -669,7 +670,7 @@ object AskOrChangeRules {
                 // What is left, from the verb on; "let Otto know …" names him too.
                 else -> return Opened(words.filter { it != "," },
                     if (first == "let" && words.getOrNull(1) in names) words[1] else named, tentative,
-                    payloadAt = otherRecipientAt ?: (said.size - words.size))
+                    payloadAt = otherRecipientAt ?: (said.size - words.size), interrogative = interrogative)
             }
         }
     }
