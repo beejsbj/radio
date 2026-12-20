@@ -629,6 +629,17 @@ class SpokenApprovals internal constructor(
         return next(at)
     }
 
+    /** The same run can also be claimed by a different request, even
+     * after a restart cleared the engine's stream ownership records. */
+    internal fun disputeOwners(bot: String, id: String, claimant: String?, retire: (String) -> Unit) {
+        if (bot to id !in superseded) return
+        for ((key, run) in supersededClients) {
+            if (key.first != bot || run.id != id || key.second == claimant) continue
+            run.rival = true
+            retire(key.second)
+        }
+    }
+
     /** A late claimant can have an older plugin's card with only a run ID.
      * Keep the original stop binding after settlement, through the first audio write. */
     internal fun rivalRun(bot: String, client: String, id: String): Boolean {

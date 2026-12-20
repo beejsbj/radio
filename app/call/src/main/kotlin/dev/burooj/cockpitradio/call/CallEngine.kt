@@ -475,20 +475,25 @@ class CallEngine(private val callId: String) {
     private fun recordOwner(key: Pair<String, String>, client: String?): Boolean {
         // The stop route addresses a run, not a client. A second run for
         // that client makes even an already-finished response ambiguous.
-        if (client != null && cards.rivalRun(key.first, client, key.second)) {
-            corrections.of(client)?.disputeTarget()
-            if (proposal?.target == client) proposal = null
+        if (client != null && cards.rivalRun(key.first, client, key.second)) disputeStop(client)
+        if (key !in runOwners) {
+            runOwners[key] = client
+            cards.disputeOwners(key.first, key.second, client, ::disputeStop)
         }
-        if (key !in runOwners) runOwners[key] = client
         if (runOwners[key] == client) return true
         disputeRun(key)
         return false
     }
 
+    private fun disputeStop(target: String) {
+        corrections.of(target)?.disputeTarget()
+        if (proposal?.target == target) proposal = null
+    }
+
     private fun disputeRun(key: Pair<String, String>) {
         runOwners[key] = null
         runEnds[key]?.dispute()
-        corrections.byTurn(key.first, key.second)?.disputeTarget()
+        cards.disputeOwners(key.first, key.second, null, ::disputeStop)
         // Retire the binding immediately. A clientless message or finish can
         // arrive before the surviving start, even after a rejected correction.
         val client = clientFor(key.first, key.second) ?: return

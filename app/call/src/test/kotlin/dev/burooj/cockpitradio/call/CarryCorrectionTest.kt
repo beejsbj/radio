@@ -200,7 +200,9 @@ class CarryCorrectionTest {
 
     @Test fun aSecondRunBeforeFirstAudioRevokesTheStopAndReuseOffer() {
         for (claim in listOf(RunEvent.TurnStarted("otto", "rival", "carry-turn-1"),
-            RunEvent.TurnCompleted("otto", "rival", "carry-turn-1", "success"))) {
+            RunEvent.TurnCompleted("otto", "rival", "carry-turn-1", "success"),
+            RunEvent.TurnStarted("otto", "t_1", "other"),
+            RunEvent.TurnCompleted("otto", "t_1", "other", "success"))) {
             val call = changing(locked = false, askAgain = false, cutReport = false)
             call.backend.stopAnswerLost = true
             call.run(untilMs = 13_000)

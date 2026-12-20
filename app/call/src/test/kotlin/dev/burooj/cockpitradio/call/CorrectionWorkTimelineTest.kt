@@ -229,7 +229,11 @@ class CorrectionWorkTimelineTest {
             call.run(untilMs = 30_000)
             val intact = update.botId == "rose" ||
                 (update is RunEvent.TurnCompleted && update.clientTurnId == "call-1-turn-1" && update.outcome == "success")
-            val expected = if (intact) reported else uncertain
+            val expected = when {
+                intact -> reported
+                update is RunEvent.TurnStarted || (update is RunEvent.TurnCompleted && update.clientTurnId == "other") -> unknown
+                else -> uncertain
+            }
             if (change) call.changeReport(expected, 6_000) else assertEquals(listOf(expected), call.spoken())
             assertTrue(call.speaker.spoken.all { it.at >= 6_000 })
             call.onlySent(originalEmail)
