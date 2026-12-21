@@ -38,7 +38,7 @@ data class FeelSettings(
 
 /**
  * The mode switch (T-225; spec story 33). [Auto]: live while the backend can mint a live credential, direct
- * otherwise. [Live]: live, and a cue says so when it can't be. [Direct]: never live, so never paid.
+ * otherwise. [Live]: live when available, with an optional fallback cue. [Direct]: never live, so never paid.
  */
 enum class ModeChoice { Auto, Live, Direct }
 
@@ -163,7 +163,9 @@ object FeelPage {
                 FeelChoice(
                     key = "hands_free",
                     title = "Talking",
-                    help = "Hands-free listens for the whole call and sends each turn when you finish. Push-to-talk listens only while Talk is on.",
+                    help = "Push-to-talk listens only while Talk is on. Hands-free listens throughout. Without a voice print, " +
+                        "asides and other voices can go through. With one in Direct, name the bot or wait up to 4 s per judge check. " +
+                        "The judge may receive your words. If asked, say the name within 10 s for one turn. For several, repeat the request with the name.",
                     options = listOf(true to "Hands-free", false to "Push-to-talk"),
                     read = { it.handsFree },
                     write = { s, v -> s.copy(handsFree = v) },
@@ -190,9 +192,9 @@ object FeelPage {
                 FeelChoice(
                     key = "barge_in",
                     title = "Talking over a reply",
-                    help = "Duck and decide turns the reply down as you speak, then cuts it for \"stop\", \"wait\" or \"hold on\" " +
-                        "and plays on for anything else. Stop at once turns it down as you speak and cuts it once your words are in, " +
-                        "whatever they are, a TV's too. Let it finish plays the reply to the end, as before: saying \"stop\" does nothing.",
+                    help = "Duck and decide turns the reply down while you speak. Say “stop”, “wait” or “hold on” to cut it. " +
+                        "With a voice print, a correction or even an aside can cut it too. A short “mm-hm” usually lets it play on. " +
+                        "Stop at once cuts when your words come in. Without a voice print, even a TV can cut in. Let it finish ignores “stop”.",
                     options = listOf(
                         BargeInStyle.DuckThenJudge to "Duck and decide",
                         BargeInStyle.StopAtOnce to "Stop at once",
@@ -230,11 +232,13 @@ object FeelPage {
                 FeelChoice(
                     key = "mode",
                     title = "Mode",
-                    help = "Live: a fast live voice chats with you, and it's paid for from the prepaid live-voice credit. " +
-                        "It can't pass anything on to the bot yet: for that, use Direct. " +
-                        "Direct: the bot answers in its own voice, recognised and spoken on the phone, at no cost. " +
-                        "Auto: live while the credit lasts, direct otherwise. A call that loses live mode carries on in direct mode, " +
-                        "between turns, with a cue. Applies from the next call.",
+                    help = "Live uses prepaid credit. The Live voice never hands off work. The app does. " +
+                        "Live can sound certain and be wrong. Listen for two rising notes before Radio reads " +
+                        "a verified bot report, even when the bot reports a failure. " +
+                        "Direct uses the bot’s voice on your phone for free. Auto uses Live while credit lasts. " +
+                        "The automatic switch to Direct can be silent. Then unanswered requests can go " +
+                        "to the bot and start work. With a voice print, repeat unplaced requests with the bot’s name. " +
+                        "Changes apply next call.",
                     options = listOf(ModeChoice.Auto to "Auto", ModeChoice.Live to "Live", ModeChoice.Direct to "Direct"),
                     read = { it.mode },
                     write = { s, v -> s.copy(mode = v) },

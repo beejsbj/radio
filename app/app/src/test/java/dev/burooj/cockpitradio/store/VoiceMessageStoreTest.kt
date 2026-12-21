@@ -180,7 +180,7 @@ class VoiceMessageStoreTest {
         // The bot answers the voice message in a voice reply and the typed one in text (what the plugin does).
         backend.botSays("otto", "r1", "Two meetings.", turnId = "t1", kind = ContractCodec.VOICE_REPLY)
         backend.botSays("otto", "r2", "Noted.", turnId = "t2")
-        backend.events("otto", null).collect { store.apply(it) }
+        backend.events("otto", StreamCursor(null, 0)).collect { store.apply(it) }
 
         assertEquals(
             listOf(MessageKind.VoiceMessage, MessageKind.Text, MessageKind.VoiceReply, MessageKind.Text),

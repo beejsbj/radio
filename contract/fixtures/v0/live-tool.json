@@ -1,0 +1,20 @@
+{
+  "contract": "v0",
+  "result": {
+    "date": "2026-12-15",
+    "items": [
+      {
+        "starts": "10:00",
+        "status": "not_started",
+        "task": "Buy cat food"
+      },
+      {
+        "starts": null,
+        "status": "in_progress",
+        "task": "Call the depot"
+      }
+    ],
+    "started": true
+  },
+  "tool": "todays_plan"
+}

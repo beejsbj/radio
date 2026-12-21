@@ -6,6 +6,9 @@
   live account (``docs/dev.md``, "Before going live").
 - ``GET /cockpit/v0/bots/{bot}/summary``: what the bot's memory holds, capped. Read-only: the path has no
   other method, and nothing behind it writes.
+- ``POST /cockpit/v0/live/tools/{name}`` (T-226): runs one of the live voice's read tools (``live_tools``) for the
+  phone, which relays the output to the live voice. Read only: it starts no run, writes nothing, and touches no
+  bot's session (ADR 0002). Logs the tool's name, outcome and time only.
 - ``POST /cockpit/v0/live/transcript``: a stretch of a live call (Burooj's lines and the live voice's) kept in
   the plugin's log as **Radio's own conversation** (ADR 0004's log, under the key ``radio``). It never goes into
   a bot's history or a Hermes Agent session, and it starts nothing (ADR 0002). No route reads it back yet: no
@@ -29,6 +32,7 @@ from aiohttp import web
 
 from . import contract
 from . import live as livemode
+from . import live_tools
 
 MAX_LINES = 20
 MAX_LINE = 32_000
@@ -172,6 +176,31 @@ def add_routes(app: web.Application, base: str, bridge: Any, hub: Any, live: Opt
         hub.publish(radio, contract.MESSAGE_DELTA, {**data, "delta": line["text"]}, notify=False)
         hub.publish(radio, contract.MESSAGE_COMPLETED, data, notify=False)
 
+    async def tool(request: web.Request) -> web.Response:
+        if live is None:
+            return _error("live_off", "Live mode isn't set up on this backend.", 503)
+        name = request.match_info["name"]
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return _error("bad_request", "Body must be JSON.", 400)
+        arguments = body.get("arguments", {}) if isinstance(body, dict) else None
+        started = clock()
+        try:
+            result = await live.tools.call(name, arguments)
+        except live_tools.ToolUnknown:
+            return _error("unknown_tool", f"No read tool {name!r} here.", 404)
+        except live_tools.ToolBadArguments as exc:
+            return _error("bad_request", str(exc), 400)
+        except live_tools.ToolUnavailable as exc:
+            livemode.logger.warning("cockpit: live tool %s unavailable (%s, %d ms)", name, exc,
+                                    int((clock() - started) * 1000))
+            return _error("tool_unavailable", f"{name} couldn't be read just now.", 503)
+        livemode.logger.info("cockpit: live tool %s ran (%d ms), no run started", name, int((clock() - started) * 1000))
+        return _json({"contract": contract.CONTRACT_VERSION, "tool": name, "result": result},
+                     **{"Cache-Control": "no-store"})
+
     app.router.add_post(f"{base}/live/credential", credential)
+    app.router.add_post(f"{base}/live/tools/{{name}}", tool)
     app.router.add_get(f"{base}/bots/{{bot}}/summary", summary)
     app.router.add_post(f"{base}/live/transcript", transcript)

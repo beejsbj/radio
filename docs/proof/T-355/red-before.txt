@@ -1,0 +1,11 @@
+T-355 red: the new tests on main at 3ded5a68, before the change. Mac lane, :call:test (whole suite).
+Format: tests failures, then each failure. The item-11 row passes, as intended: it pins behaviour that already held.
+480 8
+BargeInCardsTimelineTest: a stopped card that is only told holds the next one too :: java.lang.AssertionError: the second card told at 4550, the stop at 4250
+BargeInCardsTimelineTest: a talkative call still reads the card a minute after the stop :: java.lang.AssertionError: read at 108300, the stop at 4.25 s
+BargeInCardsTimelineTest: a turn that crosses the hold's end renews it :: java.lang.AssertionError: read at 16850, after his turn at 16550 and the hold
+BargeInTimelineTest: a stop's words decided while a newer line is under way join it, and wait for its end :: java.lang.AssertionError: expected:<[what's the weather this week, what about Friday and Saturday too]> but was:<[what's the weather this week, what about Friday, and Saturday too]>
+BargeInTimelineTest: a stop's words survive a newer stretch over the next reply :: java.lang.AssertionError: expected:<[what's the weather this week, and tomorrow, what about Friday]> but was:<[what's the weather this week, and tomorrow, mm-hm]>
+BargeInTimelineTest: after a stop, the next queued reply waits for a gap :: java.lang.AssertionError: the queued reply began at 7550, the stop cut at 7250
+BargeInTimelineTest: after a stop, the queued reply waits past his turns, but not past a minute :: java.lang.AssertionError: began at 7550, the stop cut at 7250
+InterruptionRulesTest: a second stop verb that starts his request keeps it :: org.junit.ComparisonFailure: expected:<[stop ]the timer> but was:<[]the timer>

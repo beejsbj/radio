@@ -8,12 +8,14 @@ tests check that it sends exactly these.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import stat
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -158,10 +160,10 @@ def test_records_are_private_files_in_private_folders(tmp_path):
     assert stat.S_IMODE(store.root.stat().st_mode) == 0o700
 
 
-# Criterion 2: the marker, with its settings and the last 30 seconds of transcript.
+# Criterion 2: the marker, with its settings. Since T-394 it never keeps the words an older app sends.
 
 
-def test_the_spoken_marker_is_stored_with_its_settings_and_transcript_and_never_logged(tmp_path, caplog):
+def test_the_spoken_marker_is_stored_with_its_settings_and_none_of_its_words_and_never_logged(tmp_path, caplog):
     check_fixture("feedback-marker.json", MARKER)
     app, key, store = _setup(tmp_path)
     caplog.set_level(logging.DEBUG)
@@ -173,7 +175,8 @@ def test_the_spoken_marker_is_stored_with_its_settings_and_transcript_and_never_
     record = json.loads(stored.read_text("utf-8"))
     assert record["at_ms"] == 51750
     assert record["settings"] == SETTINGS
-    assert [line["text"] for line in record["transcript"]] == [line["text"] for line in MARKER["transcript"]]
+    assert "transcript" not in record, "the legacy transcript was stored"
+    assert SECRET_WORDS not in stored.read_text("utf-8")
     assert SECRET_WORDS not in caplog.text, "Burooj's words reached a log"
     assert "stored a marker feedback record" in caplog.text
 
@@ -426,7 +429,7 @@ def test_a_body_over_the_limit_is_refused(tmp_path):
     assert _files(store.root) == []
 
 
-def test_a_settings_switch_a_later_ticket_adds_needs_no_plugin_change(tmp_path):
+def test_recognized_settings_from_other_arrangements_are_accepted(tmp_path):
     app, key, store = _setup(tmp_path)
     later = {**TAP, "settings": {**SETTINGS, "gate": "conversation", "mode": "auto", "barge_in": "duck_then_judge"}}
 
@@ -478,6 +481,35 @@ def test_the_store_prunes_when_it_opens(tmp_path):
     assert _files(tmp_path / "feedback") == []
 
 
+def test_reopen_discards_only_abandoned_words_files_and_never_a_writers_file(tmp_path, monkeypatch):
+    store = feedback.FeedbackStore(tmp_path / "feedback", clock=Clock())
+    marker, _ = store.save(feedback.validate(MARKER), "radio-test")
+    day = marker.parent
+    tmp = day / ".fb_mark_0001.words.123.tmp"
+    tmp.write_text(SECRET_WORDS)
+    other = tmp_path / "other"
+    other.mkdir()
+    (store.root / "2026-12-19").symlink_to(other, target_is_directory=True)
+    (store.root / "2026-12-99").mkdir()
+    untouched = [other / tmp.name, store.root / "2026-12-99" / tmp.name, day / ".fb_mark_0001.123.tmp",
+                 day / ".fb_mark_0001.words.any.tmp", day / ".short.words.123.tmp"]
+    for path in untouched:
+        path.write_text("unrelated")
+    link = day / ".fb_mark_0001.words.456.tmp"
+    link.symlink_to(untouched[0])
+
+    # Make contention deterministic without a timeout. Startup must skip cleanup if it cannot lock.
+    with store._locked(), monkeypatch.context() as patch:
+        flock = feedback.fcntl.flock
+        patch.setattr(feedback.fcntl, "flock", lambda fd, op: flock(fd, op | feedback.fcntl.LOCK_NB))
+        feedback.FeedbackStore(store.root, clock=Clock())
+        assert tmp.is_file()
+
+    feedback.FeedbackStore(store.root, clock=Clock())
+    assert not tmp.exists() and marker.is_file()
+    assert link.is_symlink() and all(p.read_text() == "unrelated" for p in untouched)
+
+
 @pytest.mark.parametrize("raw, days, problems", [
     (None, 30, 0), (7, 7, 0), (0, 30, 1), (400, 30, 1), ("30", 30, 1), (True, 30, 1)])
 def test_the_retention_setting(raw, days, problems):
@@ -507,7 +539,8 @@ def test_the_grouping_report_groups_by_arrangement_and_keeps_words_out_unless_as
     assert plain.returncode == 0, plain.stderr
     assert SECRET_WORDS not in plain.stdout, "the report printed Burooj's words without being asked"
     assert "fb_mark_0001" in plain.stdout
-    assert SECRET_WORDS in shown.stdout
+    assert "no words kept" in plain.stdout
+    assert SECRET_WORDS not in shown.stdout, "the marker's words were never kept, so not even --show-transcripts has them"
     kokoro = next(g for g in as_json if "voice_engine=kokoro" in g["arrangement"])
     supertonic = next(g for g in as_json if "voice_engine=supertonic" in g["arrangement"])
     assert (kokoro["calls"], kokoro["felt_off"], kokoro["markers"]) == (1, 1, 1)
@@ -533,7 +566,7 @@ def test_prose_with_data_colon_is_words_and_is_stored(tmp_path, words):
     status, _body = run(_post(app, key, body=marker))
 
     assert status == 201, "the flagged moment was refused as audio"
-    assert json.loads(_files(store.root)[0].read_text("utf-8"))["transcript"][0]["text"] == words
+    assert words not in _files(store.root)[0].read_text("utf-8"), "words were checked, then must be dropped"
 
 
 @pytest.mark.parametrize("uri", [
@@ -659,3 +692,658 @@ def test_the_quota_is_per_day(tmp_path, monkeypatch):
     store.save(feedback.validate(MARKER), "radio-test")
 
     assert len(_files(store.root)) == 2
+
+
+# T-394: the intake keeps no words by default, and keeps them for one marker only when Burooj asked for that
+# mark. Everything below is synthetic: invented lines, an invented device, a store in tmp_path.
+
+# The marker's moment is at_ms 51750. These lines are what an app would offer after "include what we just
+# said": the 30 s before the mark, the mark's own moment included.
+WORDS_LINES = [
+    {"at_ms": 21750, "speaker": "burooj", "bot": None, "text": "alpha question at the very edge"},
+    {"at_ms": 42920, "speaker": "bot", "bot": "otto", "text": "bravo answer " + SECRET_WORDS},
+]
+WORDS = {"record_id": "fb_mark_0001", "call_id": "c_0a1b2c3d4e5f", "at_ms": 51750, "transcript": WORDS_LINES}
+# What a T-394 app sends for the mark itself: metadata only, the old empty array still on the wire.
+MARKER_METADATA = {**MARKER, "transcript": []}
+
+
+def _setup_devices(tmp_path: Path, *, clock: Clock | None = None):
+    """As ``_setup``, with a second device: (app, key, other_key, store)."""
+    keys = DeviceKeyStore(tmp_path / "devices.json")
+    key, other = keys.issue("radio-test"), keys.issue("radio-other")
+    hub = EventHub(clock=fixed_clock, epoch=FIXED_EPOCH)
+    store = feedback.FeedbackStore(tmp_path / "feedback", clock=clock or Clock())
+
+    def app():
+        return create_app(Bridge(), keys, hub, feedback=store)
+    return app, key, other, store
+
+
+async def _post_to(app, key, path, *, body=None, data=None, headers=None):
+    client = TestClient(TestServer(app()))
+    await client.start_server()
+    try:
+        merged = {**(auth(key) if key else {}), **(headers or {})}
+        resp = await client.post(path, json=body, data=data, headers=merged)
+        return resp.status, await resp.json()
+    finally:
+        await client.close()
+
+
+def _words(app, key, body=WORDS):
+    return run(_post_to(app, key, "/cockpit/v0/feedback/words", body=body))
+
+
+def _record(store, record_id="fb_mark_0001"):
+    path = store.find(record_id)
+    return json.loads(path.read_text("utf-8")) if path else None
+
+
+def _digest(root: Path) -> dict[str, str]:
+    return {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest() for p in _files(root)}
+
+
+def test_both_routes_wait_for_storage_off_the_gateway_thread(tmp_path, monkeypatch):
+    app, key, store = _setup(tmp_path)
+    gateway = threading.get_ident()
+    writes = []
+    write = store._write
+
+    def observe(path, record):
+        assert threading.get_ident() != gateway
+        write(path, record)
+        writes.append("words" if "transcript" in record else "marker")
+
+    monkeypatch.setattr(store, "_write", observe)
+    assert run(_post(app, key, body=MARKER_METADATA))[0] == 201
+    assert writes == ["marker"]
+    assert _words(app, key)[0] == 201
+    assert writes == ["marker", "words"]
+
+
+# By default: every word is checked, then none is kept.
+
+
+@pytest.mark.parametrize("body", [
+    pytest.param(MARKER, id="t310 marker with a transcript"),
+    pytest.param(MARKER_T214, id="t214 marker with a transcript"),
+    pytest.param(MARKER_METADATA, id="the old empty transcript array"),
+    pytest.param({k: v for k, v in MARKER.items() if k != "transcript"}, id="no transcript at all"),
+])
+def test_a_marker_is_stored_without_any_words_whatever_an_older_app_sends(tmp_path, body, caplog):
+    app, key, store = _setup(tmp_path)
+    caplog.set_level(logging.DEBUG)
+
+    status, answer = run(_post(app, key, body=body))
+
+    assert status == 201
+    assert answer == {"contract": "v0", "stored": True, "kind": "marker", "record_id": "fb_mark_0001", "duplicate": False, "accepts_words": True}
+    [stored] = _files(store.root)
+    text = stored.read_text("utf-8")
+    assert "transcript" not in json.loads(text)
+    for line in MARKER_T214["transcript"]:
+        assert line["text"] not in text, "a word of the legacy transcript was stored"
+    assert SECRET_WORDS not in caplog.text
+
+
+def test_a_taps_note_is_checked_and_dropped_too(tmp_path):
+    app, key, store = _setup(tmp_path)
+    note = "the note says zebra locker"
+
+    status, _answer = run(_post(app, key, body={**TAP, "note": note}))
+
+    assert status == 201
+    [stored] = _files(store.root)
+    assert "note" not in json.loads(stored.read_text("utf-8")) and note not in stored.read_text("utf-8")
+    too_long = {**TAP, "record_id": "fb_tap_0002", "note": "x " * 300}
+    assert run(_post(app, key, body=too_long))[0] == 400, "a note is still validated before it is dropped"
+
+
+@pytest.mark.parametrize("bad", [
+    {**MARKER, "transcript": "the whole thing as one string"},
+    {**MARKER, "transcript": [{"at_ms": 1, "speaker": "burooj", "bot": None, "text": "  "}]},
+    {**MARKER, "transcript": [{"at_ms": 1, "speaker": "burooj", "bot": None, "text": "x"}] * 61},
+])
+def test_a_legacy_transcript_that_is_not_valid_is_still_refused(tmp_path, bad):
+    app, key, store = _setup(tmp_path)
+
+    status, answer = run(_post(app, key, body=bad))
+
+    assert (status, answer["error"]["code"]) == (400, "bad_request")
+    assert _files(store.root) == []
+
+
+def test_a_legacy_transcript_with_audio_is_still_refused_and_nothing_is_stored(tmp_path):
+    app, key, store = _setup(tmp_path)
+    smuggled = {**MARKER, "transcript": [{"at_ms": 1, "speaker": "burooj", "bot": None, "text": "UklGR" + "A" * 400}]}
+
+    status, answer = run(_post(app, key, body=smuggled))
+
+    assert (status, answer["error"]["code"]) == (415, "audio_refused")
+    assert _files(store.root) == []
+
+
+def test_the_store_itself_drops_words_so_no_caller_can_keep_them_by_mistake(tmp_path):
+    store = feedback.FeedbackStore(tmp_path / "feedback", clock=Clock())
+
+    path, duplicate = store.save(feedback.validate(MARKER), "radio-test")
+
+    assert not duplicate
+    assert "transcript" not in json.loads(path.read_text("utf-8"))
+
+
+# The opt-in: POST /feedback/words.
+
+
+def test_words_are_attached_to_the_stored_marker_in_its_own_file(tmp_path, caplog):
+    app, key, store = _setup(tmp_path)
+    run(_post(app, key, body=MARKER_METADATA))
+    [before_path] = _files(store.root)
+    before = json.loads(before_path.read_text("utf-8"))
+    caplog.set_level(logging.DEBUG)
+
+    status, answer = _words(app, key)
+
+    assert status == 201
+    assert answer == {"contract": "v0", "stored": True, "kind": "marker", "record_id": "fb_mark_0001",
+                      "duplicate": False, "words_attached": True}
+    [after_path] = _files(store.root)
+    assert after_path == before_path, "the words went to a second file, or moved the marker"
+    after = json.loads(after_path.read_text("utf-8"))
+    assert after["transcript"] == WORDS_LINES
+    assert after["words_received_at"].endswith("Z")
+    assert {k: v for k, v in after.items() if k not in ("transcript", "words_received_at")} == before
+    assert stat.S_IMODE(after_path.stat().st_mode) == 0o600
+    assert SECRET_WORDS not in caplog.text, "Burooj's words reached a log"
+    assert "attached words for a marker feedback record" in caplog.text
+
+
+def test_words_may_arrive_after_a_marker_that_a_legacy_app_sent_with_its_transcript(tmp_path):
+    app, key, store = _setup(tmp_path)
+    run(_post(app, key, body=MARKER))
+
+    status, _answer = _words(app, key)
+
+    assert status == 201
+    assert _record(store)["transcript"] == WORDS_LINES, "only the lines Burooj allowed are kept"
+
+
+def test_the_words_boundaries_are_the_30_seconds_before_the_mark_and_the_mark_itself(tmp_path):
+    app, key, store = _setup(tmp_path)
+    run(_post(app, key, body=MARKER_METADATA))
+    edge = {"at_ms": 51750 - 30_000, "speaker": "burooj", "bot": None, "text": "first moment of the window"}
+    mark = {"at_ms": 51750, "speaker": "bot", "bot": "otto", "text": "the moment itself"}
+
+    status, _answer = _words(app, key, {**WORDS, "transcript": [edge, mark]})
+
+    assert status == 201
+
+
+@pytest.mark.parametrize("line, why", [
+    ({"at_ms": 51750 - 30_001, "speaker": "burooj", "bot": None, "text": "a millisecond too early"}, "before the window"),
+    ({"at_ms": 51751, "speaker": "burooj", "bot": None, "text": "said after the mark"}, "after the mark"),
+    ({"at_ms": 5, "speaker": "bot", "bot": "otto", "text": "a reply that began long before"}, "long before"),
+])
+def test_a_line_outside_the_window_refuses_the_whole_request_and_attaches_nothing(tmp_path, line, why):
+    app, key, store = _setup(tmp_path)
+    run(_post(app, key, body=MARKER_METADATA))
+    before = _digest(store.root)
+
+    status, answer = _words(app, key, {**WORDS, "transcript": [WORDS_LINES[1], line]})
+
+    assert (status, answer["error"]["code"]) == (400, "bad_request"), why
+    assert line["text"] not in json.dumps(answer), "the refusal echoes a word"
+    assert _digest(store.root) == before
+
+
+@pytest.mark.parametrize("change, status, code", [
+    ({"transcript": []}, 400, "bad_request"),
+    ({"transcript": "words"}, 400, "bad_request"),
+    ({"transcript": [{"at_ms": 50000, "speaker": "burooj", "bot": None, "text": "   "}]}, 400, "bad_request"),
+    ({"transcript": [{"at_ms": 50000, "speaker": "someone", "bot": None, "text": "hi"}]}, 400, "bad_request"),
+    ({"transcript": [{"speaker": "burooj", "bot": None, "text": "no moment"}]}, 400, "bad_request"),
+    ({"transcript": [{"at_ms": 50000, "speaker": "burooj", "bot": None, "text": "UklGR" + "A" * 400}]}, 415, "audio_refused"),
+    ({"transcript": [{"at_ms": 50000, "speaker": "burooj", "bot": None, "text": "data:audio/wav;base64,UklGR"}]}, 415,
+     "audio_refused"),
+    ({"audio": "UklGR"}, 415, "audio_refused"),
+    ({"kind": "marker"}, 400, "bad_request"),
+    ({"settings": SETTINGS}, 400, "bad_request"),
+    ({"record_id": "x"}, 400, "bad_request"),
+    ({"record_id": "fb_mark_0001\n"}, 400, "bad_request"),
+    ({"call_id": 7}, 400, "bad_request"),
+    ({"at_ms": -1}, 400, "bad_request"),
+    ({"at_ms": "51750"}, 400, "bad_request"),
+])
+def test_a_bad_words_request_is_refused_and_attaches_nothing(tmp_path, change, status, code):
+    app, key, store = _setup(tmp_path)
+    run(_post(app, key, body=MARKER_METADATA))
+    before = _digest(store.root)
+
+    got, answer = _words(app, key, {**WORDS, **change})
+
+    assert (got, answer["error"]["code"]) == (status, code)
+    assert _digest(store.root) == before
+
+
+def test_a_words_request_that_is_not_an_object_or_not_json_is_a_bad_request(tmp_path):
+    app, key, store = _setup(tmp_path)
+    run(_post(app, key, body=MARKER_METADATA))
+
+    for body in ([WORDS], "words"):
+        assert _words(app, key, body)[0] == 400
+    status, answer = run(_post_to(app, key, "/cockpit/v0/feedback/words", data=b"{nope", headers={"Content-Type": "application/json"}))
+    assert (status, answer["error"]["code"]) == (400, "bad_request")
+    status, _answer = run(_post_to(app, key, "/cockpit/v0/feedback/words", data=b"RIFF", headers={"Content-Type": "audio/wav"}))
+    assert status == 415
+    assert "transcript" not in _record(store)
+
+
+def test_a_words_body_over_the_limit_is_refused(tmp_path):
+    app, key, store = _setup(tmp_path)
+    run(_post(app, key, body=MARKER_METADATA))
+    line = {"at_ms": 50000, "speaker": "burooj", "bot": None, "text": "word " * 399}
+
+    status, answer = _words(app, key, {**WORDS, "transcript": [line] * 60})
+
+    assert (status, answer["error"]["code"]) == (413, "too_long")
+    assert "transcript" not in _record(store)
+
+
+def test_words_need_the_device_key(tmp_path):
+    app, key, store = _setup(tmp_path)
+    run(_post(app, key, body=MARKER_METADATA))
+
+    for bad in (None, "cpr_wrong"):
+        status, answer = _words(app, bad)
+        assert (status, answer["error"]["code"]) == (401, "unauthorized")
+    assert "transcript" not in _record(store)
+
+
+def test_a_backend_that_keeps_no_feedback_takes_no_words(tmp_path):
+    app, key, _store = _setup(tmp_path, store=False)
+
+    status, answer = _words(app, key)
+
+    assert (status, answer["error"]["code"]) == (404, "not_found")
+
+
+# Retries, lost acknowledgements, restarts.
+
+
+def test_the_same_words_again_are_a_duplicate_and_change_nothing(tmp_path):
+    app, key, store = _setup(tmp_path)
+    run(_post(app, key, body=MARKER_METADATA))
+    assert _words(app, key)[0] == 201
+    before = _digest(store.root)
+
+    status, answer = _words(app, key)
+
+    assert status == 200
+    assert answer == {"contract": "v0", "stored": True, "kind": "marker", "record_id": "fb_mark_0001",
+                      "duplicate": True, "words_attached": True}
+    assert _digest(store.root) == before, "a retry rewrote the record"
+
+
+def test_a_late_copy_of_the_base_mark_never_erases_the_words(tmp_path):
+    app, key, store = _setup(tmp_path)
+    run(_post(app, key, body=MARKER_METADATA))
+    _words(app, key)
+    before = _digest(store.root)
+
+    for base in (MARKER_METADATA, MARKER):
+        status, answer = run(_post(app, key, body=base))
+        assert (status, answer["duplicate"]) == (200, True)
+
+    assert _digest(store.root) == before
+    assert _record(store)["transcript"] == WORDS_LINES
+
+
+def test_words_whose_acknowledgement_was_lost_and_a_restart_in_between_attach_once(tmp_path):
+    clock = Clock()
+    app, key, store = _setup(tmp_path, clock=clock)
+    run(_post(app, key, body=MARKER_METADATA))
+    assert _words(app, key)[0] == 201  # the phone never heard this answer
+    before = _digest(store.root)
+
+    # The gateway restarts: a new store over the same folder, a new application.
+    reopened = feedback.FeedbackStore(tmp_path / "feedback", clock=clock)
+    keys = DeviceKeyStore(tmp_path / "devices.json")
+    app2 = lambda: create_app(Bridge(), keys, EventHub(clock=fixed_clock, epoch=FIXED_EPOCH), feedback=reopened)  # noqa: E731
+
+    base_status, base = run(_post(app2, key, body=MARKER_METADATA))
+    words_status, words = _words(app2, key)
+
+    assert (base_status, base["duplicate"]) == (200, True)
+    assert (words_status, words["duplicate"], words["words_attached"]) == (200, True, True)
+    assert _digest(reopened.root) == before
+    assert len(_files(reopened.root)) == 1
+
+
+def test_words_that_reach_the_gateway_before_the_mark_are_refused_so_the_phone_sends_the_mark_first(tmp_path):
+    app, key, store = _setup(tmp_path)
+
+    status, answer = _words(app, key)
+
+    assert (status, answer["error"]["code"]) == (404, "unknown_record")
+    assert _files(store.root) == []
+    assert run(_post(app, key, body=MARKER_METADATA))[0] == 201
+    assert _words(app, key)[0] == 201
+
+
+# Never a false acknowledgement.
+
+
+def test_other_words_for_a_marker_that_has_some_are_refused_and_never_replace_them(tmp_path):
+    app, key, store = _setup(tmp_path)
+    run(_post(app, key, body=MARKER_METADATA))
+    _words(app, key)
+    before = _digest(store.root)
+    other = [{"at_ms": 50000, "speaker": "burooj", "bot": None, "text": "something else entirely"}]
+
+    status, answer = _words(app, key, {**WORDS, "transcript": other})
+    fewer, _ = _words(app, key, {**WORDS, "transcript": WORDS_LINES[:1]})
+
+    assert (status, answer["error"]["code"]) == (409, "idempotency_key_conflict")
+    assert fewer == 409
+    assert "something else" not in json.dumps(answer)
+    assert _digest(store.root) == before
+
+
+@pytest.mark.parametrize("change", [{"call_id": "c_another_call"}, {"at_ms": 51751}], ids=["call", "moment"])
+def test_words_for_a_different_call_or_moment_than_the_marker_are_a_conflict(tmp_path, change):
+    app, key, store = _setup(tmp_path)
+    run(_post(app, key, body=MARKER_METADATA))
+    before = _digest(store.root)
+
+    status, answer = _words(app, key, {**WORDS, **change, "transcript": [{**WORDS_LINES[0], "at_ms": 30000}]})
+
+    assert (status, answer["error"]["code"]) == (409, "idempotency_key_conflict")
+    assert _digest(store.root) == before
+
+
+def test_words_for_a_tap_or_timings_record_are_a_conflict(tmp_path):
+    app, key, store = _setup(tmp_path)
+    run(_post(app, key, body=TAP))
+    run(_post(app, key, body=TIMINGS))
+    before = _digest(store.root)
+
+    for record_id in (TAP["record_id"], TIMINGS["record_id"]):
+        status, answer = _words(app, key, {**WORDS, "record_id": record_id})
+        assert (status, answer["error"]["code"]) == (409, "idempotency_key_conflict")
+    assert _digest(store.root) == before
+
+
+def test_another_devices_words_are_refused_as_if_the_marker_were_not_there(tmp_path):
+    app, key, other, store = _setup_devices(tmp_path)
+    run(_post(app, key, body=MARKER_METADATA))
+    before = _digest(store.root)
+
+    status, answer = _words(app, other)
+
+    assert (status, answer["error"]["code"]) == (404, "unknown_record")
+    assert _digest(store.root) == before
+    assert _words(app, key)[0] == 201, "the marker's own device can still attach"
+
+
+def test_the_same_record_id_with_different_metadata_is_a_conflict_not_a_success(tmp_path):
+    app, key, store = _setup(tmp_path)
+    run(_post(app, key, body=TAP))
+    before = _digest(store.root)
+    changes = [{"felt": "good"}, {"call_id": "c_another_call"}, {"bot": "rose"}, {"at": "2026-12-13T21:04:06.000Z"},
+               {"settings": {**SETTINGS, "pause_ms": 900}}, {"settings": {**SETTINGS, "hands_free": False}}]
+
+    for change in changes:
+        status, answer = run(_post(app, key, body={**TAP, **change}))
+        assert (status, answer["error"]["code"]) == (409, "idempotency_key_conflict"), change
+        assert "duplicate" not in answer and "stored" not in answer
+    assert _digest(store.root) == before
+
+
+def test_a_marker_and_timings_with_the_same_id_as_a_stored_record_are_a_conflict(tmp_path):
+    app, key, store = _setup(tmp_path)
+    run(_post(app, key, body=MARKER))
+    run(_post(app, key, body=TIMINGS))
+
+    marker_status, _ = run(_post(app, key, body={**MARKER, "during": "playing"}))
+    kind_status, _ = run(_post(app, key, body={**TAP, "record_id": "fb_mark_0001"}))
+    turns = json.loads(json.dumps(TIMINGS))
+    turns["turns"][0]["first_audio_ms"] = 1
+    timings_status, _ = run(_post(app, key, body=turns))
+
+    assert (marker_status, kind_status, timings_status) == (409, 409, 409)
+
+
+def test_the_same_record_id_from_another_device_is_a_conflict_and_stores_nothing(tmp_path):
+    app, key, other, store = _setup_devices(tmp_path)
+    run(_post(app, key, body=TAP))
+    before = _digest(store.root)
+
+    status, answer = run(_post(app, other, body=TAP))
+
+    assert (status, answer["error"]["code"]) == (409, "idempotency_key_conflict")
+    assert _digest(store.root) == before
+    assert json.loads(_files(store.root)[0].read_text("utf-8"))["device"] == "radio-test"
+
+
+def test_a_genuine_retry_still_works_whatever_words_it_carries_and_whenever_it_comes(tmp_path):
+    app, key, store = _setup(tmp_path)
+    run(_post(app, key, body=MARKER_T214))
+    run(_post(app, key, body=TIMINGS))
+    run(_post(app, key, body=TAP))
+    before = _digest(store.root)
+    retried_with_other_words = {**MARKER_T214, "transcript": [{"at_ms": 1, "speaker": "burooj", "bot": None, "text": "else"}]}
+
+    answers = [run(_post(app, key, body=body)) for body in (MARKER_T214, retried_with_other_words, TIMINGS, TAP, {**TAP, "note": "n"})]
+
+    assert [(status, a["duplicate"]) for status, a in answers] == [(200, True)] * 5
+    assert _digest(store.root) == before
+
+
+def test_a_record_stored_before_t394_with_its_transcript_is_still_acknowledged_on_a_genuine_retry(tmp_path):
+    # What the intake before T-394 wrote: the transcript inside the record. Synthetic, written by hand.
+    app, key, store = _setup(tmp_path)
+    day = store.root / "2026-12-20"
+    day.mkdir(parents=True)
+    legacy = {"contract": "v0", **MARKER_T214, "device": "radio-test",
+              "received_at": "2026-12-20T00:00:00.000Z"}
+    (day / "fb_mark_0001.json").write_text(json.dumps(legacy))
+    before = _digest(store.root)
+
+    base = run(_post(app, key, body=MARKER_T214))
+    same = _words(app, key, {**WORDS, "transcript": MARKER_T214["transcript"]})
+    other = _words(app, key)
+
+    assert (base[0], base[1]["duplicate"]) == (200, True)
+    assert (same[0], same[1]["duplicate"]) == (200, True), "the words already kept are the same words"
+    assert other[0] == 409, "a legacy marker's kept words are not replaced either"
+    assert _digest(store.root) == before
+
+
+def test_a_report_of_a_store_holding_a_legacy_marker_still_prints_no_words_by_default(tmp_path):
+    app, key, store = _setup(tmp_path)
+    day = store.root / "2026-12-20"
+    day.mkdir(parents=True)
+    legacy = {"contract": "v0", **MARKER_T214, "device": "radio-test", "received_at": "2026-12-20T00:00:00.000Z"}
+    legacy["settings"] = {**SETTINGS, "summary": SECRET_WORDS, "mode": SECRET_WORDS}
+    (day / "fb_mark_0001.json").write_text(json.dumps(legacy))
+
+    plain = _report(store.root)
+    as_json = _report(store.root, "--json")
+
+    assert SECRET_WORDS not in plain.stdout + as_json.stdout
+    assert "words kept, 3 lines" in plain.stdout and "words attached" not in plain.stdout
+    assert "summary=" not in plain.stdout + as_json.stdout
+    assert SECRET_WORDS in _report(store.root, "--show-transcripts").stdout, "the words are there for the agent who asks"
+
+
+# The opt-in keeps the marker's retention, quota and privacy.
+
+
+def test_attached_words_die_with_their_marker_on_the_markers_clock_not_the_words(tmp_path):
+    clock = Clock()
+    app, key, store = _setup(tmp_path, clock=clock)
+    run(_post(app, key, body=MARKER_METADATA))
+    day = _files(store.root)[0].parent
+    clock.now += 20 * 24 * 3600
+    assert _words(app, key)[0] == 201
+    assert _files(store.root)[0].parent == day, "the words moved the marker into a newer day"
+
+    clock.now += 11 * 24 * 3600  # 31 days after the marker, 11 after its words
+    store.prune()
+
+    assert _files(store.root) == [], "the words outlived their marker"
+
+
+def test_words_for_a_marker_whose_day_has_gone_are_unknown(tmp_path):
+    clock = Clock()
+    app, key, store = _setup(tmp_path, clock=clock)
+    run(_post(app, key, body=MARKER_METADATA))
+    clock.now += 31 * 24 * 3600
+
+    status, answer = _words(app, key)
+
+    assert (status, answer["error"]["code"]) == (404, "unknown_record")
+    assert _files(store.root) == []
+
+
+def test_attaching_words_is_not_a_new_record_so_it_is_not_held_by_the_daily_quota(tmp_path, monkeypatch):
+    monkeypatch.setattr(feedback, "MAX_RECORDS_PER_DAY", 1)
+    app, key, store = _setup(tmp_path)
+    run(_post(app, key, body=MARKER_METADATA))
+    assert run(_post(app, key, body=TAP))[0] == 429
+
+    assert _words(app, key)[0] == 201
+
+
+def test_the_store_with_words_attached_still_holds_only_private_json_records_and_no_audio(tmp_path):
+    app, key, store = _setup(tmp_path)
+    run(_post(app, key, body=MARKER_METADATA))
+    _words(app, key)
+    run(_post(app, key, body=TIMINGS))
+
+    found = subprocess.run([str(REPO_ROOT / "plugin" / "proof" / "feedback-no-audio.sh"), str(store.root)],
+                           capture_output=True, text=True)
+
+    assert found.returncode == 0, found.stdout + found.stderr
+    assert "2 record file(s)" in found.stdout
+    assert SECRET_WORDS not in found.stdout
+    assert [stat.S_IMODE(p.stat().st_mode) for p in _files(store.root)] == [0o600, 0o600]
+    assert stat.S_IMODE(store.root.stat().st_mode) == 0o700
+
+
+def test_a_failed_attach_leaves_the_marker_whole_and_leaks_nothing(tmp_path, monkeypatch):
+    store = feedback.FeedbackStore(tmp_path / "feedback", clock=Clock())
+    store.save(feedback.validate(MARKER_METADATA), "radio-test")
+    before = _digest(store.root)
+    words = feedback.validate_words(WORDS)
+
+    def broken(_fd, _mode):
+        raise OSError(5, "I/O error")
+    monkeypatch.setattr(feedback.os, "fchmod", broken)
+    fds = _open_fds()
+    for _ in range(5):
+        with pytest.raises(OSError):
+            store.attach_words(words, "radio-test")
+
+    assert _open_fds() == fds, "a descriptor leaked"
+    assert _digest(store.root) == before, "a failed attach changed the record, or left a half-written file"
+
+
+def test_two_attaches_at_once_leave_one_complete_set_of_words(tmp_path):
+    store = feedback.FeedbackStore(tmp_path / "feedback", clock=Clock())
+    store.save(feedback.validate(MARKER_METADATA), "radio-test")
+    a = feedback.validate_words(WORDS)
+    b = feedback.validate_words({**WORDS, "transcript": WORDS_LINES[:1]})
+    results: list[str] = []
+    start = threading.Barrier(8)
+
+    def attach(words):
+        start.wait()
+        try:
+            results.append("duplicate" if store.attach_words(words, "radio-test")[1] else "attached")
+        except feedback.Refused as refused:
+            results.append(refused.code)
+
+    threads = [threading.Thread(target=attach, args=(a if n % 2 else b,)) for n in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert results.count("attached") == 1, results
+    kept = _record(store)["transcript"]
+    assert kept in (a["transcript"], b["transcript"]), "the words are a mix of two requests"
+    assert set(results) <= {"attached", "duplicate", "idempotency_key_conflict"}
+    assert len(_files(store.root)) == 1
+
+
+def test_two_sends_of_the_same_new_mark_at_once_store_one_record(tmp_path):
+    store = feedback.FeedbackStore(tmp_path / "feedback", clock=Clock())
+    record = feedback.validate(MARKER_METADATA)
+    results: list[bool] = []
+    start = threading.Barrier(6)
+
+    def send():
+        start.wait()
+        results.append(store.save(record, "radio-test")[1])
+
+    threads = [threading.Thread(target=send) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert sorted(results) == [False] + [True] * 5
+    assert len(_files(store.root)) == 1
+
+@pytest.mark.parametrize("line", [
+    WORDS_LINES + [WORDS_LINES[0]], [WORDS_LINES[0]] * 2, [WORDS_LINES[1]],
+    [WORDS_LINES[0], {**WORDS_LINES[1], "bot": "rose"}],
+    [WORDS_LINES[0], {**WORDS_LINES[1], "speaker": "hermes", "bot": None}],
+])
+def test_only_one_matching_exchange_is_eligible(tmp_path, line):
+    app, key, store = _setup(tmp_path)
+    run(_post(app, key, body=MARKER_METADATA))
+    before = _digest(store.root)
+    assert _words(app, key, {**WORDS, "transcript": line})[0] == 400
+    assert _digest(store.root) == before
+
+
+def test_a_live_mark_only_takes_its_live_reply(tmp_path):
+    app, key, store = _setup(tmp_path)
+    run(_post(app, key, body={**MARKER_METADATA, "mode": "live"}))
+    assert _words(app, key)[0] == 400
+    lines = [WORDS_LINES[0], {**WORDS_LINES[1], "speaker": "hermes", "bot": None}]
+    assert _words(app, key, {**WORDS, "transcript": lines})[0] == 201
+    assert _record(store)["transcript"] == lines
+
+
+@pytest.mark.parametrize("extra", [{"voice_engine": "word"}, {"hands_free": "word"}, {"pause_ms": "word"},
+                                   {"extension": "a" * 65}, {"extension": []}, {"extension": {}},
+                                   {"bad key": True}, {"x" * 49: False}])
+def test_invalid_settings_are_refused(tmp_path, extra):
+    app, key, store = _setup(tmp_path)
+    assert run(_post(app, key, body={**MARKER_METADATA, "settings": {**SETTINGS, **extra}}))[0] == 400
+    assert _files(store.root) == []
+
+
+@pytest.mark.parametrize("settings", [{}, {"extension": True}, {f"x{i}": i for i in range(32)} | {"hands_free": True}])
+def test_at_least_one_known_setting_and_at_most_32_total_are_required(tmp_path, settings):
+    app, key, store = _setup(tmp_path)
+    assert run(_post(app, key, body={**TAP, "settings": settings}))[0] == 400
+    assert _files(store.root) == []
+
+
+def test_v0_scalar_extensions_are_discarded_before_storage_and_duplicate_checks(tmp_path):
+    app, key, store = _setup(tmp_path)
+    settings = {**SETTINGS, "summary": SECRET_WORDS, "transcript": "example", "x": 0.5, "y": False, "z": None}
+    assert run(_post(app, key, body={**MARKER_METADATA, "settings": settings}))[0] == 201
+    assert _record(store)["settings"] == SETTINGS
+    assert run(_post(app, key, body=MARKER_METADATA))[0] == 200
+    # Pre-T-394 intake persisted the extensions. A retry still matches, without rewriting that record.
+    path = store.find(MARKER_METADATA["record_id"])
+    path.write_text(json.dumps({**_record(store), "settings": settings}), encoding="utf-8")
+    before = _digest(store.root)
+    assert run(_post(app, key, body=MARKER_METADATA))[0] == 200
+    assert _digest(store.root) == before

@@ -13,6 +13,25 @@ import java.util.Base64
 
 /** The live voice's wire (T-225), with synthetic frames. */
 class LiveProtocolTest {
+    @Test fun onlyOmittedArgumentsDefaultToAnEmptyObject() {
+        fun read(extra: String) = LiveProtocol.read(
+            """{"type":"response.function_call_arguments.done","call_id":"read","name":"weather"$extra}""",
+        ) as LiveServerEvent.ToolCall
+        assertEquals("{}", read("").arguments)
+        for (malformed in listOf("null", "[]", "{}", "false", "42")) {
+            assertEquals("", read(""","arguments":$malformed""").arguments)
+        }
+    }
+
+    @Test fun onlyNonblankJsonStringsCanSupplySpokenWords() {
+        val type = "response.output_audio_transcript.done"
+        assertEquals(LiveServerEvent.Damaged, LiveProtocol.read("""{"type":"$type"}"""))
+        for (value in listOf("false", "42", "null", "[]", "{}", "\"\"", "\"  \"")) {
+            assertEquals(value, LiveServerEvent.Damaged, LiveProtocol.read("""{"type":"$type","transcript":$value}"""))
+        }
+        assertEquals(LiveServerEvent.Said("42"), LiveProtocol.read("""{"type":"$type","transcript":"42"}"""))
+    }
+
     @Test fun `a turn goes in as text, then asks for a spoken reply`() {
         val frames = LiveProtocol.say("what's the weather like")
         assertEquals(
@@ -79,7 +98,7 @@ class LiveProtocolTest {
         assertEquals(LiveServerEvent.ReplyDone(LiveRefusal.Network, cut = "content_filter"), done("incomplete", "content_filter"))
         assertEquals(LiveServerEvent.ReplyDone(LiveRefusal.Network, cut = "max_output_tokens"), done("incomplete", "max_output_tokens"))
         assertEquals(LiveServerEvent.ReplyDone(LiveRefusal.Network, cut = "turn_detected"), done("cancelled", "turn_detected"))
-        assertEquals(LiveServerEvent.ReplyDone(null), done("cancelled", "client_cancelled"))
+        assertEquals(LiveServerEvent.ReplyDone(null, clientCancelled = true), done("cancelled", "client_cancelled"))
         // Any other reason is logged as "other": the log never carries what the provider put there.
         assertEquals(LiveServerEvent.ReplyDone(LiveRefusal.Network, cut = "other"), done("incomplete", "see my words"))
     }
@@ -91,10 +110,14 @@ class LiveProtocolTest {
         )
     }
 
-    @Test fun `frames it doesn't use, or can't read, are ignored`() {
+    @Test fun onlyUnusedFramesCanBeIgnoredDuringAQuestion() {
         assertEquals(LiveServerEvent.Other, LiveProtocol.read("""{"type":"session.created","session":{}}"""))
-        assertEquals(LiveServerEvent.Other, LiveProtocol.read("not json"))
-        assertEquals(LiveServerEvent.Other, LiveProtocol.read("""{"type":"response.output_audio.delta","delta":"%%%"}"""))
+        assertEquals(LiveServerEvent.Damaged, LiveProtocol.read("not json"))
+        for (value in listOf("null", "123", "{}", "[]", "\"\"", "\"%%%\"", "\"AQ==\"")) {
+            val frame = """{"type":"response.output_audio.delta","delta":$value}"""
+            assertEquals(value, LiveServerEvent.Damaged, LiveProtocol.read(frame))
+        }
+        assertEquals(LiveServerEvent.Damaged, LiveProtocol.read("""{"type":"response.output_audio.delta"}"""))
     }
 
     @Test fun `Radio keeps Burooj's lines and the live voice's, nothing else`() {

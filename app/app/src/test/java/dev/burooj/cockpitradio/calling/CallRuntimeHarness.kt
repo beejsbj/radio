@@ -3,13 +3,20 @@ package dev.burooj.cockpitradio.calling
 import android.app.Application
 import android.media.AudioManager
 import android.os.SystemClock
+import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.FakeBackend
+import dev.burooj.cockpitradio.backend.LiveCredential
+import dev.burooj.cockpitradio.feel.ModeChoice
 import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.FallbackJudge
 import dev.burooj.cockpitradio.call.Judge
+import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.cues.CuePlayer
+import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.voice.CallVoice
+import dev.burooj.cockpitradio.voice.CapturePermit
+import dev.burooj.cockpitradio.voice.OwnVoiceProfile
 import dev.burooj.cockpitradio.voice.SpeechTuning
 import dev.burooj.cockpitradio.voice.SpokenTiming
 import dev.burooj.cockpitradio.voice.VoiceFront
@@ -53,11 +60,17 @@ class CallRuntimeHarness(
         settings: CallSettings = CallSettings(handsFree = true),
         startedLocked: Boolean = locked.get(),
         judge: Judge = FallbackJudge(chain = null),
+        gateway: Backend = backend,
+        ownVoice: OwnVoiceProfile? = null,
+        live: ((LiveCredential, LiveSession.Listener) -> LiveSession)? = null,
     ): CallRuntime {
         runtime = CallRuntime(
-            app, backend, bot, onEnded = {},
+            app, gateway, bot, onEnded = {},
+            modeChoice = if (live == null) ModeChoice.Direct else ModeChoice.Live,
+            liveSessions = { credential, listener -> checkNotNull(live)(credential, listener) },
             settings = settings,
             judge = judge,
+            ownVoice = ownVoice,
             startedLocked = startedLocked,
             lockedNow = { lockChecks.incrementAndGet(); locked.get() },
             voiceFront = { listener -> FakeCallVoice(listener, app.getSystemService(AudioManager::class.java)).also { voice = it } },
@@ -83,12 +96,13 @@ class CallRuntimeHarness(
     }
 
     /** Burooj says [text] after a second's pause, as the microphone and the turn model report it. */
-    fun says(text: String) {
+    fun says(text: String, ownVoice: OwnVoice = OwnVoice.Unchecked) {
         advance(1_000)
         val from = elapsed()
         voice.heard.onSpeechStarted(from)
         advance(600)
-        voice.heard.onSegment(from, from + 500, text)
+        if (ownVoice == OwnVoice.Unchecked) voice.heard.onSegment(from, from + 500, text)
+        else voice.heard.onSegment(from, from + 500, text, ownVoice)
         voice.heard.onTurnModel(from + 500, 0.99f)
     }
 
@@ -115,8 +129,14 @@ class CallRuntimeHarness(
     private fun advance(ms: Long) = ShadowSystemClock.advanceBy(Duration.ofMillis(ms))
 
     override fun close() {
-        if (::runtime.isInitialized) runtime.end()
-        if (::voice.isInitialized) voice.close()
+        try {
+            if (::runtime.isInitialized) runtime.end()
+            if (::voice.isInitialized) voice.close()
+        } finally {
+            // CallRuntime binds the process store to this test's Robolectric application.
+            // The next test needs the preferences of its own application.
+            RadioSettings.forgetForTest()
+        }
     }
 }
 
@@ -131,11 +151,14 @@ class FakeCallVoice(
     val heard: VoiceFront.Listener,
     audio: AudioManager,
 ) : CallVoice {
-    data class Said(val utteranceId: String, val text: String, val voice: String, val cutIfDucked: Boolean)
+    data class Said(
+        val utteranceId: String, val text: String, val voice: String, val cutIfDucked: Boolean, val verifiedResult: Boolean,
+    )
 
     val said = CopyOnWriteArrayList<Said>()
     @Volatile var holdPlayback = false
     @Volatile private var playing: String? = null
+    val playingId: String? get() = playing
     @Volatile private var gateOpen = false
     private val player = Executors.newSingleThreadExecutor()
 
@@ -145,13 +168,17 @@ class FakeCallVoice(
     override val isListening: Boolean get() = gateOpen
 
     override suspend fun prepare() = heard.onReady()
-    override fun openGate(): Boolean = true.also { gateOpen = true }
+    override fun openGate(permit: CapturePermit): Boolean = permit.start { gateOpen = true }
     override fun closeGate(dropTurn: Boolean) { gateOpen = false }
     override fun turnEnded(at: Long, text: String) {}
 
-    override fun speak(utteranceId: String, text: String, voice: String, cutIfDucked: Boolean) {
-        said += Said(utteranceId, text, voice, cutIfDucked)
+    override fun speak(
+        utteranceId: String, text: String, voice: String, cutIfDucked: Boolean, verifiedResult: Boolean,
+        beginPlayback: () -> Boolean,
+    ) {
+        said += Said(utteranceId, text, voice, cutIfDucked, verifiedResult)
         player.execute {
+            if (!beginPlayback()) return@execute
             playing = utteranceId
             heard.onPlayback(utteranceId, started = true, finished = false)
             if (!holdPlayback) finish(utteranceId)

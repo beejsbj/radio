@@ -1,11 +1,7 @@
 package dev.burooj.cockpitradio.calling
 
-import dev.burooj.cockpitradio.backend.Backend
-import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.FeedbackCodec
 import dev.burooj.cockpitradio.backend.FeedbackRecord
-import dev.burooj.cockpitradio.backend.hasT310Fields
-import dev.burooj.cockpitradio.backend.inT214Shape
 import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.Cue
@@ -15,16 +11,12 @@ import dev.burooj.cockpitradio.call.Measure
 import dev.burooj.cockpitradio.call.MissingCause
 import dev.burooj.cockpitradio.call.PlaybackEnd
 import dev.burooj.cockpitradio.call.Speaker
+import dev.burooj.cockpitradio.call.TranscriptLine
 import dev.burooj.cockpitradio.call.TimingOutcome
 import dev.burooj.cockpitradio.call.TurnTiming
 import dev.burooj.cockpitradio.call.WaitFrom
 import dev.burooj.cockpitradio.feel.feelSettingsForFeedback
 import dev.burooj.cockpitradio.voice.VoiceEngine
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.time.Instant
 import java.util.UUID
 
@@ -41,33 +33,15 @@ class CallFeedback(
 ) {
     private val turns = mutableListOf<Pair<TurnTiming, PlaybackPlace>>()
 
-    /** The marker as a record, made where the call's audio was at the moment ([place], T-310). Lines are
-     *  cut to what the intake takes, never sent whole if longer. To fit [MAX_LINES] and the intake's
-     *  [MAX_RECORD_BYTES], the first line stays (the reply that was playing, however long ago it began)
-     *  with the newest; the ones between go (T-261). */
-    fun marker(mark: FeltOffMark, place: PlaybackPlace = PlaybackPlace.Unknown): FeedbackRecord.Marker =
-        fitted(markerOf(mark, place)) { record, keep -> record.copy(transcript = firstAndNewest(record.transcript, keep)) }
-
-    private fun markerOf(mark: FeltOffMark, place: PlaybackPlace): FeedbackRecord.Marker = FeedbackRecord.Marker(
+    /** No conversation text. An empty list is required by older plugin versions. */
+    fun marker(mark: FeltOffMark, place: PlaybackPlace = PlaybackPlace.Unknown) = FeedbackRecord.Marker(
         recordId = newRecordId(),
         callId = callId,
         botId = mark.botId,
         at = iso(mark.at),
         settings = feelSettingsForFeedback(mark.settings, voiceEngine),
         atMs = mark.at,
-        transcript = firstAndNewest(mark.transcript, MAX_LINES).map { line ->
-            val speaker = line.speaker
-            FeedbackRecord.Marker.Line(
-                atMs = line.at,
-                speaker = when (speaker) {
-                    Speaker.Burooj -> "burooj"
-                    is Speaker.Bot -> "bot"
-                    Speaker.Hermes -> "hermes"
-                },
-                botId = (speaker as? Speaker.Bot)?.botId,
-                text = words(line.text),
-            )
-        },
+        transcript = emptyList(),
         about = FeedbackRecord.Marker.About(
             turnId = mark.turnId,
             during = when (mark.during) {
@@ -80,6 +54,26 @@ class CallFeedback(
             locked = place.locked,
         ),
     )
+
+    /** Size limits for explicitly requested words only. Never used by marker(). */
+    internal fun withWords(marker: FeedbackRecord.Marker, lines: List<TranscriptLine>): FeedbackRecord.Marker {
+        val full = marker.copy(
+            transcript = firstAndNewest(lines, MAX_LINES).map { line ->
+                val speaker = line.speaker
+                FeedbackRecord.Marker.Line(
+                    atMs = line.at,
+                    speaker = when (speaker) {
+                        Speaker.Burooj -> "burooj"
+                        is Speaker.Bot -> "bot"
+                        Speaker.Hermes -> "hermes"
+                    },
+                    botId = (speaker as? Speaker.Bot)?.botId,
+                    text = words(line.text),
+                )
+            },
+        )
+        return fitted(full) { record, keep -> record.copy(transcript = firstAndNewest(record.transcript, keep)) }
+    }
 
     /** A turn's timings, taken where the call's audio was then ([place], T-310). */
     fun timing(timing: TurnTiming, place: PlaybackPlace = PlaybackPlace.Unknown) {
@@ -216,6 +210,8 @@ class CallFeedback(
             Cue.NeedsYesOrNo -> "needs_yes_or_no"
             Cue.SwitchedToDirect -> "switched_to_direct"
             Cue.NoSignal -> "no_signal"
+            Cue.WhoFor -> "who_for"
+            Cue.RepeatRequest -> "repeat_request"
         }
 
         internal fun measureName(measure: Measure): String = when (measure) {
@@ -260,6 +256,8 @@ data class EndedCall(
     val botName: String,
     val settings: Map<String, Any?>,
     val endedAtWallMs: Long,
+    /** Local only. Never sent or serialized. */
+    val feedbackPairing: String? = null,
 ) {
     fun asksAt(nowWallMs: Long): Boolean = nowWallMs - endedAtWallMs < ASK_FOR_MS
 
@@ -274,52 +272,3 @@ fun tapRecord(call: EndedCall, feltGood: Boolean, atWallMs: Long, recordId: Stri
     FeedbackRecord.Tap(recordId, call.callId, call.botId, Instant.ofEpochMilli(atWallMs).toString(), call.settings, feltGood)
 
 fun newFeedbackId(): String = "fb_" + UUID.randomUUID().toString().replace("-", "").take(24)
-
-/**
- * Sends feedback records in [scope], trying again after each of [retryAfterMs] while the backend
- * can't be reached. [log] hears the record's kind and how it went, never what it holds.
- */
-class FeedbackSender(
-    private val backend: Backend,
-    private val scope: CoroutineScope,
-    private val retryAfterMs: List<Long> = listOf(2_000, 10_000, 30_000),
-    private val log: (String) -> Unit = {},
-) {
-    // shortcut: records live only in memory while they are retried (about 40 s), so a record made
-    // while bjslab can't be reached for longer is lost. Upgrade to a WorkManager queue, like the
-    // outbox, if feedback goes missing in practice.
-    /** The plugin's 400 for fields its contract doesn't name (`feedback.py`, before and after T-310). */
-    private fun namesUnknownFields(e: BackendException.Http) = e.message?.contains("fields the contract doesn't name") == true
-
-    fun send(record: FeedbackRecord): Job = scope.launch {
-        val kind = FeedbackCodec.kind(record)
-        var sending = record
-        var retries = 0
-        while (true) {
-            try {
-                backend.sendFeedback(sending)
-                log(if (sending === record) "feedback: the $kind record reached the backend"
-                    else "feedback: the $kind record reached the backend, without its T-310 fields")
-                return@launch
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // An intake from before T-310 refuses the fields it doesn't name (400, saying so). Send the
-                // record again, at once, as T-214 shaped it, so a plugin deployed after the app loses only what
-                // T-310 adds; that send is tried again like any other (T-351). Any other refusal (a value the
-                // intake won't take) is not hidden that way.
-                if (e is BackendException.Http && e.status == 400 && sending.hasT310Fields && namesUnknownFields(e)) {
-                    log("feedback: the backend refused the $kind record's T-310 fields; sending it without them")
-                    sending = sending.inT214Shape()
-                    continue
-                }
-                // Feedback must never take a call or the app down: anything else is given up at once.
-                if ((e as? BackendException)?.retryable != true || retries == retryAfterMs.size) {
-                    log("feedback: the $kind record was not kept (${e::class.simpleName})")
-                    return@launch
-                }
-            }
-            delay(retryAfterMs[retries++])
-        }
-    }
-}

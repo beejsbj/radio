@@ -50,8 +50,17 @@ interface Backend {
      * Hand one of Burooj's call turns to [botId] as a voice turn: the [transcript] recognised on
      * the phone, never audio. The bot treats it as spoken (on Hermes Agent, a voice message), so
      * its reply is phrased to be heard. Replies arrive on [events] like any other.
+     * Send the request only once. A lost receipt or a 503 can follow delivery (T-382).
      */
     suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt
+
+    /** A saved correction can lose its evidence on the worker queue. Null means no POST. */
+    suspend fun sendCorrection(botId: String, transcript: String, clientMessageId: String, admit: suspend () -> Boolean): SendReceipt? =
+        if (admit()) sendVoiceTurn(botId, transcript, clientMessageId) else null
+
+    /** A Live hand-off is a voice turn whose POST must not be replayed on an ambiguous failure. */
+    suspend fun sendHandOff(botId: String, transcript: String, clientMessageId: String): SendReceipt =
+        sendVoiceTurn(botId, transcript, clientMessageId)
 
     /**
      * Hand [transcript], a message Burooj recorded outside a call, to [botId] (T-224): the words the phone
@@ -135,9 +144,14 @@ interface Backend {
     /**
      * Keep [record] in the backend's feedback intake (T-214): a tap after a call, the spoken marker,
      * or a call's timings. Never audio. Sending the same record again is harmless (its record id). A
-     * backend that keeps no feedback drops it.
+     * backend that keeps no feedback must report a refusal.
      */
-    suspend fun sendFeedback(record: FeedbackRecord) {}
+    suspend fun sendFeedback(record: FeedbackRecord): Unit =
+        throw BackendException.NotPermitted("Feedback unavailable")
+
+    /** Online only. Never send words to a backend that has not acknowledged this exact marker and capability. */
+    suspend fun attachFeedbackWords(marker: FeedbackRecord.Marker, onMarkerReceived: suspend () -> Unit = {}): Unit =
+        throw BackendException.Http(404, "Words unavailable")
 
     /**
      * Live mode (T-225): a short-lived credential for one live call with [botId]. Fails with [LiveUnavailable]
@@ -151,6 +165,19 @@ interface Backend {
      * live mode keeps nothing.
      */
     suspend fun keepLiveExchange(exchangeId: String, lines: List<LiveLine>) {}
+
+    /**
+     * Live mode (T-226): run the live voice's read tool [name] with [arguments] (JSON text, as the live voice gave
+     * them) on the backend, and return its output as JSON text for the live voice. Read only: no tool changes
+     * anything, and none starts a bot's run. A backend without live mode has no tools.
+     */
+    suspend fun liveTool(name: String, arguments: String): String = throw LiveUnavailable(LiveUnavailableReason.Off)
+
+    /**
+     * Live mode (T-226): what [botId]'s memory holds, read only and capped (`GET /bots/{bot}/summary`), for the live
+     * voice when the call moves to that bot. Null when this backend keeps none. A backend without live mode has none.
+     */
+    suspend fun memorySummary(botId: String): String? = null
 
     /**
      * One page of [botId]'s Bot Chat (T-268), read from its Hermes Agent session: the newest [limit] messages
@@ -258,15 +285,20 @@ sealed class BackendException(message: String) : Exception(message) {
      * card is still open and the bot's run still waiting, for an answer given where it was asked.
      */
     class NotPermitted(message: String) : BackendException(message) { override val retryable = false }
-    /** The backend has no judge to ask (T-215): its chain is off, or every provider failed. The
-     *  phone's rules decide instead; asking again won't help until the backend's config changes. */
+    /** The backend has no judge to ask (T-215): its chain is off. The phone's rules decide instead;
+     *  asking again won't help until the backend's config changes. A backend from before T-312 also
+     *  says this when every provider failed. */
     class NoJudge(message: String) : BackendException(message) { override val retryable = false }
+    /** The backend's judge chain is on, but every provider in it failed this time (T-312). The next
+     *  line may get an answer. */
+    class JudgeFailed(message: String) : BackendException(message) { override val retryable = true }
     class Unreachable(cause: Throwable) : BackendException("Can't reach the backend: ${cause.message}") { override val retryable = true }
 
     /**
      * An answer that arrived but can't be read: something between the app and the backend rewrote it
      * (a captive portal, a proxy's error page), or it was cut short. The request may or may not have
-     * been handled, so like a lost answer it is retried: a send is safe to repeat (idempotent).
+     * been handled. The outbox can retry with the same ID. In a call we keep listening
+     * for a matching reply without posting the turn again.
      */
     class BadAnswer(cause: Throwable) : BackendException("The backend's answer could not be read: ${cause.message}") { override val retryable = true }
 }
