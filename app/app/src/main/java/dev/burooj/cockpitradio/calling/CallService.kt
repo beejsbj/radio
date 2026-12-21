@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.ResultReceiver
+import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
 import androidx.annotation.VisibleForTesting
@@ -130,7 +131,8 @@ class CallService : Service() {
                 goForeground(call?.state?.value?.botName ?: startingName ?: "your bot")
                 // No call yet but a start still looking up the voice: Talk has nothing to do, and
                 // must not stop the start it arrived in the middle of. Only End does that.
-                if (call != null) call.talk() else if (!starting) stopNow()
+                if (call != null) call.talk(intent.getLongExtra(EXTRA_PRESSED_AT, SystemClock.elapsedRealtime()))
+                else if (!starting) stopNow()
             }
             ACTION_END -> {
                 goForeground(call?.state?.value?.botName ?: startingName ?: "your bot")
@@ -515,6 +517,7 @@ class CallService : Service() {
         const val ACTION_START = "dev.burooj.cockpitradio.action.START_CALL"
         const val ACTION_TALK = "dev.burooj.cockpitradio.action.TALK"
         const val ACTION_END = "dev.burooj.cockpitradio.action.END_CALL"
+        private const val EXTRA_PRESSED_AT = "pressed_at"
         const val EXTRA_BOT = "bot"
         const val EXTRA_NAME = "name"
         const val ACTION_DEBUG_CUE = "dev.burooj.cockpitradio.action.DEBUG_CUE"
@@ -634,7 +637,8 @@ class CallService : Service() {
             send(activity, intent)
         }
 
-        fun talk(context: Context) = send(context, Intent(context, CallService::class.java).setAction(ACTION_TALK))
+        fun talk(context: Context, pressedAt: Long = SystemClock.elapsedRealtime()) =
+            send(context, Intent(context, CallService::class.java).setAction(ACTION_TALK).putExtra(EXTRA_PRESSED_AT, pressedAt))
 
         fun end(context: Context) = send(context, Intent(context, CallService::class.java).setAction(ACTION_END))
 

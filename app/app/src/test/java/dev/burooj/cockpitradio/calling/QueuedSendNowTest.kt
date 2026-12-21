@@ -12,7 +12,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
@@ -24,8 +26,10 @@ import java.util.concurrent.TimeUnit.SECONDS
 class QueuedSendNowTest {
     @Test fun aTapBeforeNewSpeechCannotSendAnAside() = tap(before = true)
     @Test fun aTapDuringNewSpeechStillIncludesTheQualifier() = tap(before = false)
+    @Test fun delayedServiceDeliveryCannotSendAnAside() = tap(before = true, viaService = true)
+    @Test fun serviceTapDuringNewSpeechStillIncludesTheQualifier() = tap(before = false, viaService = true)
 
-    private fun tap(before: Boolean) {
+    private fun tap(before: Boolean, viaService: Boolean = false) {
         CallRuntimeHarness().use { call ->
             val asked = CompletableDeferred<Unit>()
             val decide = CompletableDeferred<Unit>()
@@ -61,22 +65,38 @@ class QueuedSendNowTest {
             input.onSegment(6_000, 7_200, "Otto, stop, $request", OwnVoice.Burooj)
             call.waitFor("interruption awaiting judgment") { asked.isCompleted }
 
+            // Only deliver Talk to the existing fake-voice runtime. Never request a service call start.
+            val service = if (viaService) Robolectric.buildService(CallService::class.java).create() else null
+            fun press() {
+                if (viaService) CallService.talk(call.app) else runtime.talk()
+            }
+
             // A retired recorder's check runs on the serial queue. Returning false emits no event.
             val busy = CountDownLatch(1)
             val release = CountDownLatch(1)
             val drained = CountDownLatch(1)
             input.onInterrupted("retired recorder") { busy.countDown(); !release.await(10, SECONDS) }
             try {
+                if (service != null) Calls.started(runtime)
                 assertTrue(busy.await(5, SECONDS))
                 at(7_770)
-                if (before) runtime.talk()
+                if (before) press()
                 at(7_800)
                 input.onSpeechStarted(7_800)
                 at(7_825)
-                if (!before) runtime.talk()
+                if (!before) press()
+                if (service != null) {
+                    val intent = checkNotNull(shadowOf(call.app).nextStartedService)
+                    assertEquals(CallService.ACTION_TALK, intent.action)
+                    service.withIntent(intent).startCommand(0, 1)
+                }
                 input.onInterrupted("retired recorder") { drained.countDown(); false }
             } finally {
                 release.countDown()
+                if (service != null) {
+                    Calls.ended() // onDestroy would otherwise end the harness call.
+                    service.destroy()
+                }
             }
             assertTrue(drained.await(5, SECONDS))
             assertTrue(runtime.state.value.gateOpen)

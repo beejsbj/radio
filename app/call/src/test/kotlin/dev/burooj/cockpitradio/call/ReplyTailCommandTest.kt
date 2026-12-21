@@ -81,6 +81,19 @@ class ReplyTailCommandTest {
         }
     }
 
+    @Test fun aLatePlaybackHitCannotConfirmDictationThatFinishesAfterIt() {
+        for ((key, label) in listOf(Keyword.SendNow to "send now", Keyword.HoldOn to "hold on")) {
+            val words = "Otto, read the label on the button marked $label"
+            val call = direct(waiting = null) { end ->
+                burooj.stretch(words, end + 30, end + 2_400, TurnModelSays.Incomplete, OwnVoice.Burooj)
+                    .forEach { (time, event) -> at(time, event) }
+                hit(end + 98, key)
+                speech(end + 3_100, "on the second page")
+            }
+            assertEquals(listOf(first, "$words on the second page"), call.backend.received.map { it.text })
+        }
+    }
+
     @Test fun aLaggingHitCannotActOnUnrelatedFollowUpSpeech() {
         for (early in listOf(false, true)) for (command in listOf(Keyword.SendNow, Keyword.HoldOn)) {
             val ordinary = shortlyAfterReply(command, early, "")

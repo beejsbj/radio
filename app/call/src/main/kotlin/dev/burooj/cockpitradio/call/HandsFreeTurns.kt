@@ -133,7 +133,7 @@ internal class HandsFreeTurns(
     private var holdingBefore = false
 
     /** A command the spotter heard in the stretch being said, before that stretch's transcript. */
-    private data class Hit(val keyword: Keyword, val needsWords: Boolean = false)
+    private data class Hit(val keyword: Keyword, val tailAt: Long? = null)
     private var spotted: Hit? = null
 
     /** A command phrase that a transcript ends with, waiting for the spotter: which, in which of
@@ -306,8 +306,11 @@ internal class HandsFreeTurns(
         // Closing quotes can appear in dictation. Ignore them for this boundary only, never for acting on a command.
         val uncertainSend = prefix?.protectedStop == true && alone == null &&
             TRAILING_SEND_NOW.containsMatchIn(text.trimEnd { it.isWhitespace() || it in ",.;:!?\"'”’»›」』＂＇" })
-        val spottedHere = spotted?.takeUnless { it.needsWords && it.keyword != trailing }
-            ?.keyword?.takeUnless { uncertainSend && it == Keyword.SendNow }
+        // A hit left by playback cannot confirm a label or quotation spoken later.
+        // Compare with the end of speech, not the arrival time of the transcript.
+        val spottedHere = spotted?.takeIf { hit ->
+            hit.tailAt == null || (hit.keyword == trailing && hit.tailAt >= event.endedAt)
+        }?.keyword?.takeUnless { uncertainSend && it == Keyword.SendNow }
         spotted = null
         // A stretch with speech has ended since the last one's phrase began waiting for the
         // spotter: that phrase stays Burooj's words, and a hit from now on is for this stretch.
@@ -388,10 +391,10 @@ internal class HandsFreeTurns(
         // speech can confirm it, whether the spotter or the transcript arrives first.
         if (replyEndedAt != null) {
             if (speaking && stretchStartedAt >= replyEndedAt) {
-                if (spotted == null) spotted = Hit(keyword, needsWords = true)
+                if (spotted == null || spotted?.tailAt != null) spotted = Hit(keyword, tailAt = at)
                 return Step()
             }
-            if (unconfirmed != keyword || unconfirmedStretchStartedAt < replyEndedAt ||
+            if (unconfirmed != keyword || unconfirmedStretchStartedAt < replyEndedAt || at < (heardEndedAt ?: at) ||
                 at - unconfirmedSince >= KEYWORD_WAIT_MS) return Step()
         }
         // A phrase that has waited out its time is expired first, as a tick at this very moment would:
