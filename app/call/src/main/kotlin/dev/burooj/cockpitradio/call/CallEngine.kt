@@ -1736,6 +1736,9 @@ class CallEngine(
 
     private fun hasQueuedHandOff(bot: CallBot) = queuedHandOffs.any { it.bot.id == bot.id }
 
+    private fun blocksDirectForHandOff(bot: CallBot) =
+        hasQueuedHandOff(bot) || sentTurns.values.any { it.handOff && !it.parked && it.bot.id == bot.id }
+
     /** [bot]'s turn has ended: start its next queued hand-off, if it has no other turn running. */
     private fun nextHandOff(at: Long, bot: CallBot): List<CallAction> {
         if (sentTurns.values.any { it.bot.id == bot.id }) return emptyList()
@@ -2805,6 +2808,8 @@ class CallEngine(
      */
     private fun settleForTheEnd(at: Long, actions: MutableList<CallAction>): Int {
         val current = bot ?: return 0
+        // Only a Direct send can set the destination of the next unnamed line.
+        var recipient = current
         var unsent = 0
         var awaitingName = asides.holding
         for (line in verdicts.all.toList()) {
@@ -2817,36 +2822,48 @@ class CallEngine(
             // The judge's word if it is in (a "for the room" waiting behind an earlier verdict: Opus N3), else the rules'.
             // The judge never answered: only a line that calls a bot by name goes (T-312).
             val answer = line.answer
-                ?: AddressingRules.addressed(line.addressingText, current.id, botsFor(current)).copy(fallback = noVerdict)
+                ?: byTheRules(line, current).copy(fallback = noVerdict)
             if (unavailableAddress(answer)) continue
-            if (!line.farewell && heldBack(answer, current)) {
+            val direct = mode == CallMode.Direct && !beganInLive(line)
+            if (!line.farewell && (heldBack(answer, current) || (direct && heldBack(answer, recipient)))) {
                 awaitingName = true
                 continue
             }
             // End cannot promote a name still queued behind a possible aside to an independent turn.
             if (mode == CallMode.Direct && guarded && awaitingName && AsideGuard.bareName(line.text, botsFor(current)) != null) continue
             // The gate still decides whether it goes at all (T-216).
-            if (gate?.admitsTurn(answer, at) == false) continue
+            if (gate?.admitsTurn(answer, at) == false || !answer.toABot) continue
             // The call is ending anyway: a held farewell only keeps its place in the transcript.
             if (line.farewell) {
                 actions += append(TranscriptLine(at, Speaker.Burooj, line.text))
                 continue
             }
-            val botId = answer.botId
-            // Never turn a held correction into an independent request on End.
-            val to = roster.firstOrNull { it.id == botId } ?: current
-            if (mode == CallMode.Live || beganInLive(line)) {
-                if (!line.quiet && AskOrChangeRules.decide(line.text, (roster + to).map { it.name },
-                        to.name, liveReadTools) == AskVerdict.Ask) unsent++
+            val addressed = roster.firstOrNull { it.id == answer.botId } ?: current
+            if (!direct) {
+                if (!line.quiet && AskOrChangeRules.decide(line.text, (roster + addressed).map { it.name },
+                        addressed.name, liveReadTools) == AskVerdict.Ask) unsent++
                 continue
             }
-            if (line.correctionBotId == null && corrections.waiting(to.id) == null &&
-                correctionChange(line.correctionText, to, line.spokenFrom ?: line.spokenAt) == null) {
-                actions += dispatch(at, to, line, correcting = false)
-            }
+            val to = if (answer.botId == null) recipient else addressed
+            // Keep the original protections for an unnamed line even if a prior send moved its destination.
+            if (line.correctionBotId != null || blocksEndCorrection(line, addressed)) continue
+            if (to.id != addressed.id && (blocksEndCorrection(line, to) ||
+                    blocksEndRedirect(at, line, addressed) || blocksEndRedirect(at, line, to))) continue
+            val dispatched = dispatch(at, to, line, correcting = false)
+            actions += dispatched
+            if (dispatched.any { it is CallAction.SendVoiceTurn }) recipient = to
         }
         return unsent
     }
+
+    private fun blocksEndCorrection(line: JudgeQueue.Line, to: CallBot): Boolean =
+        corrections.waiting(to.id) != null ||
+            correctionChange(line.correctionText, to, line.spokenFrom ?: line.spokenAt) != null
+
+    private fun blocksEndRedirect(at: Long, line: JudgeQueue.Line, to: CallBot): Boolean =
+        blocksDirectForHandOff(to) || alreadySent(to, line.text, line.spokenFrom ?: line.spokenAt) ||
+            cards.staleAnswer(line.spokenFrom ?: at, to, line.text) ||
+            !cards.freshAfterReport(to, line, botsFor(to))
 
     /** Recognition or the addressing verdict can settle a Live line after the switch. */
     private fun beganInLive(turn: JudgeQueue.Line) =
@@ -2894,7 +2911,7 @@ class CallEngine(
         }
         // A Direct turn can interrupt the running job or overtake the next one while
         // the previous result waits for Talk to finish. Ask for a fresh request in both cases.
-        if (hasQueuedHandOff(to) || sentTurns.values.any { it.handOff && !it.parked && it.bot.id == to.id }) {
+        if (blocksDirectForHandOff(to)) {
             if (turn.quiet) return emptyList()
             val notice = "${to.name} may still be working. I didn't send that. Please ask again once the job finishes."
             lostResults.addLast(LostResult(to, notice, at))
