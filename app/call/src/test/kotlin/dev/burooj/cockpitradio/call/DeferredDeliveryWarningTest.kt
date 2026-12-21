@@ -181,8 +181,12 @@ class DeferredDeliveryWarningTest {
 
     // Otto started at 4 s and actually timed out. A late result can settle the warning,
     // but cannot take the speaker back from Rose or reopen the request.
-    private fun late(resolved: Boolean, evidence: (String) -> List<RunEvent>) {
-        val call = call().run(untilMs = deadline)
+    private fun late(resolved: Boolean, beforeTimeout: Boolean = false, evidence: (String) -> List<RunEvent>) {
+        val call = call().apply {
+            if (beforeTimeout) at(started) {
+                CallEvent.Run(it, RunEvent.BotMessage(otto.id, "forecast", "rain", "Rain.", true, seq = 3))
+            }
+        }.run(untilMs = deadline)
         call.checkRows()
         val client = call.requests().first().clientTurnId
         val end = call.replyEnd()
@@ -246,6 +250,16 @@ class DeferredDeliveryWarningTest {
         late(resolved = false) { listOf(RunEvent.TurnStarted(otto.id, "different", it)) + forecastResult(it) }
         late(resolved = false) { forecastResult(it).take(1) +
             RunEvent.TurnCompleted(otto.id, "forecast", "someone-else", "success", verifiedResultSeq = 3, seq = 4) }
+    }
+
+    @Test fun aFinalMessageCanPrecedeTheTimeoutButMustKeepItsOwner() {
+        late(resolved = true, beforeTimeout = true) { forecastResult(it).takeLast(1) }
+        for (moved in listOf(null, "other-run")) {
+            late(resolved = false, beforeTimeout = true) {
+                listOf(RunEvent.BotMessage(otto.id, moved, "rain", "Sun.", true, seq = 4),
+                    RunEvent.TurnCompleted(otto.id, "forecast", it, "success", verifiedResultSeq = 3, seq = 5))
+            }
+        }
     }
 
     @Test fun aStreamBreakCannotTurnAnOldStartIntoFreshEvidence() {

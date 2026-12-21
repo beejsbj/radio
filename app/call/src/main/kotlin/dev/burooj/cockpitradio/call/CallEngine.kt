@@ -2322,8 +2322,8 @@ class CallEngine(
                     // Acknowledgements cannot become a card answer or a new request.
                     if (settings.bargeIn != BargeInStyle.StopAtOnce) return restore()
                     stretch = heard.copy(transcript = "")
-                } else if (networkStop(heard.transcript, signal, control, names)) {
-                    stretch = heard.copy(transcript = control)
+                } else {
+                    networkStop(heard.transcript, signal, control, names)?.let { stretch = heard.copy(transcript = it) }
                 }
             }
         }
@@ -2346,15 +2346,24 @@ class CallEngine(
         )
     }
 
-    // Only separate sentences can place a second request beside both a cue and a stop.
-    // “No signal. Stop the backup.” and “Stop. Restart if there is no signal.” keep their conditions.
-    private fun networkStop(heard: String, signal: String, control: String, names: List<String>): Boolean {
+    // The recognizer can omit the cue's punctuation. Match its words, but keep a
+    // network condition attached to a request (“Restart if there is no signal”).
+    private fun networkStop(heard: String, signal: String, control: String, names: List<String>): String? {
         val end = InterruptionRules.stopPrefixLength(control, names)
-        if (end == 0) return false
-        if (InterruptionRules.withoutStop(control, names).isBlank()) return true
-        if (control.take(end).trimEnd().lastOrNull() !in listOf('.', '!')) return false
-        return heard.equals("$signal $control", ignoreCase = true) ||
-            (control.last() in ".!?" && heard.equals("$control $signal", ignoreCase = true))
+        if (end == 0) return null
+        val rest = InterruptionRules.withoutStop(control, names)
+        if (rest.isBlank()) return control
+        // “Stop the backup” is one instruction. A separate clause or a direct
+        // question such as “stop what about Friday” can follow a playback stop.
+        val separate = control.take(end).trimEnd().last() in ".,!?:;-"
+        if (!separate && cueWords(rest).firstOrNull() !in setOf("what", "who", "where", "why", "how", "which")) return null
+        val cue = cueWords(signal)
+        val words = heard.trim().split(Regex("\\s+"))
+        if (cueWords(heard).take(cue.size) == cue) {
+            // Remove just the leading cue. A second occurrence can be part of the question.
+            return words.drop(cue.size).joinToString(" ")
+        }
+        return control.takeIf { control.last() in ".!?" && cueWords(heard).takeLast(cue.size) == cue }
     }
 
     /** Whether the own-voice gate has said [stretch] is Burooj's: a voice is enrolled, and the check heard his. */
@@ -2886,6 +2895,9 @@ class CallEngine(
             m.messageId == edit.messageId && m.turnId != edit.turnId
         return cards.hasQuote(::conflicts) || replies.values.any { conflicts(it.latest) } ||
             earlyMessages.values.any { conflicts(it.latest) } ||
+            timedOut.values.any {
+                it.botId == edit.botId && it.messageAtTimeout?.id == edit.messageId && it.run != edit.turnId
+            } ||
             liveTurns.any { conflicts(it.relay?.reply) } || lostResults.any { conflicts(it.reply) } || conflicts(playingReport?.result?.reply)
     }
 

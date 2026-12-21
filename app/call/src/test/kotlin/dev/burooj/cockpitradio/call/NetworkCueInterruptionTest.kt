@@ -118,6 +118,12 @@ class NetworkCueInterruptionTest {
             "No signal. Stop. $question" to question,
             "Stop. $question No signal." to question,
             "No signal. Pause! $question" to question,
+            "No signal Stop. $question" to question,
+            "no SIGNAL,  Stop, $question" to question,
+            "NO SIGNAL Stop! $question" to question,
+            "No signal stop what about Friday" to "what about Friday",
+            "Stop. $question No signal" to question,
+            "No signal Stop. $condition" to condition,
             "Stop. $condition" to condition,
         )) {
             val call = overReply(words, enrolled = false, style = style)
