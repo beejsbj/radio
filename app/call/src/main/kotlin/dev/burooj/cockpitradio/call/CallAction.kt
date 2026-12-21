@@ -213,6 +213,8 @@ data class TranscriptLine(
     val readyAt: Long? = null,
     /** Display only. Never makes words eligible for feedback ([turnId]). */
     val directRequestId: String? = null,
+    /** Only a Direct reply still queued at End. Absence does not prove that playback finished. */
+    val unplayedAtEnd: Boolean = false,
 )
 
 sealed interface Speaker {

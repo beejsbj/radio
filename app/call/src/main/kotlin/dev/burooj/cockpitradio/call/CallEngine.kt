@@ -3730,11 +3730,13 @@ class CallEngine(
         // Already started jobs continue. The phone reports only the count of those left behind.
         val unsent = queuedHandOffs.size + heldJobs
         queuedHandOffs.clear()
-        // A reply that is in but waits (behind another, or held by a stop) is never played now; its words still reach
-        // the call's transcript, so the screen shows what was said to him (PR #56 round 1).
+        // Keep queued replies on the screen. Only these Direct replies are known never to
+        // have gone to the speaker. Leave them unlinked to feedback, as before.
         readyReplies.forEach { client ->
-            val bot = sentTurns[client]?.takeIf { it.parked && it.missingResult == null }?.bot ?: return@forEach
-            replyForRelease(client)?.let { actions += append(TranscriptLine(at, Speaker.Bot(bot.id), it.text)) }
+            val turn = sentTurns[client]?.takeIf { it.parked && it.missingResult == null } ?: return@forEach
+            replyForRelease(client)?.let {
+                actions += append(TranscriptLine(at, Speaker.Bot(turn.bot.id), it.text, unplayedAtEnd = !turn.handOff))
+            }
         }
         // Turns whose reply hasn't begun to play keep their timings too (T-214).
         sentTurns.values.forEach { turn -> turn.timing?.let { actions += CallAction.RecordTiming(it.copy(outcome = TimingOutcome.CallEnded)) } }

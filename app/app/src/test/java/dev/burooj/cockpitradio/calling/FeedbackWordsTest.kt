@@ -118,6 +118,7 @@ class FeedbackWordsTest {
         assertNull(target().request(request, 12_000, "otto", lines + question.copy(at = 11_000, turnId = "turn-2")))
         assertNull(target().request(request, 40_001, "otto", lines))
         assertNull(target().request(request, 12_000, "otto", listOf(question)))
+        assertNull(target().request(request, 12_000, "otto", listOf(question, answer.copy(turnId = null))))
         assertNull(target().request(request, 12_000, "otto", listOf(question, answer.copy(speaker = Speaker.Bot("rose")))))
         assertNull(target().request(request, 12_000, "otto", listOf(question.copy(turnId = null), answer)))
         assertNull(target().apply { invalidate() }.request(request, 12_000, "otto", lines))
