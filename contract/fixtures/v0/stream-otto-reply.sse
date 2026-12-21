@@ -32,5 +32,5 @@ data: {"v":0,"seq":8,"type":"message.completed","bot":"otto","at":"2026-12-13T00
 
 id: 9
 event: turn.completed
-data: {"v":0,"seq":9,"type":"turn.completed","bot":"otto","at":"2026-12-13T00:00:00.000Z","data":{"turn_id":"t_0000000000000001","client_message_id":"c1","outcome":"success"}}
+data: {"v":0,"seq":9,"type":"turn.completed","bot":"otto","at":"2026-12-13T00:00:00.000Z","data":{"turn_id":"t_0000000000000001","client_message_id":"c1","outcome":"success","outcome_confirmed":true}}
 

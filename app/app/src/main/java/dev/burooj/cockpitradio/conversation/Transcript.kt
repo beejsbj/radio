@@ -137,7 +137,7 @@ data class Transcript(
         if (event is ConversationEvent.StreamOpened) return opened(event)
         // Within one connection seq only grows; after a backend restart it starts again, and the
         // next reconnect must ask from there, so this is the last seq seen, not the largest.
-        val seen = copy(lastSeq = event.seq)
+        val seen = if (event.seq > 0) copy(lastSeq = event.seq) else this
         return when (event) {
             is ConversationEvent.UserMessage -> {
                 val id = event.clientMessageId ?: event.messageId

@@ -16,35 +16,69 @@ class LiveTrackPlayer(
     attributes: AudioAttributes = CallAudio.PLAYBACK,
     private val newTrack: () -> AudioTrack = { streamingTrack(attributes) },
 ) : LivePlayer {
-    private val lock = Any()
+    private val lock = Object()
+    private var held = false
+    private var interrupted = false
     private var track: AudioTrack? = null
-    /** Frames written since the track last started. */
+    /** Frames owed by this reply, including the current blocking write. */
     private var frames = 0L
 
-    override fun write(pcm16: ByteArray) {
+    override fun write(pcm16: ByteArray, beforeWrite: () -> Unit, current: () -> Boolean) {
+        check(pcm16.isNotEmpty() && pcm16.size % 2 == 0) { "invalid live PCM16 frame" }
         val t = synchronized(lock) {
+            // The phone can take the track after the session admits a frame. Stop changes
+            // the generation and wakes this wait even when the phone still holds audio.
+            while (held && !interrupted && current()) lock.wait()
+            if (!current()) return
+            check(!interrupted) { "phone interrupted a live write" }
             val t = track ?: newTrack().also { track = it }
-            if (t.playState != AudioTrack.PLAYSTATE_PLAYING) t.play()
+            if (frames == 0L) t.play()
+            else check(t.playState == AudioTrack.PLAYSTATE_PLAYING) { "live playback stopped during a reply" }
+            // Stop can reset the track during write. A late return must not add frames to the next reply.
+            frames += pcm16.size / 2
             t
         }
+        if (!current()) return
+        beforeWrite()
+        if (!current()) return
         val written = t.write(pcm16, 0, pcm16.size)
-        // A negative result: the output is gone (ERROR_DEAD_OBJECT and the like). Throwing ends live mode through the
-        // session's player-failed path, so a reply nobody heard never counts as answered (T-343), as in VoiceFront.
-        check(written >= 0) { "the live voice's audio write failed ($written)" }
-        if (written > 0) synchronized(lock) { frames += written / 2 }
+        // LiveSession rejects the reply on failure and ignores errors from an intentional interruption.
+        check(written == pcm16.size) { "incomplete live audio write ($written of ${pcm16.size})" }
     }
 
     override fun drain() {
-        val (t, written) = synchronized(lock) { (track ?: return) to frames }
-        // Never wait longer than what was written could take to play.
-        val deadline = SystemClock.elapsedRealtime() + written * 1_000 / LiveProtocol.SAMPLE_RATE + DRAIN_MARGIN_MS
-        while (t.playState == AudioTrack.PLAYSTATE_PLAYING &&
-            (t.playbackHeadPosition.toLong() and 0xffffffffL) < written &&
-            SystemClock.elapsedRealtime() < deadline
-        ) {
+        val (t, written) = synchronized(lock) { checkNotNull(track) to frames }
+        check(written > 0) { "no live frames to drain" }
+        // A deadline bounds the wait. Only the playback head can confirm the whole question played.
+        var deadline = SystemClock.elapsedRealtime() + written * 1_000 / LiveProtocol.SAMPLE_RATE + DRAIN_MARGIN_MS
+        while (true) {
+            val played = synchronized(lock) {
+                if (held) {
+                    val since = SystemClock.elapsedRealtime()
+                    while (held && frames > 0) lock.wait()
+                    deadline += SystemClock.elapsedRealtime() - since
+                }
+                check(!interrupted && t.playState == AudioTrack.PLAYSTATE_PLAYING) { "live playback stopped before drain" }
+                t.playbackHeadPosition.toLong() and 0xffffffffL
+            }
+            if (played == written) break
+            check(played < written && SystemClock.elapsedRealtime() < deadline) { "live playback did not drain" }
             Thread.sleep(POLL_MS)
         }
         reset()
+    }
+
+    override fun phoneHold(held: Boolean) = synchronized(lock) {
+        if (this.held == held) return
+        this.held = held
+        if (frames > 0) {
+            // A failed pause or resume invalidates the drain. Do not count unheard audio.
+            runCatching { if (held) track?.pause() else track?.play() }.onFailure {
+                interrupted = true
+                reset()
+            }
+        }
+        if (!held) lock.notifyAll()
     }
 
     override fun stop() = reset()
@@ -57,8 +91,13 @@ class LiveTrackPlayer(
 
     /** Stop the track and drop what's left; the next reply starts it again from nothing. */
     private fun reset() = synchronized(lock) {
-        track?.let { runCatching { it.pause(); it.flush(); it.stop() } }
+        track?.let {
+            runCatching { it.pause() }
+            runCatching { it.flush() }
+            runCatching { it.stop() }
+        }
         frames = 0
+        lock.notifyAll()
     }
 
     private companion object {

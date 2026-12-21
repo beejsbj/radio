@@ -13,9 +13,9 @@ class SpokenApprovalsFollowUpsTimelineTest {
     private val otto = CallBot("otto", "Otto", voice = "af_heart")
     private val reading = "Otto wants to add 'buy cat food' to tududi. Yes or no?"
 
-    private fun call() = CallTimeline(CallEngine("call-1")).apply {
+    private fun call(mode: CallMode = CallMode.Direct) = CallTimeline(CallEngine("call-1")).apply {
         judge = FallbackJudge(chain = null)
-        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(), roster = listOf(otto), startedLocked = false) }
+        at(0) { CallEvent.CallStarted(it, otto, mode, CallSettings(), roster = listOf(otto), startedLocked = false) }
     }
 
     private fun CallTimeline.ottoAsksApproval(ms: Long = 5_000) =
@@ -165,6 +165,29 @@ class SpokenApprovalsFollowUpsTimelineTest {
         assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
         assertTrue(call.backend.received.isEmpty())
         assertEquals(2, call.spoken().count { it == reading })
+    }
+
+    @Test fun interruptedDirectCardKeepsPossibleAnswersLocal() = gapAfterCut(CallMode.Direct)
+    @Test fun interruptedLiveCardKeepsPossibleAnswersLocal() = gapAfterCut(CallMode.Live)
+
+    private fun gapAfterCut(mode: CallMode) {
+        val unrelated = "How’s dinner going?"
+        for (line in listOf(unrelated, "yes", "\"yes\"", "“no”", "'yes'", "‘no’", "‘don’t’",
+            "'go ahead' please", "Yes?", "No?", "Do it?", "yes？")) {
+            val call = call(mode).apply {
+                speaker.fails(ScriptedSpeaker.Failure.CutOff) { it == reading }
+                ottoAsksApproval() // cut at 6.3 s, before the question ends
+                if (mode == CallMode.Live) liveVoice.answers("The rice is ready.")
+                buroojSays(line, pressAt = 7_000)
+                run(untilMs = 20_000)
+            }
+            val live = call.actions.mapNotNull { (it.value as? CallAction.SendToLiveVoice)?.text }
+            assertEquals(line, if (mode == CallMode.Live && line == unrelated) listOf(line) else emptyList<String>(), live)
+            assertEquals(line, if (mode == CallMode.Direct && line == unrelated) listOf(line) else emptyList<String>(),
+                call.backend.received.map { it.text })
+            assertTrue(line, call.backend.cardAnswers.isEmpty())
+            assertEquals(line, 2, call.spoken().count { it == reading })
+        }
     }
 
     // T-345 (c), Sonnet on #46: a question without choices takes any words as its answer, so nothing tells an answer

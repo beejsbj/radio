@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "judge_failed",
+    "message": "Every judge provider failed: try again."
+  }
+}

@@ -18,6 +18,7 @@ import org.junit.Test
 import org.junit.rules.Timeout
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -32,12 +33,23 @@ class LiveSessionTest {
     private val provider = ScriptedProvider()
     private val player = RecordingPlayer()
     private val heard = LinkedBlockingQueue<String>()
+    private val reads = CopyOnWriteArrayList<String>()
     private val listener = object : LiveSession.Listener {
-        override fun onSpeaking(started: Boolean) { heard.put(if (started) "speaking" else "quiet") }
+        override fun onSpeaking(stop: (() -> Unit)?) { heard.put(if (stop != null) "speaking" else "quiet") }
+        override fun onInterruptedBeforeStart() = Unit
         override fun onSaid(text: String) { heard.put("said: $text") }
         override fun onRefused(reason: LiveRefusal) { heard.put("refused: ${reason.name.lowercase()}") }
+        override fun onToolCall(callId: String, name: String, arguments: String) {
+            reads.add(callId)
+            heard.put("tool: $name $arguments")
+            // A fast read makes an unwanted continuation observable on the wire, even before the test checks dispatch.
+            if (name == "late-calendar") session.toolResult(callId, "{}")
+        }
     }
     private val logs = CopyOnWriteArrayList<String>()
+
+    /** Run on each log line, on the thread that logs it: a test holds a moment of the session with it. */
+    @Volatile private var onLog: ((String) -> Unit)? = null
     private lateinit var session: LiveSession
 
     @Before fun setUp() {
@@ -50,7 +62,7 @@ class LiveSessionTest {
             model = "gpt-realtime-2.1",
             personaName = "Radio",
         )
-        session = LiveSession(credential, player, listener, OkHttpClient(), log = { logs += it })
+        session = LiveSession(credential, player, listener, OkHttpClient(), log = { logs += it; onLog?.invoke(it) })
     }
 
     @After fun tearDown() {
@@ -299,6 +311,75 @@ class LiveSessionTest {
         assertEquals("""{"type":"response.cancel"}""", provider.received.poll(5, TimeUnit.SECONDS))
     }
 
+    @Test fun stoppingDuringDrainCannotCancelTheNextTurn() {
+        val drain = player.releaseDrain
+        player.blockDrain = true
+        session.open()
+        session.say("first", turnId = "turn-1")
+        session.say("second", turnId = "turn-2")
+        repeat(2) { provider.received.poll(5, TimeUnit.SECONDS) }
+        reply("first answer", byteArrayOf(1, 2))
+        assertEquals("speaking", next())
+        try {
+            assertTrue(player.draining.await(5, TimeUnit.SECONDS))
+            session.stop("turn-1")
+            assertEquals(null, provider.received.poll(250, TimeUnit.MILLISECONDS))
+        } finally { drain.countDown() }
+        assertEquals("quiet", next())
+        assertTrue(provider.received.poll(5, TimeUnit.SECONDS)!!.contains("second"))
+        assertEquals("""{"type":"response.create"}""", provider.received.poll(5, TimeUnit.SECONDS))
+        reply("second answer", byteArrayOf(5, 6))
+        assertEquals(listOf("speaking", "said: second answer", "quiet"), List(3) { next() })
+        assertEquals(listOf<Byte>(1, 2, 5, 6), player.played.toList())
+        assertTrue(provider.received.isEmpty())
+    }
+
+    @Test fun stoppingBetweenDequeueAndTrackStartKeepsTheStoppedFrameSilent() {
+        session.open()
+        session.say("first", turnId = "turn-1")
+        repeat(2) { provider.received.poll(5, TimeUnit.SECONDS) }
+        provider.send(audio(1, 2))
+        assertEquals("speaking", next())
+        val barrier = java.util.concurrent.CountDownLatch(1)
+        player.gate = barrier
+        provider.send(audio(3, 4))
+        try {
+            assertTrue(player.atWrite.await(5, TimeUnit.SECONDS))
+            session.say("second", turnId = "turn-2")
+            session.stop("turn-1")
+            assertEquals("""{"type":"response.cancel"}""", sent())
+            provider.send("""{"type":"response.done","response":{"status":"cancelled","status_details":{"reason":"client_cancelled"}}}""")
+            // A fast server may cancel before write() returns. Keep the next response
+            // behind this stopped frame, just like a stop during a natural drain.
+            assertEquals(null, provider.received.poll(250, TimeUnit.MILLISECONDS))
+        } finally { barrier.countDown() }
+        assertEquals("quiet", next())
+        assertEquals(LiveProtocol.say("second"), List(2) { sent() })
+        reply("next", byteArrayOf(5, 6))
+        assertEquals(listOf("speaking", "said: next", "quiet"), List(3) { next() })
+        assertEquals(listOf<Byte>(1, 2, 5, 6), player.played.toList())
+    }
+
+    @Test fun cancelledReplyCannotResumeOnLateAudioOrSupplyWordsForTheNextTurn() {
+        session.open()
+        session.say("first", turnId = "turn-1")
+        repeat(2) { provider.received.poll(5, TimeUnit.SECONDS) }
+        provider.send(audio(1, 2))
+        assertEquals("speaking", next())
+        session.stop()
+        assertEquals("quiet", next())
+        assertEquals("""{"type":"response.cancel"}""", provider.received.poll(5, TimeUnit.SECONDS))
+        session.say("second", turnId = "turn-2")
+        provider.send(audio(3, 4))
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"late"}""")
+        provider.send("""{"type":"response.done","response":{"status":"cancelled","status_details":{"reason":"client_cancelled"}}}""")
+        repeat(2) { provider.received.poll(5, TimeUnit.SECONDS) }
+        reply("next", byteArrayOf(5, 6))
+        assertEquals(listOf("speaking", "said: next", "quiet"), List(3) { next() })
+        assertEquals(listOf<Byte>(1, 2, 5, 6), player.played.toList())
+        assertEquals(null, session.currentWords())
+    }
+
     @Test fun `the log has counts and times, never the words or the credential`() {
         session.open()
         session.say("my secret plans")
@@ -309,6 +390,354 @@ class LiveSessionTest {
 
         assertTrue(logs.isNotEmpty())
         assertFalse(logs.any { "secret" in it || "noted" in it || "test-credential" in it })
+    }
+
+    // T-226: the live voice's read tools, and the call's context.
+
+    private fun sent(): String = provider.received.poll(5, TimeUnit.SECONDS) ?: error("nothing sent")
+
+    private fun toolCall(callId: String, name: String) {
+        provider.send("""{"type":"response.function_call_arguments.done","call_id":"$callId","name":"$name","arguments":"{}"}""")
+    }
+
+    private fun preamble() {
+        session.open()
+        session.say("what's on today")
+        sent(); sent()
+        provider.send(audio(1, 2))
+        assertEquals("speaking", next())
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Let me look."}""")
+    }
+
+    private fun stopPreamble() {
+        session.stop()
+        assertEquals("quiet", next())
+        assertEquals("""{"type":"response.cancel"}""", sent())
+    }
+
+    @Test fun `Talk stops late tools until client cancellation and the next reply can use its own tool`() {
+        preamble()
+        toolCall("old", "calendar")
+        assertEquals("tool: calendar {}", next())
+        stopPreamble()
+        session.say("and the weather?")
+        session.toolResult(reads.first(), "{}")
+        toolCall("late", "late-calendar")
+        provider.send("""{"type":"response.output_audio.done"}""")
+        assertEquals("only response.done releases the next turn", null, provider.received.poll(200, TimeUnit.MILLISECONDS))
+        provider.send("""{"type":"response.done","response":{"status":"cancelled","status_details":{"reason":"client_cancelled"}}}""")
+
+        assertEquals(LiveProtocol.say("and the weather?"), List(2) { sent() })
+        toolCall("new", "weather")
+        assertEquals("tool: weather {}", next())
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        session.toolResult(reads.first(), "{}")
+        assertEquals(2, reads.size)
+        session.toolResult(reads.last(), "{}")
+        assertEquals(LiveProtocol.toolOutput("new", "{}"), sent())
+        assertEquals(LiveProtocol.reply(), sent())
+        reply("Sunny.", byteArrayOf(3, 4))
+        assertEquals(listOf("speaking", "said: Sunny.", "quiet"), List(3) { next() })
+        assertEquals(null, provider.received.poll(200, TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun aLateCalendarCannotAnswerWeatherUnderAReusedProviderId() {
+        preamble()
+        toolCall("same", "calendar")
+        assertEquals("tool: calendar {}", next())
+        stopPreamble()
+        session.say("weather?")
+        provider.send("""{"type":"response.done","response":{"status":"cancelled","status_details":{"reason":"client_cancelled"}}}""")
+        assertEquals(LiveProtocol.say("weather?"), List(2) { sent() })
+        val waiting = CountDownLatch(1)
+        onLog = { if (it == "live: the reply waits on its tools") waiting.countDown() }
+        toolCall("same", "weather")
+        assertEquals("tool: weather {}", next())
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        assertTrue(waiting.await(5, TimeUnit.SECONDS))
+        session.toolResult(reads.first(), """{"event":"synthetic-calendar"}""")
+        val current = """{"weather":"snow"}"""
+        session.toolResult(reads.last(), current)
+        assertEquals(LiveProtocol.toolOutput("same", current), sent())
+        assertEquals(LiveProtocol.reply(), sent())
+    }
+
+    @Test fun aDuplicateIdInOneResponseCannotStartASecondRead() {
+        preamble()
+        toolCall("same", "calendar")
+        assertEquals("tool: calendar {}", next())
+        toolCall("same", "weather")
+        assertEquals("refused: network", next())
+        assertEquals("quiet", next())
+        session.toolResult(reads.single(), """{"event":"synthetic-calendar"}""")
+        assertTrue(provider.received.isEmpty())
+    }
+
+    @Test fun `Talk discards late audio and words even if completion beats cancellation`() {
+        preamble()
+        stopPreamble()
+        session.say("next")
+        reply("stale", byteArrayOf(5, 6))
+        assertEquals(LiveProtocol.say("next"), List(2) { sent() })
+        provider.send("""{"type":"error","error":{"code":"response_cancel_not_active"}}""")
+        reply("fresh", byteArrayOf(3, 4))
+        assertEquals(listOf("speaking", "said: fresh", "quiet"), List(3) { next() })
+        assertEquals(listOf<Byte>(1, 2, 3, 4), player.played.toList())
+    }
+
+    @Test fun `Talk cannot hide a real refusal in the stopped response`() {
+        preamble()
+        stopPreamble()
+        session.say("next")
+        provider.send("""{"type":"response.done","response":{"status":"failed","status_details":{"error":{"code":"insufficient_quota"}}}}""")
+        assertEquals("refused: credit", next())
+        assertEquals(null, provider.received.poll(200, TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun `Talk during drain suppresses words even after the provider has finished`() {
+        player.blockDrain = true
+        preamble()
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        assertTrue(player.draining.await(5, TimeUnit.SECONDS))
+        session.stop()
+        player.releaseDrain.countDown()
+        assertEquals("quiet", next())
+        session.say("next")
+        assertEquals(LiveProtocol.say("next"), List(2) { sent() })
+        reply("fresh", byteArrayOf(3, 4))
+        assertEquals(listOf("speaking", "said: fresh", "quiet"), List(3) { next() })
+    }
+
+    private fun queuedDuringDrain(stop: Boolean) {
+        player.blockDrain = true
+        preamble()
+        session.say("next")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        assertTrue(player.draining.await(5, TimeUnit.SECONDS))
+        try {
+            assertEquals(null, provider.received.poll(200, TimeUnit.MILLISECONDS))
+            if (stop) session.stop()
+        } finally {
+            player.releaseDrain.countDown()
+        }
+        if (!stop) assertEquals("said: Let me look.", next())
+        assertEquals("quiet", next())
+        assertEquals(LiveProtocol.say("next"), List(2) { sent() })
+        reply("fresh", byteArrayOf(3, 4))
+        assertEquals(listOf("speaking", "said: fresh", "quiet"), List(3) { next() })
+    }
+
+    @Test fun stoppingAudibleAudioDoesNotCancelTheNextReply() = queuedDuringDrain(stop = true)
+
+    @Test fun naturalDrainReleasesTheNextReply() = queuedDuringDrain(stop = false)
+
+    @Test fun `a reply that calls a tool waits for its output, then carries on as one reply`() {
+        session.open()
+        session.say("what's the weather")
+        sent(); sent()
+
+        provider.send(audio(1, 2))
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Let me look."}""")
+        toolCall("c1", "weather")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        // The tool call goes to the runtime as it arrives, not behind the audio (round 3, N5): either may come first.
+        assertEquals(setOf("speaking", "tool: weather {}"), List(2) { next() }.toSet())
+        // Nothing more goes until the output is back: the reply isn't over, so the engine hears no stop.
+        assertEquals(null, provider.received.poll(300, TimeUnit.MILLISECONDS))
+        assertEquals(null, heard.poll(100, TimeUnit.MILLISECONDS))
+
+        session.toolResult(reads.single(), """{"result":{"sky":"snow"}}""")
+        assertTrue(sent().contains(""""type":"function_call_output""""))
+        assertEquals("""{"type":"response.create"}""", sent())
+        reply("It's snowing.", byteArrayOf(3, 4))
+
+        // One reply for the one turn: its words are both parts, and the voice stops once.
+        assertEquals(listOf("said: Let me look. It's snowing.", "quiet"), List(2) { next() })
+        assertEquals(listOf<Byte>(1, 2, 3, 4), player.played.toList())
+    }
+
+    @Test fun emptyToolContinuationDoesNotCountThePreambleAsAnAnswer() {
+        preamble()
+        toolCall("c1", "calendar")
+        assertEquals("tool: calendar {}", next())
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        session.toolResult(reads.single(), "{}")
+        assertEquals(LiveProtocol.toolOutput("c1", "{}"), sent())
+        assertEquals(LiveProtocol.reply(), sent())
+        session.say("next")
+
+        provider.send(audio())
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"  "}""")
+        provider.send("""{"type":"response.done","response":{"status":"completed","output":[]}}""")
+
+        assertEquals(listOf("refused: network", "quiet"), List(2) { next() })
+        assertTrue(provider.received.isEmpty())
+    }
+
+    @Test fun `a stop while a reply waits on its tools drops them, and the next turn still goes`() {
+        // PR #45 round 2 (Opus 3, Sonnet F1): the provider had ended the reply, so nothing came to free the session
+        // after the stop, and every later turn waited for ever. The log line says the reply's end has been read.
+        session.open()
+        session.say("what's on today")
+        sent(); sent()
+        toolCall("c1", "calendar")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        assertEquals("tool: calendar {}", next())
+        while (logs.none { it == "live: the reply waits on its tools" }) Thread.sleep(5)
+
+        session.stop()
+        session.toolResult(reads.single(), """{"result":{"events":[]}}""")
+        session.say("and tomorrow?")
+
+        val after = sent()
+        assertTrue("the next turn is what goes, not a cancel or the dropped output: $after", after.contains("and tomorrow?"))
+        assertEquals("""{"type":"response.create"}""", sent())
+    }
+
+    @Test fun `a turn's note goes in just before it, for the voice alone`() {
+        session.open()
+        session.say("add milk to my list", note = "The app has passed this line to Otto.")
+        val note = sent()
+        assertTrue(note.contains(""""role":"system"""") && note.contains("The app has passed this line to Otto."))
+        assertTrue(sent().contains(""""text":"add milk to my list""""))
+        assertEquals("""{"type":"response.create"}""", sent())
+        assertFalse("never logged", logs.any { "passed" in it || "milk" in it })
+    }
+
+    @Test fun `silent context is known at once, even before the session opens, and asks for no reply`() {
+        session.context("Otto is working: search.", spoken = false)
+        session.open()
+        assertTrue(sent().contains("Otto is working: search."))
+        session.context("The call is now with Rose.", spoken = false)
+        assertTrue(sent().contains("The call is now with Rose."))
+        assertEquals("no reply asked for", null, provider.received.poll(300, TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun aLostResultRouteCannotAskTheProviderToSpeakForTheBot() {
+        session.open()
+        session.say("how's it going")
+        sent(); sent()
+        reply("Good, thanks.", byteArrayOf(1, 2))
+        assertEquals(listOf("speaking", "said: Good, thanks.", "quiet"), List(3) { next() })
+        session.context("Otto has finished, and says: added.", spoken = true)
+        assertEquals("refused: network", next())
+        assertTrue(provider.received.isEmpty())
+        assertFalse(logs.any { it.contains("added") || it.contains("Otto") })
+    }
+
+    // PR #45 round 3, N5 (Opus): the tool call must reach the runtime while the preamble still plays, so the tool's
+    // time runs under the preamble, not after it. Here the player's write is held: the call must not wait for it.
+    @Test fun `a tool call reaches the runtime while the preamble's audio is still being written`() {
+        session.open()
+        session.say("what's the weather")
+        sent(); sent()
+        val held = java.util.concurrent.CountDownLatch(1)
+        player.gate = held
+
+        provider.send(audio(1, 2))
+        while (player.waiting == 0) Thread.sleep(5)
+        toolCall("c1", "weather")
+
+        assertEquals("tool: weather {}", heard.poll(2, TimeUnit.SECONDS))
+        held.countDown()
+    }
+
+    // PR #45 round 3, N4 (Opus): a reply that said only its preamble ("Let me check.") and then lost the connection
+    // while waiting on its tool hasn't answered: its turn must go to the bot at the fallback, so no words are reported.
+    @Test fun `a preamble before a tool wait the connection cut is not taken as the answer`() {
+        session.open()
+        session.say("what's on my calendar")
+        sent(); sent()
+
+        provider.send(audio(1, 2))
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Let me check."}""")
+        toolCall("c1", "calendar")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        assertEquals(setOf("speaking", "tool: calendar {}"), List(2) { next() }.toSet())
+        while (logs.none { it == "live: the reply waits on its tools" }) Thread.sleep(5)
+
+        provider.socket.close(1011, null)
+
+        assertEquals(listOf("refused: network", "quiet"), List(2) { next() })
+        assertEquals(null, heard.poll(300, TimeUnit.MILLISECONDS))
+    }
+
+    // Codex on #45: the tool's output went back, and the connection was cut before the reply carried on. What it said
+    // is still only its preamble, not the answer, so its turn goes to the bot at the fallback.
+    @Test fun `a preamble whose tool came back, cut before the reply carried on, is not taken as the answer`() {
+        session.open()
+        session.say("what's on my calendar")
+        sent(); sent()
+
+        provider.send(audio(1, 2))
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Let me check."}""")
+        toolCall("c1", "calendar")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        assertEquals(setOf("speaking", "tool: calendar {}"), List(2) { next() }.toSet())
+        while (logs.none { it == "live: the reply waits on its tools" }) Thread.sleep(5)
+        session.toolResult(reads.single(), """{"result":{"events":[]}}""")
+        assertTrue(sent().contains(""""type":"function_call_output""""))
+        assertEquals("""{"type":"response.create"}""", sent())
+
+        provider.socket.close(1011, null)
+
+        assertEquals(listOf("refused: network", "quiet"), List(2) { next() })
+        assertEquals(null, heard.poll(300, TimeUnit.MILLISECONDS))
+    }
+
+    // Codex on #45: a stop from the runtime's queue that lands while the tool outputs go back must not slip its cancel
+    // in before the reply carries on: that cancel would cancel nothing, and the reply would start after the stop.
+    @Test fun `a stop as the tool outputs go back cancels the reply that carries on`() {
+        session.open()
+        session.say("what's the weather")
+        sent(); sent()
+        toolCall("c1", "weather")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        assertEquals("tool: weather {}", next())
+        while (logs.none { it == "live: the reply waits on its tools" }) Thread.sleep(5)
+        // The stop comes from another thread just as the outputs are being sent, and is given time to finish there.
+        onLog = { line ->
+            if (line.startsWith("live: tool outputs sent")) {
+                onLog = null
+                Thread { session.stop() }.apply { start() }.join(300)
+            }
+        }
+
+        session.toolResult(reads.single(), """{"result":{"sky":"snow"}}""")
+
+        assertTrue(sent().contains(""""type":"function_call_output""""))
+        assertEquals("""{"type":"response.create"}""", sent())
+        assertEquals("""{"type":"response.cancel"}""", sent())
+    }
+
+    @Test fun duringPlaybackAnExplicitRequestCanReadOnlyTheActiveReply() {
+        val gate = player.releaseDrain
+        player.blockDrain = true
+        val write = CountDownLatch(1)
+        val arrived = CountDownLatch(1)
+        player.gate = write
+        session.clock = { arrived.countDown(); 4_000L }
+        session.open()
+        session.say("synthetic", turnId = "turn-1")
+        provider.received.poll(5, TimeUnit.SECONDS)
+        reply("synthetic answer", byteArrayOf(1, 2))
+        try {
+            // The socket has the timestamp even while the player is blocked on the first chunk.
+            assertTrue(arrived.await(4, TimeUnit.SECONDS))
+            assertEquals(null, session.currentWords())
+            write.countDown()
+            assertEquals("speaking", next())
+            assertTrue(player.draining.await(5, TimeUnit.SECONDS))
+            val current = requireNotNull(session.currentWords())
+            assertEquals("turn-1", current.turnId)
+            assertEquals(4_000L, current.readyAt)
+            assertEquals("synthetic answer", current.text)
+            assertTrue(heard.isEmpty())
+            assertFalse(logs.any { "synthetic" in it })
+        } finally { write.countDown(); gate.countDown() }
+        assertEquals("said: synthetic answer", next())
+        assertEquals("quiet", next())
+        assertEquals(null, session.currentWords())
     }
 
     /** The provider's side of the socket: records what the phone sent and sends what a test scripts. */
@@ -340,24 +769,35 @@ class LiveSessionTest {
         @Volatile var failing = false
         /** When set, the next write waits for it. */
         @Volatile var gate: java.util.concurrent.CountDownLatch? = null
+        val atWrite = java.util.concurrent.CountDownLatch(1)
         @Volatile var waiting = 0
         /** When set, the next write blocks until [stop] is called from another thread, then fails, as an output stopped mid-write may. */
         @Volatile var failWriteWhenStopped = false
         private val stoppedLatch = java.util.concurrent.atomic.AtomicReference(java.util.concurrent.CountDownLatch(1))
         val writeFailures = java.util.concurrent.CountDownLatch(1)
 
-        override fun write(pcm16: ByteArray) {
+        override fun write(pcm16: ByteArray, beforeWrite: () -> Unit, current: () -> Boolean) {
+            beforeWrite()
             if (failWriteWhenStopped) {
                 waiting++
                 stoppedLatch.get().await(5, TimeUnit.SECONDS)
                 writeFailures.countDown()
                 throw IllegalStateException("the live voice's audio write failed (-6)")
             }
-            gate?.let { gate = null; waiting++; it.await(5, TimeUnit.SECONDS) }
+            gate?.let { gate = null; waiting++; atWrite.countDown(); it.await(5, TimeUnit.SECONDS) }
+            if (!current()) return
             if (failing) throw IllegalStateException("no audio track")
             played.addAll(pcm16.toList())
         }
-        override fun drain() = Unit
+        @Volatile var blockDrain = false
+        val draining = CountDownLatch(1)
+        val releaseDrain = CountDownLatch(1)
+        override fun drain() {
+            if (blockDrain) {
+                draining.countDown()
+                releaseDrain.await(5, TimeUnit.SECONDS)
+            }
+        }
         override fun stop() { stopped = true; stoppedLatch.get().countDown() }
         override fun close() = Unit
     }

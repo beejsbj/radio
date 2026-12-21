@@ -3,6 +3,8 @@ import dev.burooj.cockpitradio.buildlogic.NativeLogPatch
 import java.net.URI
 import java.util.Properties
 import java.util.zip.ZipFile
+import javax.xml.parsers.DocumentBuilderFactory
+import org.w3c.dom.Element
 
 plugins {
     alias(libs.plugins.android.application)
@@ -259,7 +261,46 @@ abstract class VerifySpeechLogPatched : DefaultTask() {
     }
 }
 
+// The manifest merger can add to a service declaration from a library or build type (T-352).
+abstract class VerifyReleaseCallServiceManifest : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val mergedManifest: RegularFileProperty
+
+    @TaskAction
+    fun verify() {
+        val factory = DocumentBuilderFactory.newDefaultInstance().apply {
+            isNamespaceAware = true
+            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        }
+        val manifest = factory.newDocumentBuilder().parse(mergedManifest.get().asFile)
+        val androidNamespace = "http://schemas.android.com/apk/res/android"
+        val serviceName = "dev.burooj.cockpitradio.calling.CallService"
+        val services = manifest.getElementsByTagName("service")
+        val callService = (0 until services.length)
+            .asSequence()
+            .map { services.item(it) as Element }
+            .singleOrNull { it.getAttributeNS(androidNamespace, "name") == serviceName }
+        check(callService != null) { "The merged release manifest must declare exactly one $serviceName." }
+        check(callService.getAttributeNS(androidNamespace, "exported") == "false") {
+            "CallService must have android:exported=\"false\" in the merged release manifest."
+        }
+        check(callService.getElementsByTagName("intent-filter").length == 0) {
+            "CallService must have no intent filter in the merged release manifest."
+        }
+    }
+}
+
 androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        val name = variant.name.replaceFirstChar { it.uppercase() }
+        tasks.register<VerifyReleaseCallServiceManifest>("verify${name}CallServiceManifest") {
+            group = "verification"
+            description = "Checks that the merged $name manifest keeps CallService private."
+            mergedManifest.set(variant.artifacts.get(SingleArtifact.MERGED_MANIFEST))
+        }
+    }
+
     onVariants { variant ->
         variant.sources.res?.addGeneratedSourceDirectory(backendFiles, BackendFiles::resDir)
         variant.sources.assets?.addGeneratedSourceDirectory(backendFiles, BackendFiles::assetsDir)

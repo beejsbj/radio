@@ -167,7 +167,8 @@ def read_answers(answers: Any, options: Sequence[str]) -> tuple[bool, Optional[s
             confidence = max(_probability(p) for p in probabilities.values())
     else:
         confidence = _probability(confidence)
-    return yes >= 0.5, (None if choice == NO_BOT else choice), confidence
+    # A tie is a valid result, but gives no authority. A confident name cannot settle intent.
+    return yes > 0.5, (None if choice == NO_BOT else choice), confidence
 
 
 class JudgeChain:

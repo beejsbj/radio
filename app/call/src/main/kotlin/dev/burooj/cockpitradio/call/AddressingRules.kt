@@ -17,7 +17,7 @@ package dev.burooj.cockpitradio.call
  * A name only mentioned is not ("tell Rose's sister I'm late", "Rose is coming over", "ask Rose
  * later", "cook the rice"), and neither is talk about someone that happens to look like a call
  * (the PR #25 review):
- *  - words inside double quotes are someone else's speech: `He said, "Rose, what's for dinner?"`;
+ *  - words inside quotes are someone else's speech: `He said, "Rose, what's for dinner?"`;
  *  - a name straight followed by a word saying something about it, with no comma: "Hey, Rose said
  *    she'd be late", or a greeting someone else said: "I said hi Rose is here";
  *  - a name after a relation word, with a determiner ("my", "a", "the"), up to four words before it:
@@ -42,9 +42,38 @@ object AddressingRules {
         return JudgeAnswer.Addressed(sentences(unquoted(transcript)).mapNotNull { vocative(it, names) }.lastOrNull())
     }
 
-    /** [transcript] without what it quotes: a quote left open runs to the end of the line. */
-    private fun unquoted(transcript: String): String =
-        transcript.replace(Regex("\"[^\"]*(\"|$)|“[^”]*(”|$)"), " ")
+    private const val SINGLE = "'‘’＇"
+    // An attached opening quote can look like an apostrophe. Keep only
+    // familiar contraction and possessive endings as part of an unquoted word.
+    private val ending = Regex("""(?:s|t|m|d|re|ll|ve)(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE)
+    private val pairs = mapOf(
+        '"' to "\"＂", '＂' to "＂\"", '“' to "”", '„' to "“”", '«' to "»", '»' to "«",
+        '‹' to "›", '›' to "‹", '「' to "」", '『' to "』",
+        '\'' to "'’", '‘' to "’'", '’' to "’'", '＇' to "＇",
+    )
+
+    /** Omit reported speech, including nested quotes. An unmatched opener hides the rest. */
+    internal fun unquoted(transcript: String): String = buildString {
+        val closing = ArrayDeque<String>()
+        for ((i, mark) in transcript.withIndex()) {
+            val single = mark in SINGLE
+            val pair = pairs[mark]
+            // A mark touching the end of a word can be a possessive (kids’ lunches).
+            // Inside single quotes keep it private even if this costs a later address.
+            val afterWord = single && mark != '‘' && transcript.getOrNull(i - 1)?.isLetterOrDigit() == true
+            when {
+                afterWord && closing.isNotEmpty() -> continue
+                afterWord && ending.matchesAt(transcript, i + 1) -> append(mark)
+                mark in closing.lastOrNull().orEmpty() &&
+                    !(single && transcript.getOrNull(i + 1)?.isLetterOrDigit() == true) -> closing.removeLast()
+                pair != null -> {
+                    if (closing.isEmpty()) append(' ')
+                    closing.addLast(pair)
+                }
+                closing.isEmpty() -> append(mark)
+            }
+        }
+    }
 
     /**
      * Whether [transcript] names a bot of [bots] other than [current] at all, possessives included:
@@ -54,6 +83,26 @@ object AddressingRules {
         val words = sentences(transcript).flatten().map { it.word }
         return names(bots.filter { it.id != current?.id }).any { (_, name) -> indexOf(words, name) >= 0 }
     }
+
+    // A display name and a spoken id can sound alike. Two aliases for one
+    // bot are harmless, but roster order cannot disambiguate different bots.
+    private fun sharedNames(bots: List<CallBot>) = names(bots).groupBy({ it.second }, { it.first })
+        .filterValues { ids -> ids.any { it != ids.first() } }
+
+    internal fun ambiguousName(text: String, bots: List<CallBot>): Boolean {
+        if (bots.size < 2) return false
+        val spoken = unquoted(text)
+        val aliases = names(bots)
+        val words = sentences(spoken).flatten().map { it.word }
+        val mentioned = aliases.filter { (_, name) -> indexOf(words, name) >= 0 }
+        if (mentioned.map { it.first }.distinct().size < 2) return false
+        if (sharedNames(bots).keys.any { indexOf(words, it) >= 0 }) return true
+        return AskOrChangeRules.conflictingRecipients(spoken, aliases.associate { (id, name) -> name.joinToString(" ") to id })
+    }
+
+    /** Check again when an offer, queued job or unsent POST outlives a roster change. */
+    fun uniqueRecipient(target: CallBot, bots: List<CallBot>) =
+        target in bots && sharedNames(bots).values.none { target.id in it }
 
     private data class Word(val word: String, val possessive: Boolean, val pauseAfter: Boolean)
 
@@ -167,7 +216,7 @@ object AddressingRules {
 
     private val GREETINGS = setOf("hey", "hi", "hello", "yo", "oi")
 
-    private val FILLERS = GREETINGS + setOf("then", "okay", "ok", "oh", "so", "um", "uh", "er", "erm", "and", "right", "well", "alright", "actually", "now", "thanks", "thank", "you")
+    internal val FILLERS = GREETINGS + setOf("then", "okay", "ok", "oh", "so", "um", "uh", "er", "erm", "and", "right", "well", "alright", "actually", "now", "thanks", "thank", "you")
 
     /** Words that open a question, the only ask that may follow a verb-like name with no comma. */
     private val QUESTION_OPENERS = setOf(

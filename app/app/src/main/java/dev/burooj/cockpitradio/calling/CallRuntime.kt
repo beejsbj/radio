@@ -1,16 +1,20 @@
 package dev.burooj.cockpitradio.calling
 
 import android.content.Context
+import android.net.ConnectivityManager
 import android.os.SystemClock
 import android.util.Log
+import android.widget.Toast
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.LiveCredential
 import dev.burooj.cockpitradio.backend.LiveLine
+import dev.burooj.cockpitradio.backend.LiveCodec
 import dev.burooj.cockpitradio.backend.LiveSpeaker
 import dev.burooj.cockpitradio.backend.LiveUnavailableReason
 import dev.burooj.cockpitradio.backend.TurnStop
 import dev.burooj.cockpitradio.call.CallAction
+import dev.burooj.cockpitradio.call.AddressingRules
 import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallEngine
 import dev.burooj.cockpitradio.call.CallEvent
@@ -20,8 +24,11 @@ import dev.burooj.cockpitradio.call.Cue
 import dev.burooj.cockpitradio.call.CallStatus
 import dev.burooj.cockpitradio.call.Judge
 import dev.burooj.cockpitradio.call.Keyword
+import dev.burooj.cockpitradio.call.TurnStopOutcome
 import dev.burooj.cockpitradio.call.LiveRefusal
 import dev.burooj.cockpitradio.call.LiveVoiceEvent
+import dev.burooj.cockpitradio.call.LiveTurnRoute
+import dev.burooj.cockpitradio.call.PendingLiveResult
 import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.call.PlaybackState
 import dev.burooj.cockpitradio.call.Stalls
@@ -37,6 +44,7 @@ import dev.burooj.cockpitradio.feel.ModeChoice
 import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.voice.AudioInput
 import dev.burooj.cockpitradio.voice.CallVoice
+import dev.burooj.cockpitradio.voice.CapturePermit
 import dev.burooj.cockpitradio.voice.OwnVoiceProfile
 import dev.burooj.cockpitradio.voice.SpeechTuning
 import dev.burooj.cockpitradio.voice.SpokenTiming
@@ -80,7 +88,13 @@ data class CallUiState(
     val held: Boolean = false,
     /** What the live voice is called, from the backend's live credential (T-225); null outside live mode. */
     val liveName: String? = null,
-)
+    val feedbackStatus: String? = null,
+    internal val feedbackMarkId: String? = null,
+) {
+    // Check the ID inside the StateFlow update. A newer mark can win while an upload returns.
+    internal fun receiptFor(id: String, message: String): CallUiState =
+        if (feedbackMarkId == id) copy(feedbackStatus = message) else this
+}
 
 sealed interface CallPhase {
     /** Getting the speech models ready; [percent] of the download. It carries on if the call ends. */
@@ -97,7 +111,7 @@ sealed interface CallPhase {
     data object Recognising : CallPhase
     data object Waiting : CallPhase
     data object Speaking : CallPhase
-    /** The bot didn't answer the last turn (CallAction.NoAnswer); Burooj can ask again. */
+    /** The bot didn't answer the last turn. The request may still have reached it. */
     data object NoAnswer : CallPhase
     /** The own-voice gate closed (T-216): only a line that calls a bot by name goes now. */
     data object GateClosed : CallPhase
@@ -161,6 +175,9 @@ class CallRuntime(
      *  [VoiceFront]. Tests give a stand-in ([CallVoice]), so a whole runtime runs with no native speech library, and
      *  drive the listener as the microphone and the speaker would (T-345; `CallRuntimeHarness` in the tests). */
     voiceFront: ((VoiceFront.Listener) -> CallVoice)? = null,
+    private val feedback: FeedbackDelivery? = null,
+    private val feedbackPairing: String? = null,
+    hasCallAudio: Boolean = false,
 ) {
     private val radio = RadioSettings.of(context)
 
@@ -180,16 +197,24 @@ class CallRuntime(
     @Volatile private var speechStartedAt = 0L
 
     private val callId = "c_" + UUID.randomUUID().toString().replace("-", "").take(12)
-    private val engine = CallEngine(callId)
+    // Accessed on the serial queue. Only the connection check crosses to the send worker.
+    private val followed = mutableMapOf<String, BotStreamFollower>()
+    // A cancellation can withdraw an ordinary Direct request only until the stream admits it.
+    private val waitingDirect = mutableMapOf<String, CallAction.SendVoiceTurn>()
+    private val engine = CallEngine(callId, withdrawUnsentDirect = { waitingDirect.remove(it) != null }) { id ->
+        followed[id]?.correctionPermit()
+    }
     private val feel = CallFeedback(callId, voiceEngine, System.currentTimeMillis() - (SystemClock.elapsedRealtime() - startedAt))
-    private val feedback = FeedbackSender(backend, sends, log = { Log.i(TAG, it) })
+    private var receiptJob: Job? = null
     private val sendsFeedback = !dryRun || feedbackInDryRun
+    private val feedbackConnection = FeedbackConnection(::now)
     private val cardAnswers = CardAnswers(backend, startedLocked, lockedNow, dryRun, sends, ::now, ::post) { Log.i(TAG, it) }
 
     /** The lock state as the engine knows it (T-345): a card read while it is locked says it is on the phone. */
     private val lockChanges = LockChanges(startedLocked, lockedNow)
 
     private val _state = MutableStateFlow(CallUiState(bot.id, bot.name, handsFree = settings.handsFree))
+    private val feedbackWords = FeedbackWords(feel) { _state.value.mode }
     val state: StateFlow<CallUiState> = _state.asStateFlow()
 
     // Touched only on the serial queue.
@@ -200,10 +225,19 @@ class CallRuntime(
     private var downloadConsent: CompletableDeferred<Boolean>? = null
     // Hands-free: the engine opened the gate before the voice was ready; open it once it is.
     private var gateWanted = false
-    // The bots whose streams this call follows: its own, and each one it has moved to.
-    private val followed = mutableSetOf<String>()
+    // Only this turn can put a send problem on screen. Its reply can beat the HTTP response.
+    private var directTurn: String? = null
+    private var directProblem: String? = null
+    // Admission, End and a missing recipient compete for each id under the same lock.
+    // Once admitted, a POST may already have reached the bot and cannot be recalled.
+    private val waitingForStream = mutableMapOf<String, CallBot>()
     // The live voice, while the call is in live mode (T-225).
-    private var live: LiveSession? = null
+    @Volatile private var live: LiveSession? = null
+    // Only the serial queue touches a switch. Identity also distinguishes Rose -> Otto -> Rose.
+    private class LiveSwitch(val to: CallBot) {
+        val waiting = mutableListOf<(LiveSession) -> Unit>()
+    }
+    private var pendingSwitch: LiveSwitch? = null
     // Whether the engine has the call yet, and whether it was ended before then (live mode's start waits).
     private var begun = false
     private var endWanted = false
@@ -254,9 +288,13 @@ class CallRuntime(
             }
             post { CallEvent.Playback(at, utteranceId, playback, stalls) }
         }
-        override fun onInterrupted(reason: String) {
-            _state.update { it.copy(problem = reason) }
-            post { interruption(settings.handsFree, engine.status, now()) }
+        override fun onInterrupted(reason: String) = onInterrupted(reason) { true }
+        override fun onInterrupted(reason: String, current: () -> Boolean) {
+            post {
+                if (!current()) return@post null
+                _state.update { it.copy(problem = reason) }
+                interruption(settings.handsFree, engine.status, now())
+            }
         }
         override fun onProblem(message: String) = _state.update { it.copy(problem = message) }
         override fun onModelsFailed(message: String) {
@@ -280,7 +318,7 @@ class CallRuntime(
 
     private val voice: CallVoice = voiceFront?.invoke(voiceListener) ?: VoiceFront(context.applicationContext, scope, ::now, voiceListener,
         engine = voiceEngine, handsFree = settings.handsFree, input = audioInput, playback = CallAudio.PLAYBACK,
-        ownVoice = ownVoice.takeIf { checksVoice })
+        ownVoice = ownVoice.takeIf { checksVoice }, watchPhoneCalls = !hasCallAudio)
 
     fun start() {
         scope.launch { voice.prepare() }
@@ -295,10 +333,10 @@ class CallRuntime(
                 Log.i(TAG, "live: credential in hand")
                 serially {
                     if (ended) return@serially
-                    live = liveSessions(outcome.credential, liveEvents).also { it.open() }
+                    live = liveSessions(outcome.credential, liveEvents).also { it.clock = ::now; it.open() }
                     _state.update { it.copy(liveName = outcome.credential.personaName) }
                 }
-                begin(CallMode.Live, null)
+                begin(CallMode.Live, null, outcome.credential.readTools)
             }
             is LiveStart.Outcome.LiveRefused -> {
                 Log.i(TAG, "live: unavailable (${outcome.reason.name.lowercase()}), choice=live")
@@ -315,11 +353,31 @@ class CallRuntime(
         }
     }
 
+    // The player may already be on its next reply while the engine still hears this one.
+    private var stopLivePlayback: (() -> Unit)? = null
+
     /** What the live session tells the engine, stamped as it happens. */
     private val liveEvents = object : LiveSession.Listener {
-        override fun onSpeaking(started: Boolean) = liveEvent(LiveVoiceEvent.Speaking(started))
+        override fun onSpeaking(stop: (() -> Unit)?) {
+            val at = now()
+            post {
+                stopLivePlayback = stop
+                CallEvent.LiveVoice(at, LiveVoiceEvent.Speaking(stop != null))
+            }
+        }
+        override fun onInterruptedBeforeStart() = liveEvent(LiveVoiceEvent.InterruptedBeforeStart)
         override fun onSaid(text: String) = liveEvent(LiveVoiceEvent.Said(text))
+        override fun onSaidAt(text: String, readyAt: Long, turnId: String?) =
+            liveEvent(LiveVoiceEvent.Said(text, readyAt, turnId))
+        override suspend fun renderLocalSpeech(text: String) =
+            CueLibrary.renderLocalSpeech(context, voiceEngine, radio.cueVoice.value, text, LiveProtocol.SAMPLE_RATE,
+                voice::synthesizeReading)
+        override fun onResultPlayed(result: PendingLiveResult, readyAt: Long, turnId: String?) =
+            liveEvent(LiveVoiceEvent.Said(result.reading, readyAt, turnId, localResult = result))
+        override fun onQuestionPlayed(route: LiveTurnRoute) =
+            liveEvent(LiveVoiceEvent.Said(checkNotNull(route.question), localQuestion = route))
         override fun onRefused(reason: LiveRefusal) = liveEvent(LiveVoiceEvent.Refused(reason))
+        override fun onToolCall(callId: String, name: String, arguments: String) = liveTool(callId, name, arguments)
     }
 
     private fun liveEvent(event: LiveVoiceEvent) {
@@ -327,13 +385,85 @@ class CallRuntime(
         post { CallEvent.LiveVoice(at, event) }
     }
 
+    /**
+     * The live voice calls a read tool (T-226): the backend runs it, and its output goes back to the session that
+     * asked. Read only, so a dry run runs it too. A failure goes back as an error, so the live voice says it
+     * couldn't look, rather than waiting. Logs the elapsed time and failure class only.
+     */
+    private fun liveTool(callId: String, name: String, arguments: String) {
+        // The plugin checks configuration and arguments too. Provider-supplied names must
+        // never select an arbitrary route, including one added by a future backend.
+        if (name !in LIVE_READS) {
+            serially { live?.toolResult(callId, """{"error":"tool_not_allowed"}""") }
+            return
+        }
+        sends.launch {
+            val started = SystemClock.elapsedRealtime()
+            val output = try {
+                backend.liveTool(name, arguments)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "live: tool failed (${e::class.simpleName})")
+                """{"error":"tool_failed"}"""
+            }
+            Log.i(TAG, "live: tool ms=${SystemClock.elapsedRealtime() - started}")
+            serially { live?.toolResult(callId, output) }
+        }
+    }
+
+    /**
+     * The call moved to [to] in live mode (T-226): the live voice is told silently who the call is with now, with that
+     * bot's memory summary, since its prompt carried only the first bot's. Without a summary, it still hears who.
+     * Logs counts only.
+     */
+    private fun tellLiveVoiceOfSwitch(to: CallBot) {
+        pendingSwitch?.let { releaseSwitch(it, null) }
+        val request = LiveSwitch(to)
+        pendingSwitch = request
+        scope.launch {
+            delay(1_500)
+            serially { releaseSwitch(request, null) }
+        }
+        scope.launch(Dispatchers.IO) {
+            val summary = try {
+                backend.memorySummary(to.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "live: no summary for the switch (${e::class.simpleName})")
+                null
+            }
+            serially { releaseSwitch(request, summary) }
+        }
+    }
+
+    private fun releaseSwitch(request: LiveSwitch, summary: String?) {
+        if (pendingSwitch !== request) return
+        pendingSwitch = null
+        val session = live ?: return
+        session.switchedTo(LiveCodec.switchedTo(request.to.name, summary))
+        request.waiting.forEach { send -> send(session) }
+        request.waiting.clear()
+    }
+
+    private fun sendLive(send: (LiveSession) -> Unit) {
+        val request = pendingSwitch
+        if (request != null) request.waiting += send else live?.let(send)
+    }
+
     /** Start the call in [mode]; with [refused], live mode is lost from the start. */
-    private fun begin(mode: CallMode, refused: LiveRefusal?) {
+    private fun begin(mode: CallMode, refused: LiveRefusal?, readTools: Set<String> = emptySet()) {
         _state.update { it.copy(mode = mode) }
         post {
             begun = true
+            if (sendsFeedback && feedback != null && checksVoice)
+                feedbackConnection.start(context.getSystemService(ConnectivityManager::class.java))
             callStarted(now(), bot, mode, callSettings, ownVoice = checksVoice, startedLocked = startedLocked)
+                .copy(liveReadTools = readTools)
         }
+        // The phone may already have taken the audio while the credential was being fetched.
+        post { if (phoneHeld) CallEvent.PhoneHold(now(), held = true) else null }
         if (refused != null) post { CallEvent.LiveVoice(now(), LiveVoiceEvent.Refused(refused)) }
         post { if (endWanted) CallEvent.EndRequested(now()) else null }
         scope.launch { learnRoster() }
@@ -372,11 +502,16 @@ class CallRuntime(
      * came after the call started), start it again. After an interruption the engine has shut
      * the gate, and the press opens it again.
      */
-    fun talk() = post {
-        when {
-            !settings.handsFree -> if (engine.status.talking) CallEvent.TalkReleased(now()) else CallEvent.TalkPressed(now())
-            voiceReady && gateWanted && !voice.isListening -> null.also { openVoiceGate() }
-            else -> CallEvent.TalkPressed(now())
+    fun talk() {
+        // A press during a phone call must not become a fresh recording when the queue catches up.
+        if (phoneHeld) return
+        post {
+            when {
+                phoneHeld -> null
+                !settings.handsFree -> if (engine.status.talking) CallEvent.TalkReleased(now()) else CallEvent.TalkPressed(now())
+                voiceReady && gateWanted && !voice.isListening -> null.also { openVoiceGate() }
+                else -> CallEvent.TalkPressed(now())
+            }
         }
     }
 
@@ -453,23 +588,39 @@ class CallRuntime(
     }
 
     /** Whether a phone call holds this call now: set at once, ahead of the serial queue, so a test can see it. */
-    @Volatile var phoneHeld = false
-        private set
+    @Volatile private var capture = CapturePermit()
+    val phoneHeld: Boolean get() = capture.held
 
     /** A phone call that held this one has ended (T-273): pick up where it was ([afterHold]). */
     fun resumeAfterHold() {
-        phoneHeld = false
+        if (phoneHeld) capture = CapturePermit()
+        voice.cues.release()
         _state.update { it.copy(held = false) }
         // The idle end stops counting while a phone call holds the call (PR #8, round 3).
         post { CallEvent.PhoneHold(now(), held = false) }
-        post { afterHold(settings.handsFree, engine.micOpen, now()) }
+        post {
+            if (!begun || phoneHeld || ended || endWanted) return@post null
+            // The engine can have an open gate without a running microphone. A phone call
+            // during prepare() never interrupted capture, so pressing Talk would send a turn.
+            if (settings.handsFree && engine.micOpen && gateWanted && voiceReady && !voice.isListening) {
+                openVoiceGate()
+            }
+            afterHold(settings.handsFree, engine.micOpen, now())
+        }
     }
 
     /** A phone call took this call's audio: the idle end stops counting until [resumeAfterHold]. */
     fun holdBegan() {
-        phoneHeld = true
+        capture.hold()
+        live?.phoneHold(true) // stop buffered audio without waiting for the serial queue
+        voice.cues.hold()
+        voice.stopPlayback()
         _state.update { it.copy(held = true) }
-        post { CallEvent.PhoneHold(now(), held = true) }
+        // begin() supplies the initial hold after CallStarted if it came before startup.
+        post { if (begun) CallEvent.PhoneHold(now(), held = true) else null }
+        // Retire an active microphone before the queued return, even if its blocking read
+        // hasn't failed yet. A late error belongs only to that recorder.
+        post { if (begun && voiceReady) interruption(settings.handsFree, engine.status, now()) else null }
     }
 
     /** Waits for Burooj's answer to "download about this much?" ([paused]: one already under way stopped, T-258). */
@@ -491,16 +642,19 @@ class CallRuntime(
     }
 
     /** Feed the engine the event [make] returns (none for null), on the serial queue. */
-    private fun post(make: () -> CallEvent?) {
+    private fun post(make: () -> CallEvent?) = dispatchEvent { handle(make()) }
+
+    private fun dispatchEvent(reduce: () -> Unit) {
         val receivedNs = System.nanoTime()
         serially {
             eventNs = receivedNs
-            handle(make())
+            reduce()
         }
     }
 
     private fun handle(event: CallEvent?) {
-        if (event != null) for (action in engine.handle(event)) perform(action)
+        if (event is CallEvent.Tick) live?.checkProgress()
+        if (event != null) for (action in engine.handleWithLive(event, live, phoneHeld)) perform(action)
     }
 
     private fun perform(action: CallAction) {
@@ -513,7 +667,7 @@ class CallRuntime(
                     settings.handsFree && !voiceReady -> Unit
                     settings.handsFree -> openVoiceGate()
                     // The front couldn't open (no mic, still flushing, not ready): shut the window again.
-                    !voice.openGate() -> post { CallEvent.TalkReleased(now()) }
+                    !openVoiceGate() -> post { CallEvent.TalkReleased(now()) }
                 }
             }
             CallAction.CloseGate -> {
@@ -526,7 +680,10 @@ class CallRuntime(
                 if (wait > 0) delay(wait)
                 post { CallEvent.Tick(now()) }
             }
-            is CallAction.Speak -> voice.speak(action.utteranceId, action.text, action.voice, cutIfDucked = action.cutIfDucked)
+            is CallAction.Speak -> voice.speak(
+                action.utteranceId, action.text, action.voice,
+                cutIfDucked = action.cutIfDucked, verifiedResult = action.verifiedResult, beginPlayback = action::beginPlayback,
+            )
             is CallAction.AskJudge -> scope.launch {
                 val answer = try {
                     judge.answer(action.question)
@@ -540,13 +697,16 @@ class CallRuntime(
                 if (answer != null) post { CallEvent.JudgeAnswered(now(), action.questionId, answer) }
             }
             is CallAction.SwitchBot -> {
+                trackDirect(null)
+                feedbackWords.invalidate()
                 Log.i(TAG, "the call moves to ${action.bot.id}")
                 _state.update { it.copy(botId = action.bot.id, botName = action.bot.name) }
                 if (!dryRun) follow(action.bot.id)
+                if (live != null) tellLiveVoiceOfSwitch(action.bot)
             }
-            CallAction.StopPlayback -> {
+            is CallAction.StopPlayback -> {
                 voice.stopPlayback()
-                live?.stop()
+                if (action.liveTurnId != null) live?.stop(action.liveTurnId) else stopLivePlayback?.invoke()
             }
             // T-217: speech over a reply turns it down until the judge says what it was. Numbers only in the log.
             CallAction.DuckPlayback -> {
@@ -558,6 +718,7 @@ class CallRuntime(
                 Log.i(TAG, "barge-in: the reply plays on")
             }
             is CallAction.SwitchMode -> {
+                feedbackWords.invalidate()
                 Log.i(TAG, "the call is in ${action.mode.name.lowercase()} mode")
                 _state.update { it.copy(mode = action.mode) }
                 if (action.mode == CallMode.Direct) closeLive()
@@ -567,23 +728,70 @@ class CallRuntime(
                 Log.i(TIMING, "turn-end atMs=$at chars=${action.text.length} live=true")
                 voice.turnEnded(at, action.text)
                 // No session (it never opened): as good as refused, so the engine moves to direct mode.
-                live?.say(action.text) ?: post { CallEvent.LiveVoice(now(), LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                if (live == null) post { CallEvent.LiveVoice(now(), LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                else sendLive { it.say(action.text, action.note, action.clientTurnId, action.route) }
             }
             is CallAction.KeepLiveExchange -> keepLiveExchange(action)
+            is CallAction.StartHandOff -> startHandOff(action)
+            // A hand-off's progress or result (T-226). Words only, never logged.
+            is CallAction.PassContextToLiveVoice -> sendLive { session ->
+                session.context(action.text, action.spoken, action.relayTurnId, action.pendingResult)
+            }
             is CallAction.PlayCue -> playCue(action, eventNs)
-            is CallAction.NoAnswer -> Log.i(TAG, "no answer from ${action.bot.id} for ${action.clientTurnId}")
-            is CallAction.AppendTranscript -> _state.update { it.copy(lines = it.lines + action.line) }
+            is CallAction.NoAnswer -> {
+                waitingDirect.remove(action.clientTurnId)
+                Log.i(TAG, "no answer from ${action.bot.id} for ${action.clientTurnId}")
+            }
+            is CallAction.AppendTranscript -> {
+                if (action.line.speaker is Speaker.Bot && action.line.turnId == directTurn) trackDirect(null)
+                _state.update { it.copy(lines = it.lines + action.line) }
+            }
             // T-298: the judge heard a turn already sent as meant for the room. Its line leaves the screen, and the
             // engine never speaks its reply; its run is stopped (StopBotTurn, below). Ids only in the log.
             is CallAction.TakeBackTurn -> {
+                waitingDirect.remove(action.clientTurnId)
+                if (action.clientTurnId == directTurn) trackDirect(null)
                 Log.i(TAG, takeBackLog(action))
                 _state.update { takenBack(it, action) }
             }
             // T-301's route stops only that turn. Asked once: a 404, 503 or 501 is logged, never retried.
-            is CallAction.StopBotTurn -> if (!dryRun) stopOutlivingTheCall(sends, backend, action) { Log.i(TAG, it) }
+            // What the stop did goes back to the engine: a correction says so, and waits on it (T-313).
+            is CallAction.StopBotTurn -> if (!dryRun) stopOutlivingTheCall(sends, backend, action, { Log.i(TAG, it) }) { outcome ->
+                post { CallEvent.TurnStopped(now(), action.bot.id, action.turnId, outcome) }
+            }
             is CallAction.MarkFeltOff -> {
-                Log.i(TAG, "marked: that felt off at ${action.mark.at} ms (${action.mark.transcript.size} lines)")
-                if (sendsFeedback) feedback.send(feel.marker(action.mark, playbackPlace(context)))
+                Log.i(TAG, "Feel mark at ${action.mark.at} ms")
+                if (sendsFeedback && feedback != null) {
+                    val marker = feel.marker(action.mark, playbackPlace(context))
+                    feedbackWords.marked(marker, action.mark.saidAt, action.mark.verified)
+                    receiptJob?.cancel()
+                    _state.update { it.copy(feedbackMarkId = marker.recordId, feedbackStatus = null) }
+                    feedback.send(marker, feedbackPairing)
+                    receiptJob = scope.launch(serial) {
+                        feedback.statuses.collect { statuses ->
+                            val status = feedbackSummary(statuses.filter { it.recordId == marker.recordId })
+                            if (status != null) _state.update { it.receiptFor(marker.recordId, status) }
+                        }
+                    }
+                }
+            }
+            is CallAction.IncludeFeedbackWords -> if (sendsFeedback && feedback != null) {
+                // A repeated command must not turn a confirmed or uncertain upload into a refusal.
+                if (feedbackWords.requested) return
+                val connected = { feedbackConnection.permits(action.requestedAt) }
+                val checked = if (connected()) action else action.copy(allowed = false)
+                val words = feedbackWords.request(checked, now(), _state.value.botId, _state.value.lines) {
+                    live?.currentWords()?.let { TranscriptLine(it.readyAt, Speaker.Hermes, it.text, it.turnId) }
+                }
+                receiptJob?.cancel()
+                val message = if (words == null) FeedbackWords.UNAVAILABLE else "Checking whether words can be attached…"
+                feedback.wordsStatus(_state.value.feedbackMarkId, message)
+                _state.update { it.copy(feedbackStatus = message) }
+                if (words != null) sends.launch {
+                    val result = feedback.attach(words, feedbackPairing, connected)
+                    feedback.wordsStatus(words.recordId, result)
+                    _state.update { it.receiptFor(words.recordId, result) }
+                }
             }
             is CallAction.RecordTiming -> action.timing.let {
                 // Numbers only: what was said is never logged.
@@ -591,7 +799,18 @@ class CallRuntime(
                     "waitFrom=${it.waitFrom} cues=${it.cues.size} stalls=${it.stalls?.count} stallMs=${it.stalls?.ms} playbackEnd=${it.playbackEnd}")
                 feel.timing(it, playbackPlace(context))
             }
-            is CallAction.EndCall -> finish()
+            is CallAction.EndCall -> {
+                val noun = if (waitingDirect.isEmpty()) "queued job" else "request"
+                val count = action.unsentHandOffs + waitingDirect.size + synchronized(waitingForStream) {
+                    waitingForStream.size.also { waitingForStream.clear() }
+                }
+                waitingDirect.clear()
+                if (count > 0) context.mainExecutor.execute {
+                    val unsent = if (count == 1) "1 $noun was" else "$count ${noun}s were"
+                    Toast.makeText(context, "Call ended. $unsent not sent.", Toast.LENGTH_LONG).show()
+                }
+                finish()
+            }
             // A card's spoken answer, and the lock check at that moment (T-218; tested through CardAnswers, T-345).
             is CallAction.AnswerApproval, is CallAction.AnswerQuestion -> cardAnswers.handle(action)
             // Not emitted by any rule yet (see CallAction).
@@ -601,6 +820,8 @@ class CallRuntime(
 
     /** End the live session (the call moved to direct mode, or ended). Serial queue only. */
     private fun closeLive() {
+        stopLivePlayback = null
+        pendingSwitch = null
         live?.close()
         live = null
         _state.update { it.copy(liveName = null) }
@@ -622,9 +843,44 @@ class CallRuntime(
         }
     }
 
-    /** Hands-free: start the microphone. If it can't (no permission yet), the talk control retries. */
-    private fun openVoiceGate() {
-        if (!voice.openGate()) Log.w(TAG, "hands-free: the microphone didn't start")
+    /**
+     * The engine passes a job on (T-226; ADR 0002): today to a bot, as a voice turn whose run reports back under
+     * [CallAction.StartHandOff.clientTurnId]. The live turn it came from already logged its timing.
+     */
+    private fun startHandOff(action: CallAction.StartHandOff) {
+        val bot = action.bot
+        Log.i(TAG, "hand-off to ${bot.id} chars=${action.text.length}")
+        if (dryRun) {
+            Log.i(TAG, "dry run: not handing off to ${bot.id}")
+            return
+        }
+        val stream = follow(bot.id)
+        val id = action.clientTurnId
+        synchronized(waitingForStream) { waitingForStream[id] = bot }
+        sends.launch {
+            val run = stream.sendHandOff(action) {
+                synchronized(waitingForStream) { waitingForStream.remove(id) != null }
+            }
+            if (run != null) post {
+                // A subscription timeout never reached the POST.
+                synchronized(waitingForStream) { waitingForStream.remove(id) }
+                CallEvent.Run(now(), run)
+            }
+        }
+    }
+
+    /** A new hold invalidates a recorder being built, even if it ends before setup finishes. */
+    private fun openVoiceGate(): Boolean {
+        val permit = capture
+        if (permit.held || ended || endWanted) return false
+        return voice.openGate(permit)
+    }
+
+    private fun trackDirect(client: String?) {
+        directTurn = client
+        val previous = directProblem ?: return
+        directProblem = null
+        _state.update { if (it.problem == previous) it.copy(problem = null) else it }
     }
 
     private fun sendVoiceTurn(action: CallAction.SendVoiceTurn) {
@@ -645,15 +901,51 @@ class CallRuntime(
             }
             return
         }
+        trackDirect(action.clientTurnId)
+        // Saved changes already have their own subscription-bound admission. For ordinary
+        // turns an established stream permits immediate dispatch, even when settling End.
+        val stream = follow(action.bot.id)
+        if (action.correction != null || stream.readyForDirect) {
+            sendAdmittedDirect(action)
+            return
+        }
+        val deadline = at + BotStreamFollower.BASELINE_WAIT_MS
+        waitingDirect[action.clientTurnId] = action
+        scope.launch(serial) {
+            val ready = stream.awaitDirect(deadline, ::now)
+            if (waitingDirect.remove(action.clientTurnId) == null) return@launch
+            if (ready) sendAdmittedDirect(action)
+            else reportDirectProblem(action, "Not sent: couldn't connect to ${action.bot.name}.", refused = true)
+        }
+    }
+
+    private fun reportDirectProblem(action: CallAction.SendVoiceTurn, message: String, refused: Boolean) = post {
+        if (directTurn == action.clientTurnId) {
+            directProblem = message
+            _state.update { it.copy(problem = message) }
+        }
+        // A lost receipt cannot close a possibly running turn. The stream can still
+        // answer it, and the engine's normal start and silence limits bound the wait.
+        if (refused) CallEvent.Run(now(), RunEvent.TurnCompleted(action.bot.id, null, action.clientTurnId, "failure"))
+        else null
+    }
+
+    private fun sendAdmittedDirect(action: CallAction.SendVoiceTurn) {
         sends.launch {
             try {
-                backend.sendVoiceTurn(action.bot.id, action.text, action.clientTurnId)
+                if (!sendDirect(backend, action)) {
+                    reportDirectProblem(action, "Change not sent. Check the original job and ask again.", refused = true)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(problem = "Not sent: ${e.message}") }
-                // The turn ends here as a failure, so the engine says no answer and moves on.
-                post { CallEvent.Run(now(), RunEvent.TurnCompleted(action.bot.id, null, action.clientTurnId, "failure")) }
+                val refused = sendRefused(e)
+                val message = when {
+                    refused -> "Not sent: ${e.message}"
+                    action.correction != null -> "I couldn't confirm the change. Check the job before asking again."
+                    else -> "No delivery receipt. Check before repeating the request."
+                }
+                reportDirectProblem(action, message, refused)
             }
         }
     }
@@ -683,25 +975,39 @@ class CallRuntime(
             Log.w(TAG, "no bot list for switching bots: ${e.message}")
             null
         } ?: return
-        val roster = bots.map { if (it.id == bot.id) bot else CallBot(it.id, it.name, voiceEngine.voiceFor(it)) }
-        _state.update { state -> state.copy(botNames = roster.associate { it.id to it.name }) }
-        post { CallEvent.Roster(now(), roster) }
+        // Keep the voice chosen for this call, but never replace a fresh name with a
+        // cached one. That could make two bots with the same name look distinct.
+        val roster = bots.map { CallBot(it.id, it.name, if (it.id == bot.id) bot.voice else voiceEngine.voiceFor(it)) }
+        post {
+            // Publish the list only after a reconnect can no longer admit these jobs.
+            waitingDirect.values.removeAll { action ->
+                val missing = !AddressingRules.uniqueRecipient(action.bot, roster)
+                if (missing) reportDirectProblem(action, "Not sent: couldn't identify one bot.", refused = true)
+                missing
+            }
+            val unsent = synchronized(waitingForStream) {
+                val missing = waitingForStream.filterValues { !AddressingRules.uniqueRecipient(it, roster) }.keys
+                waitingForStream.keys.removeAll(missing)
+                missing
+            }
+            val names = roster.associate { it.id to it.name }
+            _state.update { state -> state.copy(botName = names[state.botId] ?: state.botName, botNames = names) }
+            CallEvent.Roster(now(), roster, unsent)
+        }
     }
 
     /** Follow [botId]'s stream from now until the call ends, once per bot. Serial queue only. */
-    private fun follow(botId: String) {
-        if (followed.add(botId)) scope.launch { followBot(botId) }
+    private fun follow(botId: String): BotStreamFollower = followed.getOrPut(botId) {
+        BotStreamFollower(
+            backend, botId,
+            isDone = { !scope.isActive || ended },
+            onOpened = { serially { streamOpen = true } },
+            onEvent = { event -> event.toRunEvent()?.let { run -> handle(CallEvent.Run(now(), run)) } },
+            dispatch = ::dispatchEvent,
+            onUnauthorized = { message -> _state.update { it.copy(problem = message) } },
+            log = { Log.w(TAG, it) },
+        ).also { stream -> scope.launch { stream.run() } }
     }
-
-    /** Follow a bot's live stream for the length of the call, reconnecting where it left off. */
-    private suspend fun followBot(botId: String) = BotStreamFollower(
-        backend, botId,
-        isDone = { !scope.isActive || ended },
-        onOpened = { serially { streamOpen = true } },
-        onEvent = { event -> event.toRunEvent()?.let { run -> post { CallEvent.Run(now(), run) } } },
-        onUnauthorized = { message -> _state.update { it.copy(problem = message) } },
-        log = { Log.w(TAG, it) },
-    ).run()
 
     /** What the after-call tap is about, once the call has ended; null if it ended before it was ready to talk,
      *  or its bot's stream never opened and no turn was sent. */
@@ -711,9 +1017,11 @@ class CallRuntime(
     private fun finish() {
         if (ended) return
         ended = true
+        feedbackConnection.stop()
         val last = _state.value
-        if (sendsFeedback) feel.timings(last.botId, settings, now())?.let { feedback.send(it) }
+        if (sendsFeedback) feel.timings(last.botId, settings, now())?.let { feedback?.send(it, feedbackPairing) }
         if (voiceReady && sendsFeedback) endedCall = feel.ended(last.botId, last.botName, settings, now(), streamOpen)
+            ?.copy(feedbackPairing = feedbackPairing)
         refresh()
         closeLive()
         voice.close()
@@ -723,6 +1031,7 @@ class CallRuntime(
 
     companion object {
         private const val TAG = "RadioCall"
+        private val LIVE_READS = setOf("current_time", "weather", "calendar", "todays_plan")
         private const val TIMING = "RadioTurnTiming"
         private const val TICK_MS = 1_000L
         private const val ROSTER_TIMEOUT_MS = 10_000L
@@ -774,7 +1083,8 @@ class CallRuntime(
          * without it the engine takes every call as locked, and no answer is ever spoken (T-218, pinned by T-345).
          */
         fun callStarted(at: Long, bot: CallBot, mode: CallMode, settings: CallSettings, ownVoice: Boolean, startedLocked: Boolean) =
-            CallEvent.CallStarted(at, bot, mode, settings, ownVoice = ownVoice, startedLocked = startedLocked)
+            CallEvent.CallStarted(at, bot, mode, settings, ownVoice = ownVoice, startedLocked = startedLocked,
+                protectDirect = ownVoice && settings.handsFree)
 
         /**
          * Whether a spoken answer may be sent now (T-218): never from a call started on a locked phone, nor while the
@@ -801,6 +1111,41 @@ class CallRuntime(
         /** How long a proof call's bot takes to answer (T-217's barge-in proofs). */
         const val PROOF_REPLY_DELAY_MS = 1_000L
 
+        internal suspend fun sendDirect(backend: Backend, action: CallAction.SendVoiceTurn): Boolean {
+            val permit = action.correction
+            val receipt = if (permit != null) {
+                backend.sendCorrection(action.bot.id, action.text, action.clientTurnId, permit::awaitAdmission) ?: return false
+            } else backend.sendVoiceTurn(action.bot.id, action.text, action.clientTurnId)
+            if (receipt.botId != action.bot.id || receipt.clientMessageId != action.clientTurnId)
+                throw BackendException.BadAnswer(IllegalArgumentException("Mismatched call receipt"))
+            return true
+        }
+
+        private fun sendRefused(e: Exception) = when (e) {
+            is BackendException.Http -> e.status in 400..499 && e.status != 408
+            is BackendException -> !e.retryable || e is BackendException.NotRouted
+            else -> false
+        }
+
+        /** One attempt. A lost response says nothing about what the bot did. Only a definite refusal ends
+         *  the hand-off here. Even a 503 not_accepted can follow an applied redirect (T-382). */
+        internal suspend fun sendHandOff(
+            backend: Backend,
+            action: CallAction.StartHandOff,
+            log: (String) -> Unit,
+        ): RunEvent? = try {
+            val receipt = backend.sendHandOff(action.bot.id, action.text, action.clientTurnId)
+            if (receipt.botId == action.bot.id && receipt.clientMessageId == action.clientTurnId)
+                RunEvent.HandOffAccepted(receipt.botId, receipt.clientMessageId)
+            else null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val refused = sendRefused(e)
+            log("hand-off ${if (refused) "refused" else "unconfirmed"} (${e::class.simpleName})")
+            if (refused) RunEvent.TurnCompleted(action.bot.id, null, action.clientTurnId, "failure") else null
+        }
+
         /** A proof call's bot answering [clientTurnId] with [reply], as the backend's stream would: no bot run. */
         fun proofReplyEvents(botId: String, clientTurnId: String, reply: String): List<RunEvent> {
             val turnId = "proof-$clientTurnId"
@@ -821,23 +1166,32 @@ class CallRuntime(
          * batch ("Otto, bye" said within the room line's verdict), and the call's own scope is cancelled at the end
          * before a stop launched on it leaves the phone (PR #34 round 5, Opus N1).
          */
-        fun stopOutlivingTheCall(sends: CoroutineScope, backend: Backend, action: CallAction.StopBotTurn, log: (String) -> Unit): Job =
-            sends.launch { log(stopTakenBack(backend, action)) }
+        fun stopOutlivingTheCall(
+            sends: CoroutineScope, backend: Backend, action: CallAction.StopBotTurn, log: (String) -> Unit,
+            answered: (TurnStopOutcome) -> Unit = {},
+        ): Job = sends.launch {
+            val (outcome, line) = stopRun(backend, action)
+            log(line)
+            answered(outcome)
+        }
 
-        /** Stop a taken-back turn's run, once (T-298 with T-301's route), and say how it went: ids only, never retried. */
-        suspend fun stopTakenBack(backend: Backend, action: CallAction.StopBotTurn): String {
+        suspend fun stopTakenBack(backend: Backend, action: CallAction.StopBotTurn): String = stopRun(backend, action).second
+
+        /** Stop [action]'s run, once: what it did, for the engine (T-313; anything but the route's two answers is
+         *  [TurnStopOutcome.Unknown]), and the log's line. */
+        suspend fun stopRun(backend: Backend, action: CallAction.StopBotTurn): Pair<TurnStopOutcome, String> {
             val which = "taken back: run ${action.turnId} of ${action.bot.id}"
             return try {
                 when (backend.stopTurn(action.bot.id, action.turnId)) {
-                    TurnStop.Stopping -> "$which stopping"
-                    TurnStop.AlreadyFinished -> "$which already finished"
+                    TurnStop.Stopping -> TurnStopOutcome.Stopping to "$which stopping"
+                    TurnStop.AlreadyFinished -> TurnStopOutcome.AlreadyFinished to "$which already finished"
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: BackendException.Http) {
-                "$which not stopped (${e.status})"
+                TurnStopOutcome.Unknown to "$which not stopped (${e.status})"
             } catch (e: Exception) {
-                "$which not stopped (${e::class.simpleName})"
+                TurnStopOutcome.Unknown to "$which not stopped (${e::class.simpleName})"
             }
         }
 
@@ -857,3 +1211,10 @@ class CallRuntime(
         }
     }
 }
+
+/** Close the session's queue before a playback stop can advance it, and before opening the microphone. */
+internal fun CallEngine.handleWithLive(event: CallEvent, live: LiveSession?, phoneHeld: Boolean = false): List<CallAction> =
+    handle(event).also {
+        live?.allowPlayback(livePlaybackAllowed, interrupt = event is CallEvent.TalkPressed)
+        if (event is CallEvent.PhoneHold) live?.phoneHold(event.held || phoneHeld)
+    }

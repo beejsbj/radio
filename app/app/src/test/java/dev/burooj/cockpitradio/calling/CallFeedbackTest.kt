@@ -39,6 +39,13 @@ import kotlinx.serialization.json.Json
  * `:call`); here its actions become the contract's records, with the call's settings and voice engine.
  */
 class CallFeedbackTest {
+    @get:org.junit.Rule val folder = org.junit.rules.TemporaryFolder()
+
+    private fun sender(backend: Backend, scope: kotlinx.coroutines.test.TestScope,
+                       retryAfterMs: List<Long> = listOf(1_000), log: (String) -> Unit = {}) =
+        FeedbackOutbox(folder.newFolder(), backend, scope, clock = { start + scope.testScheduler.currentTime },
+            retryAfterMs = retryAfterMs, io = kotlin.coroutines.EmptyCoroutineContext, log = log)
+
     private val otto = CallBot("otto", "Otto", "af_heart")
     private val start = 1_797_800_000_000L // 2026-12-20T20:53:20Z: call time 0
     private fun feedback(engine: VoiceEngine = VoiceEngine.Supertonic) =
@@ -47,11 +54,11 @@ class CallFeedbackTest {
     /** Plays [events] through a real engine and returns its actions. */
     private fun play(vararg events: CallEvent): List<CallAction> {
         val engine = CallEngine("c_test")
-        return events.flatMap { engine.handle(it) }
+        return (events.toList() + CallEvent.Tick(events.last().at + 2_001)).flatMap { engine.handle(it) }
     }
 
     @Test
-    fun `the spoken marker reaches the intake with the call's settings, its voice engine and the words before it`() = runTest {
+    fun `the spoken marker reaches the intake with the call's settings, its voice engine and no words`() = runTest {
         val settings = CallSettings(handsFree = true, endOfTurn = EndOfTurnMethod.Pause, pauseMs = 900)
         val actions = play(
             CallEvent.CallStarted(0, otto, CallMode.Direct, settings),
@@ -68,7 +75,7 @@ class CallFeedbackTest {
         val mark = actions.filterIsInstance<CallAction.MarkFeltOff>().single().mark
         val fake = FakeBackend(Fixtures.read("bots.json"), null)
 
-        FeedbackSender(fake, this).send(feedback().marker(mark))
+        sender(fake, this).enqueue(feedback().marker(mark))
         advanceUntilIdle()
 
         val sent = fake.feedback.single() as FeedbackRecord.Marker
@@ -80,9 +87,12 @@ class CallFeedbackTest {
                 "hold_on_max_ms" to 30000L, "voice_engine" to "supertonic", "barge_in" to "duck_then_judge"),
             sent.settings,
         )
-        assertEquals(listOf("burooj" to "what's the weather", "bot" to "Sunny all day."), sent.transcript.map { it.speaker to it.text })
-        assertEquals(listOf(null, "otto"), sent.transcript.map { it.botId })
-        assertFalse("the marker phrase is not in the record", sent.transcript.any { it.text.contains("felt off") })
+        assertTrue(sent.transcript.isEmpty())
+        for (shape in listOf(sent, sent.copy(about = null))) {
+            val json = FeedbackCodec.encode(shape)
+            assertTrue(json.contains("\"transcript\":[]"))
+            assertFalse(json.contains("weather") || json.contains("Sunny") || json.contains("felt off") || json.contains("audio"))
+        }
     }
 
     @Test
@@ -150,7 +160,7 @@ class CallFeedbackTest {
         actions.filterIsInstance<CallAction.RecordTiming>().forEach { feel.timing(it.timing, bluetoothLocked) }
         val fake = FakeBackend(Fixtures.read("bots.json"), null)
 
-        FeedbackSender(fake, this).send(feel.timings("otto", settings, 30_250)!!)
+        sender(fake, this).enqueue(feel.timings("otto", settings, 30_250)!!)
         advanceUntilIdle()
 
         val sent = fake.feedback.single()
@@ -190,14 +200,14 @@ class CallFeedbackTest {
         val feel = feedback().apply { timing(TurnTiming("c_test-turn-1", "otto", 2_000, 2_550, 2_550, 4_070, TimingOutcome.Spoken)) }
         val logged = mutableListOf<String>()
 
-        FeedbackSender(oldIntake, this, log = { logged += it }).send(feel.timings("otto", CallSettings(), 9_000)!!)
+        sender(oldIntake, this, log = { logged += it }).enqueue(feel.timings("otto", CallSettings(), 9_000)!!)
         advanceUntilIdle()
 
         assertEquals("tried once as T-310, once as T-214", 2, tried.size)
         val kept = fake.feedback.single() as FeedbackRecord.Timings
         assertEquals(null, kept.turns.single().waits)
         assertEquals(2_070L, kept.turns.single().firstAudioMs)
-        assertTrue(logged.any { "without its T-310 fields" in it })
+        assertTrue(logged.any { "sending it without them" in it })
     }
 
     // T-351 (Codex on #43): the record sent again in the T-214 shape was dropped at its first failure, even one
@@ -215,7 +225,7 @@ class CallFeedbackTest {
         }
         val feel = feedback().apply { timing(TurnTiming("c_test-turn-1", "otto", 2_000, 2_550, 2_550, 4_070, TimingOutcome.Spoken)) }
 
-        FeedbackSender(oldIntake, this, retryAfterMs = listOf(1_000, 1_000)).send(feel.timings("otto", CallSettings(), 9_000)!!)
+        sender(oldIntake, this, retryAfterMs = listOf(1_000, 1_000)).enqueue(feel.timings("otto", CallSettings(), 9_000)!!)
         advanceUntilIdle()
 
         assertEquals("the T-214 shape was tried again after the failure", 2, t214Tries)
@@ -233,14 +243,14 @@ class CallFeedbackTest {
                 throw BackendException.Http(400, "bad")
             }
         }
-        FeedbackSender(refuses, this).send(tapRecord(feedback().ended("otto", "Otto", CallSettings(), 1, true)!!, true, start))
+        sender(refuses, this).enqueue(tapRecord(feedback().ended("otto", "Otto", CallSettings(), 1, true)!!, true, start))
         advanceUntilIdle()
 
         assertEquals("a record with nothing of T-310's is refused once, as before", 1, tries)
     }
 
     @Test
-    fun `a refusal of a T-310 value is not hidden by sending the record without its T-310 fields`() = runTest {
+    fun `a refusal of a T-310 value is not hidden by sending the record sending it without them`() = runTest {
         val fake = FakeBackend(Fixtures.read("bots.json"), null)
         var tries = 0
         val strict = object : Backend by fake {
@@ -252,7 +262,7 @@ class CallFeedbackTest {
         val feel = feedback().apply { timing(TurnTiming("c_test-turn-1", "otto", 2_000, 2_550, 2_550, 4_070, TimingOutcome.Spoken)) }
         val logged = mutableListOf<String>()
 
-        FeedbackSender(strict, this, log = { logged += it }).send(feel.timings("otto", CallSettings(), 9_000)!!)
+        sender(strict, this, log = { logged += it }).enqueue(feel.timings("otto", CallSettings(), 9_000)!!)
         advanceUntilIdle()
 
         assertEquals("refused once, not stripped and sent again", 1, tries)
@@ -274,6 +284,15 @@ class CallFeedbackTest {
     }
 
     @Test
+    fun `every cue has its own snake_case name for the contract, "Who was that for" included`() {
+        val names = Cue.entries.map { CallFeedback.cueName(it) }
+        assertEquals("who_for", CallFeedback.cueName(Cue.WhoFor))
+        assertEquals("repeat_request", CallFeedback.cueName(Cue.RepeatRequest))
+        assertEquals(Cue.entries.size, names.toSet().size)
+        names.forEach { assertTrue(it, it.matches(Regex("[a-z]+(_[a-z]+)*"))) }
+    }
+
+    @Test
     fun `the route is named for the contract`() {
         assertEquals("bluetooth", routeName(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO))
         assertEquals("bluetooth", routeName(android.media.AudioDeviceInfo.TYPE_BLE_HEADSET))
@@ -289,7 +308,7 @@ class CallFeedbackTest {
         val link = "https://example.com/" + "a".repeat(300)
         val lines = (1..80).map { TranscriptLine(it * 100L, Speaker.Burooj, "line $it") } +
             TranscriptLine(9_000, Speaker.Bot("otto"), "see $link and " + "word ".repeat(600))
-        val record = feedback().marker(FeltOffMark(9_500, "otto", CallSettings(), lines))
+        val record = feedback().run { withWords(marker(FeltOffMark(9_500, "otto", CallSettings())), lines) }
 
         assertEquals(60, record.transcript.size)
         val last = record.transcript.last().text
@@ -337,7 +356,7 @@ class CallFeedbackTest {
         // Every line at the most characters a line takes, in the characters that encode longest.
         val heavy = "\"é\u0001😀 ".repeat(400)
         val lines = (1..80).map { TranscriptLine(it * 100L, if (it % 2 == 0) Speaker.Burooj else Speaker.Bot("o".repeat(64)), "$it $heavy") }
-        val record = feedback().marker(FeltOffMark(9_500, "otto", CallSettings(), lines))
+        val record = feedback().run { withWords(marker(FeltOffMark(9_500, "otto", CallSettings())), lines) }
 
         assertTrue("encodes to ${bytes(record)} bytes", bytes(record) <= 64 * 1024)
         assertTrue("some words survive", record.transcript.isNotEmpty())
@@ -350,7 +369,7 @@ class CallFeedbackTest {
         val heavy = "\"é\u0001😀 ".repeat(400)
         val reply = TranscriptLine(0, Speaker.Bot("otto"), "the reply that was playing")
         val lines = listOf(reply) + (1..80).map { TranscriptLine(it * 100L, Speaker.Burooj, "$it $heavy") }
-        val record = feedback().marker(FeltOffMark(9_500, "otto", CallSettings(), lines))
+        val record = feedback().run { withWords(marker(FeltOffMark(9_500, "otto", CallSettings())), lines) }
 
         assertTrue("encodes to ${bytes(record)} bytes", bytes(record) <= 64 * 1024)
         assertEquals("the reply that was playing", record.transcript.first().text)
@@ -361,7 +380,7 @@ class CallFeedbackTest {
     fun `a marker over 60 lines keeps the reply that was playing too`() {
         val reply = TranscriptLine(0, Speaker.Bot("otto"), "the reply that was playing")
         val lines = listOf(reply) + (1..70).map { TranscriptLine(it * 100L, Speaker.Burooj, "line $it") }
-        val record = feedback().marker(FeltOffMark(9_500, "otto", CallSettings(), lines))
+        val record = feedback().run { withWords(marker(FeltOffMark(9_500, "otto", CallSettings())), lines) }
 
         assertEquals(60, record.transcript.size)
         assertEquals("the reply that was playing", record.transcript.first().text)
@@ -386,15 +405,15 @@ class CallFeedbackTest {
     fun `a record sent while bjslab can't be reached is tried again, and kept once`() = runTest {
         val fake = FakeBackend(Fixtures.read("bots.json"), null)
         fake.reachable = false
-        val sender = FeedbackSender(fake, this, retryAfterMs = listOf(1_000, 1_000))
+        val sender = sender(fake, this, retryAfterMs = listOf(1_000, 1_000))
         val record = tapRecord(feedback().ended("otto", "Otto", CallSettings(), 8_000, streamOpened = true)!!, true, start)
 
-        sender.send(record)
+        sender.enqueue(record)
         advanceTimeBy(1_500)
         assertTrue(fake.feedback.isEmpty())
         fake.reachable = true
         advanceUntilIdle()
-        sender.send(record)
+        sender.enqueue(record)
         advanceUntilIdle()
 
         assertEquals(listOf(record), fake.feedback)
@@ -410,10 +429,10 @@ class CallFeedbackTest {
             }
         }
         val logged = mutableListOf<String>()
-        FeedbackSender(refusing, this, log = { logged += it }).send(tapRecord(feedback().ended("otto", "Otto", CallSettings(), 8_000, streamOpened = true)!!, true, start))
+        sender(refusing, this, log = { logged += it }).enqueue(tapRecord(feedback().ended("otto", "Otto", CallSettings(), 8_000, streamOpened = true)!!, true, start))
         advanceUntilIdle()
 
         assertEquals("not retried", 1, refusing.tries)
-        assertEquals(listOf("feedback: the tap record was not kept (Http)"), logged)
+        assertEquals(listOf("feedback: the tap record was not kept (the backend refused it)"), logged)
     }
 }

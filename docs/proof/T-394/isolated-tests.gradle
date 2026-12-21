@@ -1,0 +1,11 @@
+// For the 2 GiB local queue slot. Recycle the Android test process between groups of classes
+// so native screenshot resources do not accumulate. Keep the same tests and assertions.
+gradle.beforeProject { project ->
+    project.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+        if (project.path == ':app') {
+            maxParallelForks = 1
+            forkEvery = 12
+            jvmArgs '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2'
+        }
+    }
+}

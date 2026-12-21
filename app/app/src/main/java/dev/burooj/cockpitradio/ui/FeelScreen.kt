@@ -90,6 +90,7 @@ fun FeelScreen(
     voice: (@Composable () -> Unit)? = null,
     /** The "Cues" switch (T-219), drawn after the voice section; tests leave it out. */
     cues: (@Composable () -> Unit)? = null,
+    deliveryStatus: String = "",
 ) {
     Scaffold(topBar = {
         // Matches the app shell (T-269 wave 2): Material 3 Expressive's flexible bar, the back arrow.
@@ -106,11 +107,14 @@ fun FeelScreen(
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             run {
                 Text(
-                    "Try arrangements, then say how calls felt: tap after a call, or say \"Radio, that felt off\" during one. Changes apply from the next call.",
+                    "“Radio, that felt off” marks timing and settings only. Rate the call afterward. Settings apply from the next call.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
                 )
+            }
+            if (deliveryStatus.isNotBlank()) {
+                Text(deliveryStatus, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(8.dp))
             }
             // T-292: each section is a group of surfaceContainer cards, as the home list's segments are (PICK.md: the
             // Feel page's connected button groups). A slot from the caller (voice, cues) is one card.
@@ -138,6 +142,12 @@ fun FeelScreen(
                 }
                 Cards(rows)
             }
+            Text(
+                "To add one exchange to a mark, say “include what we just said” within 30 seconds. This needs voice verification and a connection.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(8.dp),
+            )
             Spacer(Modifier.height(24.dp))
         }
     }

@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -345,6 +346,11 @@ class VoiceFrontOwnVoiceTest {
         ready()
         org.robolectric.shadows.ShadowLog.clear()
         spoken(TaggedPrinter.buroojs(1.5))
+        // SharedFlow.emit hands off SpeechEnded before its collector necessarily reads the clock.
+        withTimeout(5_000) {
+            while (org.robolectric.shadows.ShadowLog.getLogsForTag("RadioVoiceFront").none { it.msg.startsWith("pause atMs=") })
+                delay(1)
+        }
         clock.addAndGet(1_200)
         transcript("what's the weather")
         next()

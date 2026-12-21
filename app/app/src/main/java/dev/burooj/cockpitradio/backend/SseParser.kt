@@ -15,7 +15,10 @@ class SseParser {
     /** Feed one line (without its line ending); returns a frame when the line completes one. */
     fun feed(line: String): Frame? {
         if (line.isEmpty()) {
-            val frame = if (hasData) Frame(id, event, data.toString()) else null
+            // Missing payload on a named result event is damaged evidence. Send the
+            // empty payload through the same decoder as broken JSON. Ignore heartbeats.
+            val frame = if (hasData || isEvidence(event)) Frame(id, event, data.toString()) else null
+            id = null // Contract v0 requires each envelope to supply its own position.
             event = null
             data.clear()
             hasData = false
@@ -39,6 +42,11 @@ class SseParser {
     }
 
     companion object {
+        internal fun isEvidence(name: String?) = when (name) {
+            "turn.started", "turn.completed", "message.completed", "message.deleted" -> true
+            else -> false
+        }
+
         /** Every complete frame in [text]. */
         fun parseAll(text: String): List<Frame> {
             val parser = SseParser()

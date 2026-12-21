@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.backend
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -20,6 +21,7 @@ data class LiveCredential(
     val model: String,
     /** What the live voice is called: one backend setting, "Radio" by default (the live voice is the app). */
     val personaName: String,
+    val readTools: Set<String> = emptySet(),
 )
 
 /** Why there is no live voice for this call. Each means: carry on in direct mode. */
@@ -43,6 +45,7 @@ object LiveCodec {
             expiresAt = text("expires_at"),
             url = text("url"),
             model = text("model"),
+            readTools = (o["read_tools"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }?.toSet().orEmpty(),
             personaName = (o["persona"]?.jsonObject?.get("name") as? JsonPrimitive)?.contentOrNull ?: error("no persona"),
         )
     }
@@ -62,7 +65,25 @@ object LiveCodec {
         }
     }.getOrNull()
 
+    /** `GET /bots/{bot}/summary`: the summary text, empty when the bot's memory is. */
+    fun decodeSummary(body: String): String =
+        (json.parseToJsonElement(body).jsonObject["summary"] as? JsonPrimitive)?.contentOrNull ?: error("no summary")
+
+    /**
+     * What the live voice is told, silently, when the call moves to [botName] (T-226): who the call is with now,
+     * and what that bot knows. Its prompt carried only the first bot's summary.
+     */
+    fun switchedTo(botName: String, summary: String?): String = buildString {
+        append("The call is now with $botName. Asks and changes go to $botName from here on.")
+        if (!summary.isNullOrBlank()) append("\n\nWhat $botName knows:\n${summary.trim()}")
+    }
+
     fun encodeCredentialRequest(botId: String): String = buildJsonObject { put("bot", botId) }.toString()
+
+    /** Invalid arguments must fail before a request can select the default date or home location. */
+    fun encodeToolCall(arguments: String): String = buildJsonObject {
+        put("arguments", json.parseToJsonElement(arguments).jsonObject)
+    }.toString()
 
     fun encodeTranscript(exchangeId: String, lines: List<LiveLine>): String = buildJsonObject {
         put("client_message_id", exchangeId)
