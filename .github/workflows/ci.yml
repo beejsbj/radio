@@ -44,10 +44,8 @@ jobs:
       # shortcut: belongs in plugin/test.sh's own install line; move it there and drop this step.
       - name: Install cryptography
         run: uv pip install --system cryptography==50.0.1
-      # The tests marked requires_hermes (adapter, attachments, private data, voice guard) need Hermes
-      # Agent importable, which only bjslab has: they skip here and still run there through
-      # `cockpit resources run --profile local-small -- plugin/test.sh`. HERMES_AGENT_DIR points
-      # nowhere so a runner can never pick one up by accident.
+      # Keep this job independent of Hermes Agent. The parallel plugin-hermes job supplies
+      # pinned public Hermes Agent source for the tests marked requires_hermes.
       - name: plugin/test.sh
         env:
           HERMES_AGENT_DIR: /nonexistent
@@ -55,7 +53,53 @@ jobs:
       - name: Say what was skipped
         if: always()
         run: |
-          echo "Hermes Agent-backed plugin tests are skipped in CI; they run on bjslab only." >> "$GITHUB_STEP_SUMMARY"
+          echo "The Hermes Agent-backed suite runs in the parallel job 'Plugin tests (with Hermes Agent)'." >> "$GITHUB_STEP_SUMMARY"
+
+  plugin-hermes:
+    name: Plugin tests (with Hermes Agent)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the public Hermes Agent suite
+        shell: bash
+        run: |
+          umask 077
+          scratch=$(mktemp -d "$RUNNER_TEMP/hermes-ci.XXXXXXXX")
+
+          unpack() {
+            local url=$1 checksum=$2 target=$3
+            curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 -o "$target.tar.gz" "$url"
+            printf '%s  %s\n' "$checksum" "$target.tar.gz" | sha256sum -c -
+            mkdir "$target"
+            tar -xzf "$target.tar.gz" --strip-components=1 -C "$target"
+          }
+
+          hermes_revision=750c82d8c6ea29fe0d431cd71d4baef86692eb64
+          unpack "https://codeload.github.com/NousResearch/hermes-agent/tar.gz/$hermes_revision" \
+            c971defd8955161b63197c7b24b775c63b339630572416ea4ebb5baa46737803 "$scratch/hermes"
+
+          # Use the same standalone CPython build as the lab rehearsal inside the clean environment.
+          python_asset=cpython-3.11.15%2B20260623-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz
+          unpack "https://github.com/astral-sh/python-build-standalone/releases/download/20260623/$python_asset" \
+            0604cd029b142dc223e131f17f5941c0c8d2d5074997c8178b515b19eea2a6c2 "$scratch/python"
+
+          unpack "https://github.com/astral-sh/uv/releases/download/0.12.3/uv-x86_64-unknown-linux-gnu.tar.gz" \
+            600cf9a742aca00d292673b16b5acffaa7b8c269a364ad0c2e79498dcb1fe101 "$scratch/uv"
+          uv="$scratch/uv/uv"
+          "$uv" --no-config --no-cache venv --no-python-downloads \
+            --python "$scratch/python/bin/python3.11" "$scratch/venv"
+          "$uv" --no-config --no-cache pip install --no-python-downloads --python "$scratch/venv/bin/python" \
+            --no-index --require-hashes --only-binary :all: -r tools/hermes-ci-requirements.txt
+
+          # Only setup uses the network. Run the imports and tests as the runner user inside the fresh namespace.
+          sudo -n unshare --net -- /bin/bash -euc '
+            ip link set lo up
+            exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs /bin/bash "${@:3}"
+          ' launcher "$(id -u)" "$(id -g)" "$GITHUB_WORKSPACE/tools/test-hermes-ci.sh" \
+            "$scratch/venv/bin/python" "$scratch/hermes" "$scratch/test"
 
   repo:
     name: Secret scan and repo guards
