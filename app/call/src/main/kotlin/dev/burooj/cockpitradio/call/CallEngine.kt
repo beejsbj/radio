@@ -349,6 +349,9 @@ class CallEngine(
     private var playingLine: TranscriptLine? = null
 
     private var turnCount = 0
+    // The judge can release an original and its correction together. Neither has
+    // reached the runtime while this event's actions are still being assembled.
+    private val outgoing = mutableSetOf<String>()
     private var utteranceCount = 0
 
     private enum class MissingResult { Failed, Unconfirmed }
@@ -839,7 +842,13 @@ class CallEngine(
         val input = if (attributed && prefix != null && event is CallEvent.SpeechSegment)
             event.copy(transcript = "${prefix.transcript} ${event.transcript}") else event
         val words = settleWords(event)
-        val actions = words + waits.saw(event, rules(input))
+        val before = turnCount
+        val batch = rules(input)
+        val ready = if (turnCount == before) batch else batch.filterNot {
+            it is CallAction.SendVoiceTurn && it.clientTurnId !in outgoing
+        }
+        outgoing.clear()
+        val actions = words + waits.saw(event, ready)
         if (readDuringTurn.isNotEmpty() && !bargeIn.active && !handsFree.inProgress && !talking() &&
             !placementPending && question == null) readDuringTurn.clear()
         if (flush) return listOfNotNull(prior.takeUnless { ambiguous || waiting && event is CallEvent.EndRequested }) + deferMark(event, actions)
@@ -2418,7 +2427,7 @@ class CallEngine(
         val correction = corrections.start(target, to, !CorrectionRules.cancelOnly(turn.correctionText, botNames()), at)
         // The recipient may still be connecting. In that case there is nothing to stop
         // and no completed run that could authorize use of a saved change.
-        if (runId == null && withdrawUnsentDirect(target)) {
+        if (runId == null && (outgoing.remove(target) || withdrawUnsentDirect(target))) {
             proposal = null
             return actions + finishCorrection(correction, "I didn't send the original request.")
         }
@@ -2743,6 +2752,7 @@ class CallEngine(
         // A watched line must not count its own run as earlier work on a no_judge verdict.
         val neededName = watch && needsName(to)
         val clientTurnId = "$callId-turn-${++turnCount}"
+        outgoing += clientTurnId
         lastActiveAt = at
         val timing = TurnTiming(clientTurnId, to.id, turn.speechEndedAt, turn.endedAt, sentAt = at,
             firstAudioAt = null, outcome = TimingOutcome.Spoken)
