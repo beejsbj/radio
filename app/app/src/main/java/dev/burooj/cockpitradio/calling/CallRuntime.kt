@@ -206,6 +206,9 @@ class CallRuntime(
      *  (the engine sends held turns on End call) still reaches its bot; the backend's own
      *  timeouts bound it. */
     private val sends = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val liveExchanges = LiveExchangeSender(sends, backend) { count ->
+        Log.w(TAG, "live: exchange unconfirmed, lines=$count")
+    }
     private val serial = Dispatchers.Default.limitedParallelism(1)
     private val startedAt = SystemClock.elapsedRealtime()
     private fun now(): Long = SystemClock.elapsedRealtime() - startedAt
@@ -792,7 +795,7 @@ class CallRuntime(
                 if (live == null) post { CallEvent.LiveVoice(now(), LiveVoiceEvent.Refused(LiveRefusal.Network)) }
                 else sendLive { it.say(action.text, action.note, action.clientTurnId, action.route) }
             }
-            is CallAction.KeepLiveExchange -> keepLiveExchange(action)
+            is CallAction.KeepLiveExchange -> if (!dryRun) liveExchanges.enqueue(action)
             is CallAction.StartHandOff -> startHandOff(action)
             // A hand-off's progress or result (T-226). Words only, never logged.
             is CallAction.PassContextToLiveVoice -> sendLive { session ->
@@ -907,22 +910,6 @@ class CallRuntime(
         live?.close()
         live = null
         _state.update { it.copy(liveName = null) }
-    }
-
-    /** Keep a live exchange in Radio's own conversation (T-225): a retry with the same id is the same append. */
-    private fun keepLiveExchange(action: CallAction.KeepLiveExchange) {
-        val lines = liveLines(action.lines)
-        if (lines.isEmpty() || dryRun) return
-        sends.launch {
-            try {
-                backend.keepLiveExchange(action.exchangeId, lines)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Counts only: the words stay out of the log.
-                Log.w(TAG, "live: exchange not kept (${e::class.simpleName}), lines=${lines.size}")
-            }
-        }
     }
 
     /**

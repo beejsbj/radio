@@ -262,7 +262,6 @@ class CallService : Service() {
         val proof = Proof.of(BuildConfig.DEBUG, proofFiles, handsFree, proofFeedback, skipOwnVoice, startedLocked, reply = proofReply)
         // Every use is logged: a call that runs without the own-voice gate takes anyone's voice as Burooj's.
         if (proof.skipsOwnVoice) Log.w(TAG, "own-voice gate skipped for this proof_audio call (debug build, ${proofFiles?.size ?: 0} files)")
-        val backend = HermesBackend(BuildConfig.BACKEND_URL, deviceKey = vault::key)
         startJob = scope.launch {
             try {
                 // A cancelled wait or a process restart can outlive the in-memory hold. Check Android
@@ -283,6 +282,10 @@ class CallService : Service() {
                 val (pairing, print) = withContext(Dispatchers.IO) {
                     vault.pairingId() to OwnVoiceStore.of(applicationContext).usable()
                 }
+                val backend = HermesBackend(
+                    BuildConfig.BACKEND_URL, deviceKey = vault::key,
+                    transcriptKey = pairedTranscriptKey(pairing, vault::pairingId, vault::key),
+                )
                 val spoken = voice ?: withContext(Dispatchers.IO) { voiceLookup(backend, botId, engine) }
                 begin(backend, botId, botName, spoken, engine, proof, print, pairing)
             } catch (e: CancellationException) {

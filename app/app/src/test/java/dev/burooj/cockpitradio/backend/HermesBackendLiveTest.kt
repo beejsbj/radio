@@ -94,6 +94,42 @@ class HermesBackendLiveTest {
         )
     }
 
+    private val exchange = listOf(LiveLine(LiveSpeaker.Burooj, "hello"), LiveLine(LiveSpeaker.LiveVoice, "hi"))
+
+    @Test fun onlyAnExplicitRetryCanReplayTheSameAppend() = runTest {
+        server.enqueue(MockResponse.Builder().code(503).addHeader("Retry-After", "0").body("{}").build())
+        respond(202, Fixtures.read("transcript-appended.json").replace("false", "true"))
+        try {
+            backend.keepLiveExchange("call1-live-1", exchange)
+            fail("HTTP replayed the append without engine permission")
+        } catch (e: BackendException.Http) {
+            assertEquals(503, e.status)
+        }
+        assertEquals(1, server.requestCount)
+        backend.keepLiveExchange("call1-live-1", exchange)
+        assertEquals(2, server.requestCount)
+        val requests = List(2) { server.takeRequest() }
+        assertTrue(requests.all { it.method == "POST" && it.url.encodedPath == "/cockpit/v0/live/transcript" })
+        assertEquals(requests.first().body, requests.last().body)
+    }
+
+    @Test fun aSuccessfulStatusAloneCannotConfirmAnExchange() = runTest {
+        val receipt = Fixtures.read("transcript-appended.json")
+        for ((status, body) in listOf(
+            200 to receipt, 202 to "{}", 202 to "not json", 202 to receipt.replace("radio", "otto"),
+            202 to receipt.replace("call1-live-1", "another"), 202 to receipt.replace("2", "1"),
+            202 to receipt.replace("true", "false"), 202 to receipt.replace("false", "\"false\""),
+        )) {
+            respond(status, body)
+            try {
+                backend.keepLiveExchange("call1-live-1", exchange)
+                fail("unrelated or partial receipt accepted")
+            } catch (_: BackendException.BadAnswer) {
+                // Delivery is uncertain. Never infer a complete append from a prefix.
+            }
+        }
+    }
+
     @Test fun `giving up on a credential closes its request, so the call starts within its limit`() = runBlocking {
         // PR #36 round 2 (Sonnet B3, Opus 3): the blocking read didn't see the cancellation, so a slow backend held
         // the call's start for its own timeouts, not the call's 4 s.

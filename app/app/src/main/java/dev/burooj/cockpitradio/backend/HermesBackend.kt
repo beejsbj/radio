@@ -42,6 +42,7 @@ class HermesBackend(
     private val baseUrl: String,
     private val deviceKey: () -> String?,
     client: OkHttpClient = OkHttpClient(),
+    private val transcriptKey: () -> String? = deviceKey,
     private val log: (String) -> Unit = {},
 ) : Backend, UpdateSource {
     private val http = client.newBuilder()
@@ -362,9 +363,31 @@ class HermesBackend(
         }
     }
 
-    override suspend fun keepLiveExchange(exchangeId: String, lines: List<LiveLine>) = withContext(Dispatchers.IO) {
-        val body = LiveCodec.encodeTranscript(exchangeId, lines).toRequestBody(JSON)
-        checked(http.newCall(request("live", "transcript").post(body).build()), null).close()
+    // Only the call engine can permit a second append. A redirect or an HTTP follow-up must never do it.
+    private val transcriptHttp by lazy {
+        http.newBuilder().followRedirects(false).retryOnConnectionFailure(false).callTimeout(10, TimeUnit.SECONDS).build()
+    }
+
+    override suspend fun keepLiveExchange(exchangeId: String, lines: List<LiveLine>): Unit = withContext(Dispatchers.IO) {
+        val bytes = LiveCodec.encodeTranscript(exchangeId, lines).encodeToByteArray()
+        val body = object : RequestBody() {
+            override fun contentType() = JSON
+            override fun contentLength() = bytes.size.toLong()
+            override fun isOneShot() = true // Also blocks a 503 with Retry-After: 0.
+            override fun writeTo(sink: BufferedSink) { sink.write(bytes) }
+        }
+        val call = transcriptHttp.newCall(request(url("live", "transcript"), transcriptKey).post(body).build())
+        ensureActive()
+        checked(call, null).use { response ->
+            val receipt = try {
+                response.body.string()
+            } catch (e: IOException) {
+                throw BackendException.Unreachable(e)
+            }
+            if (response.code != 202 || !LiveCodec.confirmsAppend(receipt, exchangeId, lines.size)) {
+                throw BackendException.BadAnswer(IllegalStateException("Unconfirmed Live append"))
+            }
+        }
     }
 
     override suspend fun liveTool(name: String, arguments: String): String = withContext(Dispatchers.IO) {
@@ -565,8 +588,8 @@ class HermesBackend(
 
     private fun request(vararg segments: String): Request.Builder = request(url(*segments))
 
-    private fun request(url: HttpUrl): Request.Builder {
-        val key = deviceKey() ?: throw BackendException.NoKey()
+    private fun request(url: HttpUrl, readKey: () -> String? = deviceKey): Request.Builder {
+        val key = readKey() ?: throw BackendException.NoKey()
         return Request.Builder().url(url).header("Authorization", "Bearer $key")
     }
 
