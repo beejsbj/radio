@@ -19,6 +19,7 @@ class InterruptionTailPrivacyTest {
         pause: TurnModelSays = TurnModelSays.Incomplete,
         other: Boolean = false,
         echo: Boolean = false,
+        twoBots: Boolean = false,
         cues: Boolean = true,
         opening: String = "Otto, stop, ",
     ) = CallTimeline(CallEngine("stop-tail")).apply {
@@ -30,7 +31,8 @@ class InterruptionTailPrivacyTest {
         burooj.checksVoice = true
         val settings = CallSettings(handsFree = true, cues = cues, withoutJudge = WithoutJudge.NameOnly)
         at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings,
-            roster = listOf(otto), ownVoice = true, startedLocked = true, protectDirect = true) }
+            roster = if (twoBots) listOf(otto, CallBot("rose", "Rose", voice = "synthetic")) else listOf(otto),
+            ownVoice = true, startedLocked = true, protectDirect = true) }
         ticks(untilMs = 25_000)
         val reply = "Monday should be calm with a few light showers. Tuesday and Wednesday will be warmer, " +
             "with a light breeze in the evening and clear skies overnight."
@@ -74,6 +76,46 @@ class InterruptionTailPrivacyTest {
             else burooj.says(continuation, 7_800, 10_000)
             at(atMs) { CallEvent.TalkPressed(it) }
         }
+
+    @Test fun aQueuedPressEndsBeforeSpeechThatStartedAfterThePhysicalTap() {
+        val draft = "read the sample draft"
+        val call = call(words = draft, next = null, opening = "Otto, ", delay = 100).apply {
+            burooj.says(room, 7_800, 10_000)
+            at(7_825) { CallEvent.TalkPressed(it, pressedAt = 7_770) }
+        }.run(untilMs = 15_000)
+        assertEquals(listOf(first, "Otto, $draft"), call.backend.received.map { it.text })
+        assertTrue(call.backend.toolCalls.isEmpty())
+        // A separate stretch is judged for its own recipient. No bot, transcript
+        // or feedback action can get it from the press on the earlier request.
+        val uses = call.actions.map { it.value }.filter { room in it.toString() }
+        assertEquals(listOf(room), uses.map { ((it as? CallAction.AskJudge)?.question as? JudgeQuestion.Addressed)?.transcript })
+    }
+
+    @Test fun theSecondBotsNameCannotClaimTheFirstRequestOnATap() {
+        val draft = "Otto, read the sample draft."
+        val next = "Rose, $room."
+        for (delay in listOf(100L, 3_500L)) {
+            val call = call(words = draft, next = null, opening = "", delay = delay, twoBots = true).apply {
+                burooj.says(next, 7_800, 10_000)
+                at(7_825) { CallEvent.TalkPressed(it) }
+            }.run(untilMs = 15_000)
+            assertEquals(listOf("otto" to first, "otto" to draft, "rose" to next),
+                call.backend.received.map { it.botId to it.text })
+            assertEquals(listOf(next), call.backend.toolCalls.map { it.third })
+        }
+    }
+
+    @Test fun noSecondRequestIsInventedForAnAmbiguousAddressOrPossibleCommand() {
+        for (second in listOf("Rose", "Rose, $room")) {
+            val draft = if (second == "Rose") "read the draft" else "read the draft, send now"
+            val call = call(words = draft, next = null, opening = "Otto, ", delay = 100, twoBots = true).apply {
+                burooj.says(second, 7_800, 10_000)
+                at(7_825) { CallEvent.TalkPressed(it) }
+            }.run(untilMs = 15_000)
+            assertEquals(listOf(first), call.backend.received.map { it.text })
+            assertEquals(1, call.actions.count { it.value == CallAction.PlayCue(Cue.RepeatRequest) })
+        }
+    }
 
     @Test fun pressingDuringAQualifierSendsTheCompleteRequestOnceForEitherVerdictOrder() {
         for (at in listOf(7_825L, 7_875L)) {

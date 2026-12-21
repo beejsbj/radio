@@ -58,6 +58,36 @@ class ReplyTailCommandTest {
         return backend.received.map { it.at }
     }
 
+    private fun shortlyAfterReply(command: Keyword, beforeWords: Boolean, suffix: String): CallTimeline =
+        direct(reply = "Done.", waiting = null) { end ->
+            val start = end + 30
+            at(start) { CallEvent.SpeechStarted(it) }
+            at(end + 495) { CallEvent.SpeechSegment(it, start, end + 440, "$pending$suffix", OwnVoice.Burooj) }
+            hit(end + if (beforeWords) 465 else 540, command)
+            if (command == Keyword.HoldOn) at(9_500) { CallEvent.TalkPressed(it) }
+        }
+
+    @Test fun aSupportedHoldInTheTailKeepsTheRequestBackInEitherOrder() {
+        for (early in listOf(false, true)) {
+            val held = shortlyAfterReply(Keyword.HoldOn, early, " hold on")
+            assertTrue(held.sent().last() >= 9_500)
+        }
+    }
+
+    @Test fun aSupportedSendInTheTailActsOnTheWholeRequestInEitherOrder() {
+        for (early in listOf(false, true)) {
+            val sent = shortlyAfterReply(Keyword.SendNow, early, " send now")
+            assertTrue(sent.sent().last() < 7_200)
+        }
+    }
+
+    @Test fun aLaggingHitCannotActOnUnrelatedFollowUpSpeech() {
+        for (early in listOf(false, true)) for (command in listOf(Keyword.SendNow, Keyword.HoldOn)) {
+            val ordinary = shortlyAfterReply(command, early, "")
+            assertTrue(ordinary.sent().last() in 8_000L until 9_500L)
+        }
+    }
+
     @Test fun aLateSendHitCannotReleaseAnUnfinishedRequest() {
         val ordinary = direct().sent()
         assertTrue(ordinary.last() >= 7_200)

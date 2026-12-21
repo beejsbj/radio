@@ -698,7 +698,7 @@ class CallEngine(
     // A request to synthesize is not audio. Only a matching first frame can leave an echo.
     private var directAudioStarted = false
     private var lastReplyEnd: Long? = null
-    private fun inReplyTail(at: Long) = lastReplyEnd?.let { at - it in 0..ECHO_TAIL_MS } == true
+    private fun replyTail(at: Long) = lastReplyEnd?.takeIf { at - it in 0..ECHO_TAIL_MS }
 
     private var playing: String? = null
         set(value) {
@@ -999,7 +999,7 @@ class CallEngine(
                 // A lagging hit has no speaker verdict. Do not let it release or hold older words.
                 // A real follow-up still gets its transcript and voice check, and Talk still works.
                 listening -> apply(event.at, handsFree.keyword(event.at, event.keyword,
-                    replyPlaying = speaking || inReplyTail(event.at), cueSince = cueWindowStart(event.at)))
+                    replyPlaying = speaking, cueSince = cueWindowStart(event.at), replyEndedAt = replyTail(event.at)))
                 else -> emptyList()
             }
             // T-211's timeouts, and in a hands-free call the pause that may have run out.
@@ -1214,6 +1214,7 @@ class CallEngine(
 
     private fun apply(at: Long, step: HandsFreeTurns.Step, interrupted: CallEvent.SpeechSegment? = null): List<CallAction> {
         val actions = mutableListOf<CallAction>()
+        if (step.pressedParts.isNotEmpty()) separatePress(at, step)?.let { return it }
         if (step.repeatRequest) {
             turnFrom = null
             if (lastStretch?.endedAt == step.speechEndedAt) lastStretch = null
@@ -1225,6 +1226,28 @@ class CallEngine(
             addressingText = step.addressingText ?: CorrectionRules.afterMarker(step.correctionMarker, it), correctionMarker = step.correctionMarker, joinedNegation = step.joinedNegation,
             saidAt = interrupted?.takeIf { segment -> segment.endedAt == step.speechEndedAt && segment.transcript == it }?.at ?: at) }
         return actions
+    }
+
+    // Wait for a qualifier already under way at a tap, but do not let a new address
+    // claim the preceding request. Each request goes through ordinary admission.
+    private fun separatePress(at: Long, step: HandsFreeTurns.Step): List<CallAction>? {
+        val current = bot ?: return null
+        val parts = step.pressedParts
+        val bots = botsFor(current)
+        fun recipient(text: String) = AddressingRules.addressed(text, current.id, bots).botId
+        val first = recipient(parts.first().address())
+        val changed = parts.drop(1).any { words -> recipient(words.address())?.let { it != first } == true }
+        if (!changed) return null
+        // Without two clear addresses, ask again. Never turn a correction into two jobs.
+        val unclear = first == null || parts.size != 2 || step.joinedNegation || parts.any {
+            it.prefix?.correctionMarker != null || AddressingRules.ambiguousName(it.address(), bots) ||
+                AsideGuard.bareName(it.address(), bots) != null
+        }
+        if (unclear) return apply(at, HandsFreeTurns.Step(repeatRequest = true, speechEndedAt = step.speechEndedAt))
+        return parts.flatMap { part ->
+            if (ended) emptyList() else sendTurn(at, part.text, part.end, quiet = step.quiet,
+                spokenFrom = part.start, addressingText = part.address())
+        }
     }
 
     /** [cue] as an action, unless the cues switch is off. */
@@ -1702,7 +1725,7 @@ class CallEngine(
     private fun talkPressed(event: CallEvent.TalkPressed): List<CallAction> {
         if (settings.handsFree) {
             // After an interruption the control starts listening again; otherwise it sends now.
-            return if (gateOpen) apply(event.at, handsFree.sendNowPressed(event.at)) else openHandsFreeGate(event.at)
+            return if (gateOpen) apply(event.at, handsFree.sendNowPressed(event.at, event.pressedAt)) else openHandsFreeGate(event.at)
         }
         // Already talking, or the last turn is still being recognised: a re-tap must not reopen the
         // window and drop what that turn heard.

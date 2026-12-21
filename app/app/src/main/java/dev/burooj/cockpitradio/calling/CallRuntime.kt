@@ -522,12 +522,14 @@ class CallRuntime(
     fun talk() {
         // A press during a phone call must not become a fresh recording when the queue catches up.
         if (phoneHeld) return
+        // Stamp the press as we stamp speech onset, before either waits on the queue.
+        val pressedAt = now()
         post {
             when {
                 phoneHeld -> null
                 !settings.handsFree -> if (engine.status.talking) CallEvent.TalkReleased(now()) else CallEvent.TalkPressed(now())
                 voiceReady && gateWanted && !voice.isListening -> null.also { openVoiceGate() }
-                else -> CallEvent.TalkPressed(now())
+                else -> CallEvent.TalkPressed(now(), pressedAt)
             }
         }
     }

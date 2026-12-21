@@ -61,14 +61,17 @@ internal class HandsFreeTurns(
         val correctionMarker: String? = null,
         val joinedNegation: Boolean = false,
         val repeatRequest: Boolean = false,
+        val pressedParts: List<Words> = emptyList(),
     )
 
     /** Parts of an interruption used for addressing and job selection, never local commands. */
     data class StopPrefix(val botName: String?, val correctionMarker: String?, val protectedStop: Boolean = false)
-    private data class Words(
-        val text: String, val prefix: StopPrefix?, val end: Long,
+    data class Words(
+        val text: String, val prefix: StopPrefix?, val start: Long, val end: Long,
         val uncertainSend: Boolean = false,
-    )
+    ) {
+        fun address(): String = prefix?.botName?.let { "$it, $text" } ?: text
+    }
 
     // A bare “no wait” has no words to send. Only the very next verified stretch can complete it.
     private var split: Pair<Long, StopPrefix>? = null
@@ -115,7 +118,7 @@ internal class HandsFreeTurns(
 
     // From asking about a duck until the verdict (at most JUDGE_TIMEOUT_MS). Only segments already
     // admitted by the own-voice check can wait here. A later pause must not send them ahead of "don't".
-    private data class Later(val segment: CallEvent.SpeechSegment, val overReply: Boolean, val duringCue: Boolean, val command: Keyword?)
+    private data class Later(val segment: CallEvent.SpeechSegment, val overReply: Boolean, val duringCue: Boolean, val command: Hit?)
     private val later = mutableListOf<Later>()
     private var deciding: String? = null
     private var pausedAt: Long? = null
@@ -130,7 +133,8 @@ internal class HandsFreeTurns(
     private var holdingBefore = false
 
     /** A command the spotter heard in the stretch being said, before that stretch's transcript. */
-    private var spotted: Keyword? = null
+    private data class Hit(val keyword: Keyword, val needsWords: Boolean = false)
+    private var spotted: Hit? = null
 
     /** A command phrase that a transcript ends with, waiting for the spotter: which, in which of
      *  [heard]'s entries, and since when. */
@@ -302,7 +306,8 @@ internal class HandsFreeTurns(
         // Closing quotes can appear in dictation. Ignore them for this boundary only, never for acting on a command.
         val uncertainSend = prefix?.protectedStop == true && alone == null &&
             TRAILING_SEND_NOW.containsMatchIn(text.trimEnd { it.isWhitespace() || it in ",.;:!?\"'”’»›」』＂＇" })
-        val spottedHere = spotted.takeUnless { uncertainSend && it == Keyword.SendNow }
+        val spottedHere = spotted?.takeUnless { it.needsWords && it.keyword != trailing }
+            ?.keyword?.takeUnless { uncertainSend && it == Keyword.SendNow }
         spotted = null
         // A stretch with speech has ended since the last one's phrase began waiting for the
         // spotter: that phrase stays Burooj's words, and a hit from now on is for this stretch.
@@ -316,13 +321,13 @@ internal class HandsFreeTurns(
             // The spotter heard this stretch's phrase before its transcript came in.
             trailing != null && trailing == spottedHere -> {
                 strip(text, trailing).takeIf { it.isNotEmpty() }?.let {
-                    heard += Words(it, prefix, event.endedAt)
+                    heard += Words(it, prefix, event.startedAt, event.endedAt)
                     heardEndedAt = event.endedAt
                 }
                 act(trailing)
             }
             trailing != null -> {
-                heard += Words(text, prefix, event.endedAt, uncertainSend = uncertainSend)
+                heard += Words(text, prefix, event.startedAt, event.endedAt, uncertainSend = uncertainSend)
                 heardEndedAt = event.endedAt
                 unconfirmed = trailing
                 unconfirmedIndex = heard.lastIndex
@@ -330,7 +335,7 @@ internal class HandsFreeTurns(
                 unconfirmedStretchStartedAt = event.startedAt
             }
             text.isNotEmpty() -> {
-                heard += Words(text, prefix, event.endedAt, uncertainSend = uncertainSend)
+                heard += Words(text, prefix, event.startedAt, event.endedAt, uncertainSend = uncertainSend)
                 heardEndedAt = event.endedAt
             }
         }
@@ -371,7 +376,7 @@ internal class HandsFreeTurns(
      * is the cue's voice coming back unless it was said in speech that began before the cue (the
      * spotter lags the speech by up to about a second, so such a hit can arrive as a cue starts).
      */
-    fun keyword(at: Long, keyword: Keyword, replyPlaying: Boolean, cueSince: Long? = null): Step {
+    fun keyword(at: Long, keyword: Keyword, replyPlaying: Boolean, cueSince: Long? = null, replyEndedAt: Long? = null): Step {
         // A command phrase inside a reply that is playing is the bot's voice coming back.
         if (replyPlaying) return Step()
         if (cueSince != null) {
@@ -379,6 +384,16 @@ internal class HandsFreeTurns(
             if (!saidBefore) return Step()
         }
         if (keyword != Keyword.SendNow && keyword != Keyword.HoldOn) return Step()
+        // A late hit could be from the reply. Only a matching phrase in new caller
+        // speech can confirm it, whether the spotter or the transcript arrives first.
+        if (replyEndedAt != null) {
+            if (speaking && stretchStartedAt >= replyEndedAt) {
+                if (spotted == null) spotted = Hit(keyword, needsWords = true)
+                return Step()
+            }
+            if (unconfirmed != keyword || unconfirmedStretchStartedAt < replyEndedAt ||
+                at - unconfirmedSince >= KEYWORD_WAIT_MS) return Step()
+        }
         // A phrase that has waited out its time is expired first, as a tick at this very moment would:
         // the hit and the tick can arrive in either order, and the turn must come out the same.
         if (unconfirmed != null && at - unconfirmedSince >= KEYWORD_WAIT_MS) decide(at).takeIf { it.turn != null || it.repeatRequest }?.let { return it }
@@ -386,7 +401,7 @@ internal class HandsFreeTurns(
         when {
             // Said in the stretch Burooj is saying: it counts once that stretch's transcript is in,
             // whether that comes before or after this hit.
-            speaking && at - stretchStartedAt >= MIN_PHRASE_MS -> spotted = keyword
+            speaking && at - stretchStartedAt >= MIN_PHRASE_MS -> spotted = Hit(keyword)
             // A late hit cannot clip a quoted instruction or erase the boundary before a possible aside.
             keyword == Keyword.SendNow && heard.lastOrNull()?.uncertainSend == true -> return Step()
             // The phrase the last stretch's transcript ended with: confirmed.
@@ -420,11 +435,11 @@ internal class HandsFreeTurns(
     }
 
     /** The talk control, in a hands-free call: send the turn now. Nothing was said aloud. */
-    fun sendNowPressed(at: Long): Step {
-        breakCorrection(at)
+    fun sendNowPressed(at: Long, pressedAt: Long = at): Step {
+        breakCorrection(pressedAt)
         // Burooj's own "send now": no phrase is left waiting for the spotter.
         unconfirmed = null
-        sendPressedAt = at
+        sendPressedAt = pressedAt
         holding = false
         return decide(at)
     }
@@ -560,15 +575,17 @@ internal class HandsFreeTurns(
         val joinedNegation = heard.size > 1 && heard.first().end in completePauses &&
             separateCompletedTurn() && unfinishedNegation(heard.first().text)
         val addressingText = if (heard.any { it.prefix?.botName != null }) {
-            heard.joinToString(" ") { words -> words.prefix?.botName?.let { "$it, ${words.text}" } ?: words.text }
+            heard.joinToString(" ") { it.address() }
         } else null
+        val pressed = if (sendPressedAt != null && heard.size > 1 && heard.any { it.prefix != null })
+            heard.toList() else emptyList()
         val quiet = !ownSpeech
         val endedAt = heardEndedAt
         // A stretch begun over a reply and still under way stays ignored: its ignore is its own, not the turn's
         // (T-355: a stop's words sent as a turn mustn't make the next reply's backchannel a turn).
         clearTurn()
         return Step(turn = text.ifEmpty { null }, speechEndedAt = endedAt, quiet = quiet,
-            addressingText = addressingText, correctionMarker = marker, joinedNegation = joinedNegation)
+            addressingText = addressingText, correctionMarker = marker, joinedNegation = joinedNegation, pressedParts = pressed)
     }
 
     companion object {
