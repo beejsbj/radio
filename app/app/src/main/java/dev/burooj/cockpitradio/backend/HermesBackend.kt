@@ -118,9 +118,6 @@ class HermesBackend(
     }
 
     override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt =
-        sendMessage(botId, transcript, clientMessageId, ContractCodec.VOICE_TURN)
-
-    override suspend fun sendHandOff(botId: String, transcript: String, clientMessageId: String): SendReceipt =
         checkNotNull(sendOnce(botId, transcript, clientMessageId) { true })
 
     override suspend fun sendCorrection(
@@ -131,8 +128,8 @@ class HermesBackend(
         botId: String, transcript: String, clientMessageId: String, admit: suspend () -> Boolean,
     ): SendReceipt? =
         withContext(Dispatchers.IO) {
-            // A gateway can return 503 with Retry-After: 0 after delivery (T-382). Prevent even
-            // an automatic OkHttp follow-up, without changing ordinary messages or Direct turns.
+            // A 503 can follow delivery (T-382). Even Retry-After: 0 must not replay a call turn.
+            // Typed messages and voice messages still use the outbox's separate send path.
             val bytes = ContractCodec.encodeSend(transcript, clientMessageId, ContractCodec.VOICE_TURN).toByteArray()
             val body = object : RequestBody() {
                 override fun contentType() = JSON

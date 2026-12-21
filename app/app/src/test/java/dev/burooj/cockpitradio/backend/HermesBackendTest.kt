@@ -93,6 +93,29 @@ class HermesBackendTest {
         )
     }
 
+    @Test fun `a Direct turn is never posted twice even when a drain requests an immediate retry`() = runTest {
+        server.enqueue(MockResponse.Builder().code(503).addHeader("Retry-After", "0")
+            .body(Fixtures.read("not-accepted.json")).build())
+        respond(503, Fixtures.read("not-accepted.json"))
+
+        val failure = expect<BackendException.Http> { backend.sendVoiceTurn("otto", "test", "v1") }
+
+        assertEquals(503, failure.status)
+        assertEquals("the first request may already have reached the bot", 1, server.requestCount)
+        assertEquals("POST", server.takeRequest().method)
+    }
+
+    @Test fun `a lost Direct receipt never repeats the request`() = runTest {
+        server.enqueue(MockResponse.Builder().code(202).body(Fixtures.read("voice-turn-accepted.json"))
+            .onResponseBody(SocketEffect.ShutdownConnection).build())
+        respond(202, Fixtures.read("voice-turn-accepted.json"))
+
+        expect<BackendException.Unreachable> { backend.sendVoiceTurn("otto", "test", "v1") }
+
+        assertEquals(1, server.requestCount)
+        assertEquals("POST", server.takeRequest().method)
+    }
+
     @Test fun `reads the recorded stream into conversation events`() = runTest {
         respond(200, Fixtures.read("stream-otto-reply.sse"), "text/event-stream")
 
