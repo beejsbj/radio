@@ -689,7 +689,7 @@ class BargeInTimelineTest {
         ticks(untilMs = 120_000)
     }
 
-    /** The call switches to push-to-talk at [atMs], and Burooj holds Talk down from [pressMs] to [releaseMs], saying nothing. */
+    /** The call switches to push-to-talk at [atMs], and Burooj holds Talk down from [pressMs] to [releaseMs]. */
     private fun CallTimeline.talkDown(atMs: Long, pressMs: Long, releaseMs: Long) {
         at(atMs) {
             burooj.handsFree = false
@@ -700,6 +700,23 @@ class BargeInTimelineTest {
     }
 
     private fun CallTimeline.heldReplyAt(): Long = speaker.spoken.single { it.text.startsWith("And tomorrow") }.at
+
+    @Test
+    fun `a spoken turn begun with Talk during a stop hold renews it even when Talk comes up later`() {
+        val call = stoppedWithAReplyHeld()
+        call.talkDown(atMs = 8_000, pressMs = 16_000, releaseMs = 19_000)
+        // Script these words after switching modes so the hands-free gate doesn't also report them.
+        call.run(untilMs = 9_000)
+        call.burooj.says("Otto, what about Saturday", 16_250, 18_750)
+        call.run(untilMs = 40_000)
+
+        val original = call.speaker.stoppedAt.single() + StopHold.HOLD_MS
+        assertTrue("Talk straddles the hold ending at $original", 16_000 < original && original < 19_000)
+        val sent = call.backend.received.single { it.text == "Otto, what about Saturday" }.at
+        val due = sent + StopHold.HOLD_MS
+        val held = call.heldReplyAt()
+        assertTrue("the old reply was due at $due and began at $held", held in due..(due + 1_500))
+    }
 
     @Test
     fun `a reply held by a stop and by Talk waits for Talk, when Talk is down longer`() {
