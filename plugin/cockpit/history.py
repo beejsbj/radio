@@ -1,6 +1,6 @@
 """The durable log behind history pages and idempotent sends.
 
-Every contract event the hub publishes passes through ``MessageLog.record``, which keeps one row
+Bot messages the hub publishes pass through ``MessageLog.record``, which keeps one row
 per message: Burooj's texts and each bot message (partial while it streams, final once
 ``message.completed`` arrives). The event stream stays the source of truth for what happens
 *now*; this log is what a client that was offline, or never connected, reads to draw what
@@ -10,7 +10,8 @@ so it survives gateway restarts and needs nothing from Hermes Agent.
 Hermes Agent runs every live bot on one asyncio event loop, so the log never touches the disk on
 that loop. All of it runs on one worker thread, in the order it was asked: ``record`` only queues
 a write (the loop does not wait for it), and the reads (``page``, ``user_text``) are awaited, so a
-read always sees every write queued before it.
+read always sees every write queued before it. Radio's own Live transcripts are committed as a
+batch on that worker before the hub publishes them.
 
 shortcut: the log starts empty, so Radio messages from before T-210, which exist only in Hermes Agent's
 ``cockpit`` sessions, are not in it and older pages stop where the log begins (docs/adr/0004). A one-time,
@@ -102,6 +103,10 @@ def _log_id(db: sqlite3.Connection, proposed: Optional[str]) -> str:
     return db.execute("SELECT value FROM log_meta WHERE key = 'log_id'").fetchone()[0]
 
 
+class TranscriptConflict(Exception):
+    """This key already has different or incomplete lines in Radio's log."""
+
+
 class MessageLog:
     """One bot's messages are every row with that ``bot``; Radio has one conversation per bot."""
 
@@ -121,8 +126,10 @@ class MessageLog:
         if on_disk:
             private.tighten_sqlite(path)  # a file that began 644, and any side file made before it was 600
         # Nothing finishes a reply the gateway was writing when it stopped: close it where it got to,
-        # or history would show it as still streaming for ever.
-        self._db.execute("UPDATE messages SET complete = 1 WHERE complete = 0")
+        # or history would show it as still streaming for ever. A legacy Radio transcript that
+        # stopped after a delta must stay incomplete so a retry cannot acknowledge it.
+        self._db.execute("UPDATE messages SET complete = 1 WHERE complete = 0 AND NOT (bot = ? AND kind = ?)",
+                         (contract.RADIO_CONVERSATION, contract.LIVE_VOICE))
         self._db.commit()
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cockpit-history")
         self._closed = False
@@ -180,6 +187,38 @@ class MessageLog:
             return
         self._db.commit()
 
+    async def append_transcript(self, ids: list[str], lines: list[tuple[str, str, str, str]]) -> bool:
+        """Commit Radio's lines together. Return True only for an exact replay of a complete batch."""
+        return await asyncio.get_running_loop().run_in_executor(self._worker, self._append_transcript, ids, lines)
+
+    def _append_transcript(self, ids: list[str], lines: list[tuple[str, str, str, str]]) -> bool:
+        radio = contract.RADIO_CONVERSATION
+        expected = [(*line, 1, "[]") for line in lines]
+
+        def stored():
+            # Check every legal suffix, including any beyond this request. IDs are literal,
+            # even when a caller's key includes characters such as % or _.
+            return self._db.execute(
+                "SELECT message_id, role, text, kind, complete, attachments FROM messages "
+                f"WHERE bot = ? AND message_id IN ({','.join('?' for _ in ids)}) ORDER BY position",
+                (radio, *ids)).fetchall()
+
+        with self._db:
+            # Serialize the check with the insert even across two connections to the same log.
+            self._db.execute("BEGIN IMMEDIATE")
+            existing = stored()
+            if existing:
+                if existing != expected:
+                    raise TranscriptConflict
+                return True
+            at = contract.now_iso()
+            self._db.executemany(
+                "INSERT INTO messages (bot, created_at, message_id, role, text, kind, complete, attachments) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", ((radio, at, *row) for row in expected))
+            if stored() != expected:
+                raise sqlite3.IntegrityError("Incomplete Radio transcript")
+        return False
+
     # Reading: history pages and idempotency --------------------------------------------------
 
     async def page(self, bot: str, *, before: Optional[int] = None, limit: int = DEFAULT_PAGE) -> dict[str, Any]:
@@ -192,7 +231,7 @@ class MessageLog:
         return await self._read(self._user_message, bot, client_message_id)
 
     async def has_message(self, bot: str, message_id: str) -> bool:
-        """Whether the log holds a message with this id, from either side (T-225: a transcript already appended)."""
+        """Whether the log holds a message with this id, from either side."""
         return await self._read(self._has_message, bot, message_id)
 
     def _has_message(self, bot: str, message_id: str) -> bool:
