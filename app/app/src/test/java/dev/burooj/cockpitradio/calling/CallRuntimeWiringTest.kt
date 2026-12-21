@@ -67,6 +67,21 @@ class CallRuntimeWiringTest {
         val read = reading().text
         assertTrue(read, read.endsWith("It needs the phone to approve. Say no to turn it down."))
         assertFalse(read, read.contains("Yes or no?"))
+        call.waitFor("the reading finished") {
+            val state = call.runtime.state.value
+            state.lines.any { it.text == read } && state.phase == CallPhase.Listening
+        }
+
+        call.locked.set(false)
+        repeat(2) { call.justAfterALockTick() }
+        call.says("yes")
+
+        call.waitFor("Radio explains the refusal") { call.voice.said.size >= 2 }
+        assertEquals(
+            "I didn't approve it. The screen was off or locked when I asked. It's on the phone.",
+            call.voice.said[1].text,
+        )
+        assertTrue(call.backend.answers.isEmpty() && call.backend.voiceTurns.isEmpty())
     }
 
     @Test fun `screen going dark during synthesis replaces the invitation before first playback even between polls`() {

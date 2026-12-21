@@ -25,9 +25,9 @@ package dev.burooj.cockpitradio.call
  *    yes or no, or a choice named): that is kept from the bot, and the card is read again (T-345). A question without
  *    choices has no answer to tell apart from talk: his words in that gap go to the bot as an ordinary turn, even when
  *    he meant them as the answer, and the card is still read again.
- *  - While the phone is locked or its screen dark ([lockedNow]) an approval is read as needing the phone, and invites
- *    only a no: "…It needs the phone to approve. Say no to turn it down." A no denies it, since a deny is safe whoever
- *    says it; a yes approves nothing, even once the phone is unlocked, and the card stays on the phone (T-345 item 3).
+ *  - If the phone locks or goes dark after an unlocked start ([lockedNow]), a readable approval invites
+ *    only a no. After the reading, even a stray "stop" can deny and close the card. A yes approves nothing,
+ *    even once the phone is unlocked, and the decision stays on the phone (T-345 item 3).
  *    A question is read as being on the phone and asks nothing: no spoken answer to it would be sent then (T-345).
  *  - A question whose choices are Yes and No is an approval in all but name: it takes only a clear yes or no.
  *  - What this class says waits for quiet: nothing playing, and Burooj not mid-turn ([quiet]). One line at a time,
@@ -383,7 +383,7 @@ class SpokenApprovals internal constructor(
     /** A yes to an approval read while the phone was locked: nothing is sent, and the card stays on the phone. */
     private fun refusedYes(at: Long, a: Asking): List<CallAction> {
         asking = null
-        lines.addLast(Line(a.card.bot, "The phone is locked, so I didn't approve it. It's on the phone."))
+        lines.addLast(Line(a.card.bot, "I didn't approve it. The screen was off or locked when I asked. It's on the phone."))
         return next(at)
     }
 

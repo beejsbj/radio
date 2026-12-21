@@ -48,8 +48,8 @@ class CardAnswersTest {
         )
     }
 
-    // T-345 item 3, Burooj's call: a deny is safe whoever says it, so a spoken no to an approval works while the phone is
-    // locked. A yes still needs it unlocked, and so does a question's answer, whose "No" may itself do something.
+    // T-345 item 3: a denial can close an approval while locked if the call started unlocked.
+    // A question's "No" may itself do something, so it still needs the phone unlocked.
     @Test
     fun `a no to an approval while the phone is locked is sent as deny, and a yes or a question's answer is not`() = runTest {
         val cards = answers(locked = true)

@@ -137,8 +137,9 @@ sealed interface CallEvent {
     data class PhoneHold(override val at: Long, val held: Boolean) : CallEvent
 
     /**
-     * The phone locked or its screen went dark ([locked]), or it was unlocked again (T-345). A card read out while it
-     * is locked says it is on the phone rather than asking "Yes or no?": no spoken answer would be sent (T-218).
+     * The phone locked or its screen went dark ([locked]), or it was unlocked again (T-345).
+     * On a call that started unlocked, an eligible approval read while locked invites only a no.
+     * A question read then needs the phone, as does every card on a call that started locked.
      */
     data class PhoneLocked(override val at: Long, val locked: Boolean) : CallEvent
 

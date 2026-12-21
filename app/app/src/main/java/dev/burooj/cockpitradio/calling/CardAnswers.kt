@@ -12,11 +12,9 @@ import kotlinx.coroutines.launch
  * Sends a card's spoken answer to the backend (T-218): an approval's once or deny, or a question's choice. Every
  * answer the call gives a card goes through [handle], so the checks here can't be skipped:
  *
- *  - never from a call started on a locked phone ([startedLocked]), nor while the phone is locked or its screen dark
- *    at the moment of the answer ([lockedNow]): whoever spoke may not be Burooj (T-309 story 28). Nothing is sent;
- *    the engine hears [RunEvent.AnswerNotTaken] with `locked`, says so, and the card stays on the phone. Except a no
- *    to an approval while locked: a deny is safe whoever says it, so it is sent (T-345 item 3, Burooj's call). A
- *    question's answer isn't, even a "No": what the bot does with it is the bot's;
+ *  - A call that [startedLocked] sends no spoken card answers. If the phone locks or goes dark later
+ *    ([lockedNow]), only an approval denial can go through (T-345). It closes the card. A question's "No"
+ *    is an answer with its own consequences, so it still needs the phone.
  *  - nothing in a [dryRun] (debug proofs), where the card is the phone's too;
  *  - an answer the backend doesn't take is the phone's as well.
  *

@@ -29,8 +29,7 @@ class SpokenApprovalsFollowUpsTimelineTest {
 
     private fun CallTimeline.spoken() = speaker.spoken.map { it.text }
 
-    // Item 2 (Opus): the screen went dark after the call began. Asking "Yes or no?" would only waste a yes. Item 3
-    // (Burooj, then the orchestrator's call): a no is safe whoever says it, so a card read while locked invites one.
+    // Items 2 and 3: on a call started unlocked, an approval read while locked invites only a no.
     private val lockedReading = "Otto wants to add 'buy cat food' to tududi. It needs the phone to approve. Say no to turn it down."
     // Read at 5.3 s, it plays out whole by about 12 s: an answer after it is pressed at 15 s.
 
@@ -49,8 +48,23 @@ class SpokenApprovalsFollowUpsTimelineTest {
     }
 
     @Test
+    fun `a stray refusal after the whole locked approval can close that card`() {
+        for (word in listOf("stop", "cancel", "don't")) {
+            val call = call().apply {
+                at(3_000) { CallEvent.PhoneLocked(it, locked = true) }
+                ottoAsksApproval()
+                buroojSays(word, pressAt = 15_000)
+                run()
+            }
+            assertEquals(word, listOf(CallAction.AnswerApproval("otto", "a_1", approved = false)), call.backend.cardAnswers)
+            assertEquals(word, listOf(lockedReading, "Denied."), call.spoken())
+            assertTrue(word, call.backend.received.isEmpty() && call.backend.stopped.isEmpty())
+        }
+    }
+
+    @Test
     fun `a yes to a card read while the screen was dark approves nothing, even once the phone is unlocked`() {
-        for (unlockAt in listOf<Long?>(null, 8_000)) {
+        for (unlockAt in listOf<Long?>(null, 8_000, 14_000)) {
             val call = call().apply {
                 at(3_000) { CallEvent.PhoneLocked(it, locked = true) }
                 ottoAsksApproval()
@@ -62,7 +76,7 @@ class SpokenApprovalsFollowUpsTimelineTest {
             assertEquals("unlocked at $unlockAt", emptyList<CallAction>(), call.backend.cardAnswers)
             assertEquals(
                 "unlocked at $unlockAt",
-                listOf(lockedReading, "The phone is locked, so I didn't approve it. It's on the phone."),
+                listOf(lockedReading, "I didn't approve it. The screen was off or locked when I asked. It's on the phone."),
                 call.spoken(),
             )
             assertTrue("unlocked at $unlockAt: kept from the bot", call.backend.received.isEmpty())
