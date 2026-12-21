@@ -242,8 +242,9 @@ class Updater(
         }
         val dir = File(cacheDir, DIR)
         val apk = File(dir, "radio-${build.versionCode}.apk")
-        // Asked once per update, here, so a call's wait and a retry within it don't use the hint up.
-        val hint = playProtectHint.take()
+        // Spend the hint on the first Installing banner. A failed download or a cancelled wait never shows it.
+        // Keep that answer for confirmation and for a fresh session when a call interrupted the copy.
+        val hint by lazy { playProtectHint.take() }
         try {
             val failure = withContext(io) {
                 dir.deleteRecursively()

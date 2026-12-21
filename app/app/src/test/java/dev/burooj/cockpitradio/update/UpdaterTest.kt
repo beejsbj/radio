@@ -645,6 +645,53 @@ class UpdaterTest {
         advanceUntilIdle()
     }
 
+    @Test fun `a failed download and a bad checksum leave the hint for the first install`() = runTest {
+        val r = rig(source = FakeSource(build(), apkBytes), hint = FirstTimeOnly())
+        r.updater.check(manual = true)
+        advanceUntilIdle()
+        r.source.failure = IOException("transfer interrupted")
+        r.updater.install()
+        advanceUntilIdle()
+        assertTrue(r.updater.state.value is UpdateState.Failed)
+
+        r.source.failure = null
+        r.source.bytes = ByteArray(apkBytes.size)
+        r.updater.install()
+        advanceUntilIdle()
+        assertTrue((r.updater.state.value as UpdateState.Failed).failure is UpdateFailure.Corrupt)
+        assertTrue(r.installer.installed.isEmpty())
+
+        r.source.bytes = apkBytes
+        r.installer.waitsForConfirmation = true
+        r.updater.install()
+        advanceUntilIdle()
+        assertEquals(UpdateState.Installing(build(), needsConfirmation = true, playProtectHint = true), r.updater.state.value)
+        r.updater.cancel()
+        advanceUntilIdle()
+    }
+
+    @Test fun `two retries after declined installs reach Android without repeating the hint`() = runTest {
+        val installer = FakeInstaller(refusal = UpdateFailure.Declined())
+        val r = rig(source = FakeSource(build(), apkBytes), installer = installer, hint = FirstTimeOnly())
+        r.updater.check(manual = true)
+        advanceUntilIdle()
+        repeat(2) { attempt ->
+            installer.whileCopying = {
+                assertEquals(UpdateState.Installing(build(), playProtectHint = attempt == 0), r.updater.state.value)
+            }
+            r.updater.install()
+            advanceUntilIdle()
+            assertTrue((r.updater.state.value as UpdateState.Failed).failure is UpdateFailure.Declined)
+        }
+
+        installer.refusal = null
+        installer.whileCopying = { assertEquals(UpdateState.Installing(build()), r.updater.state.value) }
+        r.updater.install()
+        advanceUntilIdle()
+        assertEquals(3, installer.installed.size)
+        assertEquals(UpdateState.Updated(build().versionName), r.updater.state.value)
+    }
+
     private class FirstTimeOnly : OneTimeHint {
         private var shown = false
         override fun take() = !shown.also { shown = true }
