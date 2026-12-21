@@ -432,6 +432,9 @@ class CallEngine(
         !ambiguous && it.complete && it.messageId.isNotBlank() && it.text.isNotBlank()
     }?.let { LateMessage(it.messageId, it.seq) }
 
+    // A provisional finish can close an ordinary Direct reply. It cannot verify a hand-off or an effect.
+    private fun directReplyOutcome(outcome: String) = outcome == "success" || outcome == "provisional"
+
     private fun lateReply(run: RunEvent.TurnCompleted): List<CallAction> {
         val id = run.turnId ?: return emptyList()
         val key = run.botId to id
@@ -439,7 +442,7 @@ class CallEngine(
         val prior = timedOut[client] ?: return emptyList()
         if (prior.botId != run.botId || (prior.run != null && prior.run != id)) return emptyList()
         timedOut.remove(client)
-        if (key !in startedRuns || run.outcome != "success" || runEnds[key]?.disputed != false ||
+        if (key !in startedRuns || !directReplyOutcome(run.outcome) || runEnds[key]?.disputed != false ||
             run.botId to client in disputedClients || directRun(run.botId, client) != id) return emptyList()
         val later = earlyMessages[key]
         val message = (if (later == null) prior.messageAtTimeout else later.finalId()) ?: return emptyList()
@@ -3289,7 +3292,7 @@ class CallEngine(
     private fun completeReply(at: Long, client: String, turn: SentTurn, outcome: String): List<CallAction> {
         val reply = replies[client]?.latest?.text
         // Ordinary Direct still plays v0 replies. Keep the actual outcome for any pending correction.
-        if ((outcome != "success" && outcome != "provisional") || reply.isNullOrBlank()) {
+        if (!directReplyOutcome(outcome) || reply.isNullOrBlank()) {
             // Only a local refusal has no run. Once the bot started it could already have acted,
             // even if it then failed or finished with no words.
             val missing = if (turn.backendId == null) MissingResult.Failed else MissingResult.Unconfirmed

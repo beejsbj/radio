@@ -241,6 +241,15 @@ class DeferredDeliveryWarningTest {
             forecastResult(it).take(1) + RunEvent.TurnCompleted(otto.id, "forecast", it, "success", seq = 4)
         }
 
+    @Test fun aProvisionalDirectReplyCanSettleItsNoticeWithoutConfirmingAnEffect() {
+        late(resolved = true) {
+            forecastResult(it).take(1) + RunEvent.TurnCompleted(otto.id, "forecast", it, "provisional", seq = 4)
+        }
+        for (outcome in listOf("unknown", "failure", "interrupted")) late(resolved = false) {
+            forecastResult(it).take(1) + RunEvent.TurnCompleted(otto.id, "forecast", it, outcome, seq = 4)
+        }
+    }
+
     @Test fun withdrawalAndContestedOwnershipLeaveTheWarningAlone() {
         late(resolved = false) {
             val result = forecastResult(it)

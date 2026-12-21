@@ -8,6 +8,7 @@ import android.os.SystemClock
 import dev.burooj.cockpitradio.BuildConfig
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
+import dev.burooj.cockpitradio.backend.ContractCodec
 import dev.burooj.cockpitradio.backend.ConversationEvent
 import dev.burooj.cockpitradio.backend.FakeBackend
 import dev.burooj.cockpitradio.backend.SendReceipt
@@ -327,8 +328,11 @@ class CuePlayerTest {
 
     @Test fun aFailedLateRunLeavesTheWarningQueued() = lateAnswer(failed = true)
 
+    @Test fun aProvisionalReplyCancelsTheWarningBeforeItsFirstWrite() = lateAnswer(provisional = true)
+
     private fun lateAnswer(
         atWorker: Boolean = true, lateStart: Boolean = false, unrelated: Boolean = false, failed: Boolean = false,
+        provisional: Boolean = false,
     ) {
         val backend = FakeBackend(
             """{"contract":"v0","bots":[{"id":"otto","name":"Otto"},{"id":"rose","name":"Rose"}]}""",
@@ -395,8 +399,12 @@ class CuePlayerTest {
                 val owner = if (unrelated) "other-client" else client
                 if (lateStart || unrelated) backend.turnStarted("otto", run, owner)
                 backend.publish(ConversationEvent.BotText(201, "otto", "weather", run, "Rain.", true))
-                backend.publish(ConversationEvent.TurnCompleted(202, "otto", run, if (failed) "failure" else "success",
-                    clientMessageId = owner, verifiedResultSeq = if (failed) null else 201L))
+                val finish = if (provisional) ContractCodec.decodeEvent(
+                    """{"type":"turn.completed","seq":202,"bot":"otto","data":{"turn_id":"$run",
+                        "client_message_id":"$owner","outcome":"success","outcome_confirmed":false}}"""
+                ) else ConversationEvent.TurnCompleted(202, "otto", run, if (failed) "failure" else "success",
+                    clientMessageId = owner, verifiedResultSeq = if (failed) null else 201L)
+                backend.publish(finish)
                 assertTrue("completion processed", finished.await(3, TimeUnit.SECONDS))
                 if (!atWorker) {
                     assertEquals(answer.utteranceId, voice.playingId)
