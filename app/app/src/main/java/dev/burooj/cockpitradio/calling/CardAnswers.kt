@@ -85,13 +85,12 @@ internal class CardAnswers(
 }
 
 /**
- * Whether the phone's lock has changed since the engine was last told (T-345): the runtime asks every second, and
- * tells the engine ([CallEvent.PhoneLocked]) only of a change. Starts from the lock state the call began with.
+ * Whether the phone's lock has changed since the engine was last told (T-345): the runtime samples on each wake
+ * and checks again before playing a card that invites an answer. Starts from the lock state the call began with.
  */
 internal class LockChanges(private var told: Boolean, private val lockedNow: () -> Boolean) {
     /** The lock state to tell the engine now, or null if it hasn't changed. */
-    fun next(): Boolean? {
-        val locked = lockedNow()
+    fun next(locked: Boolean = lockedNow()): Boolean? {
         if (locked == told) return null
         told = locked
         return locked

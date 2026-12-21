@@ -193,6 +193,7 @@ class CallRuntime(
     private val feedback: FeedbackDelivery? = null,
     private val feedbackPairing: String? = null,
     hasCallAudio: Boolean = false,
+    private val waitForTick: suspend (Long) -> Unit = { delay(it) },
 ) {
     private val radio = RadioSettings.of(context)
 
@@ -505,10 +506,8 @@ class CallRuntime(
         scope.launch {
             // Timed rules (no answer, a lost end of turn) need time to pass in the engine.
             while (isActive) {
-                delay(TICK_MS)
-                // The screen went dark or the phone locked, or it was unlocked: the engine reads cards accordingly (T-345).
-                lockChanges.next()?.let { locked -> post { CallEvent.PhoneLocked(now(), locked) } }
-                post { CallEvent.Tick(now()) }
+                waitForTick(TICK_MS)
+                postTick()
             }
         }
     }
@@ -683,6 +682,18 @@ class CallRuntime(
     /** Feed the engine the event [make] returns (none for null), on the serial queue. */
     private fun post(make: () -> CallEvent?) = dispatchEvent { handle(make()) }
 
+    /** A deadline can release a card between polls. Sample on the same serial queue
+     *  as the wake, so a delayed dispatch never carries a stale lock observation. */
+    private fun postTick() = post { CallEvent.Tick(now(), lockChanges.next()) }
+
+    private fun beginPlayback(action: CallAction.Speak): Boolean {
+        if (!action.requiresUnlockedPhone || !lockedNow()) return action.beginPlayback()
+        // Do not take the first frame. The engine can now withdraw the
+        // invitation and select the locked wording if the card still exists.
+        post { lockChanges.next(locked = true)?.let { CallEvent.PhoneLocked(now(), it) } }
+        return false
+    }
+
     private fun dispatchEvent(reduce: () -> Unit) {
         val receivedNs = System.nanoTime()
         serially {
@@ -727,12 +738,12 @@ class CallRuntime(
             is CallAction.SendVoiceTurn -> sendVoiceTurn(action)
             is CallAction.ScheduleTick -> scope.launch {
                 val wait = action.at - now()
-                if (wait > 0) delay(wait)
-                post { CallEvent.Tick(now()) }
+                if (wait > 0) waitForTick(wait)
+                postTick()
             }
             is CallAction.Speak -> voice.speak(
                 action.utteranceId, action.text, action.voice,
-                cutIfDucked = action.cutIfDucked, verifiedResult = action.verifiedResult, beginPlayback = action::beginPlayback,
+                cutIfDucked = action.cutIfDucked, verifiedResult = action.verifiedResult, beginPlayback = { beginPlayback(action) },
             )
             is CallAction.AskJudge -> scope.launch {
                 val answer = try {

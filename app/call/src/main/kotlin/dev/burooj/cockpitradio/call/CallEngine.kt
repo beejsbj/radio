@@ -861,6 +861,7 @@ class CallEngine(
         deliveryWindowOpen = false
         if (ended) return emptyList()
         if (!active && event !is CallEvent.CallStarted) return emptyList()
+        if (event is CallEvent.Tick) event.locked?.let { cards.lockedNow = it }
         if (event is CallEvent.SpeechSegment) lastSegmentEnd = maxOf(lastSegmentEnd, event.endedAt)
         now = event.at
         expireProposal(event)

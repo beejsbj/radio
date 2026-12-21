@@ -47,7 +47,7 @@ class CallRuntimeHarness(
     /** Whether the phone is locked or its screen dark, as the runtime's `lockedNow` reads it. */
     val locked = AtomicBoolean(false)
 
-    /** How many times the runtime has read [locked]: once a second by its ticker, and once at each spoken answer. */
+    /** How many times the runtime has read [locked]: on regular and scheduled ticks, and at each spoken answer. */
     val lockChecks = AtomicInteger()
 
     lateinit var voice: FakeCallVoice
@@ -63,6 +63,7 @@ class CallRuntimeHarness(
         gateway: Backend = backend,
         ownVoice: OwnVoiceProfile? = null,
         live: ((LiveCredential, LiveSession.Listener) -> LiveSession)? = null,
+        waitForTick: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
     ): CallRuntime {
         runtime = CallRuntime(
             app, gateway, bot, onEnded = {},
@@ -70,6 +71,7 @@ class CallRuntimeHarness(
             liveSessions = { credential, listener -> checkNotNull(live)(credential, listener) },
             settings = settings,
             judge = judge,
+            waitForTick = waitForTick,
             ownVoice = ownVoice,
             startedLocked = startedLocked,
             lockedNow = { lockChecks.incrementAndGet(); locked.get() },
@@ -89,7 +91,7 @@ class CallRuntimeHarness(
         return runtime
     }
 
-    /** Waits for the runtime's lock ticker to have just run, so the next second is the test's alone. */
+    /** Waits for another lock check on the call queue. */
     fun justAfterALockTick() {
         val seen = lockChecks.get()
         waitFor("the lock ticker runs", timeoutMs = 3_000) { lockChecks.get() > seen }
@@ -156,6 +158,8 @@ class FakeCallVoice(
     )
 
     val said = CopyOnWriteArrayList<Said>()
+    val startedIds = CopyOnWriteArrayList<String>()
+    @Volatile var beforeFirstFrame: (() -> Unit)? = null
     @Volatile var holdPlayback = false
     @Volatile private var playing: String? = null
     val playingId: String? get() = playing
@@ -181,7 +185,9 @@ class FakeCallVoice(
     ) {
         said += Said(utteranceId, text, voice, cutIfDucked, verifiedResult)
         player.execute {
+            beforeFirstFrame?.invoke()
             if (!beginPlayback()) return@execute
+            startedIds.add(utteranceId)
             playing = utteranceId
             heard.onPlayback(utteranceId, started = true, finished = false)
             if (!holdPlayback) finish(utteranceId)

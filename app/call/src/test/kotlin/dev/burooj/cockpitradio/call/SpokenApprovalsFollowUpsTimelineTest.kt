@@ -110,6 +110,57 @@ class SpokenApprovalsFollowUpsTimelineTest {
         assertEquals(listOf(CallAction.AnswerApproval("otto", "a_1", approved = true)), call.backend.cardAnswers)
     }
 
+    @Test
+    fun `the screen goes dark before the first frame or during the reading then unlocks before yes`() {
+        for (lockAt in listOf(5_500L, 7_000L)) {
+            val call = call().apply {
+                speaker.firstAudioMs = 1_200
+                ottoAsksApproval()
+                at(lockAt) { CallEvent.PhoneLocked(it, locked = true) }
+                at(14_000) { CallEvent.PhoneLocked(it, locked = false) }
+                buroojSays("yes", pressAt = 15_000)
+                run()
+            }
+
+            assertTrue("locked at $lockAt", call.backend.cardAnswers.isEmpty())
+            assertTrue(call.backend.received.isEmpty())
+            // The synthetic speaker logs every synthesis request, even if cancelled.
+            // Only a Started reading appears in the transcript.
+            val prompt = call.transcript.single { it.text.startsWith("Otto wants to") }
+            assertEquals(if (lockAt < 6_200) lockedReading else reading, prompt.text)
+            assertTrue(call.spoken().last().contains("didn't approve it"))
+        }
+    }
+
+    @Test
+    fun `a question locked during the reading cannot be answered on unlock`() {
+        val call = call().apply {
+            at(5_000) { CallEvent.Run(it, RunEvent.QuestionAsked("otto", "q_1", "Delete the old list?", choices = listOf("Yes", "No"))) }
+            at(6_000) { CallEvent.PhoneLocked(it, locked = true) }
+            at(12_000) { CallEvent.PhoneLocked(it, locked = false) }
+            buroojSays("yes", pressAt = 15_000)
+            run()
+        }
+
+        assertTrue(call.backend.cardAnswers.isEmpty())
+        assertTrue(call.backend.received.isEmpty())
+        assertTrue(call.spoken().last().contains("on the phone"))
+    }
+
+    @Test
+    fun `a no still denies an approval the screen went dark during`() {
+        val call = call().apply {
+            ottoAsksApproval()
+            at(6_000) { CallEvent.PhoneLocked(it, locked = true) }
+            at(12_000) { CallEvent.PhoneLocked(it, locked = false) }
+            buroojSays("no", pressAt = 15_000)
+            run()
+        }
+
+        assertEquals(listOf(CallAction.AnswerApproval("otto", "a_1", approved = false)), call.backend.cardAnswers)
+        assertTrue(call.backend.received.isEmpty())
+    }
+
     // Item 4 (Opus): a reading that wasn't heard (ducked under navigation, cut off) is read again after a pause, so it
     // doesn't talk over the prompt that cut it, and at most [SpokenApprovals.MAX_REASKS] times: never for ever.
     @Test

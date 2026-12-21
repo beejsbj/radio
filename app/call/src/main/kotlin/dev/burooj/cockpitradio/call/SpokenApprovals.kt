@@ -63,7 +63,7 @@ class SpokenApprovals internal constructor(
      */
     private class Asking(val card: Card, val question: String, val onPhone: String, val noOnly: String?) {
         var reasks = 0
-        /** Its latest reading was [noOnly], said while the phone was locked: a yes to it approves nothing. */
+        /** The phone was locked at selection or during this reading. Only denial of an approval is safe. */
         var readLocked = false
         var judging: Judging? = null
         var readAt: Long? = null
@@ -118,6 +118,12 @@ class SpokenApprovals internal constructor(
 
     /** The phone is locked or its screen dark now, as the runtime last said (T-345). */
     internal var lockedNow = false
+        set(value) {
+            field = value
+            // The player may already own the first frame. Until Finished, a lock
+            // limits this reading even if the caller unlocks before answering.
+            if (value) asking?.takeIf { it.readId != null && it.heardAt == null }?.readLocked = true
+        }
 
     private var asking: Asking? = null
     /** Keep the next reply private even if the interrupted card closes during recognition. */
@@ -310,6 +316,11 @@ class SpokenApprovals internal constructor(
         if (a.cut && cutAt != null && spokenFrom > cutAt) return if (readsAsAnswer(a.card, text)) emptyList() else null
         val heardAt = a.heardAt
         if (heardAt == null || spokenFrom < heardAt) return askAgain(at, a, a.question) // said over the reading
+        if (a.readLocked && a.card is Question) {
+            asking = null
+            lines.addLast(Line(a.card.bot, a.onPhone, cardId = a.card.id))
+            return next(at)
+        }
         return answer(at, a, text)
     }
 
@@ -480,6 +491,7 @@ class SpokenApprovals internal constructor(
             a.readAt = at
             a.readId = id
             a.readLocked = noOnly != null
+            speech?.requiresUnlockedPhone = !a.readLocked
             promptAudio = id?.let { PromptAudio(a.card.id, it, at) }
         }
         val ready = if (speech != null && (line.end != null || line.stop != null || line.cardId != null)) {
@@ -518,12 +530,20 @@ class SpokenApprovals internal constructor(
         val line = current.line
         val stale = line.cardId?.let { it !in open || !identified(line.bot.id, it) }
             ?: (line.words() != current.speech.text)
-        if (!stale || !current.withdraw()) return false
+        val restricted = line.reading?.takeIf {
+            !stale && it === asking && it.readId == current.speech.utteranceId &&
+                it.readLocked && current.speech.requiresUnlockedPhone
+        }
+        if ((!stale && restricted == null) || !current.withdraw()) return false
         retired?.takeIf { it.firstReading == current.speech.utteranceId }?.withdrawn = true
         preparing = null
-        // The prompt has already been retired. Only a correction report
-        // needs a replacement reading with updated guidance.
-        if (line.cardId == null) {
+        // Replace a still-owned invitation before first audio, without a
+        // second cue. A closed or reassigned card must never be requeued.
+        if (restricted != null) {
+            restricted.readAt = null
+            restricted.readId = null
+            lines.addFirst(Line(line.bot, line.text, reading = restricted, cardId = line.cardId))
+        } else if (line.cardId == null) {
             line.report?.utterance = null
             lines.addFirst(line)
         }
