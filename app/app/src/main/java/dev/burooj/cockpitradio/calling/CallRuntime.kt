@@ -72,6 +72,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
+/** A screen annotation only. Never included in the caller's words or spoken as a reply. */
+enum class DirectNotice(val label: String) {
+    ReceiptMissing("No delivery receipt. Check before repeating the request."),
+    Unconfirmed("It may have run. Check before repeating."),
+    NotSent("Not sent"),
+    NoAnswer("No answer"),
+}
+
 /** What the call screen shows. */
 data class CallUiState(
     val botId: String,
@@ -90,7 +98,11 @@ data class CallUiState(
     val liveName: String? = null,
     val feedbackStatus: String? = null,
     internal val feedbackMarkId: String? = null,
+    internal val directNotices: Map<String, DirectNotice> = emptyMap(),
+    internal val unansweredName: String? = null,
 ) {
+    internal fun noticeFor(line: TranscriptLine): String? = line.directRequestId?.let { directNotices[it]?.label }
+
     // Check the ID inside the StateFlow update. A newer mark can win while an upload returns.
     internal fun receiptFor(id: String, message: String): CallUiState =
         if (feedbackMarkId == id) copy(feedbackStatus = message) else this
@@ -225,7 +237,7 @@ class CallRuntime(
     private var downloadConsent: CompletableDeferred<Boolean>? = null
     // Hands-free: the engine opened the gate before the voice was ready; open it once it is.
     private var gateWanted = false
-    // Only this turn can put a send problem on screen. Its reply can beat the HTTP response.
+    // Only this turn owns the header. Every Direct request keeps its own transcript notice.
     private var directTurn: String? = null
     private var directProblem: String? = null
     // Admission, End and a missing recipient compete for each id under the same lock.
@@ -738,13 +750,26 @@ class CallRuntime(
                 session.context(action.text, action.spoken, action.relayTurnId, action.pendingResult)
             }
             is CallAction.PlayCue -> playCue(action, eventNs)
+            is CallAction.CheckBeforeRepeating -> showDirectNotice(action.clientTurnId, DirectNotice.Unconfirmed)
             is CallAction.NoAnswer -> {
-                waitingDirect.remove(action.clientTurnId)
+                val id = action.clientTurnId
+                waitingDirect.remove(id)
+                when (_state.value.directNotices[id]) {
+                    null, DirectNotice.ReceiptMissing -> {
+                        showDirectNotice(id, DirectNotice.NoAnswer)
+                        if (id == directTurn && _state.value.directNotices[id] == DirectNotice.NoAnswer) trackDirect(null)
+                    }
+                    else -> Unit
+                }
                 Log.i(TAG, "no answer from ${action.bot.id} for ${action.clientTurnId}")
             }
             is CallAction.AppendTranscript -> {
-                if (action.line.speaker is Speaker.Bot && action.line.turnId == directTurn) trackDirect(null)
-                _state.update { it.copy(lines = it.lines + action.line) }
+                val answered = action.line.turnId?.takeIf { action.line.speaker is Speaker.Bot }
+                if (answered != null && answered == directTurn) trackDirect(null)
+                _state.update {
+                    it.copy(lines = it.lines + action.line,
+                        directNotices = if (answered == null) it.directNotices else it.directNotices - answered)
+                }
             }
             // T-298: the judge heard a turn already sent as meant for the room. Its line leaves the screen, and the
             // engine never speaks its reply; its run is stopped (StopBotTurn, below). Ids only in the log.
@@ -919,10 +944,26 @@ class CallRuntime(
         }
     }
 
+    private fun showDirectNotice(client: String, notice: DirectNotice) {
+        if (dryRun) return
+        _state.update { state ->
+            // A reply or take-back can beat the HTTP response. Match only the original row.
+            if (state.lines.none { it.directRequestId == client } ||
+                state.lines.any { it.speaker is Speaker.Bot && it.turnId == client }) state
+            else state.copy(directNotices = state.directNotices + (client to notice))
+        }
+    }
+
     private fun reportDirectProblem(action: CallAction.SendVoiceTurn, message: String, refused: Boolean) = post {
-        if (directTurn == action.clientTurnId) {
-            directProblem = message
-            _state.update { it.copy(problem = message) }
+        val id = action.clientTurnId
+        val prior = _state.value.directNotices[id]
+        if (prior == null || (refused && prior == DirectNotice.Unconfirmed)) {
+            showDirectNotice(id, if (refused) DirectNotice.NotSent else DirectNotice.ReceiptMissing)
+            if (directTurn == id) {
+                val previous = directProblem
+                directProblem = message
+                _state.update { if (it.problem == null || it.problem == previous) it.copy(problem = message) else it }
+            }
         }
         // A lost receipt cannot close a possibly running turn. The stream can still
         // answer it, and the engine's normal start and silence limits bound the wait.
@@ -943,7 +984,7 @@ class CallRuntime(
                 val message = when {
                     refused -> "Not sent: ${e.message}"
                     action.correction != null -> "I couldn't confirm the change. Check the job before asking again."
-                    else -> "No delivery receipt. Check before repeating the request."
+                    else -> DirectNotice.ReceiptMissing.label
                 }
                 reportDirectProblem(action, message, refused)
             }
@@ -959,7 +1000,7 @@ class CallRuntime(
             !streamOpen -> CallPhase.Connecting
             else -> phaseOf(status)
         }
-        _state.update { it.copy(phase = phase, gateOpen = engine.micOpen && !ended) }
+        _state.update { it.copy(phase = phase, gateOpen = engine.micOpen && !ended, unansweredName = status.unanswered?.name) }
     }
 
     /**
@@ -1159,7 +1200,7 @@ class CallRuntime(
         /** The screen once [action]'s line is taken back (T-298): that line leaves it; every other stays, one said in
          *  the same words at another time too. */
         fun takenBack(state: CallUiState, action: CallAction.TakeBackTurn): CallUiState =
-            state.copy(lines = state.lines - action.line)
+            state.copy(lines = state.lines - action.line, directNotices = state.directNotices - action.clientTurnId)
 
         /**
          * Send [action]'s stop on [sends], the scope that outlives the call: the take-back and the end can come in one

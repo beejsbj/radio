@@ -147,6 +147,9 @@ sealed interface CallAction {
      */
     data class NoAnswer(val bot: CallBot, val clientTurnId: String) : CallAction
 
+    /** The Direct request may have run. Mark its own line even with cues off. */
+    data class CheckBeforeRepeating(val clientTurnId: String) : CallAction
+
     /**
      * Play a pre-rendered cue in Hermes's voice (T-219). [bot] is who a [Cue.Switching] cue names;
      * every other cue leaves it null. The engine emits none while the cues switch is off.
@@ -200,6 +203,8 @@ data class TranscriptLine(
     val turnId: String? = null,
     /** The Live player can have the words before it finishes playing the audio. */
     val readyAt: Long? = null,
+    /** Display only. Never makes words eligible for feedback ([turnId]). */
+    val directRequestId: String? = null,
 )
 
 sealed interface Speaker {

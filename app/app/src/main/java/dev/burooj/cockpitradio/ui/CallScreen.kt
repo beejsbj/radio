@@ -254,7 +254,7 @@ private val SHORT_WINDOW = 560.dp
  */
 private fun transcriptLines(state: CallUiState, bot: Bot, hermes: Bot, live: Boolean): List<Line> = state.lines.map { line ->
     when (val speaker = line.speaker) {
-        Speaker.Burooj -> Line("You", line.text, ofBot = false)
+        Speaker.Burooj -> Line("You", line.text, ofBot = false, notice = state.noticeFor(line))
         is Speaker.Bot -> {
             val name = state.botNames[speaker.botId] ?: bot.name
             Line(if (live) "${hermes.name} · relaying $name" else name, line.text, ofBot = true)
@@ -278,8 +278,9 @@ private fun transcriptLines(state: CallUiState, bot: Bot, hermes: Bot, live: Boo
 private fun WhoAndHow(state: CallUiState, bot: Bot, hermes: Bot, live: Boolean, modifier: Modifier = Modifier, align: TextAlign = TextAlign.Center) {
     val type = MaterialTheme.typography
     val voice = if (live) hermes.name else bot.name
-    val status = if (state.held) HELD_LINE else statusLine(state.phase, bot.name, state.handsFree, voice = voice)
-    val shown = if (state.held) HELD_LINE else statusLine(state.phase, shortName(bot.name), state.handsFree, voice = shortName(voice))
+    val name = state.unansweredName ?: bot.name
+    val status = if (state.held) HELD_LINE else statusLine(state.phase, name, state.handsFree, voice = voice)
+    val shown = if (state.held) HELD_LINE else statusLine(state.phase, shortName(name), state.handsFree, voice = shortName(voice))
     val problem = state.problem ?: state.feedbackStatus
     val measurer = rememberTextMeasurer()
     BoxWithConstraints(modifier) {
@@ -616,7 +617,7 @@ private fun Modifier.fadeTop(list: LazyListState): Modifier = graphicsLayer { co
 }
 
 /** One transcript line as the screen shows it: who said it, what, and whether a bot did (its name takes the accent). */
-private data class Line(val who: String, val text: String, val ofBot: Boolean)
+private data class Line(val who: String, val text: String, val ofBot: Boolean, val notice: String? = null)
 
 /**
  * The transcript, on its own surface: only the newest line stands out (PICK.md). It follows the end as lines come,
@@ -625,7 +626,7 @@ private data class Line(val who: String, val text: String, val ofBot: Boolean)
  */
 @Composable
 private fun Transcript(lines: List<Line>, listState: LazyListState, follow: FollowEnd, modifier: Modifier) {
-    LaunchedEffect(lines.size, lines.lastOrNull()?.text) {
+    LaunchedEffect(lines.size, lines.lastOrNull()) {
         if (follow.following && lines.isNotEmpty()) listState.scrollToEnd(lines.lastIndex)
     }
     Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -650,6 +651,7 @@ private fun Transcript(lines: List<Line>, listState: LazyListState, follow: Foll
                             fontWeight = if (newest) FontWeight.Medium else FontWeight.Normal,
                             color = if (newest) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        line.notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                     }
                 }
             }

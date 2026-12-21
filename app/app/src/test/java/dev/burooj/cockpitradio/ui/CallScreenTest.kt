@@ -29,13 +29,20 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
+import dev.burooj.cockpitradio.backend.Backend
+import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.Bot
+import dev.burooj.cockpitradio.backend.SendReceipt
+import dev.burooj.cockpitradio.call.CallEngine
+import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.Speaker
 import dev.burooj.cockpitradio.call.TranscriptLine
 import dev.burooj.cockpitradio.calling.CallPhase
+import dev.burooj.cockpitradio.calling.CallRuntimeHarness
 import dev.burooj.cockpitradio.calling.CallUiState
 import dev.burooj.cockpitradio.ui.face.isFold
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -45,6 +52,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 /**
  * T-289's criteria for the call screen, apart from its pictures (CallScreenScreenshotTest): the face shows the
@@ -106,6 +115,67 @@ class CallScreenTest {
         compose.setContent { RadioTheme { CallContent(state(CallPhase.Speaking, lines, mode = CallMode.Live), otto, onTalk = {}, onEnd = {}, onAllowDownload = {}) } }
         compose.waitForIdle()
         compose.onNodeWithText("Hermes · relaying Otto").assertIsDisplayed()
+    }
+
+    // T-457. The HTTP read can outlast both the start window and a second, answered request.
+    @Test fun `with cues off a lost answer warns on the original request before the HTTP error`() {
+        val call = CallRuntimeHarness()
+        val release = CompletableDeferred<Unit>()
+        val first = "what is the forecast"
+        val second = "what time is it"
+        val slow = object : Backend by call.backend {
+            override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt {
+                val receipt = call.backend.sendVoiceTurn(botId, transcript, clientMessageId)
+                if (transcript != first) return receipt
+                release.await()
+                throw BackendException.Http(503, "lost response")
+            }
+        }
+        try {
+            val runtime = call.start(settings = CallSettings(handsFree = true, cues = false), gateway = slow)
+            call.says(first)
+            call.waitFor("first POST") { call.backend.voiceTurns.size == 1 }
+            call.says(second)
+            call.waitFor("second POST") { call.backend.voiceTurns.size == 2 }
+            call.backend.turnStarted("otto", "clock", call.backend.voiceTurns.last().third)
+            call.backend.botSays("otto", "reply", "Three.", turnId = "clock")
+            call.backend.turnCompleted("otto", "clock")
+            // Until the first request has a run of its own, the second answer is held.
+            call.justAfterALockTick()
+            ShadowSystemClock.advanceBy(Duration.ofMillis(CallEngine.TURN_START_TIMEOUT_MS + 1))
+            // The lock is read before posting a tick. Let a full tick cross the serial queue.
+            repeat(2) { call.justAfterALockTick() }
+            assertEquals(CallPhase.Waiting, runtime.state.value.phase)
+            assertTrue(call.voice.said.isEmpty())
+
+            var shown by mutableStateOf(runtime.state.value)
+            compose.setContent { RadioTheme { CallContent(shown, otto, onTalk = {}, onEnd = {}, onAllowDownload = {}) } }
+            fun checkOriginal() {
+                compose.waitForIdle()
+                assertNull(shown.problem)
+                val warning = compose.onNodeWithText("It may have run. Check before repeating.").assertIsDisplayed()
+                val top = warning.getUnclippedBoundsInRoot().top
+                assertTrue(top > compose.onNodeWithText(first).getUnclippedBoundsInRoot().top)
+                assertTrue(top < compose.onNodeWithText(second).getUnclippedBoundsInRoot().top)
+            }
+            checkOriginal()
+            // A late start identifies the two jobs. It cannot re-open the expired one.
+            call.backend.turnStarted("otto", "forecast", call.backend.voiceTurns.first().third)
+            call.saidLine("Three.")
+            call.waitFor("the second reply finished") { runtime.state.value.phase == CallPhase.Listening }
+            shown = runtime.state.value
+            checkOriginal()
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(40))
+            release.complete(Unit)
+            call.justAfterALockTick()
+            shown = runtime.state.value
+            checkOriginal()
+            assertEquals(listOf(first, second), call.backend.voiceTurns.map { it.second })
+            assertEquals(listOf("Three."), call.voice.said.map { it.text })
+        } finally {
+            release.complete(Unit)
+            call.close()
+        }
     }
 
     // T-294 item 2 (evening review item E): waiting and no answer keep the bot's character on the call screen; the

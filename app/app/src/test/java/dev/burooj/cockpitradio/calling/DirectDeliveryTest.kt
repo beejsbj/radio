@@ -216,6 +216,7 @@ class DirectDeliveryTest {
         call.justAfterALockTick()
         assertNull(state.problem)
         assertEquals(listOf("Sunny."), call.voice.said.map { it.text })
+        assertTrue(state.directNotices.isEmpty())
     }
 
     @Test fun `an admitted correction with a lost receipt stays unconfirmed and is never repeated`() {
@@ -246,6 +247,8 @@ class DirectDeliveryTest {
         ask()
         val sent = call.backend.delivered.single()
         val warning = state.problem.orEmpty()
+        assertEquals(warning, state.noticeFor(state.lines.single()))
+        assertNull("no feedback permission", state.lines.single().turnId)
         call.backend.turnStarted("otto", "other", "unrelated")
         call.backend.botSays("otto", "other-message", "Unrelated.", turnId = "other")
         call.backend.turnCompleted("otto", "other")
@@ -258,6 +261,7 @@ class DirectDeliveryTest {
         assertFalse(call.voice.said.single().verifiedResult)
         assertTrue(warning, "check" in warning.lowercase())
         assertNull(state.problem)
+        assertTrue(state.directNotices.isEmpty())
         assertEquals(1, call.backend.delivered.size)
     }
 
@@ -291,11 +295,76 @@ class DirectDeliveryTest {
         assertEquals(1, call.backend.voiceTurns.size)
     }
 
+    @Test fun `a newer pending request keeps its own problem when an older receipt is lost`() {
+        val release = CompletableDeferred<Unit>()
+        val slow = object : Backend by call.backend {
+            override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt {
+                val receipt = call.backend.sendVoiceTurn(botId, transcript, clientMessageId)
+                if (transcript != "what is the forecast") return receipt
+                release.await()
+                throw BackendException.Http(503, "lost response")
+            }
+        }
+        call.start(settings = CallSettings(handsFree = true, cues = false), gateway = slow)
+        try {
+            call.says("what is the forecast")
+            call.waitFor("first POST") { call.backend.voiceTurns.size == 1 }
+            call.says("what time is it")
+            call.waitFor("second POST") { call.backend.voiceTurns.size == 2 }
+            call.voice.heard.onProblem("Microphone unavailable")
+        } finally {
+            release.complete(Unit)
+        }
+        call.waitFor("the earlier receipt is lost") { state.directNotices.isNotEmpty() }
+        assertEquals(CallPhase.Waiting, state.phase)
+        assertEquals("Microphone unavailable", state.problem)
+        assertEquals(DirectNotice.ReceiptMissing.label, state.noticeFor(state.lines.first()))
+        assertNull(state.noticeFor(state.lines.last()))
+        // Both overlapping requests need independent run IDs to release either reply.
+        call.backend.turnStarted("otto", "clock", call.backend.voiceTurns.last().third)
+        call.backend.turnStarted("otto", "forecast", call.backend.voiceTurns.first().third)
+        call.backend.botSays("otto", "reply", "Sunny.", turnId = "forecast")
+        call.backend.turnCompleted("otto", "forecast")
+        call.saidLine("Sunny.")
+        assertTrue(state.directNotices.isEmpty())
+        assertEquals("Microphone unavailable", state.problem)
+        assertEquals(2, call.backend.voiceTurns.size)
+    }
+
+    @Test fun `a started run going quiet warns even with a receipt and cues off`() {
+        call.start(settings = CallSettings(handsFree = true, cues = false))
+        call.says("what is the forecast")
+        call.waitFor("the POST") { call.backend.voiceTurns.isNotEmpty() }
+        call.backend.turnStarted("otto", "job", call.backend.voiceTurns.single().third)
+        call.justAfterALockTick()
+        ShadowSystemClock.advanceBy(Duration.ofMillis(CallEngine.TURN_START_TIMEOUT_MS + 1))
+        call.justAfterALockTick()
+        assertEquals(CallPhase.Waiting, state.phase)
+        assertTrue(state.directNotices.isEmpty())
+        ShadowSystemClock.advanceBy(Duration.ofMillis(CallEngine.TURN_QUIET_TIMEOUT_MS - CallEngine.TURN_START_TIMEOUT_MS))
+        call.waitFor("the run went quiet") { state.phase == CallPhase.NoAnswer }
+        assertEquals("It may have run. Check before repeating.", state.noticeFor(state.lines.single()))
+        assertEquals(1, call.backend.voiceTurns.size)
+        assertTrue(call.voice.said.isEmpty())
+    }
+
+    @Test fun `a failed run is not a lost reply or a refused send`() {
+        call.start(settings = CallSettings(handsFree = true, cues = false))
+        call.says("what is the forecast")
+        call.waitFor("the POST") { call.backend.voiceTurns.isNotEmpty() }
+        call.backend.turnStarted("otto", "job", call.backend.voiceTurns.single().third)
+        call.backend.turnCompleted("otto", "job", "failure")
+        call.waitFor("the run failed") { state.phase == CallPhase.NoAnswer }
+        assertEquals("No answer", state.noticeFor(state.lines.single()))
+        assertNull(state.problem)
+    }
+
     @Test fun `a definite refusal ends the wait without a retry`() {
         call.backend.failNextSend = BackendException.Http(413, "request too large")
         ask()
         call.waitFor("the rejected turn ends") { state.phase == CallPhase.NoAnswer }
         assertTrue(state.problem, "Not sent" in state.problem.orEmpty())
+        assertEquals("Not sent", state.noticeFor(state.lines.single()))
         assertTrue(call.backend.delivered.isEmpty())
     }
 }

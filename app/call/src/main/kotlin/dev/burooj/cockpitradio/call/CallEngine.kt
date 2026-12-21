@@ -2768,7 +2768,8 @@ class CallEngine(
         } else null
         trackOverlap(to.id, clientTurnId)
         sentTurns[clientTurnId] = SentTurn(to, payload, lastHeardAt = at, timing = timing, quiet = turn.quiet)
-        val line = TranscriptLine(at, Speaker.Burooj, turn.text, clientTurnId.takeIf { !claimed && eligibleForWords(turn, to) })
+        val line = TranscriptLine(at, Speaker.Burooj, turn.text, clientTurnId.takeIf { !claimed && eligibleForWords(turn, to) },
+            directRequestId = clientTurnId.takeIf { permit == null })
         if (line.turnId != null) placedEnd = turn.speechEndedAt
         // [quiet]: made only of speech heard while a cue sounded, so likely the cue itself: no "heard you" for it.
         // A watched line's "heard you" waits for its verdict ([watchDecided]).
@@ -3414,7 +3415,9 @@ class CallEngine(
         }
         unanswered = to
         unansweredTurn = client
-        val actions = mutableListOf<CallAction>(CallAction.NoAnswer(to, client))
+        val actions = mutableListOf<CallAction>()
+        if (result == MissingResult.Unconfirmed) actions += CallAction.CheckBeforeRepeating(client)
+        actions += CallAction.NoAnswer(to, client)
         timing?.let {
             val noAnswer = it.copy(outcome = TimingOutcome.NoAnswer)
             if (verdicts.watching(client)) heldTimings[client] = noAnswer else actions += CallAction.RecordTiming(noAnswer)
