@@ -32,7 +32,11 @@ Only “include what we just said” permits this request. The phone selects one
                {"at_ms":42920,"speaker":"bot","bot":"otto","text":"Synthetic reply."}]}
 ```
 
-One caller line and at most one subsequent reply from the matching bot or Live voice must fall in the closed interval from 30 seconds before the mark through the mark itself. Speakers are `burooj`, `bot` or `hermes`. Only a bot line has a non-null bot id. Text is nonblank and at most 2,000 characters. Any ineligible line rejects the entire request. Both routes refuse audio.
+One caller line and at most one subsequent reply from the matching bot or Live voice must fall in the closed interval from 30 seconds before the mark through the mark itself. Speakers are `burooj`, `bot` or `radio`. Only a bot line has a non-null bot id. Text is nonblank and at most 2,000 characters. Any ineligible line rejects the entire request. Both routes refuse audio.
+
+The plugin reads the old Live speaker `"hermes"` as `"radio"` on incoming and stored lines. It writes `"radio"` on new attachments. An otherwise identical retry with either spelling matches without rewriting the file. The Hermes bot still has `"speaker":"bot","bot":"hermes"`. Pending marks contain no lines to convert.
+
+Upgrade the plugin before the phone. A T-394 plugin can advertise `accepts_words` yet reject a [new Live attachment](../contract/fixtures/v0/feedback-words-live.json) with 400. The mark stays received and the phone does not retry the words.
 
 | Response | Meaning |
 |---|---|
