@@ -624,7 +624,9 @@ platforms:
           tududi: {url: https://tududi.burooj.dev, token_file: ~/.config/tududi/agent.env}   # off when absent
 ```
 
-Restart the gateway after changing it (plugin lock, restart log, as above). A bad value keeps its default and is logged as a problem with `live`.
+Restart the gateway after changing it (plugin lock, restart log, as above). The plugin checks that `ttl_seconds` is an integer from 60 to 3,600, `context_bots` is `all` or a list of nonblank strings, and `persona_name`, `model` and `voice` are nonblank strings. It logs each failed check and uses that field’s default. The calendar requires a nonblank `gog` path. The plan requires an HTTPS URL and a `token_file` setting.
+
+The plugin trims `model` and `voice` and passes the names to the provider without checking whether they exist. If the provider refuses the credential, the call starts in Direct mode.
 
 - **Spending.** Minting a credential costs nothing; a session's replies bill the key's project. The only approved spend is the $10 of prepaid OpenAI credit for live mode, with no top-up. With the credit gone, the provider refuses, and calls go direct.
 - **Talking over the live voice.** Speech that starts while the live voice is talking is dropped, as it is during a direct reply, with or without a voice print: it can't be told from the live voice coming back through the speaker. With a voice print enrolled, such speech used to become a turn. Cutting the live voice off by talking over it is barge-in (T-217).
