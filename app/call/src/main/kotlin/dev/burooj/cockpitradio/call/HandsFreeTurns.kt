@@ -305,6 +305,9 @@ internal class HandsFreeTurns(
     /** [event]'s words join the turn being said, and its pause is the turn's latest. Never touches the ignore of a
      *  stretch begun over a reply: that is [segment]'s, for that stretch's own words. */
     private fun absorb(event: CallEvent.SpeechSegment, duringCue: Boolean, prefix: StopPrefix? = null) {
+        // A bare stop can leave nothing for a queued tap to send. The first
+        // words after that tap still get their own pause and recipient.
+        if (heard.isEmpty() && sendPressedAt?.let { it < event.startedAt } == true) sendPressedAt = null
         if (event.transcript.isNotBlank() && !duringCue) ownSpeech = true
         speaking = false
         // Burooj carries on after "hold on": the usual rules apply from the next pause.

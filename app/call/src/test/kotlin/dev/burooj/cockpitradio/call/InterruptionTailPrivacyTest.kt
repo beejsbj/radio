@@ -91,6 +91,24 @@ class InterruptionTailPrivacyTest {
         }
     }
 
+    @Test fun pressingAfterABareStopLeavesTheNextRequestToItsOwnPauseAndRecipient() {
+        val next = "Rose, $room."
+        for (delivery in listOf(7_770L, 7_825L, 7_875L)) for (delay in listOf(100L, 3_500L)) {
+            for (pause in listOf(TurnModelSays.Complete, TurnModelSays.Incomplete)) {
+                val call = call(words = "Otto, stop", next = null, opening = "", delay = delay, twoBots = true).apply {
+                    burooj.says(next, 7_800, 10_000, pause)
+                    at(delivery) { CallEvent.TalkPressed(it, pressedAt = 7_770) }
+                }.run(untilMs = if (pause == TurnModelSays.Complete) 9_990 else 11_800)
+                assertTrue(call.backend.toolCalls.isEmpty())
+                call.run(untilMs = 16_000)
+                assertEquals("delivery $delivery, delay $delay, pause $pause",
+                    listOf("otto" to first, "rose" to next), call.backend.received.map { it.botId to it.text })
+                assertEquals(listOf(next), call.backend.toolCalls.map { it.third })
+                assertTrue(call.actions.none { it.value == CallAction.PlayCue(Cue.RepeatRequest) })
+            }
+        }
+    }
+
     @Test fun aPressDeliveredAfterTheVerdictStillEndsBeforeNewSpeech() {
         val draft = "Otto, read the sample draft"
         for (delivery in listOf(7_825L, 7_875L, 9_800L)) for (next in listOf(room, "and Saturday", "Rose, $room")) {
