@@ -122,6 +122,7 @@ internal class HandsFreeTurns(
     /** Pauses the turn model called complete. A set, so a verdict on a cue's echo can't overwrite his. */
     private val completePauses = mutableSetOf<Long>()
     private var sendNow = false
+    private var sendPressedAt: Long? = null
     private var holding = false
 
     /** [holding] as it was when the stretch being said began, for a stretch that proves to be
@@ -274,7 +275,10 @@ internal class HandsFreeTurns(
      *  Keep any later pause verdicts already received while the reply was ducked. */
     private fun finishBefore(nextStart: Long?): Step? {
         val pause = pausedAt ?: return null
-        if (!sendNow && (nextStart == null || heard.isEmpty() || nextStart - pause < pauseLimit(pause) ||
+        // A tap covers the speech already in progress when the caller pressed. A spoken
+        // command in the older stretch still belongs only to that stretch.
+        val tappedBefore = sendPressedAt?.let { nextStart == null || it < nextStart } == true
+        if (!sendNow && !tappedBefore && (nextStart == null || heard.isEmpty() || nextStart - pause < pauseLimit(pause) ||
                 !separateCompletedTurn())) return null
         val future = completePauses.filter { it > pause }
         val step = finish()
@@ -420,7 +424,7 @@ internal class HandsFreeTurns(
         breakCorrection(at)
         // Burooj's own "send now": no phrase is left waiting for the spotter.
         unconfirmed = null
-        sendNow = true
+        sendPressedAt = at
         holding = false
         return decide(at)
     }
@@ -480,6 +484,7 @@ internal class HandsFreeTurns(
         pausedAt = null
         completePauses.clear()
         sendNow = false
+        sendPressedAt = null
         holding = false
         holdingBefore = false
         spotted = null
@@ -517,7 +522,7 @@ internal class HandsFreeTurns(
             lapsedSince = unconfirmedSince
             unconfirmed = null
         }
-        if (sendNow) return finish()
+        if (sendNow || sendPressedAt != null) return finish()
         val pause = pausedAt ?: return Step()
         if (heard.isEmpty()) return Step()
         val limit = pauseLimit(pause)

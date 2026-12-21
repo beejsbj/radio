@@ -66,6 +66,47 @@ class InterruptionTailPrivacyTest {
         assertTrue(backend.stopped.isEmpty() && backend.cardAnswers.isEmpty())
     }
 
+    // The first segment arrives at 7.75 s. The button falls on either side of the same
+    // local interruption verdict at 7.85 s, while a newer stretch is still in flight.
+    private fun pressed(atMs: Long, words: String, continuation: String, other: Boolean = false) =
+        call(words = words, next = null, delay = 100).apply {
+            if (other) burooj.someoneElseSays(continuation, 7_800, 10_000)
+            else burooj.says(continuation, 7_800, 10_000)
+            at(atMs) { CallEvent.TalkPressed(it) }
+        }
+
+    @Test fun pressingDuringAQualifierSendsTheCompleteRequestOnceForEitherVerdictOrder() {
+        for (at in listOf(7_825L, 7_875L)) {
+            val call = pressed(at, room, "only for Saturday").run(untilMs = 9_900)
+            assertTrue("A partial request ran at $at", call.backend.toolCalls.isEmpty())
+            call.run(untilMs = 11_000)
+            assertEquals(listOf(first, "$room only for Saturday"), call.backend.received.map { it.text })
+            assertEquals(listOf("lookup" to "$room only for Saturday"),
+                call.backend.toolCalls.map { it.second to it.third })
+        }
+    }
+
+    @Test fun pressingBeforeTheCutCannotRunALookupAheadOfItsQualifier() {
+        val call = pressed(7_825, "$room, send now", "only for Saturday").run(untilMs = 9_900)
+        assertEquals(listOf(7_850L), call.speaker.stoppedAt)
+        assertTrue("Lookup before the qualifier finished: ${call.backend.toolCalls}", call.backend.toolCalls.isEmpty())
+        call.run(untilMs = 15_000)
+        assertEquals(listOf(first), call.backend.received.map { it.text })
+        assertEquals(1, call.actions.count { it.value == CallAction.PlayCue(Cue.RepeatRequest) })
+    }
+
+    @Test fun pressingBeforeTheCutCannotLeaveAnAsideForABareName() =
+        pressed(7_825, tail, room).checkPrivate()
+
+    @Test fun pressingAfterTheCutAlreadyProtectsTheAside() =
+        pressed(7_875, tail, room).checkPrivate()
+
+    @Test fun aDifferentSpeakerCannotCancelOrExtendTheCallersPressedTurn() {
+        val call = pressed(7_825, tail, room, other = true).run(untilMs = 15_000)
+        assertEquals(listOf(first, tail), call.backend.received.map { it.text })
+        assertTrue(call.backend.toolCalls.isEmpty() && call.actions.none { room in it.value.toString() })
+    }
+
     @Test fun missingHitCannotExtendTheNameToAnAside() = call().checkPrivate()
 
     @Test fun namedInterruptionWithoutStopCannotLendItsNameToAnAside() =
