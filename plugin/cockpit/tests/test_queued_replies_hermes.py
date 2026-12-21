@@ -134,9 +134,13 @@ def test_queued_final_cannot_lend_its_attribution_or_verify_a_hand_off(live, cas
 
 @pytest.mark.parametrize("count, interrupted, stream",
                          [(2, False, False), (2, True, False), (3, False, False), (2, False, True), (2, True, True),
-                          (2, False, "fresh"), (2, False, "unchanged")],
+                          (2, False, "fresh"), (2, False, "unchanged"), (2, True, "early-close"),
+                          (2, True, "between"), (2, True, "late-open"), (2, False, "signal-first"),
+                          (2, False, "preamble"), (2, True, "preamble"), (2, True, "unflagged")],
                          ids=["two", "interrupted-opener", "three", "stream-finished", "stream-interrupted",
-                              "late-stop-fresh", "late-stop-unchanged"])
+                              "late-stop-fresh", "late-stop-unchanged", "finish-before-dequeue",
+                              "finish-before-follow-up", "send-before-follow-up", "stop-before-final",
+                              "tool-then-final", "tool-then-interrupt", "without-adapter-signal"])
 def test_queued_final_gateway_selects_the_last_direct_turn(live, monkeypatch, count, interrupted, stream):
     """Use the installed gateway's recursive hand-off and outer handler without constructing an agent."""
     import socket
@@ -167,6 +171,8 @@ def test_queued_final_gateway_selects_the_last_direct_turn(live, monkeypatch, co
         pass
 
     async def setup(runner, event, source, key, generation):
+        # run_turn_prepare stamps the chain opener before the worker runs.
+        event._hermes_run_generation = generation
         prepared = Box(history=[], message_text=event.text, context_prompt="", title_user_message=event.text,
                        persist_user_message=event.text, persist_user_timestamp=None, persist_user_display_kind=None,
                        persistence_owner="synthetic")
@@ -193,24 +199,33 @@ def test_queued_final_gateway_selects_the_last_direct_turn(live, monkeypatch, co
         task = asyncio.create_task(consumer.run())
         first = live._turn_ids["otto"]
         visible = asyncio.Event()
+        progress = "Checking the route."
+        preamble_seen = asyncio.Event()
 
         def on_delta(e):
             if e["type"] == "message.delta" and e["data"]["turn_id"] == first and prefix in e["data"]["text"]:
                 visible.set()
+            if e["type"] == "message.delta" and e["data"].get("text") == progress:
+                preamble_seen.set()
 
         live.hub.add_listener(on_delta)
         try:
-            if stream in ("fresh", "unchanged"):
+            if stream == "preamble":
+                # A one-frame tool preamble can be sent without any edit at all.
+                consumer.on_delta(progress)
+                consumer.on_segment_break()
+                await preamble_seen.wait()
+            if stream in ("fresh", "unchanged") or (stream == "preamble" and not interrupted):
                 # The worker already finished. The stream's final can be the first frame
                 # or exactly match the last preview. No fallback send will replace it.
                 consumer.on_delta(answers[0])
                 if stream == "unchanged":
                     await visible.wait()
                     assert not any(e["type"] == "message.completed" for e in events)
-                consumer.finish()
+                consumer.finish(answers[0])
                 await task
                 assert consumer.final_response_sent and consumer.delivered_final_matches(answers[0])
-            else:
+            elif stream != "late-open":
                 consumer.on_delta(prefix)
                 await visible.wait()
                 assert not any(e["type"] == "message.completed" for e in events)
@@ -234,7 +249,12 @@ def test_queued_final_gateway_selects_the_last_direct_turn(live, monkeypatch, co
         # Enter through Direct again while the real Base adapter still owns this session.
         cid, words = inputs[index + 1]
         await live.send_text("otto", words, cid, kind="voice_turn")
-        if consumer and interrupted:
+        if stream == "unflagged":
+            # A busy-session interrupt can reach the worker directly, without
+            # interrupt_session_activity setting the adapter's interrupt flag.
+            assert not live.has_pending_interrupt(turn["session_key"])
+            result.update(final_response="")
+        elif consumer and interrupted:
             # Supply the same-session interrupt signal explicitly. The real gateway peeks
             # the still-pending input and notifies the synthetic worker before dequeue.
             key = turn["session_key"]
@@ -246,16 +266,28 @@ def test_queued_final_gateway_selects_the_last_direct_turn(live, monkeypatch, co
                 log_context="fixture", log=lambda: None)
             assert signals == [words] and seen.is_set()
             result.update(interrupted=seen.is_set(), final_response="")
-        if stream in ("fresh", "unchanged"):
+        if stream in ("fresh", "unchanged", "signal-first"):
             assert not result["interrupted"]
             assert (await live.stop_turn("otto", live._turn_ids["otto"]))["result"] == "stopping"
             assert live.has_pending_interrupt(turn["session_key"])
-        elif consumer:
-            if not interrupted:
+        if consumer and not task.done():
+            if stream == "late-open":
+                consumer.on_delta(answers[0].removesuffix(" Friday."))
+            elif not interrupted:
                 consumer.on_delta(" Friday.")
-            consumer.finish()
+            if interrupted:
+                consumer.finish()
+            else:
+                consumer.finish(answers[0])
+            if stream in ("early-close", "unflagged", "preamble"):
+                await task
+                assert consumer.final_response_sent
         pending = _dequeue_pending_event(live, turn["session_key"])
         assert pending and pending.message_id == cid and not pending.allow_gateway_control
+        if stream in ("between", "late-open", "signal-first"):
+            # Let stream cleanup win the race with the runner settling its other senders.
+            await task
+            assert consumer.final_response_sent and live._turn_events["otto"].message_id == inputs[0][0]
         ctx = Box(**turn)
         ctx._interrupt_depth = turn.get("_interrupt_depth", 0)
         ctx._status_thread_metadata, ctx.stream_consumer_holder, ctx.mute_notification_reply = None, [consumer], False
@@ -355,7 +387,8 @@ def test_queued_final_gateway_selects_the_last_direct_turn(live, monkeypatch, co
             assert not (ends[0]["outcome"] == "success" and first and first[-1].strip()), "playable interrupted preview"
         else:
             assert delivered == [True]
-            assert ends[0]["outcome"] == "success" and first == [answers[0]]
+            assert ends[0]["outcome"] == "success"
+            assert first == (["Checking the route."] if stream == "preamble" else []) + [answers[0]]
         return
     expected = []
     for i, turn in enumerate(ids):
@@ -368,6 +401,68 @@ def test_queued_final_gateway_selects_the_last_direct_turn(live, monkeypatch, co
     ends = [e["data"] for e in events if e["type"] == "turn.completed"]
     assert [r["outcome_confirmed"] for r in ends] == [False] * (count - 1) + [True]
     assert all(r["outcome"] == "success" and "verified_result_seq" not in r for r in ends)
+
+
+@pytest.mark.parametrize("case", ["owner", "different-task", "another-session", "wrong-generation",
+                                  "missing-generation", "missing-stamp", "deleted", "third-turn"])
+def test_only_the_earlier_delivery_path_can_release_a_queued_direct_stream(live, case):
+    from gateway.platforms.event import ProcessingOutcome
+
+    events, incoming = _record(live), []
+
+    async def capture(event):
+        event._gateway_accepted = True
+        incoming.append(event)
+
+    async def go():
+        live.handle_message = capture
+        for cid in "abc":
+            await live.send_text("otto", "Check the route", cid, kind="voice_turn")
+        a, b, c = incoming
+        key = live._event_session_key(a)
+        await live.on_processing_start(a)
+        if case != "missing-stamp":
+            a._hermes_run_generation = 7
+        if case == "third-turn":
+            await live.on_processing_start(b)
+            running, pending = b, c
+        else:
+            running, pending = a, b
+        first = live._turn_ids["otto"]
+        reply = await live.send("otto", "Preview", reply_to=running.message_id,
+                                metadata={"expect_edits": True, "reply_to_message_id": running.message_id})
+        for text in ["Ready", "Ready", "Updated"]:
+            await live.edit_message("otto", reply.message_id, text, finalize=True)
+        if case == "deleted":
+            await live.delete_message("otto", reply.message_id)
+        assert not any(e["type"] == "message.completed" for e in events)
+        live._pending_messages[key] = pending
+        assert live.get_pending_message(key) is pending
+        callback = object().__str__
+        session = "unrelated" if case == "another-session" else key
+        generation = {"wrong-generation": 6, "missing-generation": None}.get(case, 7)
+        live.register_post_delivery_callback(session, callback, generation=generation)
+
+        async def release():
+            # Observe only the path. The original callback still belongs to the gateway.
+            assert live.pop_post_delivery_callback(session, generation=generation) is callback
+            assert session not in live._post_delivery_callbacks
+
+        if case == "different-task":
+            await asyncio.create_task(release())
+        else:
+            await release()
+        await live.on_processing_start(pending)
+        await live.on_processing_complete(pending, ProcessingOutcome.SUCCESS)
+        await live.on_processing_complete(a, ProcessingOutcome.SUCCESS)
+        assert not live._direct_follow_ups and not live._direct_streams
+        return first
+
+    first = run(go())
+    rows = [e["data"] for e in events if e["type"] == "message.completed"]
+    assert [(row["turn_id"], row["text"]) for row in rows] == (
+        [] if case == "deleted" else [(first if case in ("owner", "third-turn") else None, "Updated")])
+    assert all("verified_result_seq" not in e["data"] for e in events if e["type"] == "turn.completed")
 
 
 def test_identical_final_edit_is_idempotent_but_a_changed_or_reopened_answer_still_closes(live):

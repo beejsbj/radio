@@ -213,11 +213,18 @@ class _QueuedFinal:
     metadata: dict[str, Any]
 
 
+@dataclass(repr=False)
+class _DirectFollowUp:
+    turn_id: str
+    pending: MessageEvent
+    session_key: str
+    task: Optional[asyncio.Task]
+    generation: Optional[int]
+    signalled: frozenset[str]
+
+
 class CockpitAdapter(BasePlatformAdapter):
     supports_code_blocks = True
-    # Even a first and only send can be a complete answer. Ask for the final edit
-    # when the bytes have not changed, so an interrupt signal can't turn it into a draft.
-    REQUIRES_EDIT_FINALIZE = True
     # The gateway tells an adapter whose typing indicator can show text what tool is running
     # (``set_status_text``: a phrase when a tool starts, None when it finishes). Radio turns that into
     # its "working" line. Plugin hooks can't do it: they are scoped to a profile, and this plugin is
@@ -314,8 +321,8 @@ class CockpitAdapter(BasePlatformAdapter):
         self._chain_openers: dict[str, MessageEvent] = {}
         self._deferred_outcomes: dict[str, str] = {}
         self._queued_finals: dict[asyncio.Task, _QueuedFinal] = {}
-        # Current turn id, exact queued event and ids already open when the interrupt was pending.
-        self._interrupted_previews: dict[str, tuple[str, MessageEvent, frozenset[str]]] = {}
+        self._direct_streams: dict[str, set[str]] = {}
+        self._direct_follow_ups: dict[str, _DirectFollowUp] = {}
         # T-224: which turn answers a voice message, so its replies are marked as voice replies.
         self._reply_forms = ReplyForms()
         self._working: set[str] = set()
@@ -686,6 +693,11 @@ class CockpitAdapter(BasePlatformAdapter):
             if scoped and task is not None:
                 self._queued_finals.pop(task, None)
 
+    def _direct_turn(self, bot_id: str) -> bool:
+        event = self._turn_events.get(bot_id)
+        return bool(event and event.message_id and not event.internal and event.message_type == MessageType.VOICE
+                    and not event.allow_gateway_control and not self._reply_forms.reply_kind(bot_id))
+
     async def send(self, chat_id: str, content: str, reply_to: Optional[str] = None,
                    metadata: Optional[dict[str, Any]] = None) -> SendResult:
         bot_id = str(chat_id)
@@ -715,6 +727,11 @@ class CockpitAdapter(BasePlatformAdapter):
             self._open_messages[bot_id][message_id] = text
             # Ledger attribution permits playback only. It is not an explicit reply to the follow-up.
             self._anchored[bot_id][message_id] = bool(anchors) and not inferred
+            # The stream consumer marks both editable previews and one-frame segments.
+            # A single frame may be a tool preamble, a draft or the whole answer.
+            if (meta.get("reply_to_message_id") and (meta.get("expect_edits") is True or meta.get("notify") is True)
+                    and self._direct_turn(bot_id)):
+                self._direct_streams.setdefault(bot_id, set()).add(message_id)
         else:
             self._publish_text(bot_id, message_id, text, None, bound=False)
         return SendResult(success=True, message_id=message_id)
@@ -725,7 +742,7 @@ class CockpitAdapter(BasePlatformAdapter):
         open_messages = self._open_messages.get(bot_id, {})
         bound = message_id in self._anchored.get(bot_id, {})
         text = content or ""
-        # Hermes can close the final frame twice when explicit final edits are requested.
+        # The gateway can seal the same frame twice.
         # Keep a changed final or an intervening revision, even for the same message.
         if bound and finalize and self._last_final_edit.get(bot_id) == (message_id, text):
             return SendResult(success=True, message_id=message_id)
@@ -734,7 +751,9 @@ class CockpitAdapter(BasePlatformAdapter):
         else:
             self._last_final_edit.pop(bot_id, None)
         self._publish_text(bot_id, message_id, text, open_messages.get(message_id, ""), bound=bound)
-        if finalize or not bound:
+        # A stream edit can finalize on interruption too. Keep these rows in
+        # send order until the turn boundary, including edits to an earlier segment.
+        if not bound or (finalize and message_id not in self._direct_streams.get(bot_id, ())):
             open_messages.pop(message_id, None)
             self._publish_text(bot_id, message_id, text, None, bound=bound)
         else:
@@ -745,6 +764,7 @@ class CockpitAdapter(BasePlatformAdapter):
         bot_id = str(chat_id)
         self._open_messages.get(bot_id, {}).pop(message_id, None)
         self._anchored.get(bot_id, {}).pop(message_id, None)
+        self._direct_streams.get(bot_id, set()).discard(message_id)
         self.hub.publish(bot_id, contract.MESSAGE_DELETED, {
             "message_id": message_id, "turn_id": self._turn_id(bot_id)})
         return True
@@ -840,16 +860,16 @@ class CockpitAdapter(BasePlatformAdapter):
 
     def _end_turn(self, bot_id: str, event: MessageEvent, outcome: Optional[str], *,
                   follow_up: Optional[MessageEvent] = None) -> None:
-        interrupted = self._interrupted_previews.pop(bot_id, None)
+        streams = self._direct_streams.pop(bot_id, set())
+        queued = self._direct_follow_ups.pop(bot_id, None)
+        # A still-pending boundary means the gateway skipped the earlier response.
+        # Close its previews in chat but give them no playable turn id.
+        if queued and queued.turn_id == self._turn_id(bot_id) and queued.pending is follow_up:
+            detached = streams | queued.signalled
+        else:
+            detached = set()
         for message_id, text in list(self._open_messages.get(bot_id, {}).items()):
-            # An interrupted stream can still be winding down when its follow-up starts.
-            # Close only its chat row. A final edit already closed its id, and a new
-            # answer sent after dequeue has its own id. A dequeue alone cannot end a reply.
-            if (interrupted and interrupted[0] == self._turn_id(bot_id)
-                    and interrupted[1] is follow_up and message_id in interrupted[2]):
-                self._publish_text(bot_id, message_id, text, None, bound=False)
-                continue
-            self._publish_text(bot_id, message_id, text, None)
+            self._publish_text(bot_id, message_id, text, None, bound=message_id not in detached)
         self._open_messages[bot_id] = {}
         # A tool line nobody finished (the run was stopped mid-tool) ends with its turn.
         while self._open_tools.get(bot_id):
@@ -900,23 +920,38 @@ class CockpitAdapter(BasePlatformAdapter):
         stop for its id must never reach what runs next (T-301)."""
         pending = super().get_pending_message(session_key)
         if pending is not None:
-            # Hermes clears the interrupt before the next start hook. Match the Direct
-            # owner while the ledger can still identify it, before retiring it for stops.
-            if (session_key and self.has_pending_interrupt(session_key) and isinstance(pending, MessageEvent)
+            # A busy worker can be interrupted without the adapter's signal.
+            # Match the Direct owner before retiring the session for stops.
+            if (session_key and isinstance(pending, MessageEvent)
                     and pending.source is not None and pending.message_id and not pending.internal):
                 bot_id = str(pending.source.chat_id)
                 turn_id = self._turn_id(bot_id)
-                running = self._turn_events.get(bot_id)
-                opened = self._open_messages.get(bot_id)
-                if (turn_id and opened and running and running.message_id and not self._same_event(running, pending)
-                        and not running.internal and running.message_type == MessageType.VOICE
-                        and not running.allow_gateway_control
-                        and not self._reply_forms.reply_kind(bot_id)
+                if (turn_id and self._direct_turn(bot_id) and not self._same_event(self._turn_events[bot_id], pending)
                         and self._turn_ledger.lookup(bot_id, turn_id) == (RUNNING, session_key)
                         and self._turn_session_key(pending) == session_key):
-                    self._interrupted_previews[bot_id] = (turn_id, pending, frozenset(opened))
+                    opened = self._open_messages.get(bot_id, {}) if self.has_pending_interrupt(session_key) else ()
+                    opener = self._chain_openers.get(bot_id)
+                    generation = getattr(opener, "_hermes_run_generation", None)
+                    self._direct_follow_ups[bot_id] = _DirectFollowUp(
+                        turn_id, pending, session_key, asyncio.current_task(), generation, frozenset(opened))
             self._turn_ledger.retire_session(session_key)
         return pending
+
+    def pop_post_delivery_callback(self, session_key: str, *, generation: Optional[int] = None) -> Optional[Callable]:
+        """Observe the first response path without changing the gateway's callback or claiming success.
+
+        shortcut: Hermes Agent 750c82d8 pops this slot on the dequeue task after handling the earlier
+        reply, even when the whole reply already streamed. It skips that step on interruption. Use a
+        direct worker-outcome hook instead if the gateway offers one. Other pops are not evidence.
+        """
+        callback = super().pop_post_delivery_callback(session_key, generation=generation)
+        for bot_id, queued in self._direct_follow_ups.items():
+            if (queued.session_key == session_key and queued.turn_id == self._turn_id(bot_id)
+                    and type(generation) is int and type(queued.generation) is int and queued.generation == generation
+                    and queued.task is not None and queued.task is asyncio.current_task()):
+                del self._direct_follow_ups[bot_id]
+                break
+        return callback
 
     async def stop_turn(self, bot_id: str, turn_id: str) -> dict[str, Any]:
         """Stop turn ``turn_id`` of ``bot_id`` and nothing else. The only thing done is Hermes Agent's own
