@@ -1,5 +1,6 @@
 package dev.burooj.cockpitradio.cues
 
+import kotlinx.coroutines.CancellationException
 import java.io.File
 import java.security.MessageDigest
 
@@ -14,7 +15,7 @@ import java.security.MessageDigest
 class CueCache(private val dir: File) {
     /** What the speech engine returned for one phrase. */
     fun interface Renderer {
-        fun render(text: String, voice: String): Clip
+        suspend fun render(text: String, voice: String): Clip
     }
 
     data class Outcome(val rendered: List<String>, val kept: List<String>, val failed: Map<String, String>)
@@ -31,7 +32,7 @@ class CueCache(private val dir: File) {
      * unknown voice id fails every cue, and nothing was kept). One cue failing for another reason
      * doesn't change the voice.
      */
-    fun ensureWithFallback(specs: List<CueCatalog.Spec>, engine: String, voice: String, defaultVoice: String, renderer: Renderer): Resolved {
+    suspend fun ensureWithFallback(specs: List<CueCatalog.Spec>, engine: String, voice: String, defaultVoice: String, renderer: Renderer): Resolved {
         val first = ensure(specs, engine, voice, renderer)
         if (voice == defaultVoice || first.rendered.isNotEmpty() || first.kept.isNotEmpty() || first.failed.isEmpty()) return Resolved(voice, first)
         return Resolved(defaultVoice, ensure(specs, engine, defaultVoice, renderer))
@@ -42,7 +43,7 @@ class CueCache(private val dir: File) {
         specs.all { spec -> file(spec, engine, voice).let { it.isFile && Wav.decode(it.readBytes()) != null } }
 
     /** Render every cue in [specs] that has no file yet for [engine] and [voice]. */
-    fun ensure(specs: List<CueCatalog.Spec>, engine: String, voice: String, renderer: Renderer): Outcome {
+    suspend fun ensure(specs: List<CueCatalog.Spec>, engine: String, voice: String, renderer: Renderer): Outcome {
         dir.mkdirs()
         val rendered = mutableListOf<String>()
         val kept = mutableListOf<String>()
@@ -62,6 +63,8 @@ class CueCache(private val dir: File) {
                 tmp.writeBytes(Wav.encode(clip))
                 check(tmp.renameTo(target)) { "could not move ${tmp.name} into place" }
                 rendered += spec.key
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 failed[spec.key] = e.message ?: e.javaClass.simpleName
             }

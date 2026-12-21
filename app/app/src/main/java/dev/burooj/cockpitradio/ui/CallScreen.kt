@@ -3,6 +3,7 @@ package dev.burooj.cockpitradio.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -103,7 +104,7 @@ import dev.burooj.cockpitradio.calling.CallUiState
  * the bot's own theme: mode and gate as labelled status chips at the top, one large face acting out the call
  * (listening, thinking, speaking), who is speaking, a transcript where only the newest line stands out and which
  * follows the end only while Burooj is at the end, and End call as the dominant control, full width at the bottom.
- * In live mode the face is Hermes's, with the bot's small beside it, and a bot's words read "Hermes · relaying X".
+ * In live mode Radio's face sits beside the smaller bot face. A bot's words read "Radio · relaying X".
  *
  * Hands-free (T-213, the default): the microphone is on for the whole call and turns end by
  * themselves; the round control sends the turn at once, as saying "send now" does. Push-to-talk:
@@ -111,16 +112,17 @@ import dev.burooj.cockpitradio.calling.CallUiState
  * with the Feel page (T-214), set apart from End call.
  */
 @Composable
-fun CallScreen(runtime: CallRuntime, bot: Bot, hermes: Bot = HERMES) {
+fun CallScreen(runtime: CallRuntime, bot: Bot) {
     val state by runtime.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         if (granted[Manifest.permission.RECORD_AUDIO] == true) CallService.talk(context)
     }
     fun talk() {
+        val pressedAt = SystemClock.elapsedRealtime()
         val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (hasMic) {
-            CallService.talk(context)
+            CallService.talk(context, pressedAt)
         } else {
             val wanted = buildList {
                 add(Manifest.permission.RECORD_AUDIO)
@@ -135,11 +137,11 @@ fun CallScreen(runtime: CallRuntime, bot: Bot, hermes: Bot = HERMES) {
         if (state.handsFree && !hasMic) talk()
     }
 
-    CallContent(state, bot, hermes = hermes, onTalk = { talk() }, onEnd = { CallService.end(context) }, onAllowDownload = { runtime.allowDownload() })
+    CallContent(state, bot, onTalk = { talk() }, onEnd = { CallService.end(context) }, onAllowDownload = { runtime.allowDownload() })
 }
 
-/** Hermes as the live-mode picture draws him when the bot list doesn't carry him. */
-internal val HERMES = Bot("hermes", "Hermes", "The messenger", null, null, isDefault = false)
+/** The configured Live name when available, including while the call is with the Hermes bot. */
+private val CallUiState.liveVoiceName: String get() = liveName ?: RadioItself.name
 
 /** The accent the call screen is drawn in, for tests: the bot's own (BotTheme). */
 internal val CallAccentKey = SemanticsPropertyKey<Color>("CallAccent")
@@ -165,18 +167,15 @@ internal fun CallContent(
     onTalk: () -> Unit,
     onEnd: () -> Unit,
     onAllowDownload: () -> Unit,
-    hermes: Bot = HERMES,
 ) = BotTheme(bot) {
     val live = state.mode == CallMode.Live
-    // The live voice's name, as the backend's live setting has it (T-225).
-    val hermes = state.liveName?.let { hermes.copy(name = it) } ?: hermes
     val accent = MaterialTheme.colorScheme.primary
     Surface(
         Modifier.fillMaxSize().testTag("call").semantics { set(CallAccentKey, accent) },
         color = MaterialTheme.colorScheme.surface,
     ) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
-            val lines = transcriptLines(state, bot, hermes, live)
+            val lines = transcriptLines(state, bot, live)
             val height = maxHeight
             // Above both layouts, so turning the phone (a resize, or the activity recreated) keeps what he is reading.
             val listState = rememberLazyListState()
@@ -194,11 +193,11 @@ internal fun CallContent(
                         // The face takes the room the words leave, up to its full size; at the largest text, none.
                         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                             val room = (min(maxWidth, maxHeight).value * FACE / facesExtent(live)).toInt().coerceAtMost(FACE)
-                            if (room >= MIN_FACE) Faces(state, bot, hermes, live, size = room)
+                            if (room >= MIN_FACE) Faces(state, bot, live, size = room)
                         }
                         Spacer(Modifier.height(8.dp))
                         // Measured before the face, which takes what is left; WhoAndHow itself never cuts a glyph (T-296).
-                        WhoAndHow(state, bot, hermes, live)
+                        WhoAndHow(state, bot, live)
                     }
                     Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(0.58f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -221,16 +220,16 @@ internal fun CallContent(
                         if (short) {
                             Spacer(Modifier.height(12.dp))
                             Row(Modifier.heightIn(max = height * 0.5f), verticalAlignment = Alignment.CenterVertically) {
-                                Faces(state, bot, hermes, live, size = COMPACT_FACE)
+                                Faces(state, bot, live, size = COMPACT_FACE)
                                 Spacer(Modifier.width(12.dp))
-                                WhoAndHow(state, bot, hermes, live, Modifier.weight(1f), TextAlign.Start)
+                                WhoAndHow(state, bot, live, Modifier.weight(1f), TextAlign.Start)
                             }
                             Spacer(Modifier.height(12.dp))
                         } else {
                             Spacer(Modifier.height(20.dp))
-                            Faces(state, bot, hermes, live, size = FACE)
+                            Faces(state, bot, live, size = FACE)
                             Spacer(Modifier.height(12.dp))
-                            WhoAndHow(state, bot, hermes, live)
+                            WhoAndHow(state, bot, live)
                             Spacer(Modifier.height(16.dp))
                         }
                         transcript()
@@ -250,16 +249,21 @@ private val SHORT_WINDOW = 560.dp
 
 /**
  * Each bot line under the name of the bot that said it: a call can move between bots (T-215). In live mode a bot's
- * words reach Burooj in Hermes's voice, so the label says Hermes is relaying them.
+ * words carry the name of the live voice relaying them as well as the bot's name.
  */
-private fun transcriptLines(state: CallUiState, bot: Bot, hermes: Bot, live: Boolean): List<Line> = state.lines.map { line ->
+private fun transcriptLines(state: CallUiState, bot: Bot, live: Boolean): List<Line> = state.lines.map { line ->
     when (val speaker = line.speaker) {
-        Speaker.Burooj -> Line("You", line.text, ofBot = false)
+        Speaker.Burooj -> Line("You", line.text, ofBot = false, notice = state.noticeFor(line))
         is Speaker.Bot -> {
             val name = state.botNames[speaker.botId] ?: bot.name
-            Line(if (live) "${hermes.name} · relaying $name" else name, line.text, ofBot = true)
+            val label = when {
+                line.unplayedAtEnd -> "$name · Not played"
+                live -> "${state.liveVoiceName} · relaying $name"
+                else -> name
+            }
+            Line(label, line.text, ofBot = true)
         }
-        Speaker.Hermes -> Line(hermes.name, line.text, ofBot = false)
+        Speaker.Radio -> Line(state.liveVoiceName, line.text, ofBot = false)
     }
 }
 
@@ -275,12 +279,13 @@ private fun transcriptLines(state: CallUiState, bot: Bot, hermes: Bot, live: Boo
  * upgrade to a smaller type ramp for split screen if Burooj wants the name there too.
  */
 @Composable
-private fun WhoAndHow(state: CallUiState, bot: Bot, hermes: Bot, live: Boolean, modifier: Modifier = Modifier, align: TextAlign = TextAlign.Center) {
+private fun WhoAndHow(state: CallUiState, bot: Bot, live: Boolean, modifier: Modifier = Modifier, align: TextAlign = TextAlign.Center) {
     val type = MaterialTheme.typography
-    val voice = if (live) hermes.name else bot.name
-    val status = if (state.held) HELD_LINE else statusLine(state.phase, bot.name, state.handsFree, voice = voice)
-    val shown = if (state.held) HELD_LINE else statusLine(state.phase, shortName(bot.name), state.handsFree, voice = shortName(voice))
-    val problem = state.problem
+    val voice = if (live) state.liveVoiceName else bot.name
+    val name = state.unansweredName ?: bot.name
+    val status = if (state.held) HELD_LINE else statusLine(state.phase, name, state.handsFree, voice = voice)
+    val shown = if (state.held) HELD_LINE else statusLine(state.phase, shortName(name), state.handsFree, voice = shortName(voice))
+    val problem = state.problem ?: state.feedbackStatus
     val measurer = rememberTextMeasurer()
     BoxWithConstraints(modifier) {
         val width = constraints.maxWidth
@@ -320,7 +325,7 @@ private fun WhoAndHow(state: CallUiState, bot: Bot, hermes: Bot, live: Boolean, 
                     },
             )
             if (problem != null && problemLines > 0) {
-                Text(problem, style = type.bodyMedium, color = MaterialTheme.colorScheme.error, textAlign = align, maxLines = problemLines, overflow = TextOverflow.Ellipsis)
+                Text(problem, style = type.bodyMedium, color = if (state.problem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, textAlign = align, maxLines = problemLines, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -377,17 +382,17 @@ private const val HELD_LINE = "On hold: phone call"
 
 /**
  * The large face, [size] dp across: the bot's, acting out the call. In live mode (PICK.md, from Expressive Pulse) it
- * is Hermes's, since the live voice speaks as him, and the bot's sits small beside it, thinking while a hand-off is out.
+ * is Radio's, and the bot's sits small beside it, thinking while a hand-off is out.
  */
 @Composable
-private fun Faces(state: CallUiState, bot: Bot, hermes: Bot, live: Boolean, size: Int) {
+private fun Faces(state: CallUiState, bot: Bot, live: Boolean, size: Int) {
     if (!live) {
         CallFace(bot, size, rememberHeldPresence(callPresence(state.phase, state.held)), FACE_TAG)
         return
     }
-    // While the bot works on a hand-off it is the one thinking; Hermes waits with Burooj.
+    // While the bot works on a hand-off it is the one thinking; Radio waits with Burooj.
     val waiting = state.phase == CallPhase.Waiting
-    val hermesPresence = rememberHeldPresence(if (waiting) BotPresence.Idle else callPresence(state.phase, state.held))
+    val radioPresence = rememberHeldPresence(if (waiting) BotPresence.Idle else callPresence(state.phase, state.held))
     val botPresence = rememberHeldPresence(
         when {
             state.held -> BotPresence.Offline
@@ -396,8 +401,8 @@ private fun Faces(state: CallUiState, bot: Bot, hermes: Bot, live: Boolean, size
         },
     )
     Box(Modifier.size((size * facesExtent(live = true) / FACE).dp)) {
-        CallFace(hermes, size, hermesPresence, FACE_TAG, Modifier.align(Alignment.Center))
-        // The page's own colour around the small face, so it reads as beside Hermes, not on him.
+        CallFace(RadioItself, size, radioPresence, FACE_TAG, Modifier.align(Alignment.Center))
+        // The page's own colour around the small face, to separate it from Radio.
         Box(
             Modifier.align(Alignment.BottomEnd).background(MaterialTheme.colorScheme.surface, CircleShape).padding(4.dp),
         ) {
@@ -597,7 +602,7 @@ internal fun statusLine(phase: CallPhase, name: String, handsFree: Boolean = fal
     CallPhase.Listening -> if (handsFree) "Listening… say \"hold on\" to think, \"send now\" to send" else "Listening… tap Send when done"
     CallPhase.Recognising -> "Hearing you…"
     CallPhase.Waiting -> "Asking $name…"
-    // [voice] is whose voice Burooj hears: the bot's in direct mode, Hermes's in live mode.
+    // [voice] is whose voice Burooj hears: the bot's in direct mode, Radio's in live mode.
     CallPhase.Speaking -> "$voice is speaking"
     CallPhase.NoAnswer -> "No answer from $name"
     CallPhase.GateClosed -> "Say a bot's name to talk again"
@@ -616,7 +621,7 @@ private fun Modifier.fadeTop(list: LazyListState): Modifier = graphicsLayer { co
 }
 
 /** One transcript line as the screen shows it: who said it, what, and whether a bot did (its name takes the accent). */
-private data class Line(val who: String, val text: String, val ofBot: Boolean)
+private data class Line(val who: String, val text: String, val ofBot: Boolean, val notice: String? = null)
 
 /**
  * The transcript, on its own surface: only the newest line stands out (PICK.md). It follows the end as lines come,
@@ -625,7 +630,7 @@ private data class Line(val who: String, val text: String, val ofBot: Boolean)
  */
 @Composable
 private fun Transcript(lines: List<Line>, listState: LazyListState, follow: FollowEnd, modifier: Modifier) {
-    LaunchedEffect(lines.size, lines.lastOrNull()?.text) {
+    LaunchedEffect(lines.size, lines.lastOrNull()) {
         if (follow.following && lines.isNotEmpty()) listState.scrollToEnd(lines.lastIndex)
     }
     Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -650,6 +655,7 @@ private fun Transcript(lines: List<Line>, listState: LazyListState, follow: Foll
                             fontWeight = if (newest) FontWeight.Medium else FontWeight.Normal,
                             color = if (newest) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        line.notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                     }
                 }
             }

@@ -33,8 +33,20 @@ internal class StopHold {
     /** A turn of his begun at [startedAt] and still being said holds as well, if it began inside the hold: up to the cap. */
     fun during(at: Long, startedAt: Long?): Boolean = startedAt != null && startedAt < until && at < cap
 
-    /** When to look again at what waits: the hold's end, or, past it, the cap. */
-    fun releaseAt(at: Long): Long = if (holds(at)) until else cap
+    private var scheduled = Long.MIN_VALUE
+
+    /** Wake on each new deadline. A turn still in progress there can defer
+     *  a reply until the cap, even if no further event arrives. */
+    fun nextWake(at: Long, startedAt: Long? = null): Long? {
+        val due = when {
+            holds(at) -> until
+            during(at, startedAt) -> cap
+            else -> return null
+        }
+        if (scheduled == due) return null
+        scheduled = due
+        return due
+    }
 
     companion object {
         const val HOLD_MS = 10_000L

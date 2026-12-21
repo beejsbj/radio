@@ -108,14 +108,21 @@ class Subscription:
         self._queue: asyncio.Queue = asyncio.Queue(maxsize=2 * hub._replay_limit if bounded else 0)
         self.dropped = False
         self._last = 0
-        # ``after=0`` (open from the start) asks for whatever the buffer holds, never for what it let go of.
-        if bounded and after and after < hub._evicted.get(bot_id, 0):
+        self.live_after: Optional[int] = None
+        # Capture this with registration. Radio can be resuming a saved zero, even though
+        # Bot Chat uses zero to request just the retained history.
+        self.replay_gap = after is not None and after < hub._evicted.get(bot_id, 0)
+        if bounded and after and self.replay_gap:
             self.dropped = True  # the buffer has let go of events it would have to replay: resync
             return
         hub._subscribers[bot_id].add(self)
         if after is not None:
             for event in hub.replay(bot_id, after):
                 self._queue.put_nowait(event)
+        else:
+            # Snapshot in the same event-loop turn as registration, before sending headers.
+            buffer = hub._replay[bot_id]
+            self.live_after = buffer[-1]["seq"] if buffer else 0
 
     def _offer(self, event: dict[str, Any]) -> None:
         try:

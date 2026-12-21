@@ -53,7 +53,7 @@ import dev.burooj.cockpitradio.calling.AssistantRole
 import dev.burooj.cockpitradio.calling.CallService
 import dev.burooj.cockpitradio.calling.Calls
 import dev.burooj.cockpitradio.calling.EndedCall
-import dev.burooj.cockpitradio.calling.FeedbackSender
+import dev.burooj.cockpitradio.calling.feedbackSummary
 import dev.burooj.cockpitradio.calling.tapRecord
 import dev.burooj.cockpitradio.feel.FeelStore
 import dev.burooj.cockpitradio.call.WakeListening
@@ -78,7 +78,6 @@ import dev.burooj.cockpitradio.store.scheduleIfPending
 import dev.burooj.cockpitradio.ui.BotChatRoute
 import dev.burooj.cockpitradio.ui.BotListScreen
 import dev.burooj.cockpitradio.ui.CallScreen
-import dev.burooj.cockpitradio.ui.HERMES
 import dev.burooj.cockpitradio.ui.ConversationScreen
 import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.ui.FaceChoices
@@ -199,11 +198,16 @@ private fun Radio(
         }
     }
     val pendingShare by model.pendingShare.collectAsStateWithLifecycle()
+    val delivery = remember { RadioGraph.get(context).feedback }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { delivery?.resume() }
     DisposableEffect(model) {
         // When signal returns, deliver what was queued without waiting for the next retry.
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = model.networkAvailable()
+            override fun onAvailable(network: Network) {
+                model.networkAvailable()
+                delivery?.resume()
+            }
         }
         connectivity.registerDefaultNetworkCallback(callback)
         onDispose { connectivity.unregisterNetworkCallback(callback) }
@@ -287,13 +291,14 @@ private fun Radio(
         }
     }
     endedCall?.takeIf { running == null && it.asksAt(System.currentTimeMillis()) }?.let { ended ->
-        val graph = remember { RadioGraph.get(context) }
-        val sender = remember(graph) { FeedbackSender(graph.backend, graph.scope, log = { android.util.Log.i("RadioFeel", it) }) }
         FeltPrompt(
             botName = ended.botName,
             onFelt = { good ->
-                sender.send(tapRecord(ended, good, System.currentTimeMillis()))
-                Calls.feltAnswered(ended)
+                val now = System.currentTimeMillis()
+                if (Calls.feltAnswered(ended) && ended.asksAt(now)) {
+                    val tap = tapRecord(ended, good, now)
+                    delivery?.send(tap, ended.feedbackPairing)
+                }
             },
             onDismiss = { Calls.feltAnswered(ended) },
             onOpenFeel = {
@@ -331,9 +336,7 @@ private fun Radio(
         val bots by model.bots.collectAsStateWithLifecycle()
         val bot = (bots as? BotsState.Loaded)?.bots?.firstOrNull { it.id == callState.botId }
             ?: Bot(callState.botId, callState.botName, null, null, null, false)
-        // Live mode's picture is Hermes's face (T-289): his own colour and shape when the list carries him.
-        val hermes = (bots as? BotsState.Loaded)?.bots?.firstOrNull { it.id == HERMES.id } ?: HERMES
-        CallScreen(callShown, bot, hermes)
+        CallScreen(callShown, bot)
     } else if (shown == "share" && shareShown != null) {
         // Something was shared to Radio: which bot is it for? (T-223)
         val share = shareShown
@@ -365,7 +368,11 @@ private fun Radio(
             // Stops the wake service when blocked, starts it when allowed again.
             WakeStarter.sync(context, inFront = true)
         }
+        val statuses = delivery?.statuses?.collectAsStateWithLifecycle()?.value.orEmpty()
+        val words = delivery?.words?.collectAsStateWithLifecycle()?.value
+            ?.takeIf { it.markId == statuses.lastOrNull()?.recordId }?.message
         FeelScreen(
+            deliveryStatus = listOfNotNull(feedbackSummary(statuses), words).joinToString(" "),
             settings = feel,
             onChange = { change ->
                 val before = feelStore.current.wakeListening

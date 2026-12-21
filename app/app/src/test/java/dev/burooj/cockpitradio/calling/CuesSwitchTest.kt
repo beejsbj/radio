@@ -10,6 +10,11 @@ import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.Cue
 import dev.burooj.cockpitradio.call.RunEvent
 import dev.burooj.cockpitradio.settings.RadioSettings
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -40,6 +45,24 @@ class CuesSwitchTest {
     private fun freshSettings(): RadioSettings {
         val context: Context = RuntimeEnvironment.getApplication()
         return RadioSettings.create(context.getSharedPreferences("cues_switch_fresh", Context.MODE_PRIVATE).also { it.edit().clear().commit() })
+    }
+
+    @Test
+    fun aMuteBetweenObservationsStillReplacesTheCallsPermit() = runBlocking {
+        val radio = freshSettings()
+        radio.setCuesEnabled(true)
+        val first = checkNotNull(radio.cuePermit())
+        val seen = withTimeout(2_000) {
+            radio.cueChanges.onEach { permit ->
+                if (permit === first) {
+                    // The collector cannot run between the two writes.
+                    radio.setCuesEnabled(false)
+                    radio.setCuesEnabled(true)
+                }
+            }.take(2).toList()
+        }
+        assertEquals(listOf(first, checkNotNull(radio.cuePermit())), seen)
+        assertEquals(true, first.revoked)
     }
 
     // Cues are opt-in (the orchestrator's decision on T-219): a call on a fresh install plays none, and

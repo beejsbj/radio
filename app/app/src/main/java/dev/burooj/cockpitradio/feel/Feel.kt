@@ -38,7 +38,7 @@ data class FeelSettings(
 
 /**
  * The mode switch (T-225; spec story 33). [Auto]: live while the backend can mint a live credential, direct
- * otherwise. [Live]: live, and a cue says so when it can't be. [Direct]: never live, so never paid.
+ * otherwise. [Live]: live when available, with an optional fallback cue. [Direct]: never live, so never paid.
  */
 enum class ModeChoice { Auto, Live, Direct }
 
@@ -163,7 +163,9 @@ object FeelPage {
                 FeelChoice(
                     key = "hands_free",
                     title = "Talking",
-                    help = "Hands-free listens for the whole call and sends each turn when you finish. Push-to-talk listens only while Talk is on.",
+                    help = "Push-to-talk listens only while Talk is on. Hands-free listens throughout. Without a voice print, " +
+                        "asides and other voices can go through. With one in Direct, name the bot or wait up to 4 s per judge check. " +
+                        "The judge may receive your words. If asked, say the name within 10 s for one turn. For several, repeat the request with the name.",
                     options = listOf(true to "Hands-free", false to "Push-to-talk"),
                     read = { it.handsFree },
                     write = { s, v -> s.copy(handsFree = v) },
@@ -190,9 +192,9 @@ object FeelPage {
                 FeelChoice(
                     key = "barge_in",
                     title = "Talking over a reply",
-                    help = "Duck and decide turns the reply down as you speak, then cuts it for \"stop\", \"wait\" or \"hold on\" " +
-                        "and plays on for anything else. Stop at once turns it down as you speak and cuts it once your words are in, " +
-                        "whatever they are, a TV's too. Let it finish plays the reply to the end, as before: saying \"stop\" does nothing.",
+                    help = "Duck and decide turns the reply down while you speak. Say “stop”, “wait” or “hold on” to cut it. " +
+                        "With a voice print, a correction or even an aside can cut it too. A short “mm-hm” usually lets it play on. " +
+                        "Stop at once cuts when your words come in. Without a voice print, even a TV can cut in. Let it finish ignores “stop”.",
                     options = listOf(
                         BargeInStyle.DuckThenJudge to "Duck and decide",
                         BargeInStyle.StopAtOnce to "Stop at once",
@@ -210,10 +212,12 @@ object FeelPage {
                 FeelChoice(
                     key = "wake_listening",
                     title = "Wake phrases",
-                    help = "\"Hey Otto\", \"Hey Radio\" and the other names start a call. Heard on the phone only: no audio leaves it or is kept. " +
-                        "With a headset or the car connected, Radio listens while the phone is locked, and anyone near the microphone can start a call by saying \"Hey Otto\". A call started on a locked phone never answers an approval or a question: those still need the phone. Nor does any call while the phone is locked or its screen has gone dark, except that a spoken no still turns an approval down: unlock it to approve or answer by voice. " +
-                        "Without a headset, under the default setting, it does not touch the microphone. " +
-                        "Always on does the same all day, with Android's microphone indicator on and a cost in battery. Applies at once.",
+                    help = "Radio checks wake phrases on this phone. It never saves or sends that audio. " +
+                        "By default the mic stays off without a headset or car. With either connected, Radio listens even while locked. Anyone near the mic can start a call with “Hey Otto” or “Hey Radio”. " +
+                        "On a call started locked, speech can reach the bot as a message but can’t answer an approval or question. " +
+                        "If you start unlocked and the phone locks or goes dark, you can still deny an approval. Other answers need the phone. After the reading, “no”, “stop”, “cancel” or “don’t” can deny it by mistake. " +
+                        "A lock or dark screen as Radio prepares or reads an approval means you need the phone to approve, even after unlocking. " +
+                        "Always on uses the mic all day, shows Android’s mic indicator and costs battery. Changes apply now.",
                     options = listOf(
                         WakeListening.WithHeadset to "With a headset or the car",
                         WakeListening.Always to "Always on",
@@ -230,11 +234,13 @@ object FeelPage {
                 FeelChoice(
                     key = "mode",
                     title = "Mode",
-                    help = "Live: a fast live voice chats with you, and it's paid for from the prepaid live-voice credit. " +
-                        "It can't pass anything on to the bot yet: for that, use Direct. " +
-                        "Direct: the bot answers in its own voice, recognised and spoken on the phone, at no cost. " +
-                        "Auto: live while the credit lasts, direct otherwise. A call that loses live mode carries on in direct mode, " +
-                        "between turns, with a cue. Applies from the next call.",
+                    help = "Live uses prepaid credit. The Live voice never hands off work. The app does. " +
+                        "Live can sound certain and be wrong. Listen for two rising notes before Radio reads " +
+                        "a verified bot report, even when the bot reports a failure. " +
+                        "Direct uses the bot’s voice on your phone for free. Auto uses Live while credit lasts. " +
+                        "The automatic switch to Direct can be silent. Then unanswered requests can go " +
+                        "to the bot and start work. With a voice print, repeat unplaced requests with the bot’s name. " +
+                        "Changes apply next call.",
                     options = listOf(ModeChoice.Auto to "Auto", ModeChoice.Live to "Live", ModeChoice.Direct to "Direct"),
                     read = { it.mode },
                     write = { s, v -> s.copy(mode = v) },

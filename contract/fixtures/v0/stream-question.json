@@ -19,6 +19,7 @@
         "Evening 5-9",
         "Full day"
       ],
+      "client_message_id": "c1",
       "multi_select": false,
       "question_id": "q_0000000000000001",
       "text": "Which shift should I log today?",

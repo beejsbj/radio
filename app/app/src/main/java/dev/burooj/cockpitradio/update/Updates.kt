@@ -66,8 +66,10 @@ class PreferencesPendingInstall(context: Context) : PendingInstallStore {
 class PreferencesOneTimeHint(context: Context, private val key: String) : OneTimeHint {
     private val prefs = context.getSharedPreferences("updater_hints", Context.MODE_PRIVATE)
 
+    override fun available() = !prefs.getBoolean(key, false)
+
     @Synchronized override fun take(): Boolean {
-        if (prefs.getBoolean(key, false)) return false
+        if (!available()) return false
         prefs.edit().putBoolean(key, true).commit()
         return true
     }

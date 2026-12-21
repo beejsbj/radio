@@ -22,7 +22,7 @@ All copy and labels follow `GLOSSARY.md` (*bot*, *call*, *gate*, *cue*, *live mo
 
 ## Direction 2 — Expressive Pulse (`02-expressive-pulse/`)
 
-**Rationale:** A bold, kinetic Material 3 Expressive direction that pairs deep plum-indigo hero stages (`#221749`) with bright porcelain surfaces (`#FAF7FF`), asymmetrical connected split-buttons (`border-radius` morphing between `18dp` and `6dp`), and a dark floating bottom pill toolbar. Active and pinned bots get tinted M3 Expressive spotlight cards (Otto in violet, Rose in pink, Klaw in blue), while the Call screen splits into an unmistakable upper dark-plum acoustic stage (Hermes speaking + Otto hand-off badge + equalizer bars) and a high-contrast lower transcript sheet with giant driving buttons. On the Feel page, the `"Felt good / Felt off"` scorecard lives right inside the hero header alongside live call timings so tuning feedback is immediate.
+**Rationale:** A bold, kinetic Material 3 Expressive direction that pairs deep plum-indigo hero stages (`#221749`) with bright porcelain surfaces (`#FAF7FF`), asymmetrical connected split-buttons (`border-radius` morphing between `18dp` and `6dp`), and a dark floating bottom pill toolbar. Active and pinned bots get tinted M3 Expressive spotlight cards (Otto in violet, Rose in pink, Klaw in blue), while the Call screen splits into an unmistakable upper dark-plum acoustic stage (Radio speaking + Otto hand-off badge + equalizer bars) and a high-contrast lower transcript sheet with giant driving buttons. On the Feel page, the `"Felt good / Felt off"` scorecard lives right inside the hero header alongside live call timings so tuning feedback is immediate.
 
 | Bot list | Conversation | Call screen | Feel page |
 |---|---|---|---|

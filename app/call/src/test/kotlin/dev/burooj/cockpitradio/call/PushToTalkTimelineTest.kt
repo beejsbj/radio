@@ -102,7 +102,7 @@ class PushToTalkTimelineTest {
 
         // The reply's timing is recorded as the call ends too, cut short by it (T-310).
         val atEnd = call.actions.filter { it.at == 3_000L }.map { it.value }.filterNot { it is CallAction.RecordTiming }
-        assertEquals(listOf(CallAction.StopPlayback, CallAction.EndCall(EndReason.Burooj)), atEnd)
+        assertEquals(listOf(CallAction.StopPlayback(), CallAction.EndCall(EndReason.Burooj)), atEnd)
     }
 
     @Test
@@ -209,18 +209,111 @@ class PushToTalkTimelineTest {
         assertEquals(listOf("Done."), call.speaker.spoken.map { it.text })
     }
 
+    private fun inFlight() = callWithOtto().apply {
+        backend.ignores("otto") // no receipt or run event yet
+        burooj.says("what time is it", fromMs = 1_100, toMs = 1_900)
+        at(1_000) { CallEvent.TalkPressed(it) }
+        at(2_000) { CallEvent.TalkReleased(it) }
+        run(untilMs = 2_900)
+    }
+
     @Test
     fun `a backend restart mid-turn says Otto did not answer`() {
-        val call = callWithOtto()
-        call.backend.ignores("otto")
-        call.burooj.says("what time is it", fromMs = 1_100, toMs = 1_900)
-        call.at(1_000) { CallEvent.TalkPressed(it) }
-        call.at(2_000) { CallEvent.TalkReleased(it) }
+        val call = inFlight()
+        call.at(3_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "old", "call-1-turn-1")) }
         call.at(4_000) { CallEvent.Run(it, RunEvent.BackendRestarted("otto")) }
+        call.at(4_100) { CallEvent.Run(it, RunEvent.BotMessage("otto", "old", "m", "Stale.", true)) }
+        call.at(4_200) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "old", "call-1-turn-1", "success")) }
 
         call.run()
 
         assertEquals(listOf(4_000L), call.actions.filter { it.value is CallAction.NoAnswer }.map { it.at })
+        assertTrue(call.speaker.spoken.isEmpty())
+    }
+
+    @Test
+    fun `a Direct send in flight can start on the restarted backend without a retry`() {
+        val call = inFlight()
+        call.at(4_000) { CallEvent.Run(it, RunEvent.BackendRestarted("otto")) }
+        call.at(4_100) { CallEvent.Run(it, RunEvent.TurnStarted("rose", "other", "call-1-turn-1")) }
+        call.at(4_200) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "other", "someone-else")) }
+        call.at(4_300) { CallEvent.Run(it, RunEvent.BotMessage("otto", "other", "m1", "Unrelated.", true)) }
+        call.at(4_400) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "other", "someone-else", "success")) }
+        // A finish alone must not bind the request in the new epoch.
+        call.at(4_500) { CallEvent.Run(it, RunEvent.BotMessage("otto", "old", "m2", "Stale.", true)) }
+        call.at(4_600) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "old", "call-1-turn-1", "success")) }
+        call.at(5_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "new", "call-1-turn-1")) }
+        call.at(5_100) { CallEvent.Run(it, RunEvent.BotMessage("otto", "new", "m3", "Fresh.", true)) }
+        call.at(5_200) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "new", null, "success")) }
+
+        assertEquals(CallStatus(asking = true), call.run(untilMs = 4_900).engine.status)
+        call.run()
+
+        assertEquals(listOf("Fresh."), call.speaker.spoken.map { it.text })
+        assertEquals(listOf("what time is it", "Fresh."), call.transcript.map { it.text })
+        assertTrue(call.noAnswers().isEmpty())
+        assertEquals(1, call.backend.received.size)
+    }
+
+    @Test
+    fun `a run ID reused after restart cannot inherit a passive reply`() {
+        for (messageAt in listOf(3_900L, 4_100L)) {
+            val call = inFlight()
+            call.at(4_000) { CallEvent.Run(it, RunEvent.BackendRestarted("otto")) }
+            call.at(messageAt) { CallEvent.Run(it, RunEvent.BotMessage("otto", "reused", "m", "Stale.", true)) }
+            call.at(5_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "reused", "call-1-turn-1")) }
+            call.at(5_100) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "reused", null, "success")) }
+            call.run()
+
+            assertEquals(listOf(5_100L), call.actions.filter { it.value is CallAction.NoAnswer }.map { it.at })
+            assertTrue(call.speaker.spoken.isEmpty())
+            assertTrue(call.transcript.none { it.text == "Stale." })
+        }
+    }
+
+    @Test
+    fun `a definitive refusal after restart still ends the Direct wait immediately`() {
+        val call = inFlight()
+        call.at(4_000) { CallEvent.Run(it, RunEvent.BackendRestarted("otto")) }
+        call.at(4_100) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", null, "call-1-turn-1", "failure")) }
+        call.run()
+
+        assertEquals(listOf(4_100L), call.actions.filter { it.value is CallAction.NoAnswer }.map { it.at })
+    }
+
+    @Test
+    fun `restarts never extend the original Direct start window`() {
+        for (tickFirst in listOf(true, false)) {
+            val call = inFlight()
+            val deadline = call.backend.received.single().at + 20_000
+            call.at(4_000) { CallEvent.Run(it, RunEvent.BackendRestarted("otto")) }
+            call.at(deadline - 1) { CallEvent.Run(it, RunEvent.BackendRestarted("otto")) }
+            if (tickFirst) call.at(deadline) { CallEvent.Tick(it) }
+            call.at(deadline) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "late", "call-1-turn-1")) }
+            call.at(deadline + 1) { CallEvent.Run(it, RunEvent.BotMessage("otto", "late", "m", "Too late.", true)) }
+            call.at(deadline + 2) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "late", null, "success")) }
+            call.run()
+
+            assertEquals(listOf(deadline), call.actions.filter { it.value is CallAction.NoAnswer }.map { it.at })
+            assertTrue(call.speaker.spoken.isEmpty())
+            assertEquals(1, call.backend.received.size)
+        }
+    }
+
+    @Test
+    fun `ending while the Direct send is in flight retires it even after a restart`() {
+        val call = inFlight()
+        call.at(4_000) { CallEvent.Run(it, RunEvent.BackendRestarted("otto")) }
+        call.at(4_100) { CallEvent.EndRequested(it) }
+        call.at(4_200) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "new", "call-1-turn-1")) }
+        call.at(4_300) { CallEvent.Run(it, RunEvent.BotMessage("otto", "new", "m", "Too late.", true)) }
+        call.at(4_400) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "new", null, "success")) }
+        call.run()
+
+        assertEquals(1, call.actions.count { it.value == CallAction.EndCall(EndReason.Burooj) })
+        assertTrue(call.noAnswers().isEmpty())
+        assertTrue(call.speaker.spoken.isEmpty())
+        assertEquals(1, call.backend.received.size)
     }
 
     @Test

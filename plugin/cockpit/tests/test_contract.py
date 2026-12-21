@@ -38,10 +38,10 @@ class ScriptedBridge:
         return {"client_message_id": client_message_id, "message_id": client_message_id}
 
 
-def _setup(tmp_path):
+def _setup(tmp_path, **hub_options):
     keys = DeviceKeyStore(tmp_path / "devices.json")
     key = keys.issue("radio-test")
-    hub = EventHub(clock=fixed_clock, epoch=FIXED_EPOCH)
+    hub = EventHub(clock=fixed_clock, epoch=FIXED_EPOCH, **hub_options)
     bridge = ScriptedBridge(hub)
     app = create_app(bridge, keys, hub, heartbeat_seconds=0.2)
     return app, keys, key, hub, bridge
@@ -301,6 +301,62 @@ def test_bad_sends_are_refused_with_reasons(tmp_path):
     assert out["unknown_kind"][0] == 400 and out["unknown_kind"][1]["error"]["code"] == "bad_request"
     assert bridge.sent == []
     check_fixture("unknown-bot.json", out["unknown_bot"][1])
+
+
+def test_live_only_subscription_has_a_replay_point_before_the_first_event(tmp_path):
+    app, _keys, key, hub, _bridge = _setup(tmp_path)
+    hub.publish("otto", contract.STATUS, {"state": "idle"})
+
+    async def during_prepare(request, response):
+        # The stream must already be listening as soon as the headers go out.
+        if request.path.endswith("/otto/events") and not request.query:
+            hub.publish("otto", contract.STATUS, {"state": "working"})
+
+    app.on_response_prepare.append(during_prepare)
+
+    async def go():
+        client = await _client(app)
+        try:
+            base = "/cockpit/v0/bots/otto/events"
+            empty = await client.get("/cockpit/v0/bots/rose/events", headers=auth(key))
+            assert empty.headers.get("X-Cockpit-After") == "0"
+            stream = await client.get(base, headers=auth(key))
+            after = stream.headers.get("X-Cockpit-After")
+            assert after == "1"
+            live, _ = await read_events(stream, 1)
+            again = await client.get(f"{base}?after={after}", headers=auth(key))
+            replay, _ = await read_events(again, 1)
+            assert replay == live and live[0]["seq"] == 2
+        finally:
+            await client.close()
+
+    run(go())
+
+
+def test_radio_declares_eviction_before_replaying_an_apparently_complete_result(tmp_path):
+    app, _keys, key, hub, _bridge = _setup(tmp_path, replay_limit=2)
+    hub.publish("otto", contract.TURN_STARTED, {"turn_id": "a", "client_message_id": "call-handoff-1"})
+    for name, text in [("final", "I couldn't add milk."), ("draft", "Added milk.")]:
+        hub.publish("otto", contract.MESSAGE_COMPLETED,
+                    {"turn_id": "a", "role": "assistant", "message_id": name, "text": text})
+    hub.publish("otto", contract.TURN_COMPLETED, {"turn_id": "a", "client_message_id": "call-handoff-1",
+                                                 "outcome": "success", "outcome_confirmed": True})
+
+    async def go():
+        client = await _client(app)
+        try:
+            base = "/cockpit/v0/bots/otto/events"
+            for after, expected in [(0, "gap"), (1, "gap"), (2, "complete")]:
+                stream = await client.get(f"{base}?after={after}", headers=auth(key))
+                assert stream.headers.get("X-Cockpit-Replay") == expected
+                events, _ = await read_events(stream, 2)
+                assert [e["seq"] for e in events] == [3, 4]
+            rose = await client.get("/cockpit/v0/bots/rose/events?after=0", headers=auth(key))
+            assert rose.headers.get("X-Cockpit-Replay") == "complete"
+        finally:
+            await client.close()
+
+    run(go())
 
 
 def test_a_reconnecting_client_gets_what_it_missed_and_heartbeats_keep_the_stream_open(tmp_path):

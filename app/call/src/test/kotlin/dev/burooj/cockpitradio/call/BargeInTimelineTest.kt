@@ -17,7 +17,7 @@ class BargeInTimelineTest {
     private val roster = listOf(otto)
 
     /** The plugin answered 503 `no_judge`: its chain is off, the default. */
-    private val chainOff = Judge { throw IllegalStateException("no_judge") }
+    private val chainOff = Judge { throw JudgeOff() } // as PluginJudge throws it for no_judge
 
     private val long = "Monday is sunny and warm, Tuesday brings light rain in the afternoon, and the rest of the week stays mild and dry."
 
@@ -26,12 +26,13 @@ class BargeInTimelineTest {
         style: BargeInStyle = BargeInStyle.DuckThenJudge,
         judge: Judge = chainOff,
         reply: String = long,
+        startedLocked: Boolean = true,
     ) = CallTimeline(CallEngine("call-1")).apply {
         this.judge = FallbackJudge(judge)
         burooj.handsFree = true
         burooj.checksVoice = enrolled
         val settings = CallSettings(handsFree = true, gateQuietMs = 10_000, bargeIn = style)
-        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster = roster, ownVoice = enrolled) }
+        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster = roster, ownVoice = enrolled, startedLocked = startedLocked) }
         ticks(untilMs = 40_000)
         backend.answers("otto", reply)
         // Sent at 3.05 s; the reply is in at 4.27 s and its audio starts at 4.57 s.
@@ -164,14 +165,15 @@ class BargeInTimelineTest {
         }
         val call = call(judge = slow)
         call.judgeLatencyMs = 6_000
-        // The first turn's watch also runs out (at 7.05 s), so the reply plays from 7.35 s to about 14.2 s.
-        call.burooj.says("stop", fromMs = 8_000, toMs = 8_400)
+        // Under Admission.Isolated (T-312) the first turn waits out its verdict: at 7.05 s the 4 s limit passes, and
+        // before the call knows the judge is on that lets it go. Its reply plays from about 8.57 s to about 15.4 s.
+        call.burooj.says("stop", fromMs = 9_000, toMs = 9_400)
 
         call.run(untilMs = 30_000)
 
-        // Its segment is in at 8.95 s; at 12.95 s the rules say "stop", before the chain's "mm-hm" would come.
-        assertEquals(listOf(8_000L to true), call.speaker.volume)
-        assertEquals(listOf(12_950L), call.speaker.stoppedAt)
+        // Its segment is in at 9.95 s; at 13.95 s the rules say "stop", before the chain's "mm-hm" would come.
+        assertEquals(listOf(9_000L to true), call.speaker.volume)
+        assertEquals(listOf(13_950L), call.speaker.stoppedAt)
         assertEquals(listOf("what's the weather this week"), call.sent())
     }
 
@@ -484,6 +486,59 @@ class BargeInTimelineTest {
         assertEquals(listOf("what's the weather this week", "and tomorrow", "what about Friday"), call.sent())
     }
 
+    private fun replyWithCardQueued(locked: Boolean) = call(startedLocked = locked).apply {
+        at(5_500) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "a_1", "start a timer")) }
+        burooj.says("stop", fromMs = 6_000, toMs = 6_300)
+    }
+
+    private fun CallTimeline.cardSpeechAt(prompt: String) = actions.single {
+        (it.value as? CallAction.Speak)?.text == "Otto wants to start a timer. $prompt"
+    }.at
+
+    @Test
+    fun `a stop over a reply holds the queued card for ten seconds`() {
+        val call = replyWithCardQueued(locked = false).run(untilMs = 30_000)
+
+        assertEquals(long, call.speaker.spoken.first().text)
+        assertEquals(listOf(7_250L), call.speaker.stoppedAt)
+        assertEquals(17_250L, call.cardSpeechAt("Yes or no?"))
+        assertEquals(listOf("what's the weather this week"), call.sent())
+        assertTrue(call.backend.cardAnswers.isEmpty())
+    }
+
+    @Test
+    fun `a named request while an aside is held renews the queued card hold without answering it`() {
+        val call = CallTimeline(CallEngine("call-1")).apply {
+            judge = FallbackJudge(chain = null)
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            val settings = CallSettings(handsFree = true, withoutJudge = WithoutJudge.NameOnly)
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster, ownVoice = true, startedLocked = false) }
+            backend.answers("otto", long)
+            burooj.says("Otto, check the weather", 1_000, 2_500)
+            at(5_500) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "a_1", "start a timer")) }
+            burooj.says("stop", 6_000, 6_300)
+            burooj.says("pass the salt", 9_000, 9_500)
+            burooj.says("Otto, check Friday", 14_000, 15_000)
+            ticks(untilMs = 30_000)
+        }.run(untilMs = 30_000)
+
+        assertEquals(listOf("Otto, check the weather", "Otto, check Friday"), call.sent())
+        assertTrue(call.backend.cardAnswers.isEmpty())
+        assertEquals(25_550L, call.cardSpeechAt("Yes or no?"))
+    }
+
+    @Test
+    fun `turns after stopping a reply renew the queued card hold only up to one minute`() {
+        val call = replyWithCardQueued(locked = true)
+        for (from in 12_000L..60_000L step 8_000L)
+            call.burooj.says("what about Friday", fromMs = from, toMs = from + 1_200)
+
+        call.run(untilMs = 80_000)
+
+        assertEquals(67_250L, call.cardSpeechAt("Approve it on the phone."))
+    }
+
     @Test
     fun `after a stop, the next queued reply waits for a gap`() {
         // Item 7: he stopped one reply; the one queued behind it doesn't start the moment it is cut.
@@ -517,6 +572,37 @@ class BargeInTimelineTest {
     }
 
     @Test
+    fun `two replies queued behind the one he stops keep their order across ticks`() {
+        // A tick that moves a held reply to the back would swap the two on every tick.
+        for (extraTick in listOf(false, true)) {
+            val call = CallTimeline(CallEngine("call-1")).apply {
+                judge = FallbackJudge(chain = null)
+                burooj.handsFree = true
+                burooj.checksVoice = true
+                val settings = CallSettings(handsFree = true, cues = false)
+                at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster,
+                    ownVoice = true, startedLocked = true, protectDirect = true) }
+                backend.answers("otto", long, afterMs = 5_000)
+                backend.answers("otto", "Tuesday is wet.", afterMs = 4_500)
+                backend.answers("otto", "Wednesday is dry.", afterMs = 3_500)
+                burooj.says("Otto, what about Monday", 1_000, 1_600)
+                burooj.says("Otto, what about Tuesday", 3_000, 3_600)
+                burooj.says("Otto, what about Wednesday", 5_000, 5_600)
+                burooj.says("stop", 10_500, 10_850)
+                ticks(untilMs = 28_000)
+                if (extraTick) at(15_500) { CallEvent.Tick(it) }
+            }.run(untilMs = 28_000)
+
+            val cut = call.speaker.stoppedAt.single()
+            val completed = call.events.filterIsInstance<CallEvent.Run>().count { it.at < cut && it.event is RunEvent.TurnCompleted }
+            assertEquals("both other answers arrived before the cut", 3, completed)
+            assertEquals("extra tick: $extraTick", listOf(long, "Tuesday is wet.", "Wednesday is dry."), call.speaker.spoken.map { it.text })
+            val due = cut + StopHold.HOLD_MS
+            assertTrue(call.speaker.spoken[1].at in due..(due + 1_500))
+        }
+    }
+
+    @Test
     fun `after a stop, a held reply waits for a turn he began inside the hold, and a reply to that turn plays as usual`() {
         // Round 1, B1: he stops, pauses to think, and starts a sentence just before the hold runs out. The reply held
         // by the stop waits for him to finish, then for the hold his turn renews; the reply to his new turn plays at once.
@@ -535,7 +621,8 @@ class BargeInTimelineTest {
         val answer = call.speaker.spoken.single { it.text.startsWith("Saturday") }.at
         assertTrue("the reply to his new turn plays as usual: sent at $sent, began at $answer", answer in (sent + 1_200)..(sent + 2_000))
         val held = call.speaker.spoken.single { it.text.startsWith("And tomorrow") }.at
-        assertTrue("the held reply began at $held, his turn ended at 22000 and was sent at $sent", held >= sent + StopHold.HOLD_MS)
+        val due = sent + StopHold.HOLD_MS
+        assertTrue("the held reply was due at $due and began at $held", held in due..(due + 1_500))
     }
 
     @Test
@@ -572,6 +659,7 @@ class BargeInTimelineTest {
         val line = call.transcript.single { it.text.startsWith("And tomorrow") }
         assertEquals(12_000L, line.at)
         assertEquals(Speaker.Bot("otto"), line.speaker)
+        assertEquals("an unplayed reply cannot supply feedback words", null, line.turnId)
     }
 
     @Test
@@ -602,7 +690,7 @@ class BargeInTimelineTest {
         ticks(untilMs = 120_000)
     }
 
-    /** The call switches to push-to-talk at [atMs], and Burooj holds Talk down from [pressMs] to [releaseMs], saying nothing. */
+    /** The call switches to push-to-talk at [atMs], and Burooj holds Talk down from [pressMs] to [releaseMs]. */
     private fun CallTimeline.talkDown(atMs: Long, pressMs: Long, releaseMs: Long) {
         at(atMs) {
             burooj.handsFree = false
@@ -613,6 +701,23 @@ class BargeInTimelineTest {
     }
 
     private fun CallTimeline.heldReplyAt(): Long = speaker.spoken.single { it.text.startsWith("And tomorrow") }.at
+
+    @Test
+    fun `a spoken turn begun with Talk during a stop hold renews it even when Talk comes up later`() {
+        val call = stoppedWithAReplyHeld()
+        call.talkDown(atMs = 8_000, pressMs = 16_000, releaseMs = 19_000)
+        // Script these words after switching modes so the hands-free gate doesn't also report them.
+        call.run(untilMs = 9_000)
+        call.burooj.says("Otto, what about Saturday", 16_250, 18_750)
+        call.run(untilMs = 40_000)
+
+        val original = call.speaker.stoppedAt.single() + StopHold.HOLD_MS
+        assertTrue("Talk straddles the hold ending at $original", 16_000 < original && original < 19_000)
+        val sent = call.backend.received.single { it.text == "Otto, what about Saturday" }.at
+        val due = sent + StopHold.HOLD_MS
+        val held = call.heldReplyAt()
+        assertTrue("the old reply was due at $due and began at $held", held in due..(due + 1_500))
+    }
 
     @Test
     fun `a reply held by a stop and by Talk waits for Talk, when Talk is down longer`() {
@@ -667,5 +772,66 @@ class BargeInTimelineTest {
         assertTrue("the minute came while Talk was down (cut at $cut)", cut + StopHold.CAP_MS < 75_000)
         val next = call.heldReplyAt()
         assertTrue("began at $next; Talk was down until 75000", next in 75_000L..78_000L)
+    }
+
+    // Same minute cap as B1, with only the wakes the engine asks for. The last
+    // completed turn renews the hold to 63.75 s, short of the 67.25 s cap.
+    private fun noPollCapCall(card: Boolean = false, protectDirect: Boolean = true) =
+        CallTimeline(CallEngine("cap-wake")).apply {
+            judge = FallbackJudge(chain = null)
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            val settings = CallSettings(handsFree = true, gateQuietMs = 10_000, cues = false)
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster,
+                ownVoice = true, startedLocked = true, protectDirect = protectDirect) }
+            backend.answers("otto", long)
+            burooj.says("Otto, what's the weather this week", 1_000, 2_500)
+            if (card) {
+                at(5_500) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "a_1", "start a timer")) }
+            } else {
+                backend.answers("otto", "And tomorrow stays mild and dry.")
+                burooj.says("Otto, what about tomorrow", 3_100, 3_600)
+            }
+            burooj.says("stop", 6_000, 6_300)
+            for (from in 12_000L..52_000L step 8_000L)
+                burooj.says("Otto, what's on my list", from, from + 1_200)
+        }
+
+    @Test fun capWakeReleasesHeldReplyOnceDuringAnUnfinishedTurn() {
+        val call = noPollCapCall()
+        call.burooj.says("Otto, what about the rest of the week", 60_000, 80_000)
+        call.run(untilMs = 65_000)
+        val cap = call.speaker.stoppedAt.single() + StopHold.CAP_MS
+        assertTrue(call.events.any { it is CallEvent.Tick && it.at == 63_750L })
+        assertEquals(listOf(long), call.speaker.spoken.map { it.text })
+
+        call.run(untilMs = 85_000)
+        assertEquals("the held reply starts once at the cap, before the caller finishes",
+            listOf(cap + call.speaker.firstAudioMs),
+            call.speaker.spoken.filter { it.text.startsWith("And tomorrow") }.map { it.at })
+        assertTrue(call.events.any { it is CallEvent.Tick && it.at == cap })
+    }
+
+    @Test fun capWakeLeavesCardUntilQuiet() {
+        val call = noPollCapCall(card = true)
+        // Move the deadline all the way to the cap so the card faces a real wake.
+        call.burooj.says("Otto, what about Friday", 58_000, 59_200)
+        call.burooj.says("Otto, what about the rest of the week", 60_000, 80_000)
+        call.run(untilMs = 85_000)
+        val cap = call.speaker.stoppedAt.single() + StopHold.CAP_MS
+        assertTrue(call.events.any { it is CallEvent.Tick && it.at == cap })
+        assertTrue(call.cardSpeechAt("Approve it on the phone.") >= 80_000L)
+        assertTrue(call.backend.cardAnswers.isEmpty())
+    }
+
+    @Test fun capWakeRespectsHeldTalk() {
+        // Protected Direct keeps hands-free on. Use a call that can switch to Talk.
+        val call = noPollCapCall(protectDirect = false)
+        call.burooj.says("Otto, what about Friday", 58_000, 59_200)
+        call.talkDown(atMs = 61_000, pressMs = 62_000, releaseMs = 75_000)
+        call.run(untilMs = 80_000)
+        val cap = call.speaker.stoppedAt.single() + StopHold.CAP_MS
+        assertTrue(call.events.any { it is CallEvent.Tick && it.at == cap })
+        assertEquals(75_000L + call.burooj.sttMs + call.speaker.firstAudioMs, call.heldReplyAt())
     }
 }

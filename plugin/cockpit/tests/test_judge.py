@@ -93,6 +93,16 @@ def test_a_low_confidence_answer_is_returned_as_it_is_not_retried_elsewhere():
     assert verdict.attempts == []
 
 
+def test_an_exact_addressing_tie_is_not_permission_even_for_a_confident_name():
+    for name in ("nobody", "rose"):
+        provider = FakeProvider("scripted", answers=says(name, confidence=1.0, to_a_bot=0.5))
+        spare = FakeProvider("unused", answers=says("otto"))
+        verdict = ask(judge.JudgeChain([provider, spare]), transcript="check the blue parcel")
+        assert verdict.addressed_to_bot is False
+        assert verdict.confidence == 1.0
+        assert len(provider.calls) == 1 and not spare.calls
+
+
 def test_an_answer_naming_no_bot_means_the_call_stays_where_it_is():
     verdict = ask(judge.JudgeChain([FakeProvider("jev", answers=says("nobody"))]), "tell Rose's sister I'm late")
     assert verdict.bot is None
@@ -289,10 +299,13 @@ def test_the_endpoint_without_a_chain_at_all_says_no_judge(tmp_path):
     assert (status, body["error"]["code"]) == (503, "no_judge")
 
 
-def test_the_endpoint_when_every_provider_fails_says_no_judge(tmp_path):
+def test_the_endpoint_when_every_provider_fails_says_judge_failed(tmp_path):
+    # T-312: a chain that is on but failed this time is not one that is off. The phone holds a line that calls no bot
+    # by name when the judge failed, and asks again next line; with the chain off it stops asking.
     chain = judge.JudgeChain([FakeProvider("jev", fails="UNREACHABLE")])
     status, body = call_judge(tmp_path, chain, {"transcript": "Rose, what's for dinner", "current_bot": "otto"})
-    assert (status, body["error"]["code"]) == (503, "no_judge")
+    assert (status, body["error"]["code"]) == (503, "judge_failed")
+    check_fixture("judge-failed.json", body)
 
 
 def test_with_the_chain_off_the_endpoint_does_not_ask_hermes_for_its_bots(tmp_path):
