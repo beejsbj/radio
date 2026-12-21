@@ -27,7 +27,8 @@ package dev.burooj.cockpitradio.call
  * in a turn. Done: that turn's reply is ready, if Working was cued. Switching: the judge says
  * Burooj addressed another bot of the call's roster (T-215 owns the rest of that rule). Needs a
  * yes or no: the bot asks for an approval. Switching to direct mode: live mode lost (T-225 owns
- * the rest of that rule). No signal: the network went, or a turn got no answer. With
+ * the rest of that rule). A Direct send that goes quiet may have reached the bot. Distinguish
+ * that from a lost connection or a refusal before sending (T-309). With
  * [CallSettings.cues] off none is emitted.
  *
  * Hands-free calls (T-213, [CallSettings.handsFree]): the gate opens when the call starts, and
@@ -2894,7 +2895,7 @@ class CallEngine(
                     if (turn.needsDirectStart) {
                         // A start can race the next tick. A pending stop still needs its target.
                         if (turn.startExpired(event.at) && !awaitingCorrection(client, event.at) &&
-                            corrections.of(client) == null) return noAnswer(event.at, client)
+                            corrections.of(client) == null) return unansweredRun(event.at, client, turn)
                         earlyMessages.remove(key)
                         turn.needsDirectStart = false
                     }
@@ -3358,7 +3359,13 @@ class CallEngine(
 
     /** Silence cannot prove failure, even after a receipt. Wait for matching evidence without resending. */
     private fun unansweredRun(at: Long, client: String, turn: SentTurn): List<CallAction> {
-        if (!turn.handOff) return noAnswer(at, client)
+        if (!turn.handOff) {
+            // The POST can outlast the start window. Only a request still waiting for the
+            // first stream can be withdrawn here. Corrections have their own delivery reports.
+            val uncertain = corrections.of(client) == null && client !in queuedChanges &&
+                (turn.backendId != null || !withdrawUnsentDirect(client))
+            return noAnswer(at, client, if (uncertain) MissingResult.Unconfirmed else MissingResult.Failed)
+        }
         if (turn.warned) return emptyList()
         // Leave the run open to evidence while its warning waits behind the card or Talk.
         return queueReply(at, client)
@@ -3412,8 +3419,8 @@ class CallEngine(
             val noAnswer = it.copy(outcome = TimingOutcome.NoAnswer)
             if (verdicts.watching(client)) heldTimings[client] = noAnswer else actions += CallAction.RecordTiming(noAnswer)
         }
-        // Burooj hears no signal, unless he already has: the network going is what he was told.
-        if (!offline && !quiet) actions += cue(Cue.NoSignal)
+        // No second cue for a lost connection. A warning is never the first audio of a reply.
+        if (!offline && !quiet) actions += cue(if (result == MissingResult.Unconfirmed) Cue.DeliveryUncertain else Cue.NoSignal)
         return actions + nextHandOff(at, to)
     }
 

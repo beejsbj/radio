@@ -26,6 +26,7 @@ object CueCatalog {
         Cue.NeedsYesOrNo -> "needs-yes-or-no"
         Cue.SwitchedToDirect -> "switched-to-direct"
         Cue.NoSignal -> "no-signal"
+        Cue.DeliveryUncertain -> "delivery-uncertain"
         Cue.WhoFor -> "who-for"
         Cue.RepeatRequest -> "repeat-request"
     }

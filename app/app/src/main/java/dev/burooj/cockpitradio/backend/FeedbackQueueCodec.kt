@@ -43,7 +43,7 @@ object FeedbackQueueCodec {
     // Include the Direct aside guard's two prompts so a guarded turn keeps its T-310 timings.
     private val CUES = setOf(
         "heard_you", "working", "done", "switching", "needs_yes_or_no", "switched_to_direct", "no_signal",
-        "who_for", "repeat_request",
+        "who_for", "repeat_request", "delivery_uncertain",
     )
     private val MEASURES = setOf("speech_end", "bot_start", "bot_done", "speak", "answer", "playback_end", "stalls")
     private val CAUSES = setOf("not_reported", "no_answer", "unspoken", "call_ended")

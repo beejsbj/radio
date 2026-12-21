@@ -50,9 +50,9 @@ class FeedbackQueueCodecTest {
         }
     }
 
-    @Test fun directAdmissionCuesSurviveRestartWithoutOpeningTheQueueToFreeText() {
+    @Test fun directCuesSurviveRestartWithoutOpeningTheQueueToFreeText() {
         val direct = settings + mapOf("admission" to "isolated", "without_judge" to "name_while_busy")
-        for (name in listOf("who_for", "repeat_request")) {
+        for (name in listOf("who_for", "repeat_request", "delivery_uncertain")) {
             val record = timings(cue = name).copy(settings = direct)
             assertEquals(record, FeedbackQueueCodec.accept(record))
             val disk = FeedbackQueueCodec.encode(Stored.Pending(record, 1_000L, false))

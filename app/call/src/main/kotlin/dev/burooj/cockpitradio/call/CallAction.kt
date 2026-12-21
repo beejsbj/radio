@@ -143,7 +143,7 @@ sealed interface CallAction {
     /**
      * The bot did not answer [clientTurnId]: its turn failed or was cancelled, ended with nothing
      * to say, could not be sent, was lost to a backend restart, or went unanswered too long. The
-     * call carries on; Burooj can ask again. Burooj hears it as [Cue.NoSignal] (T-219).
+     * call carries on. An unanswered send may still have reached the bot ([Cue.DeliveryUncertain]).
      */
     data class NoAnswer(val bot: CallBot, val clientTurnId: String) : CallAction
 
@@ -210,9 +210,10 @@ sealed interface Speaker {
 
 /**
  * What Burooj can hear without looking (T-219): "heard you", "working", "done", "switching to
- * <bot>", "needs a yes or no", "switching to direct mode", "no signal" and the two admission prompts (T-312).
+ * <bot>", "needs a yes or no", "switching to direct mode", "no signal", the two admission prompts
+ * (T-312) and a warning when delivery is uncertain (T-309).
  */
-enum class Cue { HeardYou, Working, Done, Switching, NeedsYesOrNo, SwitchedToDirect, NoSignal, WhoFor, RepeatRequest }
+enum class Cue { HeardYou, Working, Done, Switching, NeedsYesOrNo, SwitchedToDirect, NoSignal, WhoFor, RepeatRequest, DeliveryUncertain }
 
 /** The words Hermes says for this cue (T-219); [botName] is who "switching to" names. */
 fun Cue.phrase(botName: String? = null): String = when (this) {
@@ -223,6 +224,7 @@ fun Cue.phrase(botName: String? = null): String = when (this) {
     Cue.NeedsYesOrNo -> "Needs a yes or no."
     Cue.SwitchedToDirect -> "Switching to direct mode."
     Cue.NoSignal -> "No signal."
+    Cue.DeliveryUncertain -> "Your request may have gone through."
     // T-312: a line held back because nothing said it was for a bot. A bot's name sends it.
     Cue.WhoFor -> "Who was that for?"
     Cue.RepeatRequest -> "Please repeat the request with the bot’s name."

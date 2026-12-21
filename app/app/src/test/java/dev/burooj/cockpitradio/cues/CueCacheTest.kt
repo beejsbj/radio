@@ -43,7 +43,7 @@ class CueCacheTest {
         val specs = CueCatalog.specs(bots)
 
         assertEquals(
-            setOf("heard-you", "working", "done", "needs-yes-or-no", "switched-to-direct", "no-signal", "who-for", "repeat-request", "switching-otto", "switching-rose"),
+            setOf("heard-you", "working", "done", "needs-yes-or-no", "switched-to-direct", "no-signal", "who-for", "repeat-request", "switching-otto", "switching-rose", "delivery-uncertain"),
             specs.map { it.key }.toSet(),
         )
         assertEquals("Switching to Rose.", specs.single { it.key == "switching-rose" }.text)

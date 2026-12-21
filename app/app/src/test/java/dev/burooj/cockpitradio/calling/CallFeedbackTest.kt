@@ -288,6 +288,7 @@ class CallFeedbackTest {
         val names = Cue.entries.map { CallFeedback.cueName(it) }
         assertEquals("who_for", CallFeedback.cueName(Cue.WhoFor))
         assertEquals("repeat_request", CallFeedback.cueName(Cue.RepeatRequest))
+        assertEquals("delivery_uncertain", CallFeedback.cueName(Cue.DeliveryUncertain))
         assertEquals(Cue.entries.size, names.toSet().size)
         names.forEach { assertTrue(it, it.matches(Regex("[a-z]+(_[a-z]+)*"))) }
     }

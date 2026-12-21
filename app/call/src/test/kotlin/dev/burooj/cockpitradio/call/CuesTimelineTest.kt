@@ -75,6 +75,13 @@ class CuesTimelineTest {
         run()
     }
 
+    private fun noReceipt() = handsFreeCall().apply {
+        backend.ignores("otto")
+        burooj.says("set a timer", fromMs = 1_000, toMs = 2_000)
+        ticks(untilMs = 60_000)
+        run(untilMs = 23_000)
+    }
+
     /** T-312: a voice enrolled and the judge's chain off, so a line that calls no bot by name has no authority. It is
      *  held on the phone, and Radio asks who it was for. */
     private fun whoFor(several: Boolean = false) = CallTimeline(CallEngine("call-1")).apply {
@@ -105,6 +112,7 @@ class CuesTimelineTest {
         Cue.NeedsYesOrNo to ::needsYesOrNo,
         Cue.SwitchedToDirect to ::switchedToDirect,
         Cue.NoSignal to ::noSignal,
+        Cue.DeliveryUncertain to ::noReceipt,
         Cue.WhoFor to { whoFor() },
         Cue.RepeatRequest to { whoFor(several = true) },
     )
@@ -236,7 +244,7 @@ class CuesTimelineTest {
     }
 
     @Test
-    fun `a turn the bot does not answer plays no signal, but not twice after the network already went`() {
+    fun `a refused send plays no signal, but not twice after the network already went`() {
         val unreachable = call().apply {
             backend.refuses("otto")
             askOtto()
@@ -251,6 +259,92 @@ class CuesTimelineTest {
             run()
         }
         assertEquals(listOf(Cue.NoSignal, Cue.HeardYou), offlineFirst.cueNames())
+    }
+
+    @Test
+    fun `a missing Direct answer sounds different from a lost connection and is never counted as an answer`() {
+        val call = noReceipt()
+        val warning = call.cues().single { it.at == 23_000L }.value.cue
+        assertTrue("An unanswered send can still have reached the bot: ${warning.phrase()}", warning != Cue.NoSignal)
+        assertEquals(listOf(Cue.HeardYou, Cue.DeliveryUncertain), call.cueNames())
+        val timing = call.actions.mapNotNull { (it.value as? CallAction.RecordTiming)?.timing }.single()
+        assertEquals(TimingOutcome.NoAnswer, timing.outcome)
+        assertEquals(null, timing.firstAudioAt)
+        assertTrue(call.speaker.spoken.isEmpty())
+        assertEquals(listOf("set a timer"), call.transcript.map { it.text })
+    }
+
+    @Test
+    fun `a withheld send is withdrawn at the deadline without a delivery warning`() {
+        val waiting = mutableSetOf<String>()
+        val engine = CallEngine("call-1", withdrawUnsentDirect = waiting::remove)
+        val events = listOf(
+            CallEvent.CallStarted(0, otto, CallMode.Direct),
+            CallEvent.TalkPressed(1_000),
+            CallEvent.SpeechSegment(1_900, 1_100, 1_800, "set a timer"),
+            CallEvent.TalkReleased(2_000),
+            CallEvent.EndOfTurn(2_250),
+        )
+        waiting += events.flatMap(engine::handle).filterIsInstance<CallAction.SendVoiceTurn>().single().clientTurnId
+        val end = engine.handle(CallEvent.Tick(22_250))
+        assertEquals(1, end.filterIsInstance<CallAction.NoAnswer>().size)
+        assertEquals(listOf(Cue.NoSignal), end.filterIsInstance<CallAction.PlayCue>().map { it.cue })
+        assertTrue(waiting.isEmpty())
+    }
+
+    @Test
+    fun `a late or duplicate reply cannot repeat the warning or speak after no answer`() {
+        val call = noReceipt()
+        call.at(23_100) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "late", "call-1-turn-1")) }
+        call.at(23_200) { CallEvent.Run(it, RunEvent.BotMessage("otto", "late", "m", "Done.", true)) }
+        for (at in listOf(23_300L, 23_400L)) {
+            call.at(at) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "late", "call-1-turn-1", "success")) }
+        }
+        call.run()
+
+        assertEquals(listOf(Cue.HeardYou, Cue.DeliveryUncertain), call.cueNames())
+        assertEquals(1, call.backend.received.size)
+        assertTrue(call.speaker.spoken.isEmpty())
+    }
+
+    @Test
+    fun `an answer before the deadline, a lost connection and muted cues never warn of uncertain delivery`() {
+        for (case in listOf("reply", "offline", "muted")) {
+            val call = call(settings = CallSettings(cues = case != "muted")).apply {
+                backend.ignores("otto")
+                askOtto()
+                if (case == "offline") at(500) { CallEvent.Connectivity(it, online = false) }
+                if (case == "reply") {
+                    at(22_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "r", "call-1-turn-1")) }
+                    at(22_300) { CallEvent.Run(it, RunEvent.BotMessage("otto", "r", "m", "Here.", true)) }
+                    at(22_400) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "r", null, "success")) }
+                }
+                ticks(untilMs = 60_000)
+                run()
+            }
+            assertEquals(case, if (case == "reply") listOf("Here.") else emptyList(), call.speaker.spoken.map { it.text })
+            assertEquals(case, when (case) {
+                "reply" -> listOf(Cue.HeardYou)
+                "offline" -> listOf(Cue.NoSignal, Cue.HeardYou)
+                else -> emptyList()
+            }, call.cueNames())
+        }
+    }
+
+    @Test
+    fun `an echoed warning cannot start another request or swallow real speech over the cue`() {
+        for (extra in listOf("", " what time is it")) {
+            val call = noReceipt()
+            val heard = Cue.DeliveryUncertain.phrase() + extra
+            call.burooj.stretch(heard, 23_160, 23_800).forEach { (at, make) -> call.at(at, make) }
+            call.backend.answers("otto", "Three.")
+            call.run()
+
+            val words = listOf("set a timer") + listOfNotNull(extra.trim().takeIf { it.isNotEmpty() })
+            assertEquals(words, call.backend.received.map { it.text })
+            assertEquals(1, call.cueNames().count { it == Cue.DeliveryUncertain })
+            assertTrue(call.transcript.none { Cue.DeliveryUncertain.phrase() in it.text })
+        }
     }
 
     // -- the cues switch -----------------------------------------------------------------------
@@ -791,7 +885,7 @@ class CuesTimelineTest {
     }
 
     @Test
-    fun `S3b a leak does not chain through no signal when the backend never answers`() {
+    fun `S3b a leak does not chain through an uncertain delivery cue when the backend never answers`() {
         val call = handsFreeCall().apply {
             leak = "you"
             repeat(40) { backend.ignores("otto") }
@@ -800,8 +894,8 @@ class CuesTimelineTest {
             run(untilMs = 300_000)
         }
 
-        val noSignals = call.cueNames().count { it == Cue.NoSignal }
-        assertTrue("no signal cues: $noSignals, turns sent: ${call.backend.received.size}", noSignals <= 2 && call.backend.received.size <= 3)
+        assertEquals(1, call.cueNames().count { it == Cue.DeliveryUncertain })
+        assertTrue("turns sent: ${call.backend.received.size}", call.backend.received.size <= 3)
     }
 
     @Test
