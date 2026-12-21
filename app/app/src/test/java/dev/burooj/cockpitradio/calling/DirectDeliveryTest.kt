@@ -1,13 +1,23 @@
 package dev.burooj.cockpitradio.calling
 
+import android.os.Looper
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
+import dev.burooj.cockpitradio.backend.ConversationEvent
+import dev.burooj.cockpitradio.backend.FakeBackend
 import dev.burooj.cockpitradio.backend.SendReceipt
+import dev.burooj.cockpitradio.backend.StreamCursor
 import dev.burooj.cockpitradio.call.CallEngine
 import dev.burooj.cockpitradio.call.CallSettings
+import dev.burooj.cockpitradio.call.FallbackJudge
+import dev.burooj.cockpitradio.call.Judge
+import dev.burooj.cockpitradio.call.JudgeQuestion
 import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.voice.TaggedPrinter
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,18 +26,166 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
+import org.robolectric.shadows.ShadowToast
 import java.time.Duration
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 /** T-457. A Direct send's HTTP result can disagree with what reaches the bot. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class DirectDeliveryTest {
-    private val call = CallRuntimeHarness()
+    private val call = CallRuntimeHarness(backend = FakeBackend(
+        """{"contract":"v0","bots":[{"id":"otto","name":"Otto"},{"id":"rose","name":"Rose"}]}""",
+        null, stayOpen = true,
+    ))
     private val state get() = call.runtime.state.value
 
     @After fun tearDown() = call.close()
+
+    // A first subscription sees only events published after registration. Rose finishes immediately
+    // and loses the receipt. A POST that beats registration loses the whole reply, including its start.
+    private inner class FastRose(val answer: Boolean = true, val legacy: Boolean = false) : Backend by call.backend {
+        val opening = CompletableDeferred<Unit>()
+        val register = CompletableDeferred<Unit>()
+        val posts = LinkedBlockingQueue<String>()
+        private val replies = Channel<ConversationEvent>(Channel.UNLIMITED)
+        @Volatile private var registered = false
+
+        override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> {
+            if (botId != "rose") return call.backend.events(botId, after)
+            return flow {
+                if (legacy) emit(ConversationEvent.StreamOpened(0, botId, "first", false, resumable = false))
+                opening.complete(Unit)
+                register.await()
+                registered = true
+                if (legacy) emit(ConversationEvent.Working(1, botId, false))
+                else emit(ConversationEvent.StreamOpened(1, botId, "first", false))
+                for (event in replies) emit(event)
+            }
+        }
+
+        override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt {
+            posts.add(botId)
+            val canHear = registered
+            val receipt = call.backend.sendVoiceTurn(botId, transcript, clientMessageId)
+            if (botId != "rose") return receipt
+            if (canHear && answer) {
+                replies.send(ConversationEvent.TurnStarted(2, botId, "run", clientMessageId))
+                replies.send(ConversationEvent.BotText(3, botId, "reply", "run", "Sunny.", true))
+                replies.send(ConversationEvent.TurnCompleted(4, botId, "run", "success"))
+            }
+            throw BackendException.Http(503, "lost receipt")
+        }
+    }
+
+    private fun switchToRose(
+        rose: FastRose, judge: Judge = FallbackJudge(null), request: String = "Rose, what is the forecast",
+    ) {
+        call.start(gateway = rose, judge = judge, ownVoice = TaggedPrinter.profile)
+        call.waitFor("both bots in the roster") { "rose" in state.botNames }
+        call.says(request, OwnVoice.Burooj)
+        call.waitFor("Rose's first stream is opening") {
+            rose.opening.isCompleted && state.botId == "rose" && state.phase == CallPhase.Waiting
+        }
+    }
+
+    @Test fun `the first switch hears a fast reply even when the receipt is lost`() {
+        val rose = FastRose()
+        switchToRose(rose)
+        assertNull("POST before the stream opened", rose.posts.poll(300, TimeUnit.MILLISECONDS))
+        rose.register.complete(Unit)
+        call.saidLine("Sunny.")
+        assertEquals(listOf("rose"), rose.posts.toList())
+        assertEquals(listOf("Sunny."), call.voice.said.map { it.text })
+        assertNull(state.problem)
+    }
+
+    @Test fun `a stream without an opening cursor waits for its first event inside the original start window`() {
+        val rose = FastRose(answer = false, legacy = true)
+        switchToRose(rose)
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(4))
+        assertNull("a stream opening alone supplied no cursor", rose.posts.poll(300, TimeUnit.MILLISECONDS))
+        rose.register.complete(Unit)
+        call.waitFor("the receipt was lost") { state.problem != null }
+        assertEquals(CallPhase.Waiting, state.phase)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(CallEngine.TURN_START_TIMEOUT_MS - 4_000 + 1))
+        call.waitFor("the original deadline still applies") { state.phase == CallPhase.NoAnswer }
+        assertEquals(listOf("rose"), rose.posts.toList())
+    }
+
+    @Test fun `a late subscription cannot start work after the five second admission window`() {
+        val rose = FastRose()
+        switchToRose(rose)
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(6))
+        rose.register.complete(Unit)
+        assertNull("late POST", rose.posts.poll(500, TimeUnit.MILLISECONDS))
+        call.waitFor("the unsent turn ends") { state.phase == CallPhase.NoAnswer }
+        assertTrue(state.problem, "Not sent" in state.problem.orEmpty())
+        assertTrue(call.backend.delivered.isEmpty())
+    }
+
+    @Test fun `End cancels a Direct turn still waiting for its first stream`() {
+        val rose = FastRose()
+        switchToRose(rose)
+        call.runtime.end()
+        call.waitFor("End before Rose's stream opens") { state.phase == CallPhase.Ended }
+        rose.register.complete(Unit)
+        assertNull("a queued request reached Rose", rose.posts.poll(500, TimeUnit.MILLISECONDS))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Call ended. 1 request was not sent.", ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test fun `a cancellation before registration cannot release the original request`() =
+        withdraw("Rose, cancel that")
+
+    @Test fun `a correction before registration cannot send or save either request`() =
+        withdraw("Rose, actually, email Alex the report instead", "Rose, email Sam the report")
+
+    private fun withdraw(change: String, original: String = "Rose, what is the forecast") {
+        val rose = FastRose(answer = false)
+        switchToRose(rose, request = original)
+        call.says(change, OwnVoice.Burooj)
+        call.waitFor("the change was recognized") { state.lines.any { it.text == change } }
+        assertTrue("still waiting for the stream", rose.posts.isEmpty())
+        rose.register.complete(Unit)
+        assertNull("the canceled request was posted", rose.posts.poll(500, TimeUnit.MILLISECONDS))
+        call.saidLine("I didn't send the original request.")
+        call.waitFor("the report finishes") { state.phase == CallPhase.Listening }
+        assertEquals(1, call.voice.said.size)
+        assertFalse("use my correction" in call.voice.said.single().text)
+        call.says("Rose, I checked, use my correction", OwnVoice.Burooj)
+        call.justAfterALockTick()
+        assertTrue(rose.posts.isEmpty())
+        assertTrue(call.backend.turnStops.isEmpty())
+        assertTrue(call.backend.answers.isEmpty())
+    }
+
+    @Test fun `End still settles a named Direct turn with an established stream`() {
+        val rose = FastRose(answer = false)
+        val asked = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        switchToRose(rose, Judge { question ->
+            if (question is JudgeQuestion.Addressed && question.transcript.startsWith("Otto")) {
+                asked.complete(Unit)
+                release.await()
+            }
+            FallbackJudge(null).answer(question)
+        })
+        rose.register.complete(Unit)
+        call.waitFor("Rose's request remains active") { state.problem != null && state.phase == CallPhase.Waiting }
+        call.says("Otto, what time is it", OwnVoice.Burooj)
+        call.waitFor("the address is pending") { asked.isCompleted }
+        call.runtime.end()
+        call.waitFor("the call ended and Otto got the named turn") {
+            state.phase == CallPhase.Ended && rose.posts.contains("otto")
+        }
+        release.complete(Unit)
+        assertEquals(listOf("rose", "otto"), rose.posts.toList())
+    }
 
     private fun ask() {
         call.start(settings = CallSettings(handsFree = true, cues = false))

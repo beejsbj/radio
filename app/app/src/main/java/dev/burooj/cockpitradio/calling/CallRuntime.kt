@@ -198,7 +198,11 @@ class CallRuntime(
     private val callId = "c_" + UUID.randomUUID().toString().replace("-", "").take(12)
     // Accessed on the serial queue. Only the connection check crosses to the send worker.
     private val followed = mutableMapOf<String, BotStreamFollower>()
-    private val engine = CallEngine(callId) { id -> followed[id]?.correctionPermit() }
+    // A cancellation can withdraw an ordinary Direct request only until the stream admits it.
+    private val waitingDirect = mutableMapOf<String, CallAction.SendVoiceTurn>()
+    private val engine = CallEngine(callId, withdrawUnsentDirect = { waitingDirect.remove(it) != null }) { id ->
+        followed[id]?.correctionPermit()
+    }
     private val feel = CallFeedback(callId, voiceEngine, System.currentTimeMillis() - (SystemClock.elapsedRealtime() - startedAt))
     private var receiptJob: Job? = null
     private val sendsFeedback = !dryRun || feedbackInDryRun
@@ -733,7 +737,10 @@ class CallRuntime(
                 session.context(action.text, action.spoken, action.relayTurnId, action.pendingResult)
             }
             is CallAction.PlayCue -> playCue(action, eventNs)
-            is CallAction.NoAnswer -> Log.i(TAG, "no answer from ${action.bot.id} for ${action.clientTurnId}")
+            is CallAction.NoAnswer -> {
+                waitingDirect.remove(action.clientTurnId)
+                Log.i(TAG, "no answer from ${action.bot.id} for ${action.clientTurnId}")
+            }
             is CallAction.AppendTranscript -> {
                 if (action.line.speaker is Speaker.Bot && action.line.turnId == directTurn) trackDirect(null)
                 _state.update { it.copy(lines = it.lines + action.line) }
@@ -741,6 +748,7 @@ class CallRuntime(
             // T-298: the judge heard a turn already sent as meant for the room. Its line leaves the screen, and the
             // engine never speaks its reply; its run is stopped (StopBotTurn, below). Ids only in the log.
             is CallAction.TakeBackTurn -> {
+                waitingDirect.remove(action.clientTurnId)
                 if (action.clientTurnId == directTurn) trackDirect(null)
                 Log.i(TAG, takeBackLog(action))
                 _state.update { takenBack(it, action) }
@@ -791,11 +799,13 @@ class CallRuntime(
                 feel.timing(it, playbackPlace(context))
             }
             is CallAction.EndCall -> {
-                val count = action.unsentHandOffs + synchronized(waitingForStream) {
+                val noun = if (waitingDirect.isEmpty()) "queued job" else "request"
+                val count = action.unsentHandOffs + waitingDirect.size + synchronized(waitingForStream) {
                     waitingForStream.size.also { waitingForStream.clear() }
                 }
+                waitingDirect.clear()
                 if (count > 0) context.mainExecutor.execute {
-                    val unsent = if (count == 1) "1 queued job was" else "$count queued jobs were"
+                    val unsent = if (count == 1) "1 $noun was" else "$count ${noun}s were"
                     Toast.makeText(context, "Call ended. $unsent not sent.", Toast.LENGTH_LONG).show()
                 }
                 finish()
@@ -890,20 +900,39 @@ class CallRuntime(
             return
         }
         trackDirect(action.clientTurnId)
-        fun problem(message: String, refused: Boolean) = post {
-            if (directTurn == action.clientTurnId) {
-                directProblem = message
-                _state.update { it.copy(problem = message) }
-            }
-            // A lost receipt cannot close a possibly running turn. The stream can still
-            // answer it, and the engine's normal start and silence limits bound the wait.
-            if (refused) CallEvent.Run(now(), RunEvent.TurnCompleted(action.bot.id, null, action.clientTurnId, "failure"))
-            else null
+        // Saved changes already have their own subscription-bound admission. For ordinary
+        // turns an established stream permits immediate dispatch, even when settling End.
+        val stream = follow(action.bot.id)
+        if (action.correction != null || stream.readyForDirect) {
+            sendAdmittedDirect(action)
+            return
         }
+        val deadline = at + BotStreamFollower.BASELINE_WAIT_MS
+        waitingDirect[action.clientTurnId] = action
+        scope.launch(serial) {
+            val ready = stream.awaitBaseline(deadline - now(), direct = true)
+            if (waitingDirect.remove(action.clientTurnId) == null) return@launch
+            if (ready && now() < deadline && stream.readyForDirect) sendAdmittedDirect(action)
+            else reportDirectProblem(action, "Not sent: couldn't connect to ${action.bot.name}.", refused = true)
+        }
+    }
+
+    private fun reportDirectProblem(action: CallAction.SendVoiceTurn, message: String, refused: Boolean) = post {
+        if (directTurn == action.clientTurnId) {
+            directProblem = message
+            _state.update { it.copy(problem = message) }
+        }
+        // A lost receipt cannot close a possibly running turn. The stream can still
+        // answer it, and the engine's normal start and silence limits bound the wait.
+        if (refused) CallEvent.Run(now(), RunEvent.TurnCompleted(action.bot.id, null, action.clientTurnId, "failure"))
+        else null
+    }
+
+    private fun sendAdmittedDirect(action: CallAction.SendVoiceTurn) {
         sends.launch {
             try {
                 if (!sendDirect(backend, action)) {
-                    problem("Change not sent. Check the original job and ask again.", refused = true)
+                    reportDirectProblem(action, "Change not sent. Check the original job and ask again.", refused = true)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -914,7 +943,7 @@ class CallRuntime(
                     action.correction != null -> "I couldn't confirm the change. Check the job before asking again."
                     else -> "No delivery receipt. Check before repeating the request."
                 }
-                problem(message, refused)
+                reportDirectProblem(action, message, refused)
             }
         }
     }
@@ -949,6 +978,11 @@ class CallRuntime(
         val roster = bots.map { CallBot(it.id, it.name, if (it.id == bot.id) bot.voice else voiceEngine.voiceFor(it)) }
         post {
             // Publish the list only after a reconnect can no longer admit these jobs.
+            waitingDirect.values.removeAll { action ->
+                val missing = !AddressingRules.uniqueRecipient(action.bot, roster)
+                if (missing) reportDirectProblem(action, "Not sent: couldn't identify one bot.", refused = true)
+                missing
+            }
             val unsent = synchronized(waitingForStream) {
                 val missing = waitingForStream.filterValues { !AddressingRules.uniqueRecipient(it, roster) }.keys
                 waitingForStream.keys.removeAll(missing)

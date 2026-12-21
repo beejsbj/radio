@@ -125,6 +125,8 @@ package dev.burooj.cockpitradio.call
  */
 class CallEngine(
     private val callId: String,
+    /** On the call queue, withdraw an ordinary turn only while it still awaits its first stream. */
+    private val withdrawUnsentDirect: (String) -> Boolean = { false },
     private val correctionPermit: (String) -> CorrectionPermit? = { CorrectionPermit() },
 ) {
     private var active = false
@@ -2414,6 +2416,12 @@ class CallEngine(
         }
         actions += cards.replaced(at, to.id, target, runId)
         val correction = corrections.start(target, to, !CorrectionRules.cancelOnly(turn.correctionText, botNames()), at)
+        // The recipient may still be connecting. In that case there is nothing to stop
+        // and no completed run that could authorize use of a saved change.
+        if (runId == null && withdrawUnsentDirect(target)) {
+            proposal = null
+            return actions + finishCorrection(correction, "I didn't send the original request.")
+        }
         correction.canQuote = pending?.evidence == Evidence.Intact
         proposal = if (!disputed && !competing && protectDirect && guarded && correction.change && !offline && !cards.activePrompt &&
             to == bot && !turn.quiet && !verdicts.holding && !asides.holding) {

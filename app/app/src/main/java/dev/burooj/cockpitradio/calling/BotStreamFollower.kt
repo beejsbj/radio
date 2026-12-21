@@ -43,12 +43,14 @@ internal class BotStreamFollower(
     var cursor: StreamCursor? = null
         private set
 
-    private val subscribed = MutableStateFlow(false)
+    // A hand-off can use a saved replay position. A new Direct turn needs a live reader too.
+    private val subscribed = MutableStateFlow<Subscription?>(null)
 
     // Each subscription owns its backlog. A cancelled reader may leave buffered
     // events behind, but neither those events nor its permits survive reconnect.
     private class Subscription {
-        @Volatile private var closed = false
+        @Volatile var closed = false
+            private set
         fun close() = synchronized(pending) { closed = true }
         @Volatile var generation = Any()
         private val pending = MutableStateFlow(0)
@@ -81,11 +83,19 @@ internal class BotStreamFollower(
 
     fun correctionPermit(): CorrectionPermit? = connection?.permit()
 
+    val readyForDirect: Boolean
+        get() = subscribed.value?.closed == false
+
+    suspend fun awaitBaseline(remainingMs: Long, direct: Boolean): Boolean =
+        withTimeoutOrNull(remainingMs) {
+            subscribed.first { it != null && (!direct || !it.closed) }
+        } != null
+
     /** Subscribe before the one-shot POST. A timeout here is a definite non-send.
      * Never time out the POST itself as a refusal: the bot may already have acted. */
     suspend fun sendHandOff(action: CallAction.StartHandOff, admit: () -> Boolean = { true }): RunEvent? {
         require(action.bot.id == botId)
-        if (withTimeoutOrNull(5_000L) { subscribed.first { it } } == null) {
+        if (!awaitBaseline(BASELINE_WAIT_MS, direct = false)) {
             return RunEvent.TurnCompleted(botId, null, action.clientTurnId, "failure")
         }
         if (!admit()) return null // End or a roster change already accounted for this attempt.
@@ -110,12 +120,12 @@ internal class BotStreamFollower(
                         // Save the live baseline before admitting a POST. It can finish during
                         // a disconnect before even its echo arrives. On restart this is seq 0.
                         cursor = if (event.resumable) StreamCursor(epoch, event.seq) else null
-                        subscribed.value = cursor != null
+                        subscribed.value = if (cursor != null) reader else null
                         onOpened()
                     } else if (event.seq > 0) {
                         cursor = StreamCursor(epoch, event.seq)
                         sawEvent = true
-                        subscribed.value = true // An older backend supplied no opening cursor.
+                        subscribed.value = reader // An older backend supplied no opening cursor.
                     }
                     if ((event is ConversationEvent.Unknown || event is ConversationEvent.TurnStarted ||
                             event is ConversationEvent.TurnCompleted) && event.toRunEvent() is RunEvent.ReplayGap)
@@ -139,15 +149,16 @@ internal class BotStreamFollower(
                 connection = null
                 // Preserve the initial wait for a fresh connection if we know it dropped
                 // before any event. Keep the cursor for a POST already admitted.
-                if (!sawEvent && !isDone()) subscribed.value = false
+                if (!sawEvent && !isDone()) subscribed.value = null
             }
             delay(backoffMs)
             backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
         }
     }
 
-    private companion object {
-        const val FIRST_BACKOFF_MS = 1_000L
-        const val MAX_BACKOFF_MS = 15_000L
+    companion object {
+        const val BASELINE_WAIT_MS = 5_000L
+        private const val FIRST_BACKOFF_MS = 1_000L
+        private const val MAX_BACKOFF_MS = 15_000L
     }
 }
