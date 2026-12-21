@@ -316,6 +316,8 @@ class CallEngine(
     private var turnFrom: Long? = null
     private var windowClosedAt: Long? = null
     private val heard = mutableListOf<String>()
+    // An earlier switch may settle while Talk is down. It cannot claim an unnamed press.
+    private var talkStartedWith: CallBot? = null
 
     /** Push-to-talk: when the last speech [heard] holds ended (T-214's timings). */
     private var heardEndedAt: Long? = null
@@ -733,6 +735,8 @@ class CallEngine(
         var handedOff: Boolean = false,
         /** A closed question or revoked report can no longer transfer to Direct. */
         var retired: Boolean = false,
+        /** Fixed by the original admission and Live decision. Never inferred from a later gate or roster. */
+        var admittedConversation: Boolean = false,
     )
 
     /** A hand-off's result, failure or warning. A warning never becomes a failure at fallback. */
@@ -1316,9 +1320,12 @@ class CallEngine(
             }
             is LiveVoiceEvent.Said -> {
                 if (mode != CallMode.Live || live.text.isBlank()) return emptyList()
+                val next = liveTurns.firstOrNull()
+                // A late callback for a cut reply must not consume the next caller's slot.
+                if (live.turnId != null && live.turnId != next?.id) return emptyList()
+                if (live.localQuestion != null && live.localQuestion !== next?.route) return emptyList()
                 lastActiveAt = at
                 // Even a verbatim provider transcript cannot discharge an unread result.
-                val next = liveTurns.firstOrNull()
                 val result = next?.relay?.takeIf { it.reply != null }?.pending
                 val turn = if (result === live.localResult) liveTurns.removeFirstOrNull() else null
                 val id = turn?.id?.takeIf { live.readyAt == null || live.turnId == it }
@@ -1333,9 +1340,10 @@ class CallEngine(
                         live.localQuestion === turn.route && turn.route.question == live.text
                 }
                 // A local report has no caller line. The bot's result is already recorded under its name.
-                val asked = turn?.takeIf { it.relay == null }?.let { TranscriptLine(it.timing?.turnEndedAt ?: it.sentAt, Speaker.Burooj, it.text) }
+                val asked = turn?.takeIf { it.relay == null }?.callerLine()
                 val lines = listOfNotNull(asked, said)
-                listOf(shown, CallAction.KeepLiveExchange(turn?.id ?: "$callId-live-said-${++liveCount}", lines))
+                val retry = turn != null && turn.heard && live.turnId == turn.id && turn.eligibleForHistory()
+                listOf(shown, CallAction.KeepLiveExchange(turn?.id ?: "$callId-live-said-${++liveCount}", lines, retryEligible = retry))
             }
             is LiveVoiceEvent.Refused -> liveLost(at)
         }
@@ -1345,9 +1353,15 @@ class CallEngine(
     private fun releaseInterruptedTurn(): List<CallAction> {
         val cut = liveTurns.removeFirstOrNull() ?: return emptyList()
         if (cut.relay != null) return emptyList() // The result is already in the transcript.
-        val line = TranscriptLine(cut.timing?.turnEndedAt ?: cut.sentAt, Speaker.Burooj, cut.text)
-        return listOf(CallAction.KeepLiveExchange(cut.id, listOf(line)))
+        return listOf(cut.keepCaller())
     }
+
+    private fun LiveTurn.callerLine() = TranscriptLine(timing?.turnEndedAt ?: sentAt, Speaker.Burooj, text)
+
+    private fun LiveTurn.eligibleForHistory() = mode == CallMode.Live && !liveLost && admittedConversation &&
+        !retired && !handedOff && relay == null && route.reading == null
+
+    private fun LiveTurn.keepCaller() = CallAction.KeepLiveExchange(id, listOf(callerLine()), retryEligible = eligibleForHistory())
 
     /** The live voice is lost: switch to direct mode now if it is quiet, else when its sentence ends. */
     private fun liveLost(at: Long): List<CallAction> {
@@ -1466,13 +1480,16 @@ class CallEngine(
             return cue(Cue.RepeatRequest)
         }
         // A Live fallback guess or a later claim can permit delivery without permitting feedback.
-        val line = TranscriptLine(at, Speaker.Burooj, turn.text, id.takeIf {
-            claimed == null && placed && !namedAnswer && eligibleForWords(turn, to)
-        })
+        val verified = claimed == null && placed && !namedAnswer && eligibleForWords(turn, to)
+        // A press can wait for a switch or an earlier verdict. Never borrow a later press or infer one
+        // from the current mode. A judge asked about this line must have placed it for this recipient.
+        val pressed = turn.talkRecipient == to && (turn.questionId == null ||
+            verdict != null && verdict.toABot && (verdict.botId == null || verdict.botId == to.id))
+        val line = TranscriptLine(at, Speaker.Burooj, turn.text, id.takeIf { verified })
         if (line.turnId != null) placedEnd = turn.speechEndedAt
+        val original = placed && !namedAnswer && !turn.quiet && !AskOrChangeRules.withdrawn(turn.text)
         val live = LiveTurn(id, to, turn.text, sentAt = at, timing = timing, line = line,
-            spokenFrom = turn.spokenFrom ?: turn.spokenAt,
-            mayTransfer = placed && !namedAnswer && !turn.quiet && !AskOrChangeRules.withdrawn(turn.text))
+            spokenFrom = turn.spokenFrom ?: turn.spokenAt, mayTransfer = original)
         liveTurns.addLast(live)
         val actions = mutableListOf<CallAction>(append(line))
         // A quiet turn (likely a cue's echo) answers nothing, so it leaves a question standing.
@@ -1505,7 +1522,8 @@ class CallEngine(
                 live.mayTransfer = false
                 "The question expired. The app passed nothing on. Ask him to repeat the full request."
             }
-            pending == null || expired -> decided(at, live, live.text, names, actions)
+            pending == null || expired -> decided(at, live, live.text, names, actions,
+                admitted = pending == null && original && (pressed || verified))
             pending.asked && pending.finishedAt?.let { (turn.spokenFrom ?: Long.MIN_VALUE) > it } == true ->
                 answered(at, pending.line, live, names, actions)
             else -> unasked(at, pending.line, live, names, actions) ?: decided(at, live, live.text, names, actions)
@@ -1583,10 +1601,12 @@ class CallEngine(
      */
     private fun decided(
         at: Long, live: LiveTurn, text: String, names: List<String>, actions: MutableList<CallAction>, also: Boolean = false,
+        admitted: Boolean = false,
     ): String {
         val to = live.bot
         val which = if (also) "that" else "this line of Burooj's"
         val verdict = AskOrChangeRules.decide(text, names, to.name, liveReadTools)
+        live.admittedConversation = admitted && verdict == AskVerdict.Talk
         // Keep the original decision across roster changes and out of a later Direct mark.
         // An answer with more words already has its own fallback path.
         if (!also && needsFreshRequest(verdict, text, to)) live.mayTransfer = false
@@ -1747,6 +1767,7 @@ class CallEngine(
         // The press is Burooj using the call; Talk left on then holds the end off, up to its ceiling (T-293).
         lastActiveAt = event.at
         talkOnFrom = event.at
+        talkStartedWith = bot
         gateOpen = true
         windowOpenedAt = event.at
         windowClosedAt = null
@@ -1920,6 +1941,7 @@ class CallEngine(
             if (edited.isEmpty()) heard.removeAt(heard.lastIndex) else heard[heard.lastIndex] = edited
         }
         if (stretch.transcript.isNotBlank()) {
+            if (event.ownVoice == OwnVoice.SomeoneElse || event.ownVoice == OwnVoice.Unjudged) talkStartedWith = null
             heard += stretch.transcript.trim()
             heardEndedAt = event.endedAt
         }
@@ -1959,7 +1981,7 @@ class CallEngine(
         windowOpenedAt = null
         windowClosedAt = null
         liveQuietSince = at
-        return sendTurn(at, text, speechEndedAt, spokenFrom = pressedAt) + nextReply(at)
+        return sendTurn(at, text, speechEndedAt, spokenFrom = pressedAt, pressedWith = talkStartedWith) + nextReply(at)
     }
 
     /** The keyword spotter heard the marker at [at]. If the stretch it was said in is already
@@ -2005,7 +2027,7 @@ class CallEngine(
     private fun sendTurn(
         at: Long, text: String, speechEndedAt: Long? = null, quiet: Boolean = false, spokenFrom: Long? = null,
         addressingText: String = text, saidAt: Long = at, correctionMarker: String? = null,
-        joinedNegation: Boolean = false,
+        joinedNegation: Boolean = false, pressedWith: CallBot? = null,
     ): List<CallAction> {
         turnFrom = null
         val to = bot ?: return emptyList()
@@ -2096,9 +2118,13 @@ class CallEngine(
                 }
             }
         }
+        val talkRecipient = if (pressedWith != null && mode == CallMode.Live) {
+            val address = addressedBot()
+            if (address == null) pressedWith else roster.singleOrNull { it.id == address }
+        } else null
         val line = JudgeQueue.Line(text, endedAt = saidAt, speechEndedAt = speechEndedAt, quiet = quiet,
             spokenFrom = spokenFrom, addressingText = addressingText, correctionText = request, correction = change?.target,
-            correctionBotId = change?.let { owner.id }, mentioned = change?.mentioned)
+            correctionBotId = change?.let { owner.id }, mentioned = change?.mentioned, talkRecipient = talkRecipient)
         // A name said while another line still waits for its verdict waits behind it, and claims once that line is
         // placed or held, so Radio doesn't ask again for it (#48 round 2, Sonnet N3).
         if (guarded && asides.holding && !verdicts.holding) claim(at, line, to)?.let { return it }
@@ -3771,6 +3797,9 @@ class CallEngine(
             playing = null
             actions += CallAction.StopPlayback()
         }
+        // Said and cuts already removed their slots. First audio alone supplies no words to save.
+        for (turn in liveTurns) if (turn.eligibleForHistory()) actions += turn.keepCaller()
+        liveTurns.clear()
         actions += CallAction.EndCall(reason, unsent)
         // Replies held for Talk or a stop are dropped with the call, their words already in the transcript above: the
         // engine says nothing after the end (Opus on #53, N1).

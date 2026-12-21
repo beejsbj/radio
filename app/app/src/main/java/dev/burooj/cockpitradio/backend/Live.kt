@@ -91,4 +91,11 @@ object LiveCodec {
             lines.forEach { line -> add(buildJsonObject { put("speaker", line.speaker.wire); put("text", line.text) }) }
         })
     }.toString()
+
+    internal fun confirmsAppend(body: String, exchangeId: String, count: Int): Boolean {
+        val receipt = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return false
+        return receipt["appended"] == JsonPrimitive(true) && receipt["conversation"] == JsonPrimitive("radio") &&
+            receipt["client_message_id"] == JsonPrimitive(exchangeId) && receipt["lines"] == JsonPrimitive(count) &&
+            (receipt["duplicate"] == JsonPrimitive(true) || receipt["duplicate"] == JsonPrimitive(false))
+    }
 }

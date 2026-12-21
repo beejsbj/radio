@@ -2,9 +2,12 @@ package dev.burooj.cockpitradio.calling
 
 import android.os.Looper
 import dev.burooj.cockpitradio.backend.Backend
+import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.FakeBackend
 import dev.burooj.cockpitradio.backend.StreamCursor
 import dev.burooj.cockpitradio.backend.LiveCredential
+import dev.burooj.cockpitradio.backend.LiveLine
+import dev.burooj.cockpitradio.backend.LiveSpeaker
 import dev.burooj.cockpitradio.backend.SendReceipt
 import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.CallSettings
@@ -147,6 +150,36 @@ class LiveSwitchTest {
     // on that frame can interrupt the synthetic reply we just requested.
     private fun throughSpokenReply() = throughReply().also {
         assertEquals("missing end of playback", Unit, finished.poll(5, TimeUnit.SECONDS))
+    }
+
+    @Test fun aLostAppendReceiptRetriesTheSameTalkExchangeOnlyInRadio() {
+        val appends = LinkedBlockingQueue<Pair<String, List<LiveLine>>>()
+        val recording = object : Backend by gateway {
+            private var first = true
+            override suspend fun keepLiveExchange(exchangeId: String, lines: List<LiveLine>) {
+                appends.add(exchangeId to lines)
+                if (first) {
+                    first = false
+                    throw BackendException.Unreachable(java.io.IOException("lost append receipt"))
+                }
+            }
+        }
+        call.start(settings = CallSettings(handsFree = false), gateway = recording, live = { credential, listener ->
+            LiveSession(credential, player, listener)
+        })
+        call.waitFor("roster in Live") { "rose" in call.runtime.state.value.botNames }
+        call.runtime.talk()
+        call.waitFor("Talk pressed") { call.voice.isListening }
+        val asked = "Otto, how are you"
+        call.says(asked)
+        call.runtime.talk()
+        call.waitFor("Talk released") { !call.voice.isListening }
+        call.voice.heard.onEndOfTurn()
+        assertTrue(asked in throughReply())
+        val first = appends.poll(5, TimeUnit.SECONDS) ?: error("missing original append")
+        assertEquals(listOf(LiveLine(LiveSpeaker.Burooj, asked), LiveLine(LiveSpeaker.LiveVoice, "Reply.")), first.second)
+        assertEquals("missing or changed retry", first, appends.poll(5, TimeUnit.SECONDS))
+        assertTrue(posts.isEmpty() && call.backend.delivered.isEmpty())
     }
 
     @Test fun aLostDirectReceiptStaysWithTheOriginalLiveLineAfterAnotherQuestion() {
