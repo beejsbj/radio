@@ -146,8 +146,9 @@ sealed interface CallEvent {
     data class SettingsChanged(override val at: Long, val settings: CallSettings) : CallEvent
 
     /** Time passed with nothing else happening, so timed rules (the idle end, the end of a
-     *  pause) can fire. The engine asks for one with [CallAction.ScheduleTick]. */
-    data class Tick(override val at: Long) : CallEvent
+     *  pause) can fire. The engine asks for one with [CallAction.ScheduleTick]. Apply a
+     *  [locked] change before the wake, without a separate pass that can release a card first. */
+    data class Tick(override val at: Long, val locked: Boolean? = null) : CallEvent
 
     /**
      * What came of a [CallAction.StopBotTurn] for [botId]'s run [turnId] (T-313): the backend's stop route answered

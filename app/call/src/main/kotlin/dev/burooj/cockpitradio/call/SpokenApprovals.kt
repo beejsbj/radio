@@ -63,7 +63,7 @@ class SpokenApprovals internal constructor(
      */
     private class Asking(val card: Card, val question: String, val onPhone: String, val noOnly: String?) {
         var reasks = 0
-        /** Its latest reading was [noOnly], said while the phone was locked: a yes to it approves nothing. */
+        /** The phone was locked at selection or during this reading. Only denial of an approval is safe. */
         var readLocked = false
         var judging: Judging? = null
         var readAt: Long? = null
@@ -118,6 +118,12 @@ class SpokenApprovals internal constructor(
 
     /** The phone is locked or its screen dark now, as the runtime last said (T-345). */
     internal var lockedNow = false
+        set(value) {
+            field = value
+            // The player may already own the first frame. Until Finished, a lock
+            // limits this reading even if the caller unlocks before answering.
+            if (value) asking?.takeIf { it.readId != null && it.heardAt == null }?.readLocked = true
+        }
 
     private var asking: Asking? = null
     /** Keep the next reply private even if the interrupted card closes during recognition. */
@@ -310,6 +316,11 @@ class SpokenApprovals internal constructor(
         if (a.cut && cutAt != null && spokenFrom > cutAt) return if (readsAsAnswer(a.card, text)) emptyList() else null
         val heardAt = a.heardAt
         if (heardAt == null || spokenFrom < heardAt) return askAgain(at, a, a.question) // said over the reading
+        if (a.readLocked && a.card is Question) {
+            asking = null
+            lines.addLast(Line(a.card.bot, a.onPhone, cardId = a.card.id))
+            return next(at)
+        }
         return answer(at, a, text)
     }
 
@@ -461,11 +472,7 @@ class SpokenApprovals internal constructor(
         // A held card cannot bury a correction report. Keep earlier notices in order.
         val reportDue = lines.any { it.report != null }
         val line = lines.firstOrNull { it.cardId == null || (!reportDue && identified(it.bot.id, it.cardId)) } ?: return again
-        if (line.cardId != null && hold.holds(at)) {
-            if (holdTickFor == hold.until) return again
-            holdTickFor = hold.until
-            return again + CallAction.ScheduleTick(hold.until)
-        }
+        if (line.cardId != null && hold.holds(at)) return again
         lines.remove(line)
         val reading = line.reading?.takeIf { it === asking }
         val noOnly = reading?.noOnly?.takeIf { lockedNow }
@@ -484,6 +491,7 @@ class SpokenApprovals internal constructor(
             a.readAt = at
             a.readId = id
             a.readLocked = noOnly != null
+            speech?.requiresUnlockedPhone = !a.readLocked
             promptAudio = id?.let { PromptAudio(a.card.id, it, at) }
         }
         val ready = if (speech != null && (line.end != null || line.stop != null || line.cardId != null)) {
@@ -522,12 +530,20 @@ class SpokenApprovals internal constructor(
         val line = current.line
         val stale = line.cardId?.let { it !in open || !identified(line.bot.id, it) }
             ?: (line.words() != current.speech.text)
-        if (!stale || !current.withdraw()) return false
+        val restricted = line.reading?.takeIf {
+            !stale && it === asking && it.readId == current.speech.utteranceId &&
+                it.readLocked && current.speech.requiresUnlockedPhone
+        }
+        if ((!stale && restricted == null) || !current.withdraw()) return false
         retired?.takeIf { it.firstReading == current.speech.utteranceId }?.withdrawn = true
         preparing = null
-        // The prompt has already been retired. Only a correction report
-        // needs a replacement reading with updated guidance.
-        if (line.cardId == null) {
+        // Replace a still-owned invitation before first audio, without a
+        // second cue. A closed or reassigned card must never be requeued.
+        if (restricted != null) {
+            restricted.readAt = null
+            restricted.readId = null
+            lines.addFirst(Line(line.bot, line.text, reading = restricted, cardId = line.cardId))
+        } else if (line.cardId == null) {
             line.report?.utterance = null
             lines.addFirst(line)
         }
@@ -567,17 +583,16 @@ class SpokenApprovals internal constructor(
      * Burooj stopped [utteranceId] by speaking over it (T-217, PR #42 round 3). If it was the card's reading, the card
      * is left on the phone: not read again, and nothing he says next answers it. Its run still waits on it there.
      */
-    internal fun stopped(at: Long, utteranceId: String, stretchFrom: Long): List<CallAction> {
+    internal fun stopped(at: Long, utteranceId: String, stretchFrom: Long) {
         val a = asking?.takeIf { it.readId == utteranceId }
         if (a != null) {
             stopAsking(a, at)
             stoppedCard = Stopped(a.card, stretchFrom)
         } else if (utteranceId != cardLine) {
             // A reply was cut. A card behind it may still be waiting or already queued as a line (T-361).
-            if (waiting.isEmpty() && lines.none { it.cardId != null }) return emptyList()
+            if (waiting.isEmpty() && lines.none { it.cardId != null }) return
         }
         hold.stopped(at)
-        return listOf(CallAction.ScheduleTick(hold.until))
     }
 
     /**
@@ -591,9 +606,7 @@ class SpokenApprovals internal constructor(
     /** Cards waiting aren't read while it holds: [STOP_HOLD_MS] after a stop, and after each turn of his since, at most
      *  [StopHold.CAP_MS] from the stop. A reading already queued waits too (T-355). */
     private val hold = StopHold()
-
-    /** The hold's end the call has been asked to wake for. */
-    private var holdTickFor: Long? = null
+    internal fun nextStopWake(at: Long) = hold.nextWake(at)
 
     // These fixed stop notices invite no yes/no. A result quoted by a correction report
     // can contain a question, so it must still invalidate an older card.

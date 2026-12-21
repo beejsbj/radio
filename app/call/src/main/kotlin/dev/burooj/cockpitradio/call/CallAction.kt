@@ -137,6 +137,9 @@ sealed interface CallAction {
         // be on its way to the engine. Only one side can take the first frame.
         // The reservation is independent of the chime. Direct correction notices
         // can lose their quotation before the track starts, too.
+        /** The engine sets this only for a card inviting more than a denial, before dispatch. */
+        var requiresUnlockedPhone = false
+            internal set
         private val pending = AtomicBoolean(true)
         fun beginPlayback() = pending.getAndSet(false)
         internal fun deferReport() = pending.getAndSet(false)

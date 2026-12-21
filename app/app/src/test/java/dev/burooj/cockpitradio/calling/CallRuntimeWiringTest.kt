@@ -1,5 +1,7 @@
 package dev.burooj.cockpitradio.calling
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,6 +10,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 /**
  * T-345 (a), from Sonnet's review of #46: the lock and ducking wiring inside [CallRuntime] itself, which no test built
@@ -61,6 +67,84 @@ class CallRuntimeWiringTest {
         val read = reading().text
         assertTrue(read, read.endsWith("It needs the phone to approve. Say no to turn it down."))
         assertFalse(read, read.contains("Yes or no?"))
+    }
+
+    @Test fun `screen going dark during synthesis replaces the invitation before first playback even between polls`() {
+        val runtime = call.start(startedLocked = false, waitForTick = { awaitCancellation() })
+        call.voice.holdPlayback = true
+        call.voice.beforeFirstFrame = { call.locked.set(true) }
+        approvalAsked()
+        val invitation = reading()
+        assertTrue(invitation.text.endsWith("Yes or no?"))
+        call.waitFor("first audible card") {
+            val playing = call.voice.said.singleOrNull { it.utteranceId == call.voice.playingId }
+            playing != null && runtime.state.value.lines.any { it.text == playing.text }
+        }
+        val audible = call.voice.said.single { it.utteranceId == call.voice.playingId }
+        assertTrue(audible.text, audible.text.endsWith("It needs the phone to approve. Say no to turn it down."))
+        assertEquals(listOf(audible.utteranceId), call.voice.startedIds.toList())
+        call.voice.finish(audible.utteranceId)
+        call.waitFor("reading finished") { runtime.state.value.phase != CallPhase.Speaking }
+        call.locked.set(false)
+        call.says("yes")
+        call.waitFor("the approval stays on the phone") {
+            call.voice.said.any { it.text.contains("didn't approve it") }
+        }
+        assertTrue(call.backend.answers.isEmpty())
+    }
+
+    @Test fun `a renewed wake reads the lock before releasing a waiting approval`() {
+        // Hold the regular poll and deliver only the renewed ten-second wake.
+        val wakes = LinkedBlockingQueue<CompletableDeferred<Unit>>()
+        val unlockPoll = CompletableDeferred<Unit>()
+        val runtime = call.start(startedLocked = false, waitForTick = { ms ->
+            if (ms == 1_000L && !unlockPoll.isCompleted) {
+                unlockPoll.await()
+            } else if (ms == 10_000L) {
+                val wake = CompletableDeferred<Unit>()
+                wakes.add(wake)
+                wake.await()
+            } else awaitCancellation()
+        })
+        val bot = call.backend
+        call.voice.holdPlayback = true
+        bot.approvalRequested("otto", "first", "add oats")
+        val first = reading()
+        assertTrue(first.text, first.text.endsWith("Yes or no?"))
+        call.waitFor("reading the first card") {
+            call.voice.playingId == first.utteranceId && runtime.state.value.lines.any { it.text == first.text }
+        }
+
+        call.says("stop")
+        call.waitFor("the caller stops the reading") { call.voice.playingId == null }
+        checkNotNull(wakes.poll(5, TimeUnit.SECONDS)) { "no initial wake" }
+        bot.approvalRequested("otto", "second", "add milk")
+        call.says("Otto, what about Friday")
+        call.waitFor("the follow-up reaches Otto") { bot.voiceTurns.size == 1 }
+        val renewed = checkNotNull(wakes.poll(5, TimeUnit.SECONDS)) { "no renewed wake" }
+
+        // No periodic poll between the last unlocked state and the renewed wake.
+        assertFalse(call.voice.said.any { "add milk" in it.text })
+        call.locked.set(true)
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(10))
+        renewed.complete(Unit)
+        call.waitFor("the second card is read") { call.voice.said.any { "add milk" in it.text } }
+        val second = call.voice.said.single { "add milk" in it.text }
+        assertTrue(second.text, second.text.endsWith("It needs the phone to approve. Say no to turn it down."))
+        call.waitFor("reading the second card") {
+            call.voice.playingId == second.utteranceId && runtime.state.value.lines.any { it.text == second.text }
+        }
+        call.voice.finish(second.utteranceId)
+        call.waitFor("the caller can answer") { runtime.state.value.phase != CallPhase.Speaking }
+        val before = call.lockChecks.get()
+        call.locked.set(false)
+        unlockPoll.complete(Unit)
+        call.waitFor("the lock has been checked again") { call.lockChecks.get() > before }
+        call.says("yes")
+        call.waitFor("the approval stays on the phone") {
+            call.voice.said.any { it.text.contains("didn't approve it") }
+        }
+        assertTrue("no approval sent after unlock", bot.answers.isEmpty())
     }
 
     @Test fun `a yes said after the phone locked, before the engine heard of it, is never sent`() {
