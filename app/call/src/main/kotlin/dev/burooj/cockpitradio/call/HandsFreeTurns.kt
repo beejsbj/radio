@@ -133,7 +133,19 @@ internal class HandsFreeTurns(
     private var holdingBefore = false
 
     /** A command the spotter heard in the stretch being said, before that stretch's transcript. */
-    private data class Hit(val keyword: Keyword, val tail: LongRange? = null)
+    private data class Hit(val keyword: Keyword, val tail: LongRange? = null) {
+        fun supports(phrase: Keyword?, start: Long, end: Long): Boolean {
+            if (tail == null) return true
+            if (keyword != phrase) return false
+            // A send needs a completed phrase after the cut. A hold can keep the
+            // request back before the cut too. The detector and speech endpoint
+            // are timed independently, so a hit can precede the end of a stretch
+            // already long enough to contain the phrase. A new stretch cannot
+            // borrow an earlier hit to strip a label spoken later.
+            return if (keyword == Keyword.HoldOn) end <= tail.last || tail.last - start >= MIN_PHRASE_MS
+            else end in tail
+        }
+    }
     private var spotted: Hit? = null
 
     /** A command phrase that a transcript ends with, waiting for the spotter: which, in which of
@@ -306,11 +318,8 @@ internal class HandsFreeTurns(
         // Closing quotes can appear in dictation. Ignore them for this boundary only, never for acting on a command.
         val uncertainSend = prefix?.protectedStop == true && alone == null &&
             TRAILING_SEND_NOW.containsMatchIn(text.trimEnd { it.isWhitespace() || it in ",.;:!?\"'”’»›」』＂＇" })
-        // A hit left by playback cannot confirm a label or quotation spoken later.
-        // Compare with the end of speech, not the arrival time of the transcript.
-        val spottedHere = spotted?.takeIf { hit ->
-            hit.tail == null || (hit.keyword == trailing && event.endedAt in hit.tail)
-        }?.keyword?.takeUnless { uncertainSend && it == Keyword.SendNow }
+        val spottedHere = spotted?.takeIf { it.supports(trailing, event.startedAt, event.endedAt) }
+            ?.keyword?.takeUnless { uncertainSend && it == Keyword.SendNow }
         spotted = null
         // A stretch with speech has ended since the last one's phrase began waiting for the
         // spotter: that phrase stays Burooj's words, and a hit from now on is for this stretch.
@@ -387,18 +396,15 @@ internal class HandsFreeTurns(
             if (!saidBefore) return Step()
         }
         if (keyword != Keyword.SendNow && keyword != Keyword.HoldOn) return Step()
-        // A late hit could be from the reply. Never let it confirm words that end
-        // after the hit. A send also needs evidence after playback stopped. For a
-        // hold, keep back even a matching pending phrase that ended before the cut:
-        // dropping that hold could run the request. Both arrival orders use this range.
+        // Use the same speech times whichever observation arrives first.
         if (replyEndedAt != null) {
-            val tail = if (keyword == Keyword.HoldOn) 0L..at else replyEndedAt..at
-            val matchesLast = unconfirmed == keyword && heardEndedAt?.let { it in tail } == true &&
+            val hit = Hit(keyword, replyEndedAt..at)
+            val matchesLast = heardEndedAt?.let { hit.supports(unconfirmed, unconfirmedStretchStartedAt, it) } == true &&
                 at - unconfirmedSince < KEYWORD_WAIT_MS
             // The same minimum phrase length as below decides ownership. If speech
             // just resumed, confirm the previous words without acting on them.
             if (speaking && (!matchesLast || at - stretchStartedAt >= MIN_PHRASE_MS)) {
-                if (spotted == null || spotted?.tail != null) spotted = Hit(keyword, tail)
+                if (spotted == null || spotted?.tail != null) spotted = hit
                 return Step()
             }
             if (!matchesLast) return Step()
