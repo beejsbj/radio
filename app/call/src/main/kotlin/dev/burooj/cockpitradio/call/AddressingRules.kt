@@ -77,19 +77,20 @@ object AddressingRules {
         if (parts.size != 2) return PressBoundary.Unclear
         val left = visible.first().trimEnd()
         val right = visible.last()
-        if (first == null) return PressBoundary.Unclear
         // Joining two stretches can create a different multi-word name. Use
         // the same joined text and quote handling as ordinary admission.
         val whole = recipient(unquoted(parts.joinToString(" ")))
         val together = if (whole == first) PressBoundary.Continuation else PressBoundary.Unclear
+        val changed = recipient(right)
+        // The pause is still open, even if recognition punctuated the first part.
+        // An exact day restriction introduces no address. Preserve the original
+        // recipient (including no name) and let ordinary admission decide.
+        if (changed == null && left.isNotBlank() && DAY_RESTRICTION.matches(parts.last().trim())) return together
+        if (first == null) return PressBoundary.Unclear
         if (right != unquoted(parts.last())) {
             return if (right.isBlank()) together else PressBoundary.Unclear
         }
-        val changed = recipient(right)
-        if (changed == null) {
-            return if (left.last() !in ".?!;" && DAY_RESTRICTION.matches(parts.last().trim())) together
-            else PressBoundary.Unclear
-        }
+        if (changed == null) return PressBoundary.Unclear
         val opening = sentences(right).singleOrNull() ?: return PressBoundary.Unclear
         val words = opening.map { it.word }
         if (aliases.none { (id, name) -> id == changed && startsWith(words, 0, name) }) return PressBoundary.Unclear

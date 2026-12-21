@@ -23,18 +23,19 @@ class InterruptionTailPrivacyTest {
         extraBot: String? = null,
         cues: Boolean = true,
         opening: String = "Otto, stop, ",
+        enrolled: Boolean = true,
     ) = CallTimeline(CallEngine("stop-tail")).apply {
         val otto = CallBot("otto", "Otto", voice = "synthetic")
         judge = FallbackJudge(null)
         judgeLatencyMs = 100
         judgeLatencyFor = { if (it is JudgeQuestion.Interruption) delay else null }
         burooj.handsFree = true
-        burooj.checksVoice = true
-        val settings = CallSettings(handsFree = true, cues = cues, withoutJudge = WithoutJudge.NameOnly)
+        burooj.checksVoice = enrolled
+        val settings = CallSettings(handsFree = true, cues = cues)
         at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings,
             roster = listOfNotNull(otto, if (twoBots) CallBot("rose", "Rose", voice = "synthetic") else null,
                 extraBot?.let { CallBot("other", it, voice = "synthetic") }),
-            ownVoice = true, startedLocked = true, protectDirect = true) }
+            ownVoice = enrolled, startedLocked = enrolled, protectDirect = enrolled) }
         ticks(untilMs = 25_000)
         val reply = "Monday should be calm with a few light showers. Tuesday and Wednesday will be warmer, " +
             "with a light breeze in the evening and clear skies overnight."
@@ -345,6 +346,35 @@ class InterruptionTailPrivacyTest {
             assertEquals(listOf(first, "$room only for Saturday"), call.backend.received.map { it.text })
             assertEquals(listOf("lookup" to "$room only for Saturday"),
                 call.backend.toolCalls.map { it.second to it.third })
+        }
+    }
+
+    @Test fun aPeriodInTheTranscriptDoesNotEndAnUnfinishedLookupAtTheTap() {
+        for (at in listOf(7_825L, 7_875L)) {
+            for (mark in listOf(".", "?", "!")) {
+                val call = pressed(at, "$room$mark", "only for Saturday").run(untilMs = 9_900)
+                assertTrue(call.backend.toolCalls.isEmpty())
+                call.run(untilMs = 15_000)
+                val text = "$room$mark only for Saturday"
+                assertEquals(listOf("otto" to first, "otto" to text), call.backend.received.map { it.botId to it.text })
+                assertEquals(listOf("lookup" to text), call.backend.toolCalls.map { it.second to it.third })
+            }
+        }
+    }
+
+    @Test fun directWithoutAVoicePrintKeepsAnExactDayRestrictionOnTheCurrentBot() {
+        for (mark in listOf("", ".")) {
+            val call = call(words = "$room$mark", next = null, opening = "stop, ", delay = 100,
+                twoBots = true, enrolled = false).apply {
+                burooj.says("only for Saturday", 8_200, 10_000)
+                at(8_400) { CallEvent.TalkPressed(it) }
+            }.run(untilMs = 9_900)
+            assertEquals(listOf(7_850L), call.speaker.stoppedAt)
+            assertTrue(call.backend.toolCalls.isEmpty())
+            call.run(untilMs = 15_000)
+            val text = "$room$mark only for Saturday"
+            assertEquals(listOf("otto" to first, "otto" to text), call.backend.received.map { it.botId to it.text })
+            assertEquals(listOf("lookup" to text), call.backend.toolCalls.map { it.second to it.third })
         }
     }
 
