@@ -22,6 +22,7 @@ Every body here is data the phone or the provider made: none of it is logged.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 import time
@@ -128,6 +129,14 @@ def add_routes(app: web.Application, base: str, bridge: Any, hub: Any, live: Opt
             return _error("not_found", "This backend keeps no bot summaries.", 404)
         return _json({"contract": contract.CONTRACT_VERSION, "bot": bot_id, **found})
 
+    pending: set[asyncio.Task] = set()
+
+    async def drain_transcripts(_app: web.Application) -> None:
+        if pending:
+            await asyncio.gather(*pending)
+
+    app.on_cleanup.append(drain_transcripts)
+
     async def transcript(request: web.Request) -> web.Response:
         try:
             body = await request.json()
@@ -153,17 +162,26 @@ def add_routes(app: web.Application, base: str, bridge: Any, hub: Any, live: Opt
             user = line["speaker"] == "burooj"
             rows.append((ids[index], "user" if user else "assistant", line["text"].strip(),
                          contract.VOICE_TURN if user else contract.LIVE_VOICE))
+        # The SQLite worker can finish after the request is cancelled. Keep its
+        # publication with it and drain both before the gateway closes the log.
+        write = asyncio.create_task(append_and_publish(key, ids, rows))
+        pending.add(write)
+        write.add_done_callback(pending.discard)
+        return await asyncio.shield(write)
+
+    async def append_and_publish(key: str, ids: list[str],
+                                 rows: list[tuple[str, str, str, str]]) -> web.Response:
         try:
             duplicate = await hub.log.append_transcript(ids, rows)
         except TranscriptConflict:
-            return _error("idempotency_key_conflict", "This id already has different or incomplete lines.", 409)
+            return _error("idempotency_key_conflict", "This id already has different or unconfirmed lines.", 409)
         except (sqlite3.Error, RuntimeError, UnicodeError):
             return _error("history_unavailable", "Radio could not confirm the transcript was saved.", 503)
         if not duplicate:
             for row in rows:
                 publish(*row)
         return _json({"appended": True, "duplicate": duplicate, "conversation": contract.RADIO_CONVERSATION,
-                      "client_message_id": key, "lines": len(lines)}, 202)
+                      "client_message_id": key, "lines": len(rows)}, 202)
 
     def publish(message_id: str, role: str, text: str, kind: str) -> None:
         # Already committed. Keep Radio's stream in order without a second write or a push.

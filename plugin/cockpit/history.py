@@ -126,8 +126,8 @@ class MessageLog:
         if on_disk:
             private.tighten_sqlite(path)  # a file that began 644, and any side file made before it was 600
         # Nothing finishes a reply the gateway was writing when it stopped: close it where it got to,
-        # or history would show it as still streaming for ever. A legacy Radio transcript that
-        # stopped after a delta must stay incomplete so a retry cannot acknowledge it.
+        # or history would show it as still streaming for ever. Preserve incomplete Radio lines.
+        # Older gateways closed those too, so the flag alone cannot prove a complete batch.
         self._db.execute("UPDATE messages SET complete = 1 WHERE complete = 0 AND NOT (bot = ? AND kind = ?)",
                          (contract.RADIO_CONVERSATION, contract.LIVE_VOICE))
         self._db.commit()
@@ -194,6 +194,13 @@ class MessageLog:
     def _append_transcript(self, ids: list[str], lines: list[tuple[str, str, str, str]]) -> bool:
         radio = contract.RADIO_CONVERSATION
         expected = [(*line, 1, "[]") for line in lines]
+        # The old writer left no record of how many lines it intended. Even a matching
+        # single line could be the prefix of a longer exchange. Never backfill this marker.
+        key = "radio_transcript:" + ids[0]
+        count = str(len(expected))
+
+        def marker():
+            return self._db.execute("SELECT value FROM log_meta WHERE key = ?", (key,)).fetchone()
 
         def stored():
             # Check every legal suffix, including any beyond this request. IDs are literal,
@@ -207,15 +214,17 @@ class MessageLog:
             # Serialize the check with the insert even across two connections to the same log.
             self._db.execute("BEGIN IMMEDIATE")
             existing = stored()
-            if existing:
-                if existing != expected:
+            recorded = marker()
+            if existing or recorded is not None:
+                if recorded != (count,) or existing != expected:
                     raise TranscriptConflict
                 return True
             at = contract.now_iso()
             self._db.executemany(
                 "INSERT INTO messages (bot, created_at, message_id, role, text, kind, complete, attachments) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", ((radio, at, *row) for row in expected))
-            if stored() != expected:
+            self._db.execute("INSERT INTO log_meta (key, value) VALUES (?, ?)", (key, count))
+            if marker() != (count,) or stored() != expected:
                 raise sqlite3.IntegrityError("Incomplete Radio transcript")
         return False
 

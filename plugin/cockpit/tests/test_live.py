@@ -448,32 +448,109 @@ def test_transcript_rolls_back_a_silently_skipped_line_then_survives_a_lost_answ
         assert status == 202 and body["duplicate"] is True and not hub.replay("radio")
 
 
-def test_transcript_retry_requires_exact_complete_legacy_rows_after_restart(tmp_path):
+@pytest.mark.parametrize("legacy_key,count", [("old", 2), ("reopened", 2), ("head", 1),
+                                              ("delta", 2), ("tail", 2), ("head", 2)])
+def test_transcript_retry_never_infers_batch_completion_from_legacy_lines(tmp_path, legacy_key, count):
     path = tmp_path / "history.db"
     old = EventHub(log=MessageLog(path))
-    for key in ("old", "delta", "tail", "head"):
+    for key in ("old", "delta", "reopened", "tail", "head"):
         if key != "tail":
             old.publish("radio", contract.MESSAGE_USER, {"message_id": key + ".0", "kind": contract.VOICE_TURN,
                                                         "text": LINES[0]["text"]})
         if key == "head":
             continue  # Legacy writer stopped after storing just the caller.
-        event = contract.MESSAGE_DELTA if key == "delta" else contract.MESSAGE_COMPLETED
+        event = contract.MESSAGE_DELTA if key in ("delta", "reopened") else contract.MESSAGE_COMPLETED
         old.publish("radio", event, {"message_id": key + ".1", "kind": contract.LIVE_VOICE, "text": LINES[1]["text"]})
     old.log.close()
+    with closing(sqlite3.connect(path)) as db:
+        # A pre-upgrade restart marked even an unfinished delta complete.
+        db.execute("UPDATE messages SET complete = 1 WHERE message_id = 'reopened.1'")
+        db.commit()
     app, device, hub, _ = _setup(tmp_path, history_path=path)
 
     async def go(client):
         before = await hub.log.page("radio")
-        status, body = await _append(client, device, "old")
-        assert status == 202 and body["duplicate"] is True
-        for key, lines in [("delta", LINES), ("tail", LINES), ("head", LINES),
-                           ("old", LINES[:1]), ("old", LINES + LINES),
-                           ("old", [dict(LINES[0], text="Different"), LINES[1]]),
-                           ("old", [dict(LINES[0], speaker="live_voice"), LINES[1]])]:
-            status, body = await _append(client, device, key, lines)
-            assert status == 409 and body["error"]["code"] == "idempotency_key_conflict"
+        # Even matching text cannot establish how many lines the old writer meant to store.
+        status, body = await _append(client, device, legacy_key, LINES[:count])
+        assert status == 409 and body["error"]["code"] == "idempotency_key_conflict"
         assert await hub.log.page("radio") == before
         assert not hub.replay("radio")
+
+    with closing(hub.log):
+        run(_with(app, None, go))
+
+
+@pytest.mark.parametrize("damage", ["shorten", "replace", "delete", "extend", "role", "prefix"])
+def test_committed_transcript_requires_its_original_length_and_lines(tmp_path, damage):
+    path = tmp_path / "history.db"
+    app, device, hub, _ = _setup(tmp_path, history_path=path)
+
+    async def go(client):
+        assert (await _append(client, device, "new"))[0] == 202
+        events = hub.replay("radio")
+        with closing(sqlite3.connect(path)) as db:
+            if damage == "shorten":
+                db.execute("DELETE FROM messages WHERE message_id = 'new.1'")
+            if damage == "delete":
+                db.execute("DELETE FROM messages")
+            db.commit()
+        attempts = {"shorten": LINES[:1], "replace": [dict(LINES[0], text="Other"), LINES[1]],
+                    "delete": LINES, "extend": LINES + LINES, "prefix": LINES[:1],
+                    "role": [dict(LINES[0], speaker="live_voice"), LINES[1]]}
+        before = await hub.log.page("radio")
+        status, body = await _append(client, device, "new", attempts[damage])
+        assert status == 409 and body["error"]["code"] == "idempotency_key_conflict"
+        assert await hub.log.page("radio") == before and hub.replay("radio") == events
+
+    with closing(hub.log):
+        run(_with(app, None, go))
+
+
+def test_transcript_requires_a_marker_in_the_same_commit(tmp_path):
+    path = tmp_path / "history.db"
+    app, device, hub, _ = _setup(tmp_path, history_path=path)
+
+    async def go(client):
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TRIGGER skip BEFORE INSERT ON log_meta BEGIN SELECT RAISE(IGNORE); END")
+            status, body = await _append(client, device, "missing")
+            assert status == 503 and body["error"]["code"] == "history_unavailable"
+            assert db.execute("SELECT count(*) FROM messages").fetchone() == (0,)
+            assert not hub.replay("radio")
+            db.execute("DROP TRIGGER skip")
+            assert (await _append(client, device, "missing"))[0] == 202
+
+    with closing(hub.log):
+        run(_with(app, None, go))
+
+
+def test_cancelled_request_still_publishes_the_committed_transcript_once(tmp_path):
+    app, device, hub, _ = _setup(tmp_path, history_path=tmp_path / "history.db")
+    original = hub.log.append_transcript
+
+    async def go(client):
+        # Cancel the handler just as the worker returns a committed batch. The retry
+        # must not have to repair the stream, even if the request's socket is gone.
+        async def cancel_after_commit(ids, rows):
+            result = await original(ids, rows)
+            request.cancel()
+            await asyncio.sleep(0)
+            return result
+
+        class Request:
+            async def json(self):
+                return {"client_message_id": "cancel", "lines": LINES}
+
+        handler = next(r.handler for r in app.router.routes() if r.resource.canonical.endswith("/live/transcript"))
+        hub.log.append_transcript = cancel_after_commit
+        request = asyncio.create_task(handler(Request()))
+        with pytest.raises(asyncio.CancelledError):
+            await request
+        hub.log.append_transcript = original
+        status, body = await _append(client, device, "cancel")
+        assert status == 202 and body["duplicate"] is True
+        assert len(hub.replay("radio")) == 3
+        assert len((await hub.log.page("radio"))["messages"]) == 2
 
     with closing(hub.log):
         run(_with(app, None, go))
