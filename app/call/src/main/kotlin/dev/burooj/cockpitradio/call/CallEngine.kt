@@ -1086,30 +1086,27 @@ class CallEngine(
         // The recognizer can omit any clip, including the warning. Match a nonempty
         // sequence of whole clips in playback order, never just a prefix of the speech.
         fun words(text: String) = CUE_WORD.findAll(text.lowercase()).map { it.value }.toList()
-        val heard = words(event.transcript)
+        // A recognizer may repeat the single status word. Compare the same sequence
+        // for intact clips and fragments. Never edit the caller's actual transcript.
+        val status = words(warning).singleOrNull()
+        val tokens = words(event.transcript)
+        val heard = tokens.filterIndexed { i, word -> word != status || i == 0 || tokens[i - 1] != status }
+        if (heard.isEmpty()) return WarningOverlap.Mixed
         var offset = 0
-        for (cue in clips) {
-            val clip = words(cue.phrase)
-            if (clip.isEmpty()) continue
-            // Recognition can repeat the one status word even when the player said it once.
-            do {
-                val end = offset + clip.size
-                if (end > heard.size || heard.subList(offset, end) != clip) break
-                offset = end
-            } while (cue.phrase == warning)
+        val phrases = clips.map { words(it.phrase) }
+        for (clip in phrases) {
+            val end = offset + clip.size
+            if (end <= heard.size && heard.subList(offset, end) == clip) offset = end
         }
-        if (offset > 0 && offset == heard.size) return WarningOverlap.ClipsOnly
+        if (offset == heard.size) return WarningOverlap.ClipsOnly
         // A clipped neighbour ("on it" from "working on it") alone cannot cut a reply.
         // Keep a short answer in an ordinary turn unless the warning itself also came back.
-        if (heard.isEmpty()) return WarningOverlap.Mixed
         var next = 0
-        var heardWarning = false
-        for (clip in clips) {
-            for (word in words(clip.phrase)) {
+        for (clip in phrases) {
+            for (word in clip) {
                 if (word != heard[next]) continue
-                if (clip.phrase == warning) heardWarning = true
                 next++
-                if (next == heard.size) return if (heardWarning) WarningOverlap.ClipsOnly else WarningOverlap.Fragment
+                if (next == heard.size) return if (status != null && status in heard) WarningOverlap.ClipsOnly else WarningOverlap.Fragment
             }
         }
         return WarningOverlap.Mixed

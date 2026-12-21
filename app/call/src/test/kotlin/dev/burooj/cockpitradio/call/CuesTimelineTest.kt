@@ -485,7 +485,9 @@ class CuesTimelineTest {
         }
 
     @Test fun `a preceding multiword cue cannot leave the warning behind as caller speech`() {
-        for (heard in listOf("No signal. Unconfirmed.", "signal. Unconfirmed.", "Unconfirmed.", "unconfirmed unconfirmed")) {
+        val echoes = listOf("No signal. Unconfirmed.", "signal. Unconfirmed.", "signal. Unconfirmed. Unconfirmed.",
+            "Unconfirmed.", "unconfirmed unconfirmed")
+        for (heard in echoes) {
             val call = afterAdjacentClips(heard)
             assertEquals(heard, emptyList<String>(), call.backend.received.map { it.text })
             assertTrue(heard, call.transcript.isEmpty())
@@ -529,8 +531,14 @@ class CuesTimelineTest {
                 assertTrue(case, call.actions.none { (it.value as? CallAction.AskJudge)?.question is JudgeQuestion.Interruption })
             }
         }
-        checkPlayback(listOf(Cue.DeliveryUncertain, Cue.Working), "on it")
-        checkPlayback(listOf(Cue.Working, Cue.DeliveryUncertain), "on it. Unconfirmed.")
+        for (fragment in listOf("on it", "Working", "it")) {
+            val pair = listOf(Cue.DeliveryUncertain, Cue.Working)
+            checkPlayback(pair, fragment)
+            for (status in listOf("Unconfirmed.", "Unconfirmed. Unconfirmed.")) {
+                checkPlayback(pair, "$status $fragment")
+                checkPlayback(pair.reversed(), "$fragment. $status")
+            }
+        }
         // Check both playback orders, with either clip omitted or both recognized.
         for (other in Cue.entries) {
             val pair = listOf(Cue.DeliveryUncertain, other)
@@ -542,7 +550,7 @@ class CuesTimelineTest {
     }
 
     @Test fun `a real interruption is still heard across the same two cues`() {
-        for (words in listOf("what about the weekend", "on it, wait for my call")) {
+        for (words in listOf("what about the weekend", "on it, wait for my call", "Unconfirmed unconfirmed orders must wait")) {
             val call = warningOverReply(BargeInStyle.StopAtOnce, words, listOf(Cue.DeliveryUncertain, Cue.Working))
             assertEquals(1, call.speaker.stoppedAt.size)
             assertEquals(listOf("check Wednesday", words), call.backend.received.map { it.text })
