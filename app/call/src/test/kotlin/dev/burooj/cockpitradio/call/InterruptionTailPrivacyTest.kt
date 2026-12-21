@@ -175,6 +175,25 @@ class InterruptionTailPrivacyTest {
         }
     }
 
+    @Test fun aNewStretchCannotTakeThePreviousConfirmedCommandAsDictation() {
+        for ((keyword, label) in listOf(Keyword.SendNow to "send now", Keyword.HoldOn to "hold on")) {
+            val call = call(words = room, next = null, delay = 1_200, cues = false).apply {
+                at(7_800) { CallEvent.SpeechStarted(it) }
+                at(9_400) { CallEvent.TurnModelVerdict(it, pausedAt = 9_000, complete = false) }
+                at(9_430) { CallEvent.SpeechSegment(it, 7_800, 9_000, "only for Sunday, $label", OwnVoice.Burooj) }
+                burooj.says("use the draft version", 9_460, 10_800)
+                at(9_500) { CallEvent.KeywordHit(it, keyword) }
+            }.run(untilMs = 11_200)
+            assertEquals(listOf(8_950L), call.speaker.stoppedAt)
+            assertEquals(listOf(first), call.backend.received.map { it.text })
+            assertTrue(call.backend.toolCalls.isEmpty())
+            call.run(untilMs = 16_000)
+            val expected = "$room only for Sunday use the draft version"
+            assertEquals(listOf(first, expected), call.backend.received.map { it.text })
+            assertEquals(listOf(expected), call.backend.toolCalls.map { it.third })
+        }
+    }
+
     private fun acrossCut(command: Keyword, transcriptAt: Long, to: Long = 9_000) =
         call(words = room, next = null, delay = 1_200, cues = false).apply {
             val words = "only for Sunday, " + if (command == Keyword.HoldOn) "hold on" else "send now"

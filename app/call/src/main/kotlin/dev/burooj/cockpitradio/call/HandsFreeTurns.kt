@@ -392,12 +392,15 @@ internal class HandsFreeTurns(
         // over playback. Use the same interval whichever observation arrives first.
         if (replyEndedAt != null) {
             val tail = replyEndedAt..at
-            if (speaking) {
+            val matchesLast = unconfirmed == keyword && heardEndedAt?.let { it in tail } == true &&
+                at - unconfirmedSince < KEYWORD_WAIT_MS
+            // The same minimum phrase length as below decides ownership. If speech
+            // just resumed, confirm the previous words without acting on them.
+            if (speaking && (!matchesLast || at - stretchStartedAt >= MIN_PHRASE_MS)) {
                 if (spotted == null || spotted?.tail != null) spotted = Hit(keyword, tail)
                 return Step()
             }
-            if (unconfirmed != keyword || heardEndedAt?.let { it in tail } != true ||
-                at - unconfirmedSince >= KEYWORD_WAIT_MS) return Step()
+            if (!matchesLast) return Step()
         }
         // A phrase that has waited out its time is expired first, as a tick at this very moment would:
         // the hit and the tick can arrive in either order, and the turn must come out the same.
