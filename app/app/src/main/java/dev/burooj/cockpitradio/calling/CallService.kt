@@ -337,9 +337,9 @@ class CallService : Service() {
         follow = follower
         setStarting(false)
         startingName = null
-        startRuntime(runtime)
-        // A phone call that came while the voice was being looked up was reported before this call existed.
+        // Close the startup race with prepare(). The runtime replays the hold after CallStarted.
         if (held) runtime.holdBegan()
+        startRuntime(runtime)
     }
 
     /**

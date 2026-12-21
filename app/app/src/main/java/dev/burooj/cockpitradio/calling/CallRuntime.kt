@@ -492,11 +492,16 @@ class CallRuntime(
      * came after the call started), start it again. After an interruption the engine has shut
      * the gate, and the press opens it again.
      */
-    fun talk() = post {
-        when {
-            !settings.handsFree -> if (engine.status.talking) CallEvent.TalkReleased(now()) else CallEvent.TalkPressed(now())
-            voiceReady && gateWanted && !voice.isListening -> null.also { openVoiceGate() }
-            else -> CallEvent.TalkPressed(now())
+    fun talk() {
+        // A press during a phone call must not become a fresh recording when the queue catches up.
+        if (phoneHeld) return
+        post {
+            when {
+                phoneHeld -> null
+                !settings.handsFree -> if (engine.status.talking) CallEvent.TalkReleased(now()) else CallEvent.TalkPressed(now())
+                voiceReady && gateWanted && !voice.isListening -> null.also { openVoiceGate() }
+                else -> CallEvent.TalkPressed(now())
+            }
         }
     }
 
@@ -582,7 +587,15 @@ class CallRuntime(
         _state.update { it.copy(held = false) }
         // The idle end stops counting while a phone call holds the call (PR #8, round 3).
         post { CallEvent.PhoneHold(now(), held = false) }
-        post { afterHold(settings.handsFree, engine.micOpen, now()) }
+        post {
+            if (!begun || phoneHeld || ended || endWanted) return@post null
+            // The engine can have an open gate without a running microphone. A phone call
+            // during prepare() never interrupted capture, so pressing Talk would send a turn.
+            if (settings.handsFree && engine.micOpen && gateWanted && voiceReady && !voice.isListening) {
+                openVoiceGate()
+            }
+            afterHold(settings.handsFree, engine.micOpen, now())
+        }
     }
 
     /** A phone call took this call's audio: the idle end stops counting until [resumeAfterHold]. */
@@ -590,7 +603,8 @@ class CallRuntime(
         phoneHeld = true
         live?.phoneHold(true) // stop buffered audio without waiting for the serial queue
         _state.update { it.copy(held = true) }
-        post { CallEvent.PhoneHold(now(), held = true) }
+        // begin() supplies the initial hold after CallStarted if it came before startup.
+        post { if (begun) CallEvent.PhoneHold(now(), held = true) else null }
     }
 
     /** Waits for Burooj's answer to "download about this much?" ([paused]: one already under way stopped, T-258). */
@@ -637,7 +651,7 @@ class CallRuntime(
                     settings.handsFree && !voiceReady -> Unit
                     settings.handsFree -> openVoiceGate()
                     // The front couldn't open (no mic, still flushing, not ready): shut the window again.
-                    !voice.openGate() -> post { CallEvent.TalkReleased(now()) }
+                    phoneHeld || !voice.openGate() -> post { CallEvent.TalkReleased(now()) }
                 }
             }
             CallAction.CloseGate -> {
@@ -835,6 +849,7 @@ class CallRuntime(
 
     /** Hands-free: start the microphone. If it can't (no permission yet), the talk control retries. */
     private fun openVoiceGate() {
+        if (phoneHeld || ended || endWanted) return
         if (!voice.openGate()) Log.w(TAG, "hands-free: the microphone didn't start")
     }
 
