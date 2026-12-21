@@ -284,6 +284,9 @@ class CallEngine(
     /** Outcomes and provisional warnings waiting for the speaker or Talk, in arrival order. */
     private val readyReplies = ArrayDeque<String>()
 
+    // The row is updated at the deadline. Only its sound waits for a busy speaker.
+    private val deferredNotices = ArrayDeque<Cue>()
+
     /** Recovered results and notices are spoken one at a time in the bot's voice. */
     private class LostResult(
         val bot: CallBot, val text: String, val sentAt: Long,
@@ -1032,7 +1035,14 @@ class CallEngine(
         val resumed = cards.resumeSettled(at) { id ->
             verdicts.all.any { it.correctionBotId == id } || asides.holdingCorrection(id)
         }
-        return resumed + cards.quiet(at)
+        val prompts = resumed + cards.quiet(at)
+        // A reply can finish during a duck, before the caller's words reach the turn buffer.
+        if (deferredNotices.isEmpty() || prompts.isNotEmpty() || cards.activePrompt || offline ||
+            bargeIn.pendingSpeechAt != null || replyHold.holds(at) || replyHold.during(at, turnUnderWaySince()))
+            return prompts
+        val notices = deferredNotices.flatMap { cue(it) }
+        deferredNotices.clear()
+        return notices
     }
 
     /** A cue that sounded (or sounds now): what it said, and when it started and stopped. */
@@ -1112,6 +1122,7 @@ class CallEngine(
         if (settings != updated) handsFree.breakCorrection(event.at)
         if (talking() && updated.handsFree) liveQuietSince = event.at
         settings = updated
+        if (!settings.cues) deferredNotices.clear()
         handsFree.settings = settings
         ownVoice?.quietMs = settings.gateQuietMs
         // A stretch over a reply being decided under the old settings is dropped, and the reply's volume comes back
@@ -3430,8 +3441,11 @@ class CallEngine(
         }
         // Talk can already be recording when the deadline fires. Keep the notice on its row
         // without playing into that microphone, over another reply or over a locked card.
-        if (!offline && !quiet && !speaking && !talking() && !cards.activePrompt && !holdCue)
-            actions += cue(if (result == MissingResult.Unconfirmed) Cue.DeliveryUncertain else Cue.NoSignal)
+        if (settings.cues && !offline && !quiet && !talking() && !cards.activePrompt && !holdCue) {
+            val notice = if (result == MissingResult.Unconfirmed) Cue.DeliveryUncertain else Cue.NoSignal
+            if (speaking || bargeIn.pendingSpeechAt != null) deferredNotices.addLast(notice)
+            else actions += cue(notice)
+        }
         return actions + nextHandOff(at, to)
     }
 
