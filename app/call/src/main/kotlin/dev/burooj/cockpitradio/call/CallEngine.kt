@@ -1062,14 +1062,11 @@ class CallEngine(
     /** When the cue sounding at [at] (or just over) started; null if none. */
     private fun cueWindowStart(at: Long): Long? = soundedCues.lastOrNull { !it.tone && it.covers(at) }?.startedAt
 
-    /** The detector can join a tone and a neighbouring spoken cue in either order. A tone
-     *  contributes no words. In that case suppress only a whole spoken cue, never strip a
-     *  condition such as “No signal?” off a longer request. */
-    private fun cuesDuring(event: CallEvent.SpeechSegment): List<SoundedCue> {
-        val onset = soundedCues.filter { it.covers(event.startedAt) }
-        if (onset.isEmpty()) return onset
-        val overlapping = soundedCues.filter { it.startedAt <= event.endedAt && it.windowEnd() >= event.startedAt }
-        return if (overlapping.any { it.tone }) overlapping else onset
+    /** Only a clip already sounding at speech onset can account for the opening words.
+     *  A tone anywhere in the stretch prevents trimming mixed speech beside it. It never
+     *  gives a later spoken cue permission to erase an earlier condition. */
+    private fun cuesDuring(event: CallEvent.SpeechSegment) = soundedCues.filter {
+        it.covers(event.startedAt) || (it.tone && it.startedAt in event.startedAt..event.endedAt)
     }
 
     private fun withoutCueWords(text: String, clips: List<SoundedCue>): String {
@@ -1796,7 +1793,7 @@ class CallEngine(
             val words = withoutCueWords(stretch.transcript, clips)
             // Short as well as inside a cue's window: his requests are longer than any cue, so a real
             // follow-up that starts as "heard you" sounds is still acknowledged.
-            val duringCue = clips.any { !it.tone || words.isBlank() } && words.trim().split(Regex("\\s+")).size <= MAX_ECHO_WORDS
+            val duringCue = clips.any { it.covers(event.startedAt) && (!it.tone || words.isBlank()) } && words.trim().split(Regex("\\s+")).size <= MAX_ECHO_WORDS
             // Only the cue's own words were heard: not Burooj speaking, so it leaves no trace. A stretch
             // the recogniser wrote nothing for, that began while a cue sounded, is the cue as well (not
             // one that was only the marker: that was said).

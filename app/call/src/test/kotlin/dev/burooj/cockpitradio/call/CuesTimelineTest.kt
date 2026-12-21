@@ -496,7 +496,7 @@ class CuesTimelineTest {
         assertEquals(listOf("Unconfirmed."), afterAdjacentClips("Unconfirmed.", 1_700).backend.received.map { it.text })
     }
 
-    private fun splitOverReply(style: BargeInStyle) {
+    private fun splitOverReply(style: BargeInStyle, first: String = "Unconfirmed") {
         val call = call(settings = CallSettings(handsFree = true, bargeIn = style)).apply {
             judge = ScriptedJudge(latencyMs = 100).apply {
                 answers(JudgeQuestion.Interruption::class.java, JudgeAnswer.Interruption.Stop)
@@ -508,20 +508,25 @@ class CuesTimelineTest {
             // An earlier request's warning starts over the reply. The first stretch is a qualifier.
             at(5_800) { CallEvent.CueSounding(it, true, Cue.DeliveryUncertain.phrase(), tone = true) }
             at(6_150) { CallEvent.CueSounding(it, false, Cue.DeliveryUncertain.phrase(), tone = true) }
-            burooj.says("Unconfirmed", 6_000, 6_600, TurnModelSays.Incomplete)
+            if (first == "No signal") {
+                // A later cue begins while the caller is already saying that condition.
+                at(6_500) { CallEvent.CueSounding(it, true, Cue.NoSignal.phrase()) }
+                at(7_200) { CallEvent.CueSounding(it, false, Cue.NoSignal.phrase()) }
+            }
+            burooj.says(first, 6_000, 6_600, TurnModelSays.Incomplete)
             burooj.says("orders must wait", 7_600, 8_800)
             run(untilMs = 17_000)
         }
         assertTrue(call.speaker.spoken.first().at < 5_800)
         assertEquals(6_000L to true, call.speaker.volume.first())
-        val expected = listOf("check Wednesday", "Unconfirmed orders must wait")
+        val expected = listOf("check Wednesday", "$first orders must wait")
         assertEquals(expected, call.backend.received.map { it.text })
         assertEquals(expected, call.transcript.filter { it.speaker == Speaker.Burooj }.map { it.text })
         assertEquals(expected, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
         val interruptions = call.actions.mapNotNull {
             (it.value as? CallAction.AskJudge)?.question as? JudgeQuestion.Interruption
         }
-        if (style == BargeInStyle.DuckThenJudge) assertEquals("Unconfirmed", interruptions.first().transcript)
+        if (style == BargeInStyle.DuckThenJudge) assertEquals(first, interruptions.first().transcript)
         else assertTrue(interruptions.isEmpty())
     }
 
@@ -531,8 +536,14 @@ class CuesTimelineTest {
     @Test fun `a split qualifier survives the warning over a judged interruption`() =
         splitOverReply(BargeInStyle.DuckThenJudge)
 
+    @Test fun `later speech cannot erase an earlier condition when a reply stops at once`() =
+        splitOverReply(BargeInStyle.StopAtOnce, "No signal")
+
+    @Test fun `later speech cannot erase an earlier condition during a judged interruption`() =
+        splitOverReply(BargeInStyle.DuckThenJudge, "No signal")
+
     private fun warningOverReply(
-        style: BargeInStyle, words: String, clips: List<Cue> = listOf(Cue.DeliveryUncertain, Cue.NoSignal),
+        style: BargeInStyle, words: String, clips: List<Cue>, speechAt: Long = 6_000,
     ) =
         call(settings = CallSettings(handsFree = true, bargeIn = style)).apply {
             judge = FallbackJudge(null)
@@ -540,23 +551,24 @@ class CuesTimelineTest {
             val answer = "Wednesday will start bright and clear with rain coming over the hills later in the afternoon."
             backend.answers("otto", answer)
             burooj.says("check Wednesday", 1_000, 2_500)
-            // Report two queued clips over the reply. The second starts after speech detection.
+            // Report two queued clips over the reply. For leakage, detection starts during speech playback.
             clips.forEachIndexed { index, cue ->
                 val start = 5_800L + index * 850L
                 at(start) { CallEvent.CueSounding(it, true, cue.phrase(), tone = cue == Cue.DeliveryUncertain) }
                 at(start + 800) { CallEvent.CueSounding(it, false, cue.phrase(), tone = cue == Cue.DeliveryUncertain) }
             }
-            burooj.says(words, 6_000, 7_450)
+            burooj.says(words, speechAt, 7_450)
             run(untilMs = 17_000)
             assertEquals(listOf(answer), speaker.spoken.map { it.text })
             assertTrue(speaker.spoken.single().at < 5_800)
-            assertEquals(6_000L to true, speaker.volume.first())
+            assertEquals(speechAt to true, speaker.volume.first())
         }
 
-    @Test fun `a joined warning and another cue cannot cut a newer reply or go to the judge`() {
+    @Test fun `a spoken cue heard beside the tones cannot cut a newer reply or go to the judge`() {
         fun checkPlayback(clips: List<Cue>, heard: String) {
             for (style in listOf(BargeInStyle.StopAtOnce, BargeInStyle.DuckThenJudge)) {
-                val call = warningOverReply(style, heard, clips)
+                val onset = if (clips.first() == Cue.DeliveryUncertain && heard.isNotEmpty()) 6_750L else 6_000L
+                val call = warningOverReply(style, heard, clips, speechAt = onset)
                 val case = "$style heard $heard during $clips"
                 assertTrue(case, call.speaker.stoppedAt.isEmpty())
                 assertEquals(case, listOf("check Wednesday"), call.backend.received.map { it.text })
@@ -583,7 +595,7 @@ class CuesTimelineTest {
         }
     }
 
-    @Test fun `a cue requested mid sentence cannot erase words that ended before playback`() {
+    @Test fun `a cue requested mid sentence cannot erase words already under way`() {
         for (delay in listOf(0L, 400L)) {
             val call = handsFreeCall().apply {
                 cuePlaybackDelayMs = delay
@@ -598,7 +610,7 @@ class CuesTimelineTest {
             val start = call.events.filterIsInstance<CallEvent.CueSounding>()
                 .single { it.sounding && it.phrase == Cue.NoSignal.phrase() }.at
             assertEquals(2_440L + delay, start)
-            val expected = if (start > 2_750) listOf("No signal.") else emptyList()
+            val expected = listOf("No signal.")
             assertEquals(expected, call.backend.received.map { it.text })
             assertEquals(expected, call.transcript.filter { it.speaker == Speaker.Burooj }.map { it.text })
         }

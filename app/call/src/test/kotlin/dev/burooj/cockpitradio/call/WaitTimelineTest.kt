@@ -42,6 +42,21 @@ class WaitTimelineTest {
         }
     }
 
+    @Test fun `a warning tone cannot lend its start time to an earlier unplayed cue`() {
+        val clock = WaitClock()
+        clock.saw(CallEvent.Tick(1_000), listOf(
+            CallAction.SendVoiceTurn(otto, "what time is it", "request"),
+            CallAction.PlayCue(Cue.HeardYou),
+        ))
+        clock.saw(CallEvent.Tick(1_300), listOf(CallAction.PlayCue(Cue.DeliveryUncertain)))
+        clock.saw(CallEvent.CueSounding(1_340, true, tone = true), emptyList())
+        val turn = TurnTiming("request", "otto", 900, 1_000, 1_000, null, TimingOutcome.NoAnswer)
+        val action = clock.saw(CallEvent.Tick(2_000), listOf(CallAction.RecordTiming(turn))).single()
+        val timing = (action as CallAction.RecordTiming).timing
+        assertEquals(listOf(HeardCue(Cue.HeardYou, 1_000, null), HeardCue(Cue.DeliveryUncertain, 1_300, 1_340)), timing.cues)
+        assertNull(timing.firstAudioAt)
+    }
+
     // Criterion 1: a pause, a cue, spoken progress, a delayed answer and a playback stall.
     @Test
     fun `the wait runs from the last spoken word to the answer's own first audio, with cues, progress and a stall beside it`() {

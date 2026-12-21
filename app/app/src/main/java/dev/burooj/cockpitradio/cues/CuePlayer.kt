@@ -177,7 +177,10 @@ class CuePlayer(
                 // The entire clip fits the new track's buffer.
                 written = t.write(clip.samples, 0, clip.samples.size, AudioTrack.WRITE_NON_BLOCKING)
                 writtenNs = System.nanoTime()
-                if (written <= 0 || written != clip.samples.size) return
+                if (written != clip.samples.size) {
+                    Log.w(TAG, "cue_skipped label=${request.label} reason=short_write frames=$written")
+                    return
+                }
                 sounding = true
                 onSounding?.invoke(true, request.label)
                 if (generation != mine || held) return
@@ -280,7 +283,9 @@ class CuePlayer(
 /** Two falling notes with a short gap. Fade the edges to avoid a click on either side. */
 private fun deliveryWarning(rate: Int): Clip {
     fun frames(ms: Int) = rate * ms / 1_000
-    val samples = ShortArray(frames(345))
+    // Leave just over one hands-free end-of-speech pause before the serial player can
+    // start a spoken cue. A detection from the notes should finish before new words begin.
+    val samples = ShortArray(frames(345 + 360))
     fun note(startMs: Int, endMs: Int, hz: Int) {
         val start = frames(startMs)
         val length = frames(endMs) - start

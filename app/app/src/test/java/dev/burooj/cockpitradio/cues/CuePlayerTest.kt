@@ -39,6 +39,7 @@ class CuePlayerTest {
     class PcmTrack : ShadowAudioTrack() {
         val writes = AtomicInteger()
         var onAudible: (() -> Unit)? = null
+        var shortWrite = false
         private var playing = false
 
         @Implementation
@@ -52,7 +53,7 @@ class CuePlayerTest {
         protected fun native_write_short(data: ShortArray, offset: Int, size: Int, format: Int, blocking: Boolean): Int {
             writes.incrementAndGet()
             if (playing) onAudible?.invoke()
-            return size
+            return if (shortWrite) size - 1 else size
         }
     }
 
@@ -98,6 +99,26 @@ class CuePlayerTest {
     }
 
     @Test
+    fun `an incomplete write cannot report or play a partial cue`() {
+        val first = AtomicInteger()
+        val player = CuePlayer(audio, { true }) { c ->
+            realTrack(c).also { Shadow.extract<PcmTrack>(it).shortWrite = first.getAndIncrement() == 0 }
+        }
+        val starts = java.util.concurrent.CopyOnWriteArrayList<String>()
+        player.onSounding = { on, label -> if (on) starts.add(label) }
+        try {
+            val key = CueCatalog.key(Cue.DeliveryUncertain)
+            player.play(key, "incomplete", System.nanoTime())
+            player.play(key, "complete", System.nanoTime())
+            player.awaitIdle(4_000)
+            assertEquals(listOf("complete"), starts.toList())
+            assertEquals(1, player.started.get())
+        } finally {
+            player.close()
+        }
+    }
+
+    @Test
     fun `a warning plays two falling notes even before rendering and after a stale cache update`() {
         val clips = java.util.concurrent.CopyOnWriteArrayList<Clip>()
         val player = CuePlayer(audio, { true }) { c -> clips.add(c); realTrack(c) }
@@ -119,12 +140,14 @@ class CuePlayerTest {
                     val crossings = (frame(from) until frame(to)).count { pcm[it] <= 0 && pcm[it + 1] > 0 }
                     return crossings * 1_000 / (to - from)
                 }
-                assertTrue(actual.durationMs in 344L..345L)
+                assertTrue(actual.durationMs in 704L..705L)
                 assertTrue(pcm.first().toInt() == 0 && pcm.last().toInt() == 0)
                 assertTrue(pcm.maxOf { kotlin.math.abs(it.toInt()) } in 5_000..6_000)
                 assertTrue(pitch(10, 110) in 650..670)
                 assertTrue((frame(125) until frame(180)).all { pcm[it].toInt() == 0 })
                 assertTrue(pitch(190, 290) in 430..450)
+                assertTrue((frame(345) until pcm.size).all { pcm[it].toInt() == 0 })
+                assertTrue(pcm.size - frame(345) >= frame(300))
             }
         } finally {
             player.close()
@@ -152,7 +175,7 @@ class CuePlayerTest {
             assertEquals("stopped before the native write", 0, tracks.single().writes.get())
             assertEquals("no audio written into Talk", 0, player.started.get())
             player.play(key, "later", System.nanoTime())
-            player.awaitIdle(2_000)
+            player.awaitIdle(4_000)
             assertEquals(listOf(0, 1), tracks.map { it.writes.get() })
             assertEquals(listOf("later"), labels.toList())
         } finally {
