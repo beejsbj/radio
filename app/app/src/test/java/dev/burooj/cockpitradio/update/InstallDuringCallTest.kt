@@ -1,11 +1,16 @@
 package dev.burooj.cockpitradio.update
 
+import android.app.NotificationManager
+import android.app.role.RoleManager
+import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.media.AudioManager.MODE_NORMAL
 import android.os.Looper
 import dev.burooj.cockpitradio.calling.CallService
 import dev.burooj.cockpitradio.calling.Calls
 import dev.burooj.cockpitradio.calling.FakeCallAudio
+import dev.burooj.cockpitradio.calling.StartCallActivity
+import dev.burooj.cockpitradio.calling.TileStartActivity
 import dev.burooj.cockpitradio.settings.RadioSettings
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -31,6 +36,7 @@ import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /** A real service start against a synthetic update. No APK goes to Android and no call gets past lookup. */
 @RunWith(RobolectricTestRunner::class)
@@ -51,6 +57,76 @@ class InstallDuringCallTest {
             Thread.sleep(10)
         }
         assertTrue(message, ready())
+    }
+
+    @Test fun `a muted tile waits for the service to explain a reserved update before leaving`() {
+        val notifications = shadowOf(context.getSystemService(NotificationManager::class.java))
+        notifications.setNotificationsEnabled(false)
+        assertTrue(Calls.reserveInstall())
+        try {
+            val tile = Robolectric.buildActivity(TileStartActivity::class.java).setup()
+            try {
+                val start = requireNotNull(shadowOf(context).nextStartedService)
+                assertFalse("the tile left before Android could display the refusal", tile.get().isFinishing)
+                val blocked = Robolectric.buildService(CallService::class.java, start).create().startCommand(0, 1)
+                try {
+                    assertEquals("Radio is updating. Try calling again when it finishes.", ShadowToast.getTextOfLatestToast())
+                    assertFalse(Calls.isActive)
+                    assertTrue(shadowOf(blocked.get()).isStoppedBySelf)
+                    awaitService("tile should leave after the explanation") { tile.get().isFinishing }
+                    shadowOf(Looper.getMainLooper()).idleFor(5, TimeUnit.SECONDS)
+                    assertEquals("Radio is updating. Try calling again when it finishes.", ShadowToast.getTextOfLatestToast())
+                } finally {
+                    blocked.destroy()
+                }
+            } finally {
+                tile.pause().stop().destroy()
+            }
+        } finally {
+            Calls.releaseInstall()
+            RadioSettings.forgetForTest()
+        }
+    }
+
+    @Test fun `the assistant with notifications off leaves before voice lookup returns`() {
+        shadowOf(context.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
+        shadowOf(context.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_ASSISTANT)
+        val intent = Intent(Intent.ACTION_ASSIST).setClass(context, StartCallActivity::class.java)
+        val lookup = CallService.voiceLookup
+        val reached = CompletableDeferred<Unit>()
+        CallService.voiceLookup = { _, _, _ -> reached.complete(Unit); awaitCancellation() }
+        val entry = Robolectric.buildActivity(StartCallActivity::class.java, intent).setup()
+        try {
+            assertFalse(entry.get().isFinishing)
+            val start = requireNotNull(shadowOf(context).nextStartedService)
+            val accepted = Robolectric.buildService(CallService::class.java, start).create().startCommand(0, 1)
+            try {
+                awaitService("release the entry without waiting for the voice") {
+                    reached.isCompleted && entry.get().isFinishing
+                }
+                assertTrue(Calls.isActive)
+            } finally {
+                accepted.destroy()
+            }
+        } finally {
+            entry.pause().stop().destroy()
+            CallService.voiceLookup = lookup
+            RadioSettings.forgetForTest()
+        }
+    }
+
+    @Test fun `a muted tile cannot stay on top if Android never delivers the request`() {
+        shadowOf(context.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
+        val tile = Robolectric.buildActivity(TileStartActivity::class.java).setup()
+        try {
+            assertFalse(tile.get().isFinishing)
+            shadowOf(Looper.getMainLooper()).idleFor(5, TimeUnit.SECONDS)
+            assertTrue(tile.get().isFinishing)
+            assertEquals("Call start not confirmed. Check Radio before trying again.", ShadowToast.getTextOfLatestToast())
+            assertFalse(Calls.isActive)
+        } finally {
+            tile.pause().stop().destroy()
+        }
     }
 
     @Test fun `a sealed Radio session still prevents a call after the process lost its hold`() {

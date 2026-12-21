@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.calling
 
 import android.Manifest
+import android.app.Activity
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
@@ -10,14 +11,17 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.ResultReceiver
 import android.util.Log
 import android.widget.Toast
 import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.CancellationException
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import dev.burooj.cockpitradio.BuildConfig
 import dev.burooj.cockpitradio.backend.HermesBackend
 import dev.burooj.cockpitradio.call.CallBot
@@ -49,6 +53,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import java.io.File
+import java.lang.ref.WeakReference
 
 /**
  * Keeps a call alive while the screen is off and the phone is locked (spec: System integration).
@@ -80,6 +85,7 @@ class CallService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var starting = false
     private var startJob: Job? = null
+    private var waitingShortcut: ResultReceiver? = null
     /** Keeps the notification on the bot the running call is with (T-253). */
     private var follow: NotificationFollow<Notification>? = null
     /** Who the call being started is with, for the notification while there is no call yet. */
@@ -118,6 +124,7 @@ class CallService : Service() {
                 skipOwnVoice = BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_PROOF_SKIP_OWN_VOICE, false),
                 proofReply = if (BuildConfig.DEBUG) intent.getStringExtra(EXTRA_PROOF_REPLY)?.take(PROOF_REPLY_MAX_CHARS) else null,
                 startedLocked = phoneLocked(this),
+                shortcut = IntentCompat.getParcelableExtra(intent, EXTRA_SHORTCUT, ResultReceiver::class.java),
             )
             ACTION_TALK -> {
                 goForeground(call?.state?.value?.botName ?: startingName ?: "your bot")
@@ -183,7 +190,13 @@ class CallService : Service() {
         super.onDestroy()
     }
 
+    private fun dismissShortcut() {
+        waitingShortcut?.send(0, null)
+        waitingShortcut = null
+    }
+
     private fun clearStarting() {
+        dismissShortcut()
         starting = false
         Calls.startAbandoned()
     }
@@ -213,11 +226,12 @@ class CallService : Service() {
      */
     private fun start(botId: String, name: String?, engine: VoiceEngine, voice: String?, handsFree: Boolean, proofAudio: String?,
                       proofFeedback: Boolean = false, proofReply: String? = null, skipOwnVoice: Boolean = false,
-                      startedLocked: Boolean = true) {
+                      startedLocked: Boolean = true, shortcut: ResultReceiver? = null) {
         // A second start mid-call (or while the first is still looking up the bot's voice) keeps
         // the running call's notification.
         Calls.current.value?.let { running ->
             goForeground(running.state.value.botName)
+            shortcut?.send(0, null)
             return
         }
         val botName = name ?: botId.replaceFirstChar { it.uppercase() }
@@ -227,7 +241,11 @@ class CallService : Service() {
             startedAt = System.currentTimeMillis()
         }
         goForeground(botName)
-        if (starting) return
+        if (starting) {
+            shortcut?.send(0, null)
+            return
+        }
+        waitingShortcut = shortcut
         if (!Calls.startAccepted()) return refuseDuringUpdate()
         starting = true
         startingName = botName
@@ -257,6 +275,7 @@ class CallService : Service() {
                 }
                 if (replacing == null) return@launch refuseDuringUpdate("Radio couldn't check whether it's updating. Try calling again.")
                 if (replacing) return@launch refuseDuringUpdate()
+                dismissShortcut()
                 // Burooj's voice print is a file: read off the main thread (PR #45 round 2, Hydrogen 7).
                 val (pairing, print) = withContext(Dispatchers.IO) {
                     vault.pairingId() to OwnVoiceStore.of(applicationContext).usable()
@@ -570,6 +589,39 @@ class CallService : Service() {
 
         fun start(context: Context, botId: String, botName: String, voice: String? = null, engine: VoiceEngine? = null, source: Source? = null) =
             send(context, startIntent(context, botId, botName, voice, engine, source))
+
+        private const val EXTRA_SHORTCUT = "shortcut"
+
+        /**
+         * A text toast from a background service can disappear when notifications are off. In
+         * that case keep the transparent entry in front until the service has checked the install
+         * and posted any refusal. Use a fresh intent, never the extras passed to the assistant.
+         */
+        internal fun startFromShortcut(activity: Activity, source: Source) {
+            val intent = startIntent(activity, DEFAULT_BOT, "Otto", null, source = source)
+            if (activity.getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
+                send(activity, intent)
+                activity.finish()
+                return
+            }
+            val main = Handler(activity.mainLooper)
+            val entry = WeakReference(activity)
+            fun dismiss(slow: Boolean) {
+                val screen = entry.get()?.takeUnless { it.isFinishing || it.isDestroyed } ?: return
+                if (slow) Toast.makeText(screen, "Call start not confirmed. Check Radio before trying again.", Toast.LENGTH_LONG).show()
+                screen.finish()
+            }
+            val timeout = Runnable { dismiss(slow = true) }
+            intent.putExtra(EXTRA_SHORTCUT, object : ResultReceiver(main) {
+                override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                    main.removeCallbacks(timeout)
+                    dismiss(slow = false)
+                }
+            })
+            // Do not leave an invisible activity on top if Android never delivers the start.
+            main.postDelayed(timeout, 5_000)
+            send(activity, intent)
+        }
 
         fun talk(context: Context) = send(context, Intent(context, CallService::class.java).setAction(ACTION_TALK))
 
