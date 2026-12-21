@@ -14,7 +14,10 @@ class PreferencesOneTimeHintTest {
     @Test fun `forgetting the pending install does not reset the hint for a new updater`() {
         val context = RuntimeEnvironment.getApplication()
         val first = PreferencesOneTimeHint(context, "play_protect_scan")
+        assertTrue(first.available())
+        assertTrue(first.available())
         assertTrue(first.take())
+        assertFalse(first.available())
         assertFalse(first.take())
         PreferencesPendingInstall(context).forget()
         assertFalse(PreferencesOneTimeHint(context, "play_protect_scan").take())

@@ -692,8 +692,41 @@ class UpdaterTest {
         assertEquals(UpdateState.Updated(build().versionName), r.updater.state.value)
     }
 
+    @Test fun cancelDuringHintReadLeavesTheExplanationForTheNextInstall() = runTest {
+        val hint = FirstTimeOnly()
+        val r = rig(source = FakeSource(build(), apkBytes), hint = hint)
+        r.updater.check(manual = true)
+        advanceUntilIdle()
+        hint.onRead = { r.updater.cancel() }
+        var remembered = false
+        r.pending.onRemember = { remembered = true }
+        r.updater.install()
+        advanceUntilIdle()
+        assertEquals(UpdateState.Idle, r.updater.state.value)
+        val copies = r.installer.installed.size
+
+        hint.onRead = null
+        r.pending.onRemember = null
+        r.installer.waitsForConfirmation = true
+        r.updater.check(manual = true)
+        advanceUntilIdle()
+        r.updater.install()
+        advanceUntilIdle()
+        val confirmation = r.updater.state.value
+        r.updater.cancel()
+        advanceUntilIdle()
+        assertEquals(UpdateState.Installing(build(), needsConfirmation = true, playProtectHint = true), confirmation)
+        assertFalse("cancelled install was remembered", remembered)
+        assertEquals("cancelled install reached Android", 0, copies)
+    }
+
     private class FirstTimeOnly : OneTimeHint {
+        var onRead: (() -> Unit)? = null
         private var shown = false
-        override fun take() = !shown.also { shown = true }
+        override fun available(): Boolean {
+            onRead?.invoke()
+            return !shown
+        }
+        override fun take() = available().also { shown = true }
     }
 }

@@ -74,8 +74,14 @@ interface ApkInstaller {
  * line on the first install, which would be noise on every update after that.
  */
 interface OneTimeHint {
+    /** Reading alone never spends the hint. */
+    fun available(): Boolean
     fun take(): Boolean
-    object Never : OneTimeHint { override fun take() = false }
+
+    object Never : OneTimeHint {
+        override fun available() = false
+        override fun take() = false
+    }
 }
 
 /** What survives the process dying mid-update: the build we were installing. */
@@ -237,14 +243,15 @@ class Updater(
 
     private suspend fun run(build: AppBuild, mine: Int) {
         // Only the job the screen belongs to may change it.
-        fun show(s: UpdateState) {
-            synchronized(stateLock) { if (generation.get() == mine) _state.value = s }
+        fun show(s: UpdateState): Boolean = synchronized(stateLock) {
+            if (generation.get() != mine) return@synchronized false
+            _state.value = s
+            true
         }
         val dir = File(cacheDir, DIR)
         val apk = File(dir, "radio-${build.versionCode}.apk")
-        // Spend the hint on the first Installing banner. A failed download or a cancelled wait never shows it.
-        // Keep that answer for confirmation and for a fresh session when a call interrupted the copy.
-        val hint by lazy { playProtectHint.take() }
+        // Keep the first banner through confirmation and a session restarted after a call.
+        var installing: UpdateState.Installing? = null
         try {
             val failure = withContext(io) {
                 dir.deleteRecursively()
@@ -274,13 +281,25 @@ class Updater(
                 }
                 // Cancel may have come in as the call ended: then nothing more is done.
                 currentCoroutineContext().ensureActive()
-                show(UpdateState.Installing(build, playProtectHint = hint))
+                // Serialize with a fast retry, but never hold Cancel's state lock over preference I/O.
+                val banner = withContext(io) {
+                    synchronized(playProtectHint) {
+                        val next = installing ?: UpdateState.Installing(build, playProtectHint = playProtectHint.available())
+                        if (!show(next)) return@withContext null
+                        if (installing == null && next.playProtectHint) playProtectHint.take()
+                        installing = next
+                        next
+                    }
+                } ?: return
+                // Cancel can also arrive while the preference is being saved.
+                currentCoroutineContext().ensureActive()
+                if (generation.get() != mine) return
                 pending.remember(build.versionCode, build.versionName)
                 var reserved = false
                 val refused = try {
                     installer.install(
                         apk, build.sha256,
-                        onNeedsConfirmation = { show(UpdateState.Installing(build, needsConfirmation = true, playProtectHint = hint)) },
+                        onNeedsConfirmation = { show(banner.copy(needsConfirmation = true)) },
                         mayCommit = {
                             // A call can still start while we copy. At commit, either it has already
                             // won or new starts must wait until Android finishes with this session.
