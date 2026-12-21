@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.os.SystemClock
 import dev.burooj.cockpitradio.call.CallAction
 import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallEngine
@@ -29,6 +30,8 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAudioTrack
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -189,15 +192,21 @@ class CuePlayerTest {
     }
 
     @Test
-    fun aMuteAfterTheReplyEndsCancelsTheReleasedWarning() = muteDuringReply(beforeRelease = false)
+    fun aMuteAfterTheReplyEndsCancelsTheReleasedWarning() = duringReply(Interruption.MuteAfter)
 
     @Test
-    fun aFastMuteBeforeTheReplyEndsDiscardsTheDeferredWarning() = muteDuringReply(beforeRelease = true)
+    fun aFastMuteBeforeTheReplyEndsDiscardsTheDeferredWarning() = duringReply(Interruption.MuteBefore)
 
-    private fun muteDuringReply(beforeRelease: Boolean) {
+    @Test
+    fun aReleasedWarningWaitsForTheNewestHandsFreeStretch() = duringReply(Interruption.Speech)
+
+    private enum class Interruption { MuteBefore, MuteAfter, Speech }
+
+    private fun duringReply(interruption: Interruption) {
         CallRuntimeHarness().use { call ->
             val radio = RadioSettings.of(call.app)
             radio.setCuesEnabled(true)
+            val origin = SystemClock.elapsedRealtime()
             val runtime = call.start()
             val voice = call.voice
             val player = voice.cues
@@ -221,17 +230,42 @@ class CuePlayerTest {
                 assertEquals(CallPhase.Speaking, runtime.state.value.phase)
                 player.beforePlayback = { ready.countDown(); proceed.await(5, TimeUnit.SECONDS) }
                 player.release()
-                if (!beforeRelease) {
+                if (interruption != Interruption.MuteBefore) {
                     voice.finish(answer.utteranceId)
                     assertTrue("deferred warning reached the worker", ready.await(3, TimeUnit.SECONDS))
                 }
-                radio.setCuesEnabled(false)
-                radio.setCuesEnabled(true)
-                if (beforeRelease) voice.finish(answer.utteranceId)
-                proceed.countDown()
-                call.waitFor("the reply ended") { runtime.state.value.phase == CallPhase.Listening }
-                player.awaitIdle(4_000)
-                assertEquals("unmuting cannot revive the warning", 0, player.started.get())
+                if (interruption == Interruption.Speech) {
+                    val labels = java.util.concurrent.CopyOnWriteArrayList<String>()
+                    player.onSounding = { on, label -> if (on) labels.add(label) }
+                    val older = SystemClock.elapsedRealtime() - origin
+                    voice.heard.onSpeechStarted(older)
+                    ShadowSystemClock.advanceBy(Duration.ofMillis(1_000))
+                    val latest = SystemClock.elapsedRealtime() - origin
+                    voice.heard.onSpeechStarted(latest)
+                    voice.heard.onSegment(older, older + 500, "")
+                    // The worker must actually release the built track while the caller is
+                    // speaking. An awaitIdle timeout alone would let a stuck worker pass.
+                    assertNull(shadowOf(audio).lastAbandonedAudioFocusRequest)
+                    proceed.countDown()
+                    call.waitFor("first track released") { shadowOf(audio).lastAbandonedAudioFocusRequest != null }
+                    player.awaitIdle(4_000)
+                    assertEquals("warning played over the newer stretch", 0, player.started.get())
+                    ShadowSystemClock.advanceBy(Duration.ofMillis(600))
+                    voice.heard.onSegment(latest, latest + 500, "")
+                    voice.heard.onTurnModel(latest + 500, 0.99f)
+                    call.waitFor("warning after quiet") { player.started.get() > 0 }
+                    player.awaitIdle(4_000)
+                    assertEquals(listOf(CueCatalog.key(Cue.DeliveryUncertain)), labels.toList())
+                    assertEquals(1, player.started.get())
+                } else {
+                    radio.setCuesEnabled(false)
+                    radio.setCuesEnabled(true)
+                    if (interruption == Interruption.MuteBefore) voice.finish(answer.utteranceId)
+                    proceed.countDown()
+                    call.waitFor("the reply ended") { runtime.state.value.phase == CallPhase.Listening }
+                    player.awaitIdle(4_000)
+                    assertEquals("unmuting cannot revive the warning", 0, player.started.get())
+                }
                 val state = runtime.state.value
                 assertEquals(DirectNotice.Unconfirmed.label, state.noticeFor(state.lines.first()))
                 assertEquals(2, call.backend.voiceTurns.size)

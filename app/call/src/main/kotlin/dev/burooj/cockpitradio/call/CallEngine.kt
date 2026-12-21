@@ -286,6 +286,10 @@ class CallEngine(
 
     // The row is updated at the deadline. Only its sound waits for a busy speaker.
     private val deferredNotices = ArrayDeque<Cue>()
+    private var lastSegmentEnd = Long.MIN_VALUE
+    /** Recheck the same quiet break for a warning still waiting on the serial cue player. */
+    var deliveryWindowOpen = false
+        private set
 
     /** Recovered results and notices are spoken one at a time in the bot's voice. */
     private class LostResult(
@@ -808,8 +812,10 @@ class CallEngine(
     private fun continuing() = speechStarts.any { it > resolvedThrough && it in (markDeadline - FeltOff.SPOT_LAG_MS) until markDeadline }
 
     fun handle(event: CallEvent): List<CallAction> {
+        deliveryWindowOpen = false
         if (ended) return emptyList()
         if (!active && event !is CallEvent.CallStarted) return emptyList()
+        if (event is CallEvent.SpeechSegment) lastSegmentEnd = maxOf(lastSegmentEnd, event.endedAt)
         now = event.at
         expireProposal(event)
         // Remember the overlap before a verdict or card close. Recognition can finish after either.
@@ -1036,9 +1042,11 @@ class CallEngine(
             verdicts.all.any { it.correctionBotId == id } || asides.holdingCorrection(id)
         }
         val prompts = resumed + cards.quiet(at)
-        if (deferredNotices.isEmpty() || prompts.isNotEmpty() || cards.activePrompt || offline ||
+        if (!settings.cues || prompts.isNotEmpty() || cards.activePrompt || offline ||
             waitingForSpeech(at) || replyHold.holds(at) || replyHold.during(at, turnUnderWaySince()))
             return prompts
+        deliveryWindowOpen = true
+        if (deferredNotices.isEmpty()) return prompts
         val notices = deferredNotices.flatMap { cue(it) }
         deferredNotices.clear()
         return notices
@@ -2267,6 +2275,9 @@ class CallEngine(
         if (mode == CallMode.Direct && soundedCues.any { it.phrase == signal && it.covers(heard.startedAt) }) {
             val control = CueEcho.strip(heard.transcript, signal, keepCondition = false)
             if (control != heard.transcript && control.isNotBlank()) {
+                // Both the network cue and a few words from the playing reply can leak
+                // into one segment. Only a verified caller can claim the reply's echo.
+                if (InterruptionRules.echoOf(control, bargeIn.replyText, names, verified(heard))) return restore()
                 if (InterruptionRules.backchannel(control)) {
                     // Acknowledgements cannot become a card answer or a new request.
                     if (settings.bargeIn != BargeInStyle.StopAtOnce) return restore()
@@ -3477,8 +3488,10 @@ class CallEngine(
         return turn.bot
     }
 
-    private fun waitingForSpeech(at: Long) =
-        bargeIn.pendingSpeechAt != null || handsFree.waitingForOverlap(at)
+    // A delayed verdict on an earlier stretch can clear the turn buffer while the
+    // next stretch is still being said. A missing segment has the usual upper bound.
+    private fun waitingForSpeech(at: Long) = bargeIn.pendingSpeechAt != null ||
+        (settings.handsFree && speechStartedAt?.let { it > lastSegmentEnd && at - it < BargeIn.DUCK_WATCHDOG_MS } == true)
 
     private fun playback(event: CallEvent.Playback): List<CallAction> {
         // A reply beginning or ending is the exchange still going: the idle quiet counts from it (T-220).

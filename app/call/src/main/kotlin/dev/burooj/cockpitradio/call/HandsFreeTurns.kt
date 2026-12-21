@@ -109,11 +109,6 @@ internal class HandsFreeTurns(
     private class OverReply(val at: Long, val reply: String?, var continued: Boolean = false)
     private val overlaps = ArrayDeque<OverReply>()
 
-    // With "Let it finish" there is no duck. A stretch over the reply can still be
-    // underway when its final frame plays. Bound the wait if recognition never arrives.
-    fun waitingForOverlap(at: Long): Boolean =
-        overlaps.lastOrNull()?.let { at - it.at < BargeIn.DUCK_WATCHDOG_MS } == true
-
     // From asking about a duck until the verdict (at most JUDGE_TIMEOUT_MS). Only segments already
     // admitted by the own-voice check can wait here. A later pause must not send them ahead of "don't".
     private data class Later(val segment: CallEvent.SpeechSegment, val overReply: Boolean, val duringCue: Boolean, val command: Keyword?)

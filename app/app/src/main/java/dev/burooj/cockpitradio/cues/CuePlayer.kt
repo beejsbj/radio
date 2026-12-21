@@ -70,7 +70,12 @@ class CuePlayer(
     private class Request(val key: String, val label: String, val eventNs: Long, val generation: Int, val permit: CuePermit)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val requests = Channel<Request>(capacity = 8)
+    private val requests = Channel<Request>(capacity = QUEUE_SIZE)
+    // Give the worker back to other cues while the caller has the floor. These
+    // requests retain their original mute permits and stop generations.
+    private val parked = ArrayDeque<Request>()
+    private var quiet = true
+    private var pendingStarts = 0
     private val outputRate = audio.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48_000
     private val pending = AtomicInteger(0)
 
@@ -85,6 +90,7 @@ class CuePlayer(
         scope.launch {
             for (request in requests) {
                 try {
+                    releaseParked()
                     afterTake?.invoke()
                     playNow(request)
                 } catch (e: Exception) {
@@ -119,8 +125,32 @@ class CuePlayer(
             Log.i(TAG, "cue_skipped label=$label reason=not_rendered")
             return
         }
+        // Keep the existing limit of one in playback plus the bounded queue.
+        if (pending.get() + parked.size <= QUEUE_SIZE) enqueue(Request(key, label, eventNs, generation, permit))
+    }
+
+    private fun enqueue(request: Request): Boolean {
         pending.incrementAndGet()
-        if (!requests.trySend(Request(key, label, eventNs, generation, permit)).isSuccess) pending.decrementAndGet()
+        if (requests.trySend(request).isSuccess) return true
+        pending.decrementAndGet()
+        return false
+    }
+
+    // Close immediately, before the serial call queue processes SpeechStarted.
+    // An older event already on that queue must not undo a newer speech start.
+    @Synchronized internal fun speechStarted() {
+        pendingStarts++
+        quiet = false
+    }
+
+    @Synchronized internal fun deliveryWindow(open: Boolean, handledStart: Boolean) {
+        if (handledStart && pendingStarts > 0) pendingStarts--
+        quiet = open && pendingStarts == 0
+        releaseParked()
+    }
+
+    @Synchronized private fun releaseParked() {
+        while (quiet && parked.isNotEmpty() && enqueue(parked.first())) parked.removeFirst()
     }
 
     /**
@@ -141,6 +171,7 @@ class CuePlayer(
     /** Cut the cue that is playing and drop those waiting. */
     @Synchronized fun stop() {
         generation++
+        parked.clear()
         while (requests.tryReceive().isSuccess) pending.decrementAndGet()
         runCatching { track?.pause(); track?.flush() }
     }
@@ -183,6 +214,10 @@ class CuePlayer(
             synchronized(request.permit) {
                 synchronized(this) {
                     if (generation != mine || held || request.permit.revoked) return
+                    if (request.key == warning.first && !quiet) {
+                        parked.addLast(request)
+                        return
+                    }
                     track = t
                     // The entire clip fits the new track's buffer.
                     written = t.write(clip.samples, 0, clip.samples.size, AudioTrack.WRITE_NON_BLOCKING)
@@ -281,6 +316,7 @@ class CuePlayer(
     private fun ms(ns: Long) = "%.1f".format(ns / 1_000_000.0)
 
     private companion object {
+        const val QUEUE_SIZE = 8
         const val TAG = "RadioCue"
 
         // The same usage as spoken replies (VoiceFront), so cues route and ride the volume the same way.

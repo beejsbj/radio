@@ -316,6 +316,7 @@ class CallRuntime(
             serially { preparing = CallPhase.VoiceFailed }
         }
         override fun onSpeechStarted(at: Long) {
+            voice.cues.speechStarted()
             speechStartedAt = at
             post { CallEvent.SpeechStarted(at) }
         }
@@ -674,7 +675,10 @@ class CallRuntime(
 
     private fun handle(event: CallEvent?) {
         if (event is CallEvent.Tick) live?.checkProgress()
-        if (event != null) for (action in engine.handleWithLive(event, live, phoneHeld)) perform(action)
+        if (event == null) return
+        val actions = engine.handleWithLive(event, live, phoneHeld)
+        voice.cues.deliveryWindow(engine.deliveryWindowOpen, event is CallEvent.SpeechStarted)
+        for (action in actions) perform(action)
     }
 
     private fun perform(action: CallAction) {

@@ -7,14 +7,19 @@ class NetworkCueInterruptionTest {
     private val otto = CallBot("otto", "Otto", voice = "am_michael")
     private val ask = "what's the weather this week"
 
-    private fun overReply(text: String, enrolled: Boolean, cueDelayMs: Long = 0) = CallTimeline(CallEngine("network")).apply {
+    private fun overReply(
+        text: String,
+        enrolled: Boolean,
+        cueDelayMs: Long = 0,
+        style: BargeInStyle = BargeInStyle.DuckThenJudge,
+    ) = CallTimeline(CallEngine("network")).apply {
         judge = FallbackJudge(null)
         burooj.handsFree = true
         burooj.checksVoice = enrolled
-        val settings = CallSettings(handsFree = true, gateQuietMs = 10_000, bargeIn = BargeInStyle.DuckThenJudge)
+        val settings = CallSettings(handsFree = true, gateQuietMs = 10_000, bargeIn = style)
         at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster = listOf(otto), ownVoice = enrolled) }
         ticks(untilMs = 20_000)
-        backend.answers("otto", "Monday is sunny and warm, Tuesday brings light rain in the afternoon, and the rest of the week stays mild and dry.")
+        backend.answers("otto", "Monday around the station, I see rain in the afternoon, and the rest of the week stays mild and dry.")
         burooj.says(ask, fromMs = 1_000, toMs = 2_500)
         cuePlaybackDelayMs = cueDelayMs
         at(6_000) { CallEvent.Connectivity(it, online = false) }
@@ -43,6 +48,24 @@ class NetworkCueInterruptionTest {
     @Test
     fun `an enrolled yeah after the network cue lets the reply continue`() {
         playsOn(overReply("No signal. Yeah.", enrolled = true))
+    }
+
+    @Test
+    fun `stop at once plays on when the cue and an acknowledgement both came from playback`() {
+        playsOn(overReply("No signal. I see.", enrolled = false, style = BargeInStyle.StopAtOnce))
+    }
+
+    @Test
+    fun `stop at once plays on when the cue and the forecast echo together`() {
+        playsOn(overReply("No signal. Rain?", enrolled = false, style = BargeInStyle.StopAtOnce))
+    }
+
+    @Test
+    fun `a verified caller can still question the forecast in the same words`() {
+        val text = "No signal. Rain?"
+        val call = overReply(text, enrolled = true, style = BargeInStyle.StopAtOnce)
+        assertEquals(1, call.speaker.stoppedAt.size)
+        assertEquals(listOf(ask, text), call.backend.received.map { it.text })
     }
 
     @Test
