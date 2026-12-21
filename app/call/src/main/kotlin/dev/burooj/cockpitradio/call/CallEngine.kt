@@ -929,7 +929,11 @@ class CallEngine(
                 // call ("bye"), nothing more is due: no turn goes unanswered after the end (CodeRabbit, PR #8).
                 val due = tick(event.at).let {
                     if (ended) return@let it
-                    val actions = it + judgeTimedOut(event.at) + liveTimedOut(event.at) + cards.tick(event.at) + duckWatchdog(event.at)
+                    // A delayed tick can expire both a farewell and a spoken approval.
+                    // Once the farewell ends the call, no card may use that same tick.
+                    val judged = it + judgeTimedOut(event.at)
+                    if (ended) return@let judged
+                    val actions = judged + liveTimedOut(event.at) + cards.tick(event.at) + duckWatchdog(event.at)
                     val settled = corrections.expiredFinishes(event.at).flatMap { finishCorrection(it, Corrections.finished(null)) }
                     stopsUnanswered(event.at)
                     actions + settled + nextReply(event.at)
@@ -2184,8 +2188,13 @@ class CallEngine(
     }
 
     /** The judge took too long: the phone's own rules decide, still in order. */
-    private fun judgeTimedOut(at: Long): List<CallAction> =
-        drain(at) + bargeIn.timedOut(at)?.let { interrupted(at, it, InterruptionRules.interruption(it.stretch.transcript, botNames(), verified(it.stretch))) }.orEmpty()
+    private fun judgeTimedOut(at: Long): List<CallAction> {
+        val actions = drain(at)
+        if (ended) return actions
+        val due = bargeIn.timedOut(at) ?: return actions
+        val stretch = due.stretch
+        return actions + interrupted(at, due, InterruptionRules.interruption(stretch.transcript, botNames(), verified(stretch)))
+    }
 
     /**
      * Burooj began speaking at [at] while a reply plays, in a hands-free call (T-217). By [CallSettings.bargeIn]: the
