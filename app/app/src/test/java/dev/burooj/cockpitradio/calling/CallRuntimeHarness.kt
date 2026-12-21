@@ -15,6 +15,7 @@ import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.cues.CuePlayer
 import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.voice.CallVoice
+import dev.burooj.cockpitradio.voice.CapturePermit
 import dev.burooj.cockpitradio.voice.OwnVoiceProfile
 import dev.burooj.cockpitradio.voice.SpeechTuning
 import dev.burooj.cockpitradio.voice.SpokenTiming
@@ -167,7 +168,7 @@ class FakeCallVoice(
     override val isListening: Boolean get() = gateOpen
 
     override suspend fun prepare() = heard.onReady()
-    override fun openGate(allowed: () -> Boolean): Boolean = allowed().also { gateOpen = it }
+    override fun openGate(permit: CapturePermit): Boolean = permit.start { gateOpen = true }
     override fun closeGate(dropTurn: Boolean) { gateOpen = false }
     override fun turnEnded(at: Long, text: String) {}
 

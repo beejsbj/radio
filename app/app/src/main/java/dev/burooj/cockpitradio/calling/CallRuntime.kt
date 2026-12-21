@@ -44,6 +44,7 @@ import dev.burooj.cockpitradio.feel.ModeChoice
 import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.voice.AudioInput
 import dev.burooj.cockpitradio.voice.CallVoice
+import dev.burooj.cockpitradio.voice.CapturePermit
 import dev.burooj.cockpitradio.voice.OwnVoiceProfile
 import dev.burooj.cockpitradio.voice.SpeechTuning
 import dev.burooj.cockpitradio.voice.SpokenTiming
@@ -587,13 +588,12 @@ class CallRuntime(
     }
 
     /** Whether a phone call holds this call now: set at once, ahead of the serial queue, so a test can see it. */
-    @Volatile var phoneHeld = false
-        private set
-    @Volatile private var captureEpoch = Any()
+    @Volatile private var capture = CapturePermit()
+    val phoneHeld: Boolean get() = capture.held
 
     /** A phone call that held this one has ended (T-273): pick up where it was ([afterHold]). */
     fun resumeAfterHold() {
-        phoneHeld = false
+        if (phoneHeld) capture = CapturePermit()
         voice.cues.release()
         _state.update { it.copy(held = false) }
         // The idle end stops counting while a phone call holds the call (PR #8, round 3).
@@ -611,8 +611,7 @@ class CallRuntime(
 
     /** A phone call took this call's audio: the idle end stops counting until [resumeAfterHold]. */
     fun holdBegan() {
-        phoneHeld = true
-        captureEpoch = Any()
+        capture.hold()
         live?.phoneHold(true) // stop buffered audio without waiting for the serial queue
         voice.cues.hold()
         voice.stopPlayback()
@@ -872,9 +871,9 @@ class CallRuntime(
 
     /** A new hold invalidates a recorder being built, even if it ends before setup finishes. */
     private fun openVoiceGate(): Boolean {
-        val epoch = captureEpoch
-        if (phoneHeld || ended || endWanted) return false
-        return voice.openGate { !phoneHeld && captureEpoch === epoch }
+        val permit = capture
+        if (permit.held || ended || endWanted) return false
+        return voice.openGate(permit)
     }
 
     private fun trackDirect(client: String?) {

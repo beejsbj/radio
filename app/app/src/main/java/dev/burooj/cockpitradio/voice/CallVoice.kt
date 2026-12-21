@@ -5,6 +5,22 @@ import audio.soniqo.speech.SpeechSynthesizerConfig
 import dev.burooj.cockpitradio.cues.CuePlayer
 import kotlinx.coroutines.flow.SharedFlow
 
+/** One interval of call audio between phone holds. A retired interval is never reused. */
+class CapturePermit {
+    @Volatile var held = false
+        private set
+
+    // The service cannot acknowledge a hold between the last check and the platform start.
+    // Recorder construction, blocking reads and speech processing stay outside this lock.
+    @Synchronized fun hold() { held = true }
+
+    @Synchronized fun start(recorder: () -> Unit): Boolean {
+        if (held) return false
+        recorder()
+        return true
+    }
+}
+
 /**
  * What a call needs of its audio front: the models made ready, the microphone's gate, replies spoken and stopped, and
  * the cues. [VoiceFront] is the real one. A test gives a stand-in, so a whole [dev.burooj.cockpitradio.calling.CallRuntime]
@@ -19,7 +35,7 @@ interface CallVoice {
     /** Fetch and load the models; the listener hears `onReady` or `onModelsFailed`. */
     suspend fun prepare()
     /** Check again at recorder startup and after each blocking read. A hold invalidates this opening. */
-    fun openGate(allowed: () -> Boolean = { true }): Boolean
+    fun openGate(permit: CapturePermit = CapturePermit()): Boolean
     fun closeGate(dropTurn: Boolean = false)
     /**
      * Speak [text]. With [cutIfDucked], another app ducking it stops it so it can be read again.

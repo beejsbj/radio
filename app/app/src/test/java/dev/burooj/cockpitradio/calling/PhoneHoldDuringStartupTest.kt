@@ -6,6 +6,7 @@ import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.FallbackJudge
 import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.voice.CallVoice
+import dev.burooj.cockpitradio.voice.CapturePermit
 import dev.burooj.cockpitradio.voice.TaggedPrinter
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
@@ -67,14 +68,14 @@ class PhoneHoldDuringStartupTest {
                         voice.prepare()
                     }
 
-                    override fun openGate(allowed: () -> Boolean): Boolean {
+                    override fun openGate(permit: CapturePermit): Boolean {
                         beforeRecorderStart?.invoke()
-                        if (!allowed()) return false
+                        if (permit.held) return false
                         val mode = devices.mode
                         attempts += mode
                         // The phone already owns the microphone. No capture started, so the front
                         // never reports an interruption that could close the engine's gate.
-                        return mode != AudioManager.MODE_IN_CALL && mode != AudioManager.MODE_RINGTONE && voice.openGate(allowed)
+                        return mode != AudioManager.MODE_IN_CALL && mode != AudioManager.MODE_RINGTONE && voice.openGate(permit)
                     }
                 }
             },
