@@ -26,17 +26,16 @@ object CueCatalog {
         Cue.NeedsYesOrNo -> "needs-yes-or-no"
         Cue.SwitchedToDirect -> "switched-to-direct"
         Cue.NoSignal -> "no-signal"
-        // CueCache can fall back to older speech under the same key until this clip is ready.
-        Cue.DeliveryUncertain -> "delivery-unconfirmed"
+        Cue.DeliveryUncertain -> "delivery-uncertain-tones"
         Cue.WhoFor -> "who-for"
         Cue.RepeatRequest -> "repeat-request"
     }
 
     fun text(cue: Cue, botName: String? = null): String = cue.phrase(botName)
 
-    /** Every clip to have ready: one per fixed cue, and a switching cue for each of [bots]. */
+    /** Every clip to render: one per fixed spoken cue, and a switching cue for each of [bots]. */
     fun specs(bots: List<Named>): List<Spec> {
-        val fixed = Cue.entries.filter { it != Cue.Switching }.map { Spec(key(it), text(it)) }
+        val fixed = Cue.entries.filter { it != Cue.Switching && it != Cue.DeliveryUncertain }.map { Spec(key(it), text(it)) }
         val switching = bots.distinctBy { it.id }.map { Spec(key(Cue.Switching, it.id), text(Cue.Switching, it.name)) }
         return fixed + switching
     }

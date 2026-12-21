@@ -353,7 +353,8 @@ fun CuesSwitch(settings: RadioSettings) {
         Column(Modifier.weight(1f)) {
             Text("Spoken cues", style = MaterialTheme.typography.titleSmall)
             Text(
-                "Short spoken cues during calls (experimental; may talk over you on speaker).",
+                "Short spoken cues may talk over you on speaker. " +
+                    "Two falling notes mean a request may have gone through. Check before repeating.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

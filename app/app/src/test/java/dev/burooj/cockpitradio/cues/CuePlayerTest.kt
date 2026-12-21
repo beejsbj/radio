@@ -98,6 +98,40 @@ class CuePlayerTest {
     }
 
     @Test
+    fun `a warning plays two falling notes even before rendering and after a stale cache update`() {
+        val clips = java.util.concurrent.CopyOnWriteArrayList<Clip>()
+        val player = CuePlayer(audio, { true }) { c -> clips.add(c); realTrack(c) }
+        val key = CueCatalog.key(Cue.DeliveryUncertain)
+        try {
+            for (replacement in listOf(null, emptyMap(), mapOf(key to clip))) {
+                if (replacement != null) player.setClips(replacement)
+                assertTrue(player.has(key))
+                player.play(key, key, System.nanoTime())
+                player.awaitIdle(3_000)
+            }
+            assertEquals(3, player.started.get())
+            assertEquals(3, clips.size)
+            for (actual in clips) {
+                val pcm = actual.samples
+                val rate = actual.sampleRate
+                fun frame(ms: Int) = rate * ms / 1_000
+                fun pitch(from: Int, to: Int): Int {
+                    val crossings = (frame(from) until frame(to)).count { pcm[it] <= 0 && pcm[it + 1] > 0 }
+                    return crossings * 1_000 / (to - from)
+                }
+                assertTrue(actual.durationMs in 344L..345L)
+                assertTrue(pcm.first().toInt() == 0 && pcm.last().toInt() == 0)
+                assertTrue(pcm.maxOf { kotlin.math.abs(it.toInt()) } in 5_000..6_000)
+                assertTrue(pitch(10, 110) in 650..670)
+                assertTrue((frame(125) until frame(180)).all { pcm[it].toInt() == 0 })
+                assertTrue(pitch(190, 290) in 430..450)
+            }
+        } finally {
+            player.close()
+        }
+    }
+
+    @Test
     fun `a stopped warning cannot write after Talk opens while the track is ready`() {
         val ready = CountDownLatch(1)
         val proceed = CountDownLatch(1)
@@ -107,17 +141,17 @@ class CuePlayerTest {
         }
         val labels = java.util.Collections.synchronizedList(mutableListOf<String>())
         player.onSounding = { on, label -> if (on) labels += label }
-        player.setClips(mapOf("warning" to clip))
+        val key = CueCatalog.key(Cue.DeliveryUncertain)
         player.beforePlayback = { ready.countDown(); proceed.await(5, TimeUnit.SECONDS) }
         try {
-            player.play("warning", "delivery-unconfirmed", System.nanoTime())
+            player.play(key, key, System.nanoTime())
             assertTrue("track ready", ready.await(3, TimeUnit.SECONDS))
             player.stop() // Talk opens the microphone once this returns.
             proceed.countDown()
             player.awaitIdle(2_000)
             assertEquals("stopped before the native write", 0, tracks.single().writes.get())
             assertEquals("no audio written into Talk", 0, player.started.get())
-            player.play("warning", "later", System.nanoTime())
+            player.play(key, "later", System.nanoTime())
             player.awaitIdle(2_000)
             assertEquals(listOf(0, 1), tracks.map { it.writes.get() })
             assertEquals(listOf("later"), labels.toList())
@@ -153,9 +187,9 @@ class CuePlayerTest {
             }
         }
         try {
-            player.setClips(mapOf("warning" to clip))
-            player.onSounding = { on, _ -> events += CallEvent.CueSounding(if (on) 22_300 else 23_110, on, cue.cue.phrase()) }
-            player.play("warning", "delivery-unconfirmed", System.nanoTime())
+            val key = CueCatalog.key(cue.cue)
+            player.onSounding = { on, _ -> events += CallEvent.CueSounding(if (on) 22_300 else 23_110, on, cue.cue.phrase(), tone = true) }
+            player.play(key, key, System.nanoTime())
             player.awaitIdle(3_000)
             assertEquals(1, events.count { it is CallEvent.SpeechSegment })
             val all = initial + events.flatMap(engine::handle)

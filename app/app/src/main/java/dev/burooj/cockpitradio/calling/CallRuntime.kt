@@ -324,7 +324,8 @@ class CallRuntime(
         // Stamped here, as the speech detector stamps what it hears, not when the queue gets to it.
         override fun onCueSounding(sounding: Boolean, label: String) {
             val at = now()
-            post { CallEvent.CueSounding(at, sounding, cuePhrases[label].orEmpty()) }
+            val tone = label == CueCatalog.key(Cue.DeliveryUncertain)
+            post { CallEvent.CueSounding(at, sounding, cuePhrases[label].orEmpty(), tone) }
         }
     }
 

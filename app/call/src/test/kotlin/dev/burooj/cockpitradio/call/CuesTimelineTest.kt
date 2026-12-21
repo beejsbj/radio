@@ -333,7 +333,7 @@ class CuesTimelineTest {
     }
 
     /** Start on an unanswered request. Both microphones must agree about whose words these are. */
-    private fun duringWarning(heard: String, echo: Boolean = false) {
+    private fun duringWarning(heard: String) {
         for (handsFree in listOf(true, false)) {
             val call = if (handsFree) noReceipt() else call().apply {
                 backend.ignores("otto")
@@ -348,7 +348,7 @@ class CuesTimelineTest {
             } else call.askOtto(heard, due + 100, due + 900)
             call.run()
 
-            val expected = if (echo) listOf("set a timer") else listOf("set a timer", heard)
+            val expected = listOf("set a timer", heard)
             val case = "handsFree=$handsFree, heard=$heard"
             assertEquals(case, expected, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
             assertEquals(case, expected, call.backend.received.map { it.text })
@@ -359,12 +359,11 @@ class CuesTimelineTest {
     }
 
     @Test
-    fun `only the warning itself is suppressed and mixed speech is never rewritten`() {
-        val warning = Cue.DeliveryUncertain.phrase()
-        assertEquals("Unconfirmed.", warning)
-        duringWarning(warning, echo = true)
-        duringWarning("unconfirmed", echo = true)
-        duringWarning("$warning What time is it")
+    fun `the warning owns no words in either microphone`() {
+        assertEquals("", Cue.DeliveryUncertain.phrase())
+        duringWarning("Unconfirmed.")
+        duringWarning("unconfirmed")
+        duringWarning("Unconfirmed. What time is it")
         duringWarning("If unconfirmed don't reboot")
         duringWarning("Unconfirmed orders must wait")
     }
@@ -396,9 +395,11 @@ class CuesTimelineTest {
         val due = call.cues().single { it.value.cue == Cue.DeliveryUncertain }.at
         call.backend.answers("otto", "OK")
         val first = "Unconfirmed"
-        val echo = second == first
-        val next = due + if (echo) 1_200 else 1_600
+        val next = due + 1_600
         if (handsFree) {
+            // Under the normal turn rules a complete verdict closes a pause immediately.
+            // Deliver it after the continuation starts, so both parts belong to this turn.
+            if (verdict == TurnModelSays.Complete) call.burooj.turnModelMs = 800
             call.burooj.stretch(first, due + 160, due + 650, verdict).forEach { (at, make) -> call.at(at, make) }
             call.burooj.stretch(second, next, next + 750).forEach { (at, make) -> call.at(at, make) }
         } else {
@@ -408,27 +409,27 @@ class CuesTimelineTest {
             call.at(next + 900) { CallEvent.TalkReleased(it) }
         }
         call.run()
-        val expected = if (echo) listOf("set a timer") else listOf("set a timer", "$first $second")
+        val expected = listOf("set a timer", "$first $second")
         assertEquals(expected, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
         assertEquals(expected, call.backend.received.map { it.text })
         assertEquals(expected, call.transcript.filter { it.speaker == Speaker.Burooj }.map { it.text })
         assertEquals(1, call.cueNames().count { it == Cue.DeliveryUncertain })
     }
 
-    @Test fun `a Talk press preserves a warning word that qualifies the next segment`() =
+    @Test fun `a Talk press preserves a qualifier split from the next segment`() =
         splitWarning(false, TurnModelSays.Incomplete, "orders, cancel them")
 
-    @Test fun `hands-free keeps the warning qualifier across a hesitation`() =
+    @Test fun `hands-free keeps a qualifier across a hesitation`() =
         splitWarning(true, TurnModelSays.Incomplete, "orders, cancel them")
 
-    @Test fun `hands-free gives a warning qualifier time even after a complete verdict`() =
+    @Test fun `a complete verdict arriving after the continuation cannot split the request`() =
         splitWarning(true, TurnModelSays.Complete, "orders, cancel them")
 
-    @Test fun `a repeated warning alone cannot start a turn`() {
+    @Test fun `the caller can repeat the same qualifier`() {
         for (handsFree in listOf(false, true)) splitWarning(handsFree, TurnModelSays.Incomplete, "Unconfirmed")
     }
 
-    @Test fun `two queued warnings recognised in one stretch cannot become another request`() {
+    @Test fun `two queued tones in one noise detection cannot become another request`() {
         val call = handsFreeCall().apply {
             repeat(2) { backend.ignores("otto") }
             burooj.says("check Tuesday", 1_000, 2_000)
@@ -438,10 +439,10 @@ class CuesTimelineTest {
             skipCuesBeforeMs = 32_000
             val phrase = Cue.DeliveryUncertain.phrase()
             for (start in listOf(30_040L, 30_720L)) {
-                at(start) { CallEvent.CueSounding(it, true, phrase) }
-                at(start + 650) { CallEvent.CueSounding(it, false, phrase) }
+                at(start) { CallEvent.CueSounding(it, true, phrase, tone = true) }
+                at(start + 650) { CallEvent.CueSounding(it, false, phrase, tone = true) }
             }
-            burooj.says("Unconfirmed unconfirmed", 30_100, 31_400)
+            burooj.says("", 30_100, 31_400)
             run()
         }
         assertEquals(listOf(30_000L, 30_000L), call.cues().filter { it.value.cue == Cue.DeliveryUncertain }.map { it.at })
@@ -452,15 +453,15 @@ class CuesTimelineTest {
         assertEquals(expected, call.transcript.filter { it.speaker == Speaker.Burooj }.map { it.text })
     }
 
-    @Test fun `a recogniser repeating the status alone is different from a repeated qualifier`() {
-        duringWarning("Unconfirmed, unconfirmed.", echo = true)
-        duringWarning("Unconfirmed. Unconfirmed. Unconfirmed!", echo = true)
+    @Test fun `no repeated spoken words are reserved by the warning`() {
+        duringWarning("Unconfirmed, unconfirmed.")
+        duringWarning("Unconfirmed. Unconfirmed. Unconfirmed!")
         duringWarning("Unconfirmed, unconfirmed orders must wait")
         duringWarning("Unconfirmed, don't act")
         duringWarning("Unconfirmed, done")
     }
 
-    @Test fun `a warning and an adjacent clip are an echo only in playback order`() {
+    @Test fun `an adjacent clip cannot strip a real qualification`() {
         for (words in listOf("Unconfirmed. Done.", "Done. Unconfirmed.", "Unconfirmed. Done by Tuesday.")) {
             val call = noReceipt()
             val due = call.cues().single { it.value.cue == Cue.DeliveryUncertain }.at
@@ -468,7 +469,7 @@ class CuesTimelineTest {
             call.at(due + 1_400) { CallEvent.CueSounding(it, false, Cue.Done.phrase()) }
             call.burooj.stretch(words, due + 150, due + 1_500).forEach { (at, make) -> call.at(at, make) }
             call.run()
-            val expected = if (words == "Unconfirmed. Done.") listOf("set a timer") else listOf("set a timer", words)
+            val expected = listOf("set a timer", words)
             assertEquals(expected, call.backend.received.map { it.text })
             assertEquals(expected, call.transcript.filter { it.speaker == Speaker.Burooj }.map { it.text })
         }
@@ -477,26 +478,58 @@ class CuesTimelineTest {
     private fun afterAdjacentClips(words: String, start: Long = 2_100) =
         handsFreeCall().apply {
             for ((clipAt, cue) in listOf(2_000L to Cue.NoSignal, 2_850L to Cue.DeliveryUncertain)) {
-                at(clipAt) { CallEvent.CueSounding(it, true, cue.phrase()) }
-                at(clipAt + 800) { CallEvent.CueSounding(it, false, cue.phrase()) }
+                at(clipAt) { CallEvent.CueSounding(it, true, cue.phrase(), tone = cue == Cue.DeliveryUncertain) }
+                at(clipAt + 800) { CallEvent.CueSounding(it, false, cue.phrase(), tone = cue == Cue.DeliveryUncertain) }
             }
             burooj.says(words, start, 3_650)
             run()
         }
 
-    @Test fun `a preceding multiword cue cannot leave the warning behind as caller speech`() {
-        val echoes = listOf("No signal. Unconfirmed.", "signal. Unconfirmed.", "signal. Unconfirmed. Unconfirmed.",
-            "Unconfirmed.", "unconfirmed unconfirmed")
-        for (heard in echoes) {
-            val call = afterAdjacentClips(heard)
-            assertEquals(heard, emptyList<String>(), call.backend.received.map { it.text })
-            assertTrue(heard, call.transcript.isEmpty())
-        }
+    @Test fun `only the spoken cue can echo beside the tones`() {
+        val call = afterAdjacentClips("No signal.")
+        assertTrue(call.backend.received.isEmpty())
+        assertTrue(call.transcript.isEmpty())
+        assertEquals(listOf("Unconfirmed."), afterAdjacentClips("Unconfirmed.").backend.received.map { it.text })
         val mixed = "Unconfirmed orders must wait"
         assertEquals(listOf(mixed), afterAdjacentClips(mixed).backend.received.map { it.text })
         // Speech begun before either clip cannot have been caused by the player.
         assertEquals(listOf("Unconfirmed."), afterAdjacentClips("Unconfirmed.", 1_700).backend.received.map { it.text })
     }
+
+    private fun splitOverReply(style: BargeInStyle) {
+        val call = call(settings = CallSettings(handsFree = true, bargeIn = style)).apply {
+            judge = ScriptedJudge(latencyMs = 100).apply {
+                answers(JudgeQuestion.Interruption::class.java, JudgeAnswer.Interruption.Stop)
+                answers(JudgeQuestion.Addressed::class.java, JudgeAnswer.Addressed("otto"))
+            }
+            burooj.handsFree = true
+            backend.answers("otto", "Wednesday will start bright and clear with rain coming over the hills later in the afternoon.")
+            burooj.says("check Wednesday", 1_000, 2_500)
+            // An earlier request's warning starts over the reply. The first stretch is a qualifier.
+            at(5_800) { CallEvent.CueSounding(it, true, Cue.DeliveryUncertain.phrase(), tone = true) }
+            at(6_150) { CallEvent.CueSounding(it, false, Cue.DeliveryUncertain.phrase(), tone = true) }
+            burooj.says("Unconfirmed", 6_000, 6_600, TurnModelSays.Incomplete)
+            burooj.says("orders must wait", 7_600, 8_800)
+            run(untilMs = 17_000)
+        }
+        assertTrue(call.speaker.spoken.first().at < 5_800)
+        assertEquals(6_000L to true, call.speaker.volume.first())
+        val expected = listOf("check Wednesday", "Unconfirmed orders must wait")
+        assertEquals(expected, call.backend.received.map { it.text })
+        assertEquals(expected, call.transcript.filter { it.speaker == Speaker.Burooj }.map { it.text })
+        assertEquals(expected, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
+        val interruptions = call.actions.mapNotNull {
+            (it.value as? CallAction.AskJudge)?.question as? JudgeQuestion.Interruption
+        }
+        if (style == BargeInStyle.DuckThenJudge) assertEquals("Unconfirmed", interruptions.first().transcript)
+        else assertTrue(interruptions.isEmpty())
+    }
+
+    @Test fun `a split qualifier survives the warning over an immediate interruption`() =
+        splitOverReply(BargeInStyle.StopAtOnce)
+
+    @Test fun `a split qualifier survives the warning over a judged interruption`() =
+        splitOverReply(BargeInStyle.DuckThenJudge)
 
     private fun warningOverReply(
         style: BargeInStyle, words: String, clips: List<Cue> = listOf(Cue.DeliveryUncertain, Cue.NoSignal),
@@ -510,8 +543,8 @@ class CuesTimelineTest {
             // Report two queued clips over the reply. The second starts after speech detection.
             clips.forEachIndexed { index, cue ->
                 val start = 5_800L + index * 850L
-                at(start) { CallEvent.CueSounding(it, true, cue.phrase()) }
-                at(start + 800) { CallEvent.CueSounding(it, false, cue.phrase()) }
+                at(start) { CallEvent.CueSounding(it, true, cue.phrase(), tone = cue == Cue.DeliveryUncertain) }
+                at(start + 800) { CallEvent.CueSounding(it, false, cue.phrase(), tone = cue == Cue.DeliveryUncertain) }
             }
             burooj.says(words, 6_000, 7_450)
             run(untilMs = 17_000)
@@ -534,18 +567,11 @@ class CuesTimelineTest {
         for (fragment in listOf("on it", "Working", "it")) {
             val pair = listOf(Cue.DeliveryUncertain, Cue.Working)
             checkPlayback(pair, fragment)
-            for (status in listOf("Unconfirmed.", "Unconfirmed. Unconfirmed.")) {
-                checkPlayback(pair, "$status $fragment")
-                checkPlayback(pair.reversed(), "$fragment. $status")
-            }
+            checkPlayback(pair.reversed(), fragment)
         }
-        // Check both playback orders, with either clip omitted or both recognized.
         for (other in Cue.entries) {
             val pair = listOf(Cue.DeliveryUncertain, other)
-            for (clips in listOf(pair, pair.reversed())) {
-                val words = clips.map { it.phrase() }
-                for (heard in (words + words.joinToString(" ")).distinct()) checkPlayback(clips, heard)
-            }
+            for (clips in listOf(pair, pair.reversed())) checkPlayback(clips, other.phrase())
         }
     }
 
@@ -561,8 +587,8 @@ class CuesTimelineTest {
         for (delay in listOf(0L, 400L)) {
             val call = handsFreeCall().apply {
                 cuePlaybackDelayMs = delay
-                at(2_000) { CallEvent.CueSounding(it, true, Cue.DeliveryUncertain.phrase()) }
-                at(2_300) { CallEvent.CueSounding(it, false, Cue.DeliveryUncertain.phrase()) }
+                at(2_000) { CallEvent.CueSounding(it, true, Cue.DeliveryUncertain.phrase(), tone = true) }
+                at(2_300) { CallEvent.CueSounding(it, false, Cue.DeliveryUncertain.phrase(), tone = true) }
                 burooj.says("No signal.", 2_100, 2_750)
                 at(2_400) { CallEvent.Connectivity(it, online = false) }
                 at(3_000) { CallEvent.Connectivity(it, online = true) }
@@ -608,13 +634,13 @@ class CuesTimelineTest {
         stretch("Archive all copies", 100, 480, TurnModelSays.Incomplete)
         if (hold) stretch("hold on", 1_130, 1_460)
         val echoAt = if (hold) 2_200L else 1_200L
-        stretch("Unconfirmed", echoAt, echoAt + 360)
+        stretch("", echoAt, echoAt + 360)
         val next = if (hold) 7_000L else 2_570L
         stretch("except the signed one", next, next + 750)
         call.run(untilMs = due + next)
         assertEquals("the warning released unfinished speech", listOf("set a timer"), call.backend.received.map { it.text })
         call.run()
-        val expected = listOf("set a timer", "Archive all copies Unconfirmed except the signed one")
+        val expected = listOf("set a timer", "Archive all copies except the signed one")
         assertEquals(expected, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
         assertEquals(expected, call.backend.received.map { it.text })
         assertEquals(expected, call.transcript.filter { it.speaker == Speaker.Burooj }.map { it.text })

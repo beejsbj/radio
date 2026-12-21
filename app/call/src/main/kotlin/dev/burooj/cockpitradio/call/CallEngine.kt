@@ -166,7 +166,7 @@ class CallEngine(
             corrections.of(client) == null && corrections.waiting(botId) == null
     }
 
-    private val handsFree = HandsFreeTurns(settings, ::separateCompletedTurn, ::continueCorrection, ::possibleWarning) {
+    private val handsFree = HandsFreeTurns(settings, ::separateCompletedTurn, ::continueCorrection) {
         CorrectionRules.unfinishedNegation(it, botNames())
     }
 
@@ -305,8 +305,7 @@ class CallEngine(
     /** Hands-free: when the speech of the turn being said began, so a card knows whether it was said after its reading (T-218). */
     private var turnFrom: Long? = null
     private var windowClosedAt: Long? = null
-    private data class TalkPart(val text: String, val possibleWarning: Boolean)
-    private val heard = mutableListOf<TalkPart>()
+    private val heard = mutableListOf<String>()
 
     /** Push-to-talk: when the last speech [heard] holds ended (T-214's timings). */
     private var heardEndedAt: Long? = null
@@ -1034,7 +1033,7 @@ class CallEngine(
     }
 
     /** A cue that sounded (or sounds now): what it said, and when it started and stopped. */
-    private class SoundedCue(val phrase: String, val startedAt: Long, var endedAt: Long? = null) {
+    private class SoundedCue(val phrase: String, val startedAt: Long, val tone: Boolean, var endedAt: Long? = null) {
         /** Until it stopped, or [CUE_MAX_MS] if the stop was never reported, and a moment more for what the recogniser hears late. */
         fun windowEnd() = (endedAt ?: (startedAt + CUE_MAX_MS)) + ECHO_TAIL_MS
 
@@ -1047,69 +1046,35 @@ class CallEngine(
         if (event.sounding) {
             // The player stamps this before starting the track. A request may sit in
             // its queue while the caller finishes speaking, or never play at all.
-            soundedCues += SoundedCue(event.phrase, event.at)
+            soundedCues += SoundedCue(event.phrase, event.at, event.tone)
             while (soundedCues.size > RECENT_CUES) soundedCues.removeFirst()
         } else {
             // The cue whose stop this is, not the first left open: an older cue's lost stop report must not close it.
-            (soundedCues.firstOrNull { it.endedAt == null && it.phrase == event.phrase } ?: soundedCues.firstOrNull { it.endedAt == null })
+            (soundedCues.firstOrNull { it.endedAt == null && it.phrase == event.phrase && it.tone == event.tone } ?: soundedCues.firstOrNull { it.endedAt == null })
                 ?.endedAt = event.at
         }
         return emptyList()
     }
 
     /** When the cue sounding at [at] (or just over) started; null if none. */
-    private fun cueWindowStart(at: Long): Long? = soundedCues.lastOrNull { it.covers(at) }?.startedAt
+    private fun cueWindowStart(at: Long): Long? = soundedCues.lastOrNull { !it.tone && it.covers(at) }?.startedAt
 
-    /**
-     * A stretch's transcript without the words of any cue that sounded when it began. Only speech that
-     * began after a cue did can be its echo, and only the cue's own words are taken out: what Burooj
-     * says as a cue plays is his (T-213: losing his words is worse than anything a cue could cost).
-     */
-    private fun withoutCueWords(event: CallEvent.SpeechSegment): String =
-        soundedCues.filter {
-            it.phrase.isNotBlank() && it.covers(event.startedAt) && it.phrase != Cue.DeliveryUncertain.phrase()
-        }.fold(event.transcript) { text, cue -> CueEcho.strip(text, cue.phrase) }
+    /** The detector can join a tone and a neighbouring spoken cue in either order. A tone
+     *  contributes no words. In that case suppress only a whole spoken cue, never strip a
+     *  condition such as “No signal?” off a longer request. */
+    private fun cuesDuring(event: CallEvent.SpeechSegment): List<SoundedCue> {
+        val onset = soundedCues.filter { it.covers(event.startedAt) }
+        if (onset.isEmpty()) return onset
+        val overlapping = soundedCues.filter { it.startedAt <= event.endedAt && it.windowEnd() >= event.startedAt }
+        return if (overlapping.any { it.tone }) overlapping else onset
+    }
 
-    // In a warning window classify the whole recognition. If there are caller words,
-    // even another cue's phrase can be a condition ("No signal? Restart the router").
-    private enum class WarningOverlap { None, ClipsOnly, Fragment, Mixed }
-
-    private fun possibleWarning(event: CallEvent.SpeechSegment) = warningOverlap(event) == WarningOverlap.ClipsOnly
-
-    private fun warningOverlap(event: CallEvent.SpeechSegment): WarningOverlap {
-        val warning = Cue.DeliveryUncertain.phrase()
-        // A clip must cover the onset, but recognition may omit that clip and return only
-        // a later one. Speech begun before playback still belongs to the caller.
-        if (soundedCues.none { it.covers(event.startedAt) }) return WarningOverlap.None
-        val clips = soundedCues.filter { it.startedAt <= event.endedAt && it.windowEnd() >= event.startedAt }
-        if (clips.none { it.phrase == warning }) return WarningOverlap.None
-        // The recognizer can omit any clip, including the warning. Match a nonempty
-        // sequence of whole clips in playback order, never just a prefix of the speech.
-        fun words(text: String) = CUE_WORD.findAll(text.lowercase()).map { it.value }.toList()
-        // A recognizer may repeat the single status word. Compare the same sequence
-        // for intact clips and fragments. Never edit the caller's actual transcript.
-        val status = words(warning).singleOrNull()
-        val tokens = words(event.transcript)
-        val heard = tokens.filterIndexed { i, word -> word != status || i == 0 || tokens[i - 1] != status }
-        if (heard.isEmpty()) return WarningOverlap.Mixed
-        var offset = 0
-        val phrases = clips.map { words(it.phrase) }
-        for (clip in phrases) {
-            val end = offset + clip.size
-            if (end <= heard.size && heard.subList(offset, end) == clip) offset = end
+    private fun withoutCueWords(text: String, clips: List<SoundedCue>): String {
+        if (clips.any { it.tone }) {
+            val heard = cueWords(text)
+            return if (clips.any { !it.tone && it.phrase.isNotBlank() && cueWords(it.phrase) == heard }) "" else text
         }
-        if (offset == heard.size) return WarningOverlap.ClipsOnly
-        // A clipped neighbour ("on it" from "working on it") alone cannot cut a reply.
-        // Keep a short answer in an ordinary turn unless the warning itself also came back.
-        var next = 0
-        for (clip in phrases) {
-            for (word in clip) {
-                if (word != heard[next]) continue
-                next++
-                if (next == heard.size) return if (status != null && status in heard) WarningOverlap.ClipsOnly else WarningOverlap.Fragment
-            }
-        }
-        return WarningOverlap.Mixed
+        return clips.filter { it.phrase.isNotBlank() }.fold(text) { rest, cue -> CueEcho.strip(rest, cue.phrase) }
     }
 
     /** A hands-free call whose microphone is on: its turns are [handsFree]'s to end. */
@@ -1824,25 +1789,18 @@ class CallEngine(
         if (settings.handsFree) {
             if (!gateOpen) return emptyList()
             if (split > 0) handsFree.editLast { FeltOff.withoutHead(it, split) }
-            // One recognition may span several clips. Keep the exact sequence intact for
-            // the whole-turn check, and use the same match when deciding whether to cut a reply.
-            val overlap = warningOverlap(stretch)
-            val words = if (overlap == WarningOverlap.None) withoutCueWords(stretch) else stretch.transcript
+            val clips = cuesDuring(stretch)
+            val words = withoutCueWords(stretch.transcript, clips)
             // Short as well as inside a cue's window: his requests are longer than any cue, so a real
             // follow-up that starts as "heard you" sounds is still acknowledged.
-            val duringCue = soundedCues.any { it.covers(event.startedAt) } && words.trim().split(Regex("\\s+")).size <= MAX_ECHO_WORDS
+            val duringCue = clips.any { !it.tone || words.isBlank() } && words.trim().split(Regex("\\s+")).size <= MAX_ECHO_WORDS
             // Only the cue's own words were heard: not Burooj speaking, so it leaves no trace. A stretch
             // the recogniser wrote nothing for, that began while a cue sounded, is the cue as well (not
             // one that was only the marker: that was said).
             val echo = words.isBlank() && (stretch.transcript.isNotBlank() || (event.transcript.isBlank() && duringCue))
             if (words.isNotBlank() && turnFrom == null) turnFrom = event.startedAt
-            val recognized = stretch.copy(transcript = words)
-            val actions = apply(event.at, handsFree.segment(recognized, echo = echo, duringCue = duringCue)) +
-                if (barged) bargedIn(event.at, recognized, cueWordsOnly = when (overlap) {
-                    WarningOverlap.None -> duringCue && cueWordsOnly(words, event.startedAt)
-                    WarningOverlap.ClipsOnly, WarningOverlap.Fragment -> true
-                    WarningOverlap.Mixed -> false
-                }) else emptyList()
+            val actions = apply(event.at, handsFree.segment(stretch.copy(transcript = words), echo = echo, duringCue = duringCue)) +
+                if (barged) bargedIn(event.at, stretch.copy(transcript = words), cueWordsOnly = duringCue && cueWordsOnly(words, clips)) else emptyList()
             return if (markAt != null) actions + markFeltOff(markAt, spotted = spotted != null) else actions
         }
         val opened = windowOpenedAt ?: return emptyList()
@@ -1850,12 +1808,11 @@ class CallEngine(
         val inWindow = event.startedAt >= opened - SEGMENT_HEAD_MS && (closed == null || event.startedAt < closed)
         if (!inWindow) return emptyList()
         if (split > 0 && heard.isNotEmpty()) {
-            val edited = FeltOff.withoutHead(heard.last().text, split)
-            if (edited.isEmpty()) heard.removeAt(heard.lastIndex) else heard[heard.lastIndex] = heard.last().copy(text = edited)
+            val edited = FeltOff.withoutHead(heard.last(), split)
+            if (edited.isEmpty()) heard.removeAt(heard.lastIndex) else heard[heard.lastIndex] = edited
         }
-        // Talk cuts playback before opening the mic, but a warning can already be in the air.
         if (stretch.transcript.isNotBlank()) {
-            heard += TalkPart(stretch.transcript.trim(), possibleWarning(stretch))
+            heard += stretch.transcript.trim()
             heardEndedAt = event.endedAt
         }
         return if (markAt != null) markFeltOff(markAt, spotted = spotted != null) else emptyList()
@@ -1888,7 +1845,7 @@ class CallEngine(
 
     private fun endOfTurn(at: Long): List<CallAction> {
         if (settings.handsFree || gateOpen || windowOpenedAt == null) return emptyList()
-        val text = if (heard.all { it.possibleWarning }) "" else heard.joinToString(" ") { it.text }.trim()
+        val text = heard.joinToString(" ").trim()
         val speechEndedAt = heardEndedAt
         val pressedAt = windowOpenedAt
         heard.clear()
@@ -2323,11 +2280,13 @@ class CallEngine(
     /** The names a stop may come after ("Otto, stop"): the call's bots. */
     private fun botNames(): List<String> = (roster.map { it.name } + listOfNotNull(bot?.name)).distinct()
 
-    /** Whether every word of [words] is a word of a cue that sounded when the stretch began at [startedAt]. */
-    private fun cueWordsOnly(words: String, startedAt: Long): Boolean {
-        fun split(text: String) = text.lowercase().split(Regex("\\s+")).map { w -> w.filter { it.isLetterOrDigit() } }.filter { it.isNotEmpty() }
-        val said = soundedCues.filter { it.covers(startedAt) }.flatMap { split(it.phrase) }.toSet()
-        return split(words).let { it.isNotEmpty() && said.containsAll(it) }
+    private fun cueWords(text: String) = text.lowercase().split(Regex("\\s+"))
+        .map { word -> word.filter { it.isLetterOrDigit() } }.filter { it.isNotEmpty() }
+
+    /** Even a fragment of a spoken clip should not cut an unrelated reply. */
+    private fun cueWordsOnly(words: String, clips: List<SoundedCue>): Boolean {
+        val said = clips.flatMap { cueWords(it.phrase) }.toSet()
+        return cueWords(words).let { it.isNotEmpty() && said.containsAll(it) }
     }
 
     /** The reply's volume comes back, if it is the one that ducked; the stretch over it was nothing to act on. */
@@ -3654,9 +3613,7 @@ class CallEngine(
 
         /** How long after a cue the recogniser may still be hearing it (the speech detector's start, the spotter's lag). */
         const val ECHO_TAIL_MS = 600L
-        // Include a full player queue and its current clip through recognition of a single stretch.
-        const val RECENT_CUES = 12
-        private val CUE_WORD = Regex("""[\p{L}\p{N}]+""")
+        const val RECENT_CUES = 4
 
         /**
          * A stretch longer than this is not a cue's echo. The longest cue, "Needs a yes or no.", has five

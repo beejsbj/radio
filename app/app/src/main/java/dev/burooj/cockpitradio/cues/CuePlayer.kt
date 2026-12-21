@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.util.Log
+import dev.burooj.cockpitradio.call.Cue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -15,6 +16,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.PI
+import kotlin.math.sin
 
 /**
  * Plays Hermes's cues through the call's audio path (T-219): the same media usage and routing as
@@ -64,7 +67,9 @@ class CuePlayer(
     private val outputRate = audio.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48_000
     private val pending = AtomicInteger(0)
 
-    @Volatile private var clips: Map<String, Clip> = emptyMap()
+    // Independent of the speech engine and its cache, including before the first render.
+    private val warning = CueCatalog.key(Cue.DeliveryUncertain) to deliveryWarning(outputRate)
+    @Volatile private var clips: Map<String, Clip> = mapOf(warning)
     private var track: AudioTrack? = null // Under the same monitor as stop and the first write.
     @Volatile private var generation = 0
     @Volatile private var lastCueEndNs = 0L
@@ -86,7 +91,7 @@ class CuePlayer(
 
     /** The clips that can play, by [CueCatalog] key. Resampled once, here, off the playing path. */
     fun setClips(clips: Map<String, Clip>) {
-        this.clips = clips.mapValues { it.value.resampled(outputRate) }
+        this.clips = clips.mapValues { it.value.resampled(outputRate) } + warning
     }
 
     fun has(key: String): Boolean = key in clips
@@ -270,4 +275,22 @@ class CuePlayer(
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
     }
+}
+
+/** Two falling notes with a short gap. Fade the edges to avoid a click on either side. */
+private fun deliveryWarning(rate: Int): Clip {
+    fun frames(ms: Int) = rate * ms / 1_000
+    val samples = ShortArray(frames(345))
+    fun note(startMs: Int, endMs: Int, hz: Int) {
+        val start = frames(startMs)
+        val length = frames(endMs) - start
+        val fade = frames(10).coerceAtLeast(1)
+        for (i in 0 until length) {
+            val gain = minOf(i, length - i - 1, fade).toDouble() / fade
+            samples[start + i] = (5_800 * gain * sin(2 * PI * hz * i / rate)).toInt().toShort()
+        }
+    }
+    note(0, 125, 660)
+    note(180, 345, 440)
+    return Clip(rate, samples)
 }

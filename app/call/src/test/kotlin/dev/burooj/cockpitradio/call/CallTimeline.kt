@@ -150,11 +150,12 @@ class CallTimeline(val engine: CallEngine) {
             is CallAction.PlayCue -> if (now >= skipCuesBeforeMs) {
                 val phrase = action.cue.phrase(action.bot?.name)
                 val start = now + CUE_START_MS + cuePlaybackDelayMs
-                at(start + cueReportDelayMs) { CallEvent.CueSounding(start, true, phrase) }
-                at(start + cueMs + cueReportDelayMs) { CallEvent.CueSounding(start + cueMs, false, phrase) }
+                val tone = action.cue == Cue.DeliveryUncertain
+                at(start + cueReportDelayMs) { CallEvent.CueSounding(start, true, phrase, tone) }
+                at(start + cueMs + cueReportDelayMs) { CallEvent.CueSounding(start + cueMs, false, phrase, tone) }
                 // The echo canceller lets a bit of the cue through: the recogniser hears [leak] a moment into it.
                 leak?.let { text ->
-                    burooj.stretch(text, start + 120, start + 700).forEach { (time, make) -> at(time, make) }
+                    burooj.stretch(if (tone) "" else text, start + 120, start + 700).forEach { (time, make) -> at(time, make) }
                 }
             }
             else -> Unit

@@ -365,7 +365,7 @@ class DirectDeliveryTest {
     // Hold the player so it records the exact cue request without rendering any sound.
     private fun assertWarningRequestedOnce() {
         val cues = ShadowLog.getLogsForTag("RadioCue").map { it.msg }
-        assertEquals(1, cues.count { "cue_skipped label=delivery-unconfirmed " in it })
+        assertEquals(1, cues.count { "cue_skipped label=delivery-uncertain-tones " in it })
         assertTrue(cues.none { "label=no-signal " in it })
     }
 

@@ -46,7 +46,6 @@ internal class HandsFreeTurns(
     var settings: CallSettings,
     private val separateCompletedTurn: () -> Boolean = { false },
     private val continuation: (StopPrefix, String, Boolean) -> StopPrefix? = { _, _, _ -> null },
-    private val possibleWarning: (CallEvent.SpeechSegment) -> Boolean = { false },
     private val unfinishedNegation: (String) -> Boolean = { false },
 ) {
     /** What a rule decided: a tick to ask for, and the finished turn's text if the turn ended,
@@ -65,7 +64,7 @@ internal class HandsFreeTurns(
 
     /** Parts of an interruption used for addressing and job selection, never local commands. */
     data class StopPrefix(val botName: String?, val correctionMarker: String?)
-    private data class Words(val text: String, val prefix: StopPrefix?, val end: Long, val possibleWarning: Boolean = false)
+    private data class Words(val text: String, val prefix: StopPrefix?, val end: Long)
 
     // A bare “no wait” has no words to send. Only the very next verified stretch can complete it.
     private var split: Pair<Long, StopPrefix>? = null
@@ -282,20 +281,12 @@ internal class HandsFreeTurns(
     /** [event]'s words join the turn being said, and its pause is the turn's latest. Never touches the ignore of a
      *  stretch begun over a reply: that is [segment]'s, for that stretch's own words. */
     private fun absorb(event: CallEvent.SpeechSegment, duringCue: Boolean, prefix: StopPrefix? = null) {
+        if (event.transcript.isNotBlank() && !duringCue) ownSpeech = true
         speaking = false
-        val text = event.transcript.trim()
-        if (text.isNotEmpty() && possibleWarning(event)) {
-            // Keep a possible qualifier, but its pause and verdict cannot finish earlier
-            // speech, release “hold on” or act on a command the spotter heard in the cue.
-            spotted = null
-            if (pausedAt == null) pausedAt = event.endedAt
-            heard += Words(text, prefix, event.endedAt, possibleWarning = true)
-            return
-        }
-        if (text.isNotEmpty() && !duringCue) ownSpeech = true
         // Burooj carries on after "hold on": the usual rules apply from the next pause.
         holding = false
         pausedAt = event.endedAt
+        val text = event.transcript.trim()
         val alone = phraseAlone(text)
         val trailing = trailingPhrase(text)
         val spottedHere = spotted
@@ -526,9 +517,6 @@ internal class HandsFreeTurns(
     private fun pauseLimit(pause: Long): Long = when {
         holding -> settings.holdOnMaxMs
         settings.endOfTurn == EndOfTurnMethod.Pause -> settings.pauseMs
-        // A single recogniser segment can be just the qualifier of a longer instruction.
-        // Give it the usual continuation pause even if the turn model says it is complete.
-        pause in completePauses && heard.isNotEmpty() && heard.all { it.possibleWarning } -> continuationLimit()
         // Use the same short window while replaying a delayed interruption and when
         // its verdict beats the next stretch. "Don't" alone can invert what follows.
         pause in completePauses && separateCompletedTurn() && unfinishedNegation(pending()) ->
@@ -544,7 +532,7 @@ internal class HandsFreeTurns(
     }
 
     private fun finish(): Step {
-        val text = if (heard.all { it.possibleWarning }) "" else pending()
+        val text = pending()
         val marker = heard.firstOrNull()?.prefix?.correctionMarker
         val joinedNegation = heard.size > 1 && heard.first().end in completePauses &&
             separateCompletedTurn() && unfinishedNegation(heard.first().text)

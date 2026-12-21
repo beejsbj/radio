@@ -122,7 +122,13 @@ sealed interface CallEvent {
      * that starts then and is only that phrase is the phone's own voice coming back, not Burooj's, and
      * command phrases heard then are ignored, unless said in speech that began before the cue.
      */
-    data class CueSounding(override val at: Long, val sounding: Boolean, val phrase: String = "") : CallEvent
+    data class CueSounding(
+        override val at: Long,
+        val sounding: Boolean,
+        val phrase: String = "",
+        /** A nonverbal cue can produce a noise detection, never a spoken command. */
+        val tone: Boolean = false,
+    ) : CallEvent
 
     /**
      * A phone call took the call's audio ([held]) or gave it back (T-273, T-220). While the call is held

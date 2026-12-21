@@ -233,8 +233,8 @@ fun Cue.phrase(botName: String? = null): String = when (this) {
     Cue.NeedsYesOrNo -> "Needs a yes or no."
     Cue.SwitchedToDirect -> "Switching to direct mode."
     Cue.NoSignal -> "No signal."
-    // A single status word cannot contribute a clipped instruction to the caller's next turn.
-    Cue.DeliveryUncertain -> "Unconfirmed."
+    // Two falling notes. No word in a caller's instruction can be this warning.
+    Cue.DeliveryUncertain -> ""
     // T-312: a line held back because nothing said it was for a bot. A bot's name sends it.
     Cue.WhoFor -> "Who was that for?"
     Cue.RepeatRequest -> "Please repeat the request with the bot’s name."
