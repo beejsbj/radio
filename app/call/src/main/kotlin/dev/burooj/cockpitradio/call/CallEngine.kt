@@ -2356,14 +2356,21 @@ class CallEngine(
         // “Stop the backup” is one instruction. A separate clause or a direct
         // question such as “stop what about Friday” can follow a playback stop.
         val separate = control.take(end).trimEnd().last() in ".,!?:;-"
-        if (!separate && cueWords(rest).firstOrNull() !in setOf("what", "who", "where", "why", "how", "which")) return null
+        val followUp = cueWords(rest)
+        val question = followUp.firstOrNull() in setOf("what", "who", "where", "why", "how", "which")
+        if (!separate && !question) return null
         val cue = cueWords(signal)
         val words = heard.trim().split(Regex("\\s+"))
         if (cueWords(heard).take(cue.size) == cue) {
             // Remove just the leading cue. A second occurrence can be part of the question.
             return words.drop(cue.size).joinToString(" ")
         }
-        return control.takeIf { control.last() in ".!?" && cueWords(heard).takeLast(cue.size) == cue }
+        if (cueWords(heard).takeLast(cue.size) != cue) return null
+        if (control.last() in ".!?") return control
+        // Without punctuation, a question can still stand alone. Never cut off
+        // its condition or the object of a linking word (“what happens with …”).
+        if (!question || followUp.size < 2 || followUp.any { it in setOf("if", "unless", "when") }) return null
+        return control.takeUnless { followUp.last() in setOf("is", "has", "with", "shows", "about", "of", "for") }
     }
 
     /** Whether the own-voice gate has said [stretch] is Burooj's: a voice is enrolled, and the check heard his. */

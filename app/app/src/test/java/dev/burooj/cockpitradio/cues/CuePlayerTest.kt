@@ -419,6 +419,92 @@ class CuePlayerTest {
         }
     }
 
+    @Test fun aMatchingFinishAtTheEndOfStopHoldSuppressesTheParkedWarning() = parkedWarning(success = true)
+
+    @Test fun aFailedFinishAtTheEndOfStopHoldStillWarnsOnce() = parkedWarning(success = false)
+
+    private fun parkedWarning(success: Boolean) {
+        CallRuntimeHarness().use { call ->
+            val backend = call.backend
+            val applied = CountDownLatch(1)
+            val gateway = object : Backend by backend {
+                override fun events(botId: String, after: StreamCursor?) = flow<ConversationEvent> {
+                    backend.events(botId, after).collect { event ->
+                        if (event.seq == 202L) {
+                            // These stale callbacks bracket the finish on the serial call queue.
+                            // No tick or final text should reopen the window before this finish.
+                            call.voice.heard.onInterrupted("stale") {
+                                ShadowSystemClock.advanceBy(Duration.ofMillis(10_000)) // StopHold.HOLD_MS
+                                false
+                            }
+                            emit(event)
+                            call.voice.heard.onInterrupted("stale") { applied.countDown(); false }
+                        } else emit(event)
+                    }
+                }
+            }
+            RadioSettings.of(call.app).setCuesEnabled(true)
+            val state = call.start(gateway = gateway).state
+            val voice = call.voice
+            val player = voice.cues
+            val built = CountDownLatch(1)
+            val proceed = CountDownLatch(1)
+            try {
+                player.hold() // Exclude acknowledgements.
+                voice.holdPlayback = true
+                call.says("what is the forecast")
+                call.waitFor("forecast sent") { backend.voiceTurns.size == 1 }
+                val client = backend.voiceTurns.single().third
+                ShadowSystemClock.advanceBy(Duration.ofMillis(CallEngine.TURN_START_TIMEOUT_MS - 5_000))
+                call.says("what time is it")
+                call.waitFor("clock sent") { backend.voiceTurns.size == 2 }
+                val clock = backend.voiceTurns.last().third
+                backend.turnStarted("otto", "clock", clock)
+                player.beforePlayback = { built.countDown(); proceed.await(8, TimeUnit.SECONDS) }
+                player.release()
+                ShadowSystemClock.advanceBy(Duration.ofMillis(5_000))
+                assertTrue("warning built at a quiet break", built.await(3, TimeUnit.SECONDS))
+                assertEquals(DirectNotice.Unconfirmed, state.value.directNotices[client])
+                // Same-bot overlap needs both run owners before either reply can play.
+                // The late start alone leaves the timed-out request unconfirmed.
+                backend.turnStarted("otto", "forecast", client)
+                backend.botSays("otto", "time", "Noon.", turnId = "clock")
+                backend.turnCompleted("otto", "clock")
+                val answer = call.saidLine("Noon.")
+                call.waitFor("clock playing") { voice.playingId == answer.utteranceId && state.value.phase == CallPhase.Speaking }
+                assertEquals(clock, state.value.lines.single { it.text == "Noon." }.turnId)
+                assertEquals(mapOf(client to DirectNotice.Unconfirmed), state.value.directNotices)
+                assertNull(shadowOf(audio).lastAbandonedAudioFocusRequest)
+                proceed.countDown()
+                call.waitFor("first track released") { shadowOf(audio).lastAbandonedAudioFocusRequest != null }
+                player.awaitIdle(4_000)
+                assertEquals(0, player.started.get())
+                call.says("stop")
+                call.waitFor("clock stopped") { voice.playingId == null && state.value.phase == CallPhase.Listening }
+                backend.publish(ConversationEvent.BotText(201, "otto", "weather", "forecast", "Rain.", true))
+                call.justAfterALockTick()
+                assertEquals(0, player.started.get())
+                // If the window reopens before the row changes, let the worker take the lock
+                // first. A runtime holding that lock across both operations already excludes it.
+                voice.beforeCueAccess = { if (!Thread.holdsLock(player)) player.awaitIdle(4_000) }
+                backend.publish(ConversationEvent.TurnCompleted(202, "otto", "forecast", if (success) "success" else "failure",
+                    clientMessageId = client, verifiedResultSeq = if (success) 201L else null))
+                assertTrue("finish applied", applied.await(6, TimeUnit.SECONDS))
+                player.awaitIdle(4_000)
+                val notice = if (success) DirectNotice.LateReply else DirectNotice.Unconfirmed
+                assertEquals(notice.label, state.value.noticeFor(state.value.lines.first()))
+                assertEquals("parked warning starts", if (success) 0 else 1, player.started.get())
+                assertEquals(listOf("Noon."), voice.said.map { it.text })
+                assertEquals(2, backend.voiceTurns.size)
+                assertTrue(backend.turnStops.isEmpty())
+            } finally {
+                voice.beforeCueAccess = null
+                proceed.countDown()
+                player.close()
+            }
+        }
+    }
+
     @Test
     fun aLateRefusalRetractsTheWarningWhileAnotherAnswerPlays() = lateReceipt(413, atWorker = false)
 

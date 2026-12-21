@@ -123,6 +123,11 @@ class NetworkCueInterruptionTest {
             "NO SIGNAL Stop! $question" to question,
             "No signal stop what about Friday" to "what about Friday",
             "Stop. $question No signal" to question,
+            "Stop what about Friday no signal" to "what about Friday",
+            "Stop. What about Friday No signal." to "What about Friday",
+            "Stop. What if there is no signal?" to "What if there is no signal?",
+            "Stop. What happens with no signal?" to "What happens with no signal?",
+            "Stop. Tell me if the screen shows no signal" to "Tell me if the screen shows no signal",
             "No signal Stop. $condition" to condition,
             "Stop. $condition" to condition,
         )) {

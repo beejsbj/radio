@@ -162,7 +162,10 @@ class FakeCallVoice(
     @Volatile private var gateOpen = false
     private val player = Executors.newSingleThreadExecutor()
 
-    override val cues = CuePlayer(audio, busyElsewhere = { false })
+    /** A test can give the audio worker its turn before the runtime next takes the player lock. */
+    @Volatile var beforeCueAccess: (() -> Unit)? = null
+    override val cues: CuePlayer = CuePlayer(audio, busyElsewhere = { false })
+        get() { beforeCueAccess?.invoke(); return field }
     override var tuning = SpeechTuning()
     override val spoken = MutableSharedFlow<SpokenTiming>(extraBufferCapacity = 16)
     override val isListening: Boolean get() = gateOpen

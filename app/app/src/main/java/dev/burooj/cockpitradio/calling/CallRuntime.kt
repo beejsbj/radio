@@ -689,9 +689,17 @@ class CallRuntime(
     private fun handle(event: CallEvent?) {
         if (event is CallEvent.Tick) live?.checkProgress()
         if (event == null) return
+        // A finish can both settle a request and end the pause holding its warning.
+        // Keep the first write closed until that event's row changes are visible.
+        val cues = voice.cues
+        if (event is CallEvent.Run && event.event is RunEvent.TurnCompleted) {
+            cues.deliveryWindow(open = false, handledStart = false)
+        }
         val actions = engine.handleWithLive(event, live, phoneHeld)
-        voice.cues.deliveryWindow(engine.deliveryWindowOpen, event is CallEvent.SpeechStarted)
+        val open = engine.deliveryWindowOpen
+        if (!open) cues.deliveryWindow(false, event is CallEvent.SpeechStarted)
         for (action in actions) perform(action)
+        if (open) cues.deliveryWindow(true, event is CallEvent.SpeechStarted)
     }
 
     private fun perform(action: CallAction) {
