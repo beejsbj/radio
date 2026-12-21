@@ -18,11 +18,13 @@ import dev.burooj.cockpitradio.call.CallEngine
 import dev.burooj.cockpitradio.call.CallEvent
 import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.Cue
+import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.call.phrase
 import dev.burooj.cockpitradio.calling.CallPhase
 import dev.burooj.cockpitradio.calling.CallRuntimeHarness
 import dev.burooj.cockpitradio.calling.DirectNotice
 import dev.burooj.cockpitradio.settings.RadioSettings
+import dev.burooj.cockpitradio.voice.TaggedPrinter
 import kotlinx.coroutines.flow.flow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -516,6 +518,61 @@ class CuePlayerTest {
             writeBytes(Wav.encode(Clip(48_000, ShortArray(4_800) { (if (it % 96 < 48) 800 else -800).toShort() })))
         }
         return key
+    }
+
+    @Test fun aRefusedSavedCorrectionPlaysNoSignalOnceOnTheLockedCall() {
+        CallRuntimeHarness().use { call ->
+            val key = call.cacheNoSignal()
+            val attempts = AtomicInteger()
+            val admitted = java.util.concurrent.CopyOnWriteArrayList<Triple<String, String, String>>()
+            val gateway = object : Backend by call.backend {
+                override suspend fun sendCorrection(
+                    botId: String, transcript: String, clientMessageId: String, admit: suspend () -> Boolean,
+                ): SendReceipt? {
+                    attempts.incrementAndGet()
+                    if (!admit()) return null
+                    admitted += Triple(botId, transcript, clientMessageId)
+                    throw BackendException.Http(413, "refused")
+                }
+            }
+            call.locked.set(true)
+            val state = call.start(gateway = gateway, ownVoice = TaggedPrinter.profile).state
+            val player = call.voice.cues
+            val original = "Otto, check the morning pickup"
+            val change = "Otto, actually check the evening pickup instead"
+            val confirm = "Otto, I checked, use my correction"
+            try {
+                call.waitFor("signal clip loaded") { player.has(key) }
+                call.says(original, OwnVoice.Burooj)
+                call.waitFor("original delivered") { call.backend.voiceTurns.size == 1 }
+                call.backend.turnStarted("otto", "pickup", call.backend.voiceTurns.single().third)
+                call.justAfterALockTick()
+                call.says(change, OwnVoice.Burooj)
+                call.waitFor("stop requested") { call.backend.turnStops.isNotEmpty() }
+                call.backend.turnCompleted("otto", "pickup", outcome = "cancelled")
+                call.waitFor("correction offer heard") {
+                    state.value.lines.any { "use my correction" in it.text } && state.value.phase == CallPhase.Listening
+                }
+                val labels = java.util.concurrent.CopyOnWriteArrayList<String>()
+                player.onSounding = { on, label -> if (on) labels.add(label) }
+                call.says(confirm, OwnVoice.Burooj)
+                call.waitFor("refusal reported") { state.value.problem?.startsWith("Not sent") == true }
+                call.justAfterALockTick()
+                player.awaitIdle(4_000)
+                assertEquals(1, attempts.get())
+                assertEquals(listOf("otto" to change), admitted.map { it.first to it.second })
+                assertEquals(listOf(original), call.backend.delivered.map { it.text })
+                assertEquals(listOf("otto" to "pickup"), call.backend.turnStops)
+                assertEquals(listOf(key), labels.toList())
+                assertEquals(1, player.started.get())
+                val row = state.value.lines.single { it.text == confirm }
+                assertEquals(admitted.single().third, row.directRequestId)
+                assertEquals(DirectNotice.NotSent.label, state.value.noticeFor(row))
+                assertEquals(mapOf(admitted.single().third to DirectNotice.NotSent), state.value.directNotices)
+            } finally {
+                player.close()
+            }
+        }
     }
 
     @Test fun aRefusedRequestWaitsForQuietAfterNoSignalReachesTheWorker() {

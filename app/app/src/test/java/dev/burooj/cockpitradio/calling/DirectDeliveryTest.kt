@@ -240,7 +240,12 @@ class DirectDeliveryTest {
         assertEquals(CallPhase.Waiting, state.phase)
         assertEquals(2, call.backend.delivered.size)
         assertEquals("only the original returned a receipt", 1, call.backend.voiceTurns.size)
-        assertTrue("Alex" in call.backend.delivered.last().text)
+        val sent = call.backend.delivered.last()
+        assertTrue("Alex" in sent.text)
+        val confirmation = state.lines.single { it.directRequestId == sent.clientMessageId }
+        assertTrue("use my correction" in confirmation.text)
+        assertEquals(DirectNotice.ReceiptMissing.label, state.noticeFor(confirmation))
+        assertEquals(1, state.lines.count { state.noticeFor(it) != null })
         assertTrue(call.voice.said.none { it.verifiedResult })
     }
 
