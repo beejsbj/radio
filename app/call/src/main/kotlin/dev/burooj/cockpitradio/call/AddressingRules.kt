@@ -53,8 +53,56 @@ object AddressingRules {
     )
 
     /** Omit reported speech, including nested quotes. An unmatched opener hides the rest. */
-    internal fun unquoted(transcript: String): String = buildString {
+    internal fun unquoted(transcript: String): String = unquoted(transcript, ArrayDeque())
+
+    // Recognizers can omit every pause and comma. A free-text tail can
+    // include a second listener, so admit only a complete day restriction.
+    private val DAY_RESTRICTION = Regex(
+        """(?:only for|only on|and) (?:today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)[.!?]?""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    internal enum class PressBoundary { Continuation, Separate, Unclear }
+
+    /** A pause is not a sentence boundary. A new request must start at the
+     *  split and address the same bot both alone and in the whole turn. */
+    internal fun pressBoundary(parts: List<String>, bots: List<CallBot>): PressBoundary {
         val closing = ArrayDeque<String>()
+        val visible = parts.map { unquoted(it, closing) }
+        val aliases = names(bots)
+        fun recipient(text: String) = sentences(text).mapNotNull { vocative(it, aliases) }.lastOrNull()
+        val first = recipient(visible.first())
+        // A press spanning a second stretch cannot donate an address to an aside.
+        // Treat quoted dictation and a complete day restriction as continuations.
+        if (parts.size != 2) return PressBoundary.Unclear
+        val left = visible.first().trimEnd()
+        val right = visible.last()
+        // Joining two stretches can create a different multi-word name. Use
+        // the same joined text and quote handling as ordinary admission.
+        val whole = recipient(unquoted(parts.joinToString(" ")))
+        val together = if (whole == first) PressBoundary.Continuation else PressBoundary.Unclear
+        val changed = recipient(right)
+        // The pause is still open, even if recognition punctuated the first part.
+        // An exact day restriction introduces no address. Preserve the original
+        // recipient (including no name) and let ordinary admission decide.
+        if (changed == null && left.isNotBlank() && DAY_RESTRICTION.matches(parts.last().trim())) return together
+        if (first == null) return PressBoundary.Unclear
+        if (right != unquoted(parts.last())) {
+            return if (right.isBlank()) together else PressBoundary.Unclear
+        }
+        if (changed == null) return PressBoundary.Unclear
+        val opening = sentences(right).singleOrNull() ?: return PressBoundary.Unclear
+        val words = opening.map { it.word }
+        if (aliases.none { (id, name) -> id == changed && startsWith(words, 0, name) }) return PressBoundary.Unclear
+        if (changed == first) return together
+        // A roster name after a relationship can be a description or a
+        // fresh request. Never pick one recipient on conflicting evidence.
+        if (left.last() !in ".?!;") return PressBoundary.Unclear
+        return if (whole == changed && vocative(opening, aliases) == changed) PressBoundary.Separate
+        else PressBoundary.Unclear
+    }
+
+    private fun unquoted(transcript: String, closing: ArrayDeque<String>): String = buildString {
         for ((i, mark) in transcript.withIndex()) {
             val single = mark in SINGLE
             val pair = pairs[mark]

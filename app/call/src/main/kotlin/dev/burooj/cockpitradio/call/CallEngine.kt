@@ -270,6 +270,8 @@ class CallEngine(
     private val takenBack = mutableMapOf<String, CallBot>()
     /** Lines held back with no authority, waiting for a bot's name (T-312). */
     private val asides = AsideGuard()
+    // After an ambiguous interruption, keep only the normal claim deadline, never the words.
+    private var repeatStopUntil = Long.MIN_VALUE
     /** Why a line has no verdict, when none came in time: the judge is off if the call knows it, else it failed
      *  (#48 round 3, Codex P2), so a known [WithoutJudge] policy holds at the end of the call as well. */
     private val noVerdict: Fallback get() = if (judgeOff) Fallback.NoJudge else Fallback.Failed
@@ -693,8 +695,15 @@ class CallEngine(
     private var playingReport: DirectReport? = null
     private var playingJob: Pair<String, SentTurn>? = null
     private var playingWarning: JobKey? = null
+    // A request to synthesize is not audio. Only a matching first frame can leave an echo.
+    private var directAudioStarted = false
+    private var lastReplyEnd: Long? = null
+    private fun replyTail(at: Long) = lastReplyEnd?.takeIf { at - it in 0..ECHO_TAIL_MS }
+
     private var playing: String? = null
         set(value) {
+            if (directAudioStarted) lastReplyEnd = now
+            directAudioStarted = false
             playingJob = null
             // Keep a warning's job only for speech that overlapped it, even if
             // recognition finishes after a cut. Its repeat guard is independent.
@@ -772,6 +781,10 @@ class CallEngine(
 
     /** The live voice's audio is playing. */
     private var liveSpeaking = false
+        set(value) {
+            if (field && !value) lastReplyEnd = now
+            field = value
+        }
 
     /** When the live voice last finished a reply: a turn queued behind it waits from here, not from when it was sent. */
     private var liveQuietSince = 0L
@@ -983,7 +996,10 @@ class CallEngine(
                 // whether it comes before that stretch's segment or after it.
                 gate?.othersHit(event.at, speechStartedAt) == true -> emptyList()
                 event.keyword == Keyword.ThatFeltOff -> spottedFeltOff(event.at)
-                listening -> apply(event.at, handsFree.keyword(event.at, event.keyword, replyPlaying = speaking, cueSince = cueWindowStart(event.at)))
+                // A lagging hit has no speaker verdict. Do not let it release or hold older words.
+                // A real follow-up still gets its transcript and voice check, and Talk still works.
+                listening -> apply(event.at, handsFree.keyword(event.at, event.keyword,
+                    replyPlaying = speaking, cueSince = cueWindowStart(event.at), replyEndedAt = replyTail(event.at)))
                 else -> emptyList()
             }
             // T-211's timeouts, and in a hands-free call the pause that may have run out.
@@ -1198,11 +1214,37 @@ class CallEngine(
 
     private fun apply(at: Long, step: HandsFreeTurns.Step, interrupted: CallEvent.SpeechSegment? = null): List<CallAction> {
         val actions = mutableListOf<CallAction>()
+        if (step.pressedParts.isNotEmpty()) separatePress(at, step)?.let { return it }
+        if (step.repeatRequest) {
+            turnFrom = null
+            if (lastStretch?.endedAt == step.speechEndedAt) lastStretch = null
+            repeatStopUntil = at + AsideGuard.CLAIM_MS
+            return repeatRecipient()
+        }
         step.tickAt?.let { actions += CallAction.ScheduleTick(it) }
         step.turn?.let { actions += sendTurn(at, it, step.speechEndedAt, quiet = step.quiet, spokenFrom = turnFrom ?: interrupted?.startedAt,
             addressingText = step.addressingText ?: CorrectionRules.afterMarker(step.correctionMarker, it), correctionMarker = step.correctionMarker, joinedNegation = step.joinedNegation,
             saidAt = interrupted?.takeIf { segment -> segment.endedAt == step.speechEndedAt && segment.transcript == it }?.at ?: at) }
         return actions
+    }
+
+    // Wait for a qualifier already under way at a tap, but do not let a new address
+    // claim the preceding request. Each request goes through ordinary admission.
+    private fun separatePress(at: Long, step: HandsFreeTurns.Step): List<CallAction>? {
+        val current = bot ?: return null
+        val parts = step.pressedParts
+        val bots = botsFor(current)
+        val boundary = AddressingRules.pressBoundary(parts.map { it.address() }, bots)
+        if (boundary == AddressingRules.PressBoundary.Continuation) return null
+        val unclear = boundary == AddressingRules.PressBoundary.Unclear || step.joinedNegation || parts.any {
+            it.prefix?.correctionMarker != null || AddressingRules.ambiguousName(it.address(), bots) ||
+                AsideGuard.bareName(it.address(), bots) != null
+        }
+        if (unclear) return apply(at, HandsFreeTurns.Step(repeatRequest = true, speechEndedAt = step.speechEndedAt))
+        return parts.flatMap { part ->
+            if (ended) emptyList() else sendTurn(at, part.text, part.end, quiet = step.quiet,
+                spokenFrom = part.start, addressingText = part.address())
+        }
     }
 
     /** [cue] as an action, unless the cues switch is off. */
@@ -1680,7 +1722,7 @@ class CallEngine(
     private fun talkPressed(event: CallEvent.TalkPressed): List<CallAction> {
         if (settings.handsFree) {
             // After an interruption the control starts listening again; otherwise it sends now.
-            return if (gateOpen) apply(event.at, handsFree.sendNowPressed(event.at)) else openHandsFreeGate(event.at)
+            return if (gateOpen) apply(event.at, handsFree.sendNowPressed(event.at, event.pressedAt)) else openHandsFreeGate(event.at)
         }
         // Already talking, or the last turn is still being recognised: a re-tap must not reopen the
         // window and drop what that turn heard.
@@ -1961,6 +2003,10 @@ class CallEngine(
         turnFrom = null
         val to = bot ?: return emptyList()
         if (text.isEmpty()) return emptyList()
+        if (at <= repeatStopUntil && mode == CallMode.Direct && guarded) {
+            if (AsideGuard.bareName(text, botsFor(to)) != null) return emptyList()
+            repeatStopUntil = Long.MIN_VALUE
+        }
         // Only a finished turn reaches here. An unfinished hands-free stretch can still acquire words.
         if (correctionMarker != null && CorrectionRules.stopsPlaybackOnly(text, botNames())) return emptyList()
         if (mode == CallMode.Direct && CorrectionRules.incompleteChange(text, botNames())) return emptyList()
@@ -2459,8 +2505,11 @@ class CallEngine(
         // Keep the owner even without a voice print. Removing the stop phrase must not
         // turn a correction for another bot into a stop of the bot reading this reply.
         val name = InterruptionRules.namedBeforeStop(stretch.transcript, names)
+        // A verified address cuts a reply even without a stop phrase. Its name belongs to this request only.
+        val protectTail = protectDirect && verified(stretch) &&
+            (saidStop || bot?.let { callsByName(stretch.transcript, it) } == true)
         // The marker selects a job. It must not hide a following address ("no wait, Otto, ...").
-        val prefix = HandsFreeTurns.StopPrefix(name, marker.takeUnless { nameOnly })
+        val prefix = HandsFreeTurns.StopPrefix(name, marker.takeUnless { nameOnly }, protectedStop = protectTail)
         return actions + apply(at, handsFree.interruptionDecided(at, stretch, words, prefix), stretch)
     }
 
@@ -3580,6 +3629,7 @@ class CallEngine(
             asides.playback(event)
             cards.reportPlayback(event)
             if (event.state == PlaybackState.Started) {
+                directAudioStarted = true
                 reading = cards.startedReading(event.utteranceId)
                 if (event.utteranceId in unreadJobs) startedReading = event.utteranceId
                 question?.asked = false
@@ -3734,7 +3784,7 @@ class CallEngine(
         /** The longest a cue is taken to sound without reporting its end (the longest is about 2 s). */
         const val CUE_MAX_MS = 4_000L
 
-        /** How long after a cue the recogniser may still be hearing it (the speech detector's start, the spotter's lag). */
+        /** How long after a cue or reply the recogniser may still hear it (speech detection and spotter lag). */
         const val ECHO_TAIL_MS = 600L
         const val RECENT_CUES = 4
 

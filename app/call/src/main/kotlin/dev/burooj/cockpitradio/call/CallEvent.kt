@@ -43,7 +43,7 @@ sealed interface CallEvent {
     /** Burooj tapped the talk control on (pressed) or off (released). The runtime also reports an
      *  interruption (a phone call, another app's audio, a dead microphone) as a release. In a
      *  hands-free call only an interruption releases it, and a press then starts listening again. */
-    data class TalkPressed(override val at: Long) : CallEvent
+    data class TalkPressed(override val at: Long, val pressedAt: Long = at) : CallEvent
     data class TalkReleased(override val at: Long) : CallEvent
 
     /** Burooj tapped End call. */

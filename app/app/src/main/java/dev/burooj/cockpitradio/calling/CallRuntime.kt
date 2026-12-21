@@ -519,15 +519,19 @@ class CallRuntime(
      * came after the call started), start it again. After an interruption the engine has shut
      * the gate, and the press opens it again.
      */
-    fun talk() {
+    fun talk(pressedAtElapsed: Long = SystemClock.elapsedRealtime()) {
         // A press during a phone call must not become a fresh recording when the queue catches up.
         if (phoneHeld) return
+        // The press can wait for the service as well as on our own queue.
+        // A press for a retired call cannot open the next call's microphone.
+        if (pressedAtElapsed !in startedAt..SystemClock.elapsedRealtime()) return
+        val pressedAt = pressedAtElapsed - startedAt
         post {
             when {
                 phoneHeld -> null
                 !settings.handsFree -> if (engine.status.talking) CallEvent.TalkReleased(now()) else CallEvent.TalkPressed(now())
                 voiceReady && gateWanted && !voice.isListening -> null.also { openVoiceGate() }
-                else -> CallEvent.TalkPressed(now())
+                else -> CallEvent.TalkPressed(now(), pressedAt)
             }
         }
     }

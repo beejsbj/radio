@@ -3,6 +3,7 @@ package dev.burooj.cockpitradio.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -118,9 +119,10 @@ fun CallScreen(runtime: CallRuntime, bot: Bot) {
         if (granted[Manifest.permission.RECORD_AUDIO] == true) CallService.talk(context)
     }
     fun talk() {
+        val pressedAt = SystemClock.elapsedRealtime()
         val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (hasMic) {
-            CallService.talk(context)
+            CallService.talk(context, pressedAt)
         } else {
             val wanted = buildList {
                 add(Manifest.permission.RECORD_AUDIO)
