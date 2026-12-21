@@ -124,11 +124,11 @@ class HermesBackend(
         checkNotNull(sendOnce(botId, transcript, clientMessageId) { true })
 
     override suspend fun sendCorrection(
-        botId: String, transcript: String, clientMessageId: String, admit: () -> Boolean,
+        botId: String, transcript: String, clientMessageId: String, admit: suspend () -> Boolean,
     ): SendReceipt? = sendOnce(botId, transcript, clientMessageId, admit)
 
     private suspend fun sendOnce(
-        botId: String, transcript: String, clientMessageId: String, admit: () -> Boolean,
+        botId: String, transcript: String, clientMessageId: String, admit: suspend () -> Boolean,
     ): SendReceipt? =
         withContext(Dispatchers.IO) {
             // A gateway can return 503 with Retry-After: 0 after delivery (T-382). Prevent even

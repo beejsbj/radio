@@ -35,6 +35,7 @@ internal class BotStreamFollower(
     private val onEvent: (ConversationEvent) -> Unit,
     private val onUnauthorized: (String?) -> Unit,
     private val log: (String) -> Unit,
+    private val dispatch: (() -> Unit) -> Unit = { it() },
 ) {
     /** The live subscription's starting point, then the last event processed. */
     var cursor: StreamCursor? = null
@@ -47,8 +48,25 @@ internal class BotStreamFollower(
     // and before the engine processes a damaged boundary on its serial queue.
     @Volatile private var connection: Any? = null
 
+    // Receiving an event and claiming a saved change share one ordering point.
+    // Never hold the lock across engine work, suspension or the HTTP exchange.
+    private val pendingEvents = MutableStateFlow(0)
+
+    private suspend fun claimWhenCurrent(claim: () -> Boolean): Boolean {
+        while (true) {
+            synchronized(pendingEvents) {
+                if (pendingEvents.value == 0) return claim()
+            }
+            pendingEvents.first { it == 0 }
+        }
+    }
+
     fun correctionPermit(): CorrectionPermit? = connection?.let { original ->
-        CorrectionPermit { connection === original }
+        CorrectionPermit(
+            // The send scope can outlive the serial queue at End.
+            whenCurrent = { claim -> withTimeoutOrNull(5_000L) { claimWhenCurrent(claim) } ?: false },
+            connected = { connection === original },
+        )
     }
 
     /** Subscribe before the one-shot POST. A timeout here is a definite non-send.
@@ -69,6 +87,7 @@ internal class BotStreamFollower(
         while (!isDone()) {
             try {
                 backend.events(botId, cursor).collect { event ->
+                    synchronized(pendingEvents) { pendingEvents.value++ }
                     backoffMs = FIRST_BACKOFF_MS
                     if (event is ConversationEvent.StreamOpened) {
                         connection = Any()
@@ -86,7 +105,10 @@ internal class BotStreamFollower(
                     if ((event is ConversationEvent.Unknown || event is ConversationEvent.TurnStarted ||
                             event is ConversationEvent.TurnCompleted) && event.toRunEvent() is RunEvent.ReplayGap)
                         connection = Any()
-                    onEvent(event)
+                    dispatch {
+                        onEvent(event)
+                        synchronized(pendingEvents) { pendingEvents.value-- }
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e

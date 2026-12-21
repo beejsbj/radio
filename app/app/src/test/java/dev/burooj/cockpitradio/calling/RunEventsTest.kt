@@ -263,6 +263,8 @@ class RunEventsTest {
         if (confirmed != true || outcome != "success" || disputed) assertTrue(words !in result.text)
         assertTrue("I didn't send it." !in result.text)
         val delay = if (lost) 3_000L else 0L
+        if (stopFirst == true && confirmed == true && outcome == "success" && !held && !disputed)
+            assertEquals("$expected I didn't send the change. Check first. To send the change, say my name and, I checked, use my correction.", result.text)
         if (started) timer(6_600 + delay)
         // A timer approval arriving before first audio retracts a reuse invitation.
         // The runtime can start only the replacement, never the withdrawn utterance.

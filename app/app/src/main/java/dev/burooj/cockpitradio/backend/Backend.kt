@@ -54,7 +54,7 @@ interface Backend {
     suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt
 
     /** A saved correction can lose its evidence on the worker queue. Null means no POST. */
-    suspend fun sendCorrection(botId: String, transcript: String, clientMessageId: String, admit: () -> Boolean): SendReceipt? =
+    suspend fun sendCorrection(botId: String, transcript: String, clientMessageId: String, admit: suspend () -> Boolean): SendReceipt? =
         if (admit()) sendVoiceTurn(botId, transcript, clientMessageId) else null
 
     /** A Live hand-off is a voice turn whose POST must not be replayed on an ambiguous failure. */

@@ -5,11 +5,15 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** Saved words only. The original stream must still be continuous when
  * the worker takes the request, even if the engine already queued it. */
-class CorrectionPermit(private val connected: () -> Boolean = { true }) {
+class CorrectionPermit(
+    private val whenCurrent: suspend (() -> Boolean) -> Boolean = { claim -> claim() },
+    private val connected: () -> Boolean = { true },
+) {
     private val pending = AtomicBoolean(true)
     internal val valid get() = pending.get() && connected()
     internal fun revoke() = pending.set(false)
-    fun admit(): Boolean = pending.getAndSet(false) && connected()
+    internal fun admit(): Boolean = pending.getAndSet(false) && connected()
+    suspend fun awaitAdmission(): Boolean = whenCurrent(::admit).also { if (!it) revoke() }
 }
 
 /** Shared by the engine and the socket for one unanswered turn. A read can race

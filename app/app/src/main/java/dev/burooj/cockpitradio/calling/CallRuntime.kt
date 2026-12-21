@@ -609,11 +609,13 @@ class CallRuntime(
     }
 
     /** Feed the engine the event [make] returns (none for null), on the serial queue. */
-    private fun post(make: () -> CallEvent?) {
+    private fun post(make: () -> CallEvent?) = dispatchEvent { handle(make()) }
+
+    private fun dispatchEvent(reduce: () -> Unit) {
         val receivedNs = System.nanoTime()
         serially {
             eventNs = receivedNs
-            handle(make())
+            reduce()
         }
     }
 
@@ -855,7 +857,10 @@ class CallRuntime(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(problem = "Not sent: ${e.message}") }
+                val problem = if (action.correction != null)
+                    "I couldn't confirm the change. Check the job before asking again."
+                else "Not sent: ${e.message}"
+                _state.update { it.copy(problem = problem) }
                 // The turn ends here as a failure, so the engine says no answer and moves on.
                 post { CallEvent.Run(now(), RunEvent.TurnCompleted(action.bot.id, null, action.clientTurnId, "failure")) }
             }
@@ -909,7 +914,8 @@ class CallRuntime(
             backend, botId,
             isDone = { !scope.isActive || ended },
             onOpened = { serially { streamOpen = true } },
-            onEvent = { event -> event.toRunEvent()?.let { run -> post { CallEvent.Run(now(), run) } } },
+            onEvent = { event -> event.toRunEvent()?.let { run -> handle(CallEvent.Run(now(), run)) } },
+            dispatch = ::dispatchEvent,
             onUnauthorized = { message -> _state.update { it.copy(problem = message) } },
             log = { Log.w(TAG, it) },
         ).also { stream -> scope.launch { stream.run() } }
@@ -1020,7 +1026,7 @@ class CallRuntime(
         internal suspend fun sendDirect(backend: Backend, action: CallAction.SendVoiceTurn): Boolean {
             val permit = action.correction
             if (permit != null)
-                return backend.sendCorrection(action.bot.id, action.text, action.clientTurnId, permit::admit) != null
+                return backend.sendCorrection(action.bot.id, action.text, action.clientTurnId, permit::awaitAdmission) != null
             backend.sendVoiceTurn(action.bot.id, action.text, action.clientTurnId)
             return true
         }

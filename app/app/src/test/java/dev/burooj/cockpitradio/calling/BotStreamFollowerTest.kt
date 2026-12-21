@@ -1,17 +1,29 @@
 package dev.burooj.cockpitradio.calling
 
 import dev.burooj.cockpitradio.backend.Backend
+import dev.burooj.cockpitradio.backend.ContractCodec
 import dev.burooj.cockpitradio.backend.ConversationEvent
 import dev.burooj.cockpitradio.backend.FakeBackend
-import dev.burooj.cockpitradio.backend.StreamCursor
 import dev.burooj.cockpitradio.backend.HermesBackend
+import dev.burooj.cockpitradio.backend.SendReceipt
+import dev.burooj.cockpitradio.backend.StreamCursor
 import dev.burooj.cockpitradio.call.CallAction
 import dev.burooj.cockpitradio.call.CallBot
+import dev.burooj.cockpitradio.call.CallEngine
+import dev.burooj.cockpitradio.call.CallEvent
+import dev.burooj.cockpitradio.call.CallMode
+import dev.burooj.cockpitradio.call.CallSettings
+import dev.burooj.cockpitradio.call.FallbackJudge
+import dev.burooj.cockpitradio.call.OwnVoice
+import dev.burooj.cockpitradio.call.PlaybackState
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
@@ -20,9 +32,9 @@ import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assert.assertFalse
 import org.junit.Test
 
 /** T-230: the call's follow of a bot's stream keeps the cursor a reconnect sends. */
@@ -63,7 +75,7 @@ class BotStreamFollowerTest {
                     if (loss == "drop" || loss == "reconnect") assertNull(follower.correctionPermit())
                     if (loss == "reconnect") {
                         advanceTimeBy(1_001)
-                        assertTrue(checkNotNull(follower.correctionPermit()).admit())
+                        assertTrue(checkNotNull(follower.correctionPermit()).awaitAdmission())
                     }
                 } finally {
                     release.countDown()
@@ -71,7 +83,126 @@ class BotStreamFollowerTest {
                 val sent = loss == "none" || loss == "rose"
                 assertEquals(loss, sent, send.await())
                 assertEquals(loss, if (sent) 1 else 0, server.requestCount)
-                assertFalse(permit.admit())
+                assertFalse(permit.awaitAdmission())
+            }
+            job.cancel()
+        }
+    }
+
+    @Test fun aStoppedEngineQueueCannotKeepOrReviveTheSend() = runTest {
+        val stream = FakeBackend(bots, null, stayOpen = true, epoch = "e1")
+        val queue = ArrayDeque<() -> Unit>()
+        val follower = BotStreamFollower(stream, "otto", { false }, {}, {}, {}, { error(it) },
+            dispatch = { queue.addLast(it) })
+        backgroundScope.launch { follower.run() }
+        runCurrent()
+        queue.removeFirst().invoke()
+        val permit = checkNotNull(follower.correctionPermit())
+        stream.turnStarted("otto", "other", "first")
+        runCurrent()
+        val send = async { permit.awaitAdmission() }
+        advanceTimeBy(4_999)
+        assertFalse(send.isCompleted)
+        advanceTimeBy(2)
+        assertFalse(send.await())
+        queue.removeFirst().invoke()
+        assertFalse(permit.awaitAdmission())
+    }
+
+    @Test fun receivedOwnershipEvidenceMustReachTheEngineBeforeTheCorrectionPost() = runTest {
+        for (case in listOf("rival", "contradiction", "replay", "rose")) {
+            val stream = FakeBackend(bots, null, stayOpen = true, epoch = "e1")
+            val queue = ArrayDeque<() -> Unit>()
+            lateinit var engine: CallEngine
+            val actions = mutableListOf<CallAction>()
+            val follower = BotStreamFollower(stream, "otto", { false }, {}, { event ->
+                event.toRunEvent()?.let { actions += engine.handle(CallEvent.Run(15_000, it)) }
+            }, {}, { error(it) }, dispatch = { queue.addLast(it) })
+            engine = CallEngine("call") { follower.correctionPermit() }
+            val job = backgroundScope.launch { follower.run() }
+            runCurrent()
+            queue.removeFirst().invoke() // stream opened
+            val otto = CallBot("otto", "Otto")
+            val judge = FallbackJudge(null)
+            suspend fun post(event: CallEvent) {
+                for (action in engine.handle(event)) {
+                    actions += action
+                    if (action is CallAction.AskJudge)
+                        post(CallEvent.JudgeAnswered(event.at, action.questionId, judge.answer(action.question)))
+                }
+            }
+            suspend fun say(at: Long, text: String) {
+                post(CallEvent.SpeechStarted(at))
+                post(CallEvent.TurnModelVerdict(at + 900, at + 500, complete = true))
+                post(CallEvent.SpeechSegment(at + 1_050, at, at + 500, text, OwnVoice.Burooj))
+            }
+            post(CallEvent.CallStarted(0, otto, CallMode.Direct, CallSettings(handsFree = true),
+                listOf(otto), ownVoice = true, startedLocked = false, protectDirect = true))
+            say(1_000, "Otto, email Sam the report")
+            val client = actions.filterIsInstance<CallAction.SendVoiceTurn>().single().clientTurnId
+            val start = ConversationEvent.TurnStarted(101, "otto", "email", client)
+            val finish = ConversationEvent.TurnCompleted(102, "otto", "email", "success", clientMessageId = client)
+            post(CallEvent.Run(2_500, checkNotNull(start.toRunEvent())))
+            say(3_000, "Otto, actually, email Alex the report instead")
+            post(CallEvent.Run(4_500, checkNotNull(finish.toRunEvent())))
+            val report = actions.filterIsInstance<CallAction.Speak>().single()
+            assertTrue(report.text, "use my correction" in report.text)
+            assertTrue(report.beginPlayback())
+            post(CallEvent.Playback(5_000, report.utteranceId, PlaybackState.Started))
+            post(CallEvent.Playback(10_000, report.utteranceId, PlaybackState.Finished))
+            say(12_000, "Otto, I checked, use my correction")
+            val change = actions.filterIsInstance<CallAction.SendVoiceTurn>().last()
+            assertTrue(change.correction != null)
+            MockWebServer().use { server ->
+                server.start()
+                fun receipt(id: String) = server.enqueue(MockResponse.Builder().code(202)
+                    .body("""{"bot":"otto","client_message_id":"$id","message_id":"m"}""").build())
+                val http = HermesBackend(server.url("/cockpit/v0").toString(), deviceKey = { "fixture" })
+                val ready = CompletableDeferred<Unit>()
+                val release = CompletableDeferred<Unit>()
+                val waiting = CompletableDeferred<Boolean>()
+                val backend = object : Backend by http {
+                    override suspend fun sendCorrection(botId: String, transcript: String, clientMessageId: String,
+                        admit: suspend () -> Boolean): SendReceipt? =
+                        http.sendCorrection(botId, transcript, clientMessageId) {
+                            ready.complete(Unit)
+                            release.await()
+                            coroutineScope {
+                                val check = async(start = CoroutineStart.UNDISPATCHED) { admit() }
+                                waiting.complete(!check.isCompleted)
+                                check.await()
+                            }
+                        }
+                }
+                val send = async { CallRuntime.sendDirect(backend, change) }
+                ready.await()
+                stream.publish(when (case) {
+                    "rival" -> start.copy(seq = 103, turnId = "other")
+                    "contradiction" -> finish.copy(seq = 103, outcome = "interrupted")
+                    "rose" -> start.copy(botId = "rose")
+                    else -> finish
+                })
+                runCurrent()
+                val ordinary = CallAction.SendVoiceTurn(otto, "Set a timer", "timer")
+                if (case != "rose") receipt("timer")
+                receipt(change.clientTurnId)
+                release.complete(Unit)
+                assertEquals(case, case != "rose", waiting.await())
+                if (case != "rose") {
+                    assertEquals(1, queue.size)
+                    assertTrue(CallRuntime.sendDirect(backend, ordinary))
+                    assertEquals(ContractCodec.encodeSend(ordinary.text, "timer", ContractCodec.VOICE_TURN),
+                        server.takeRequest().body!!.utf8())
+                    queue.removeFirst().invoke()
+                } else {
+                    assertTrue(queue.isEmpty())
+                    // No timer is sent in this control.
+                }
+                val allowed = case == "replay" || case == "rose"
+                assertEquals(case, allowed, send.await())
+                assertEquals(case, if (case == "replay") 2 else 1, server.requestCount)
+                if (allowed) assertEquals(ContractCodec.encodeSend(change.text, change.clientTurnId, ContractCodec.VOICE_TURN),
+                    server.takeRequest().body!!.utf8())
             }
             job.cancel()
         }
