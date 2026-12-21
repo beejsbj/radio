@@ -422,6 +422,36 @@ class CallEngine(
     /** Turns sent and not yet completed, by client turn id. */
     private val sentTurns = linkedMapOf<String, SentTurn>()
 
+    // A timeout ends speech and delivery work. Only IDs remain to settle the notice
+    // if a final message and its successful finish straddle that deadline.
+    private data class LateMessage(val id: String, val seq: Long?)
+    private data class TimedOut(val botId: String, val run: String?, val messageAtTimeout: LateMessage?)
+    private val timedOut = mutableMapOf<String, TimedOut>()
+
+    private fun CompleteReply.finalId(): LateMessage? = latest?.takeIf {
+        !ambiguous && it.complete && it.messageId.isNotBlank() && it.text.isNotBlank()
+    }?.let { LateMessage(it.messageId, it.seq) }
+
+    private fun lateReply(run: RunEvent.TurnCompleted): List<CallAction> {
+        val id = run.turnId ?: return emptyList()
+        val key = run.botId to id
+        val client = runOwners[key] ?: return emptyList()
+        val prior = timedOut[client] ?: return emptyList()
+        if (prior.botId != run.botId || (prior.run != null && prior.run != id)) return emptyList()
+        timedOut.remove(client)
+        if (key !in startedRuns || run.outcome != "success" || runEnds[key]?.disputed != false ||
+            run.botId to client in disputedClients || directRun(run.botId, client) != id) return emptyList()
+        val later = earlyMessages[key]
+        val message = (if (later == null) prior.messageAtTimeout else later.finalId()) ?: return emptyList()
+        if (run.botId to message.id in withdrawn || (prior.messageAtTimeout != null && message != prior.messageAtTimeout) ||
+            (run.verifiedResultSeq != null && run.verifiedResultSeq != message.seq) ||
+            (run.seq != null && message.seq != null && run.seq <= message.seq)) return emptyList()
+        // A reply is evidence of a response, never proof of the requested effect.
+        deferredNotices.removeAll { it.warningFor == client }
+        if (unansweredTurn == client) unanswered = null
+        return listOf(CallAction.LateDirectReply(client))
+    }
+
     /** A backend turn belongs to one bot. Only its own messages and completion can answer it. */
     private fun clientFor(botId: String, turnId: String): String? =
         sentTurns.entries.firstOrNull { it.value.bot.id == botId && it.value.backendId == turnId }?.key
@@ -2292,8 +2322,7 @@ class CallEngine(
                     // Acknowledgements cannot become a card answer or a new request.
                     if (settings.bargeIn != BargeInStyle.StopAtOnce) return restore()
                     stretch = heard.copy(transcript = "")
-                } else if (InterruptionRules.beginsWithStop(control, names) &&
-                    InterruptionRules.withoutStop(control, names).isBlank()) {
+                } else if (networkStop(heard.transcript, signal, control, names)) {
                     stretch = heard.copy(transcript = control)
                 }
             }
@@ -2315,6 +2344,17 @@ class CallEngine(
             CallAction.AskJudge(questionId, JudgeQuestion.Interruption(stretch.transcript, names, verified(stretch))),
             CallAction.ScheduleTick(at + JUDGE_TIMEOUT_MS),
         )
+    }
+
+    // Only separate sentences can place a second request beside both a cue and a stop.
+    // “No signal. Stop the backup.” and “Stop. Restart if there is no signal.” keep their conditions.
+    private fun networkStop(heard: String, signal: String, control: String, names: List<String>): Boolean {
+        val end = InterruptionRules.stopPrefixLength(control, names)
+        if (end == 0) return false
+        if (InterruptionRules.withoutStop(control, names).isBlank()) return true
+        if (control.take(end).trimEnd().lastOrNull() !in listOf('.', '!')) return false
+        return heard.equals("$signal $control", ignoreCase = true) ||
+            (control.last() in ".!?" && heard.equals("$control $signal", ignoreCase = true))
     }
 
     /** Whether the own-voice gate has said [stretch] is Burooj's: a voice is enrolled, and the check heard his. */
@@ -2596,6 +2636,7 @@ class CallEngine(
         else emptyList<CallAction>().also { takenBack[sent.clientTurnId] = sent.bot }
         untrackedStarts.remove(sent.clientTurnId)
         heldTimings.remove(sent.clientTurnId)
+        timedOut.remove(sent.clientTurnId)
         forget(sent.clientTurnId)
         // Its own "no answer" goes with it: the line it was about is off the screen (N5).
         if (unansweredTurn == sent.clientTurnId) unanswered = null
@@ -2886,6 +2927,7 @@ class CallEngine(
     // A missed withdrawal can invalidate words even when the finish is confirmed.
     // Cover both sides of correction admission. Ordinary Direct conversation is unchanged.
     private fun lostEvidence(botId: String, completeNewEpoch: Boolean = false): List<CallAction> {
+        timedOut.entries.removeAll { it.value.botId == botId }
         uninterruptedRequests.entries.removeAll { (key, permit) ->
             if (key.first != botId) false else {
                 permit.revoke()
@@ -3012,7 +3054,7 @@ class CallEngine(
                     return if (run.botId to run.turnId in runOwners) checkFinish(run) else emptyList()
                 }
                 val revoked = checkFinish(run)
-                revoked + turnCompleted(event.at, run)
+                revoked + lateReply(run) + turnCompleted(event.at, run)
             }
             is RunEvent.ReplayGap -> lostEvidence(run.botId)
             is RunEvent.BackendRestarted -> {
@@ -3418,6 +3460,9 @@ class CallEngine(
             // first stream can be withdrawn here. Corrections have their own delivery reports.
             val uncertain = !turn.refusedBeforeStart && corrections.of(client) == null && client !in queuedChanges &&
                 (turn.backendId != null || !withdrawUnsentDirect(client))
+            if (uncertain && turn.evidence == Evidence.Intact && !turn.awaitingOwner && !turn.needsDirectStart) {
+                timedOut[client] = TimedOut(turn.bot.id, turn.backendId, replies[client]?.finalId())
+            }
             return noAnswer(at, client, if (uncertain) MissingResult.Unconfirmed else MissingResult.Failed)
         }
         if (turn.warned) return emptyList()

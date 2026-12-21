@@ -179,6 +179,81 @@ class DeferredDeliveryWarningTest {
         }
     }
 
+    // Otto started at 4 s and actually timed out. A late result can settle the warning,
+    // but cannot take the speaker back from Rose or reopen the request.
+    private fun late(resolved: Boolean, evidence: (String) -> List<RunEvent>) {
+        val call = call().run(untilMs = deadline)
+        call.checkRows()
+        val client = call.requests().first().clientTurnId
+        val end = call.replyEnd()
+        evidence(client).forEachIndexed { i, event ->
+            val at = deadline + (i + 1) * 50L
+            assertTrue(at < end)
+            call.at(at) { CallEvent.Run(it, event) }
+        }
+        call.run(untilMs = end - 1)
+        assertTrue(call.engine.status.speaking && call.tones().isEmpty())
+        call.run(untilMs = deadline + 12_000)
+        call.checkRows()
+        assertEquals(listOf(otto.id, rose.id), call.backend.received.map { it.botId })
+        assertEquals(listOf(answer), call.speaker.spoken.map { it.text })
+        assertTrue(call.speaker.stoppedAt.isEmpty() && call.backend.stopped.isEmpty())
+        assertEquals(if (resolved) listOf(client) else emptyList(),
+            call.actions.mapNotNull { (it.value as? CallAction.LateDirectReply)?.clientTurnId })
+        assertEquals(if (resolved) emptyList() else listOf(client),
+            call.tones().map { (it.value as CallAction.PlayCue).warningFor })
+        assertEquals(call.tones().size, call.events.filterIsInstance<CallEvent.CueSounding>().count { it.tone && it.sounding })
+    }
+
+    private fun forecastResult(client: String, run: String = "forecast") = listOf(
+        RunEvent.BotMessage(otto.id, run, "rain", "Rain.", true, seq = 3),
+        RunEvent.TurnCompleted(otto.id, run, client, "success", verifiedResultSeq = 3, seq = 4),
+    )
+
+    @Test fun aVerifiedLateAnswerRetiresOnlyItsWaitingTone() =
+        late(resolved = true) { forecastResult(it) }
+
+    @Test fun aReplayedVerifiedLateAnswerNeverSpeaksOrIssuesMoreWork() =
+        late(resolved = true) { forecastResult(it) + forecastResult(it) }
+
+    @Test fun anUnrelatedLateAnswerCannotRetireOttosWarning() =
+        late(resolved = false) { forecastResult("other-client", "other-run") }
+
+    @Test fun anUnrelatedRunStartingAfterTheDeadlineCannotRetireOttosWarning() =
+        late(resolved = false) {
+            listOf(RunEvent.TurnStarted(otto.id, "other-run", "other-client")) +
+                forecastResult("other-client", "other-run")
+        }
+
+    @Test fun aLateFailureOrAnUnverifiedFinishStillLeavesTheWarning() {
+        late(resolved = false) { listOf(RunEvent.TurnCompleted(otto.id, "forecast", it, "failure", seq = 4)) }
+        late(resolved = false) { forecastResult(it).take(1) }
+        late(resolved = false) { forecastResult(it).take(1) +
+            RunEvent.TurnCompleted(otto.id, "forecast", it, "success", verifiedResultSeq = 2, seq = 4) }
+    }
+
+    @Test fun aLateDirectAnswerDoesNotRequireAHandOffReceipt() =
+        late(resolved = true) {
+            forecastResult(it).take(1) + RunEvent.TurnCompleted(otto.id, "forecast", it, "success", seq = 4)
+        }
+
+    @Test fun withdrawalAndContestedOwnershipLeaveTheWarningAlone() {
+        late(resolved = false) {
+            val result = forecastResult(it)
+            listOf(result.first(), RunEvent.MessageDeleted(otto.id, "rain"), result.last())
+        }
+        late(resolved = false) { listOf(RunEvent.TurnStarted(otto.id, "forecast", "someone-else")) + forecastResult(it) }
+        late(resolved = false) { listOf(RunEvent.TurnStarted(otto.id, "different", it)) + forecastResult(it) }
+        late(resolved = false) { forecastResult(it).take(1) +
+            RunEvent.TurnCompleted(otto.id, "forecast", "someone-else", "success", verifiedResultSeq = 3, seq = 4) }
+    }
+
+    @Test fun aStreamBreakCannotTurnAnOldStartIntoFreshEvidence() {
+        for (breakInStream in listOf(RunEvent.ReplayGap(otto.id), RunEvent.BackendRestarted(otto.id))) {
+            late(resolved = false) { listOf(breakInStream) + forecastResult(it) }
+        }
+    }
+
     @Test fun aMatchingResultWhileTheOtherBotSpeaksBeatsTheDeadline() {
         val call = call().apply {
             at(deadline - 400) { CallEvent.Run(it, RunEvent.BotMessage(otto.id, "forecast", "rain", "Rain.", true, seq = 3)) }

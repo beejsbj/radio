@@ -80,6 +80,7 @@ enum class DirectNotice(val label: String) {
     Unconfirmed("It may have run. Check before repeating."),
     NotSent("Not sent"),
     NoAnswer("No answer"),
+    LateReply("Reply arrived late. Check before repeating."),
 }
 
 /** What the call screen shows. */
@@ -778,6 +779,14 @@ class CallRuntime(
             is CallAction.CheckBeforeRepeating -> {
                 if (action.clientTurnId !in _state.value.directNotices)
                     showDirectNotice(action.clientTurnId, DirectNotice.Unconfirmed)
+            }
+            is CallAction.LateDirectReply -> {
+                val id = action.clientTurnId
+                val prior = _state.value.directNotices[id]
+                if (prior == DirectNotice.Unconfirmed || prior == DirectNotice.ReceiptMissing) {
+                    showDirectNotice(id, DirectNotice.LateReply)
+                    if (directTurn == id) trackDirect(null)
+                }
             }
             is CallAction.NoAnswer -> {
                 val id = action.clientTurnId

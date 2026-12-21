@@ -152,6 +152,9 @@ sealed interface CallAction {
     /** The Direct request may have run. Mark its own line even with cues off. */
     data class CheckBeforeRepeating(val clientTurnId: String) : CallAction
 
+    /** Only the row changes. A reply after the deadline is never spoken or used for feedback. */
+    data class LateDirectReply(val clientTurnId: String) : CallAction
+
     /**
      * Play a prepared cue (T-219). [bot] is set only for [Cue.Switching].
      * [warningFor] identifies a Direct request so a late refusal can cancel its pending

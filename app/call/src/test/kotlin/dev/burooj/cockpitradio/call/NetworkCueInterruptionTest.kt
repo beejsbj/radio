@@ -108,6 +108,24 @@ class NetworkCueInterruptionTest {
         }
     }
 
+    @Test fun explicitStopAndFollowUpWithTheNetworkCue() = stopAndFollowUp(BargeInStyle.DuckThenJudge)
+    @Test fun explicitStopAndFollowUpWithTheNetworkCueAtOnce() = stopAndFollowUp(BargeInStyle.StopAtOnce)
+
+    private fun stopAndFollowUp(style: BargeInStyle) {
+        val question = "What about Friday?"
+        val condition = "Restart the router if there is no signal."
+        for ((words, expected) in listOf(
+            "No signal. Stop. $question" to question,
+            "Stop. $question No signal." to question,
+            "No signal. Pause! $question" to question,
+            "Stop. $condition" to condition,
+        )) {
+            val call = overReply(words, enrolled = false, style = style)
+            assertEquals("$style $words", 1, call.speaker.stoppedAt.size)
+            assertEquals("$style $words", listOf(ask, expected), call.backend.received.map { it.text })
+        }
+    }
+
     @Test
     fun `the cue cannot turn a longer instruction into a stop and a new request`() {
         playsOn(overReply("No signal. Stop the backup.", enrolled = false))

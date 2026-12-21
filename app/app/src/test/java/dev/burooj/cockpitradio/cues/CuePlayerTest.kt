@@ -8,8 +8,10 @@ import android.os.SystemClock
 import dev.burooj.cockpitradio.BuildConfig
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
+import dev.burooj.cockpitradio.backend.ConversationEvent
 import dev.burooj.cockpitradio.backend.FakeBackend
 import dev.burooj.cockpitradio.backend.SendReceipt
+import dev.burooj.cockpitradio.backend.StreamCursor
 import dev.burooj.cockpitradio.call.CallAction
 import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallEngine
@@ -21,6 +23,7 @@ import dev.burooj.cockpitradio.calling.CallPhase
 import dev.burooj.cockpitradio.calling.CallRuntimeHarness
 import dev.burooj.cockpitradio.calling.DirectNotice
 import dev.burooj.cockpitradio.settings.RadioSettings
+import kotlinx.coroutines.flow.flow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -305,6 +308,110 @@ class CuePlayerTest {
                 val state = runtime.state.value
                 assertEquals(DirectNotice.Unconfirmed.label, state.noticeFor(state.lines.first()))
                 assertEquals(2, call.backend.voiceTurns.size)
+            } finally {
+                proceed.countDown()
+                player.close()
+            }
+        }
+    }
+
+    @Test fun aVerifiedLateAnswerSettlesTheOriginalRowWhileRoseSpeaks() = lateAnswer(atWorker = false)
+
+    @Test fun aVerifiedLateAnswerCancelsTheFirstWrite() = lateAnswer()
+
+    @Test fun aMatchingLateStartAndAnswerCancelTheFirstWrite() = lateAnswer(lateStart = true)
+
+    @Test fun anUnrelatedLateAnswerLeavesTheWarningQueued() = lateAnswer(unrelated = true)
+
+    @Test fun aFailedLateRunLeavesTheWarningQueued() = lateAnswer(failed = true)
+
+    private fun lateAnswer(
+        atWorker: Boolean = true, lateStart: Boolean = false, unrelated: Boolean = false, failed: Boolean = false,
+    ) {
+        val backend = FakeBackend(
+            """{"contract":"v0","bots":[{"id":"otto","name":"Otto"},{"id":"rose","name":"Rose"}]}""",
+            null, stayOpen = true,
+        )
+        CallRuntimeHarness(backend = backend).use { call ->
+            val started = CountDownLatch(1)
+            val finished = CountDownLatch(1)
+            val observed = object : Backend by backend {
+                override fun events(botId: String, after: StreamCursor?) = flow<ConversationEvent> {
+                    backend.events(botId, after).collect { event ->
+                        emit(event)
+                        if (botId == "otto") {
+                            // The stream just queued this event. A stale microphone callback takes
+                            // the same serial queue and returns false without changing the call.
+                            val applied = when (event) {
+                                is ConversationEvent.TurnStarted -> started
+                                is ConversationEvent.TurnCompleted -> finished
+                                else -> null
+                            }
+                            if (applied != null) call.voice.heard.onInterrupted("stale") { applied.countDown(); false }
+                        }
+                    }
+                }
+            }
+            RadioSettings.of(call.app).setCuesEnabled(true)
+            val state = call.start(gateway = observed).state
+            val voice = call.voice
+            val player = voice.cues
+            val built = CountDownLatch(1)
+            val proceed = CountDownLatch(1)
+            try {
+                player.hold() // Exclude ordinary acknowledgements and the switch cue.
+                voice.holdPlayback = true
+                call.waitFor("both bots in the roster") { "rose" in state.value.botNames }
+                call.says("Otto, what is the forecast")
+                call.waitFor("Otto's POST") { backend.voiceTurns.size == 1 }
+                val client = backend.voiceTurns.single().third
+                if (!lateStart) {
+                    backend.turnStarted("otto", "forecast", client)
+                    assertTrue("forecast started", started.await(3, TimeUnit.SECONDS))
+                }
+                val timeout = if (lateStart) CallEngine.TURN_START_TIMEOUT_MS else CallEngine.TURN_QUIET_TIMEOUT_MS
+                ShadowSystemClock.advanceBy(Duration.ofMillis(timeout - 5_000))
+                call.says("Rose, what time is it")
+                call.waitFor("Rose's POST") { backend.voiceTurns.size == 2 }
+                backend.turnStarted("rose", "clock", backend.voiceTurns.last().third)
+                backend.botSays("rose", "time", "Noon.", turnId = "clock")
+                backend.turnCompleted("rose", "clock")
+                val answer = call.saidLine("Noon.")
+                call.waitFor("Rose playing") { voice.playingId == answer.utteranceId }
+                assertTrue(state.value.directNotices.isEmpty())
+                player.beforePlayback = { built.countDown(); proceed.await(8, TimeUnit.SECONDS) }
+                player.release()
+                ShadowSystemClock.advanceBy(Duration.ofMillis(5_000))
+                call.waitFor("Otto timed out") { state.value.directNotices[client] == DirectNotice.Unconfirmed }
+                assertEquals(CallPhase.Speaking, state.value.phase)
+                assertEquals(1L, built.count)
+                if (atWorker) {
+                    voice.finish(answer.utteranceId)
+                    assertTrue("warning at first write", built.await(3, TimeUnit.SECONDS))
+                }
+                val run = if (unrelated) "other" else "forecast"
+                val owner = if (unrelated) "other-client" else client
+                if (lateStart || unrelated) backend.turnStarted("otto", run, owner)
+                backend.publish(ConversationEvent.BotText(201, "otto", "weather", run, "Rain.", true))
+                backend.publish(ConversationEvent.TurnCompleted(202, "otto", run, if (failed) "failure" else "success",
+                    clientMessageId = owner, verifiedResultSeq = if (failed) null else 201L))
+                assertTrue("completion processed", finished.await(3, TimeUnit.SECONDS))
+                if (!atWorker) {
+                    assertEquals(answer.utteranceId, voice.playingId)
+                    voice.finish(answer.utteranceId)
+                }
+                proceed.countDown()
+                call.waitFor("Rose finished") { state.value.phase == CallPhase.Listening }
+                if (atWorker) call.waitFor("track released") { shadowOf(audio).lastAbandonedAudioFocusRequest != null }
+                player.awaitIdle(4_000)
+                val settled = !unrelated && !failed
+                assertEquals("warning starts", if (settled) 0 else 1, player.started.get())
+                val notice = if (settled) "Reply arrived late. Check before repeating." else DirectNotice.Unconfirmed.label
+                assertEquals(mapOf(client to notice), state.value.directNotices.mapValues { it.value.label })
+                assertEquals(notice, state.value.noticeFor(state.value.lines.first()))
+                assertEquals(listOf("Noon."), voice.said.map { it.text })
+                assertEquals(listOf("otto", "rose"), backend.voiceTurns.map { it.first })
+                assertTrue(backend.turnStops.isEmpty())
             } finally {
                 proceed.countDown()
                 player.close()
