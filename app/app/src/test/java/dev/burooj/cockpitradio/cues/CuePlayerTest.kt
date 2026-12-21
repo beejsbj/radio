@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.SystemClock
+import dev.burooj.cockpitradio.BuildConfig
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.FakeBackend
@@ -24,6 +25,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -34,6 +36,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAudioTrack
+import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
@@ -192,6 +195,35 @@ class CuePlayerTest {
         } finally {
             proceed.countDown()
             player.close()
+        }
+    }
+
+    @Test
+    fun debugDeliveryTimingWritesTheFirstFrameWithoutARealRequest() {
+        assumeTrue(BuildConfig.DEBUG)
+        CallRuntimeHarness().use { call ->
+            RadioSettings.of(call.app).setCuesEnabled(true)
+            val runtime = call.start()
+            val player = call.voice.cues
+            val built = CountDownLatch(1)
+            try {
+                player.beforePlayback = { built.countDown() }
+                val receivedNs = System.nanoTime()
+                runtime.fireDebugCue("delivery_uncertain", CallBot("rose", "Rose"), receivedNs)
+                assertTrue("debug warning reached the worker", built.await(3, TimeUnit.SECONDS))
+                player.awaitIdle(4_000)
+                assertEquals("debug warning started", 1, player.started.get())
+                val key = CueCatalog.key(Cue.DeliveryUncertain)
+                val timing = ShadowLog.getLogsForTag("RadioCue").single {
+                    it.msg.startsWith("cue_played label=$key event_ns=$receivedNs ")
+                }.msg
+                assertTrue(timing.substringAfter("first_frame_written_ns=").substringBefore(' ').toLong() >= receivedNs)
+                assertTrue(runtime.state.value.lines.isEmpty())
+                assertTrue(runtime.state.value.directNotices.isEmpty())
+                assertTrue(call.backend.voiceTurns.isEmpty())
+            } finally {
+                player.close()
+            }
         }
     }
 

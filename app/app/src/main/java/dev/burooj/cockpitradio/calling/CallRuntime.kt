@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
+import dev.burooj.cockpitradio.BuildConfig
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.LiveCredential
@@ -582,6 +583,7 @@ class CallRuntime(
      * cue it gives, through this call's audio. [receivedNs] is when the intent arrived.
      */
     fun fireDebugCue(name: String, to: CallBot, receivedNs: Long) {
+        if (!BuildConfig.DEBUG) return
         scope.launch(serial) {
             val script = DebugCueEvents.script(name, bot, to, CallSettings(cues = radio.cuesEnabled.value))
             if (script == null) {
@@ -592,7 +594,11 @@ class CallRuntime(
             script.before.forEach { engine.handle(it) }
             val cues = engine.handle(script.event).filterIsInstance<CallAction.PlayCue>().filter { it.cue == script.measured }
             Log.i(TAG, "debug_cue event=$name received_ns=$receivedNs cues=${cues.map { it.cue }}")
-            for (cue in cues) playCue(cue, receivedNs, radio.cuePermit())
+            for (cue in cues) {
+                // The scripted request belongs to the isolated engine. It has no row in this call.
+                val measured = if (cue.cue == Cue.DeliveryUncertain) cue.copy(warningFor = null) else cue
+                playCue(measured, receivedNs, radio.cuePermit())
+            }
         }
     }
 
