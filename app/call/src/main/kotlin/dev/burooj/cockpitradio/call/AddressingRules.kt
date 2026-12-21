@@ -55,11 +55,37 @@ object AddressingRules {
     /** Omit reported speech, including nested quotes. An unmatched opener hides the rest. */
     internal fun unquoted(transcript: String): String = unquoted(transcript, ArrayDeque())
 
-    /** Recognition can split reported speech across pauses. Carry the open
-     *  quotes into the next stretch before looking for a new addressee. */
-    internal fun unquotedParts(stretches: List<String>): List<String> {
+    internal enum class PressBoundary { Continuation, Separate, Unclear }
+
+    /** A pause is not a sentence boundary. A new request must start at the
+     *  split and address the same bot both alone and in the whole turn. */
+    internal fun pressBoundary(parts: List<String>, bots: List<CallBot>): PressBoundary {
         val closing = ArrayDeque<String>()
-        return stretches.map { unquoted(it, closing) }
+        val visible = parts.map { unquoted(it, closing) }
+        val aliases = names(bots)
+        fun recipient(text: String) = sentences(text).mapNotNull { vocative(it, aliases) }.lastOrNull()
+        val first = recipient(visible.first())
+        val changed = visible.drop(1).mapNotNull { recipient(it) }.firstOrNull { it != first }
+            ?: return PressBoundary.Continuation
+        if (first == null || parts.size != 2 || visible.last() != unquoted(parts.last())) return PressBoundary.Unclear
+
+        val left = visible.first().trimEnd()
+        val right = visible.last()
+        val opening = sentences(right).firstOrNull() ?: return PressBoundary.Unclear
+        val words = opening.map { it.word }
+        val name = aliases.firstOrNull { (id, name) -> id == changed && startsWith(words, 0, name) }
+            ?.second ?: return PressBoundary.Unclear
+        val whole = recipient("$left $right")
+        if (left.last() !in ".?!;") {
+            // A sentence-opening name in isolation can be "my sister Rose" in context.
+            val before = sentences(left).last()
+            if (whole == first && isAboutSomeone(before + opening, before.size, name.size)) {
+                return PressBoundary.Continuation
+            }
+            return PressBoundary.Unclear
+        }
+        return if (whole == changed && vocative(opening, aliases) == changed) PressBoundary.Separate
+        else PressBoundary.Unclear
     }
 
     private fun unquoted(transcript: String, closing: ArrayDeque<String>): String = buildString {
