@@ -42,6 +42,7 @@ class LiveSwitchTest {
         null, stayOpen = true,
     ))
     private val server = MockWebServer()
+    @Volatile private var disconnectBeforeReply = false
     private val frames = LinkedBlockingQueue<String>()
     private val requestedTools = LinkedBlockingQueue<String>()
     private val localQuestions = LinkedBlockingQueue<String>()
@@ -81,6 +82,10 @@ class LiveSwitchTest {
             override fun onMessage(webSocket: WebSocket, text: String) {
                 frames.add(text)
                 if (text == LiveProtocol.reply()) {
+                    if (disconnectBeforeReply) {
+                        webSocket.close(1001, null)
+                        return
+                    }
                     val tool = requestedTools.poll()
                     if (tool != null) {
                         webSocket.send("""{"type":"response.function_call_arguments.done","call_id":"read-1","name":"$tool","arguments":"{}"}""")
@@ -99,8 +104,8 @@ class LiveSwitchTest {
         server.start()
     }
 
-    private fun startCall(backend: Backend, judge: Judge = FallbackJudge(null)) {
-        call.start(gateway = backend, judge = judge, live = { credential, listener ->
+    private fun startCall(backend: Backend, judge: Judge = FallbackJudge(null), cues: Boolean = true) {
+        call.start(settings = CallSettings(handsFree = true, cues = cues), gateway = backend, judge = judge, live = { credential, listener ->
             LiveSession(credential, player, object : LiveSession.Listener by listener {
                 override suspend fun renderLocalSpeech(text: String): ByteArray {
                     localQuestions.add(text)
@@ -142,6 +147,30 @@ class LiveSwitchTest {
     // on that frame can interrupt the synthetic reply we just requested.
     private fun throughSpokenReply() = throughReply().also {
         assertEquals("missing end of playback", Unit, finished.poll(5, TimeUnit.SECONDS))
+    }
+
+    @Test fun aLostDirectReceiptStaysWithTheOriginalLiveLineAfterAnotherQuestion() {
+        disconnectBeforeReply = true
+        call.backend.dropNextResponse = true
+        startCall(gateway, cues = false)
+        val first = "Otto, how are you"
+        call.says(first)
+        assertTrue(first in throughReply())
+        val screen = call.runtime.state
+        call.waitFor("the transferred request lost its receipt") {
+            screen.value.mode == CallMode.Direct && screen.value.problem == DirectNotice.ReceiptMissing.label
+        }
+        val transferred = call.backend.delivered.single()
+        assertEquals(first, transferred.text)
+        call.says("what time is it")
+        call.waitFor("the next Direct request") { call.backend.delivered.size == 2 }
+        val state = screen.value
+        assertEquals(listOf(first, "what time is it"), state.lines.map { it.text })
+        assertEquals(null, state.problem)
+        assertEquals(DirectNotice.ReceiptMissing.label, state.noticeFor(state.lines.first()))
+        assertEquals(null, state.noticeFor(state.lines.last()))
+        assertEquals(transferred.clientMessageId, state.lines.first().directRequestId)
+        assertEquals("no new feedback permission", null, state.lines.first().turnId)
     }
 
     @Test fun anUnknownToolNameStaysOffTheWireAndOutOfDiagnostics() {

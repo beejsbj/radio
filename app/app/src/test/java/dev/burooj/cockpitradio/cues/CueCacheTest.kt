@@ -39,7 +39,7 @@ class CueCacheTest {
     private val bots = listOf(CueCatalog.Named("otto", "Otto"), CueCatalog.Named("rose", "Rose"))
 
     @Test
-    fun `every cue has a clip, and each bot has a switching clip of its own`() {
+    fun `every spoken cue has a clip, and each bot has a switching clip of its own`() {
         val specs = CueCatalog.specs(bots)
 
         assertEquals(
@@ -47,9 +47,32 @@ class CueCacheTest {
             specs.map { it.key }.toSet(),
         )
         assertEquals("Switching to Rose.", specs.single { it.key == "switching-rose" }.text)
-        // A cue added to the engine without a line here would play nothing.
-        for (cue in Cue.entries) assertNotNull(cue.name, CueCatalog.text(cue, "Rose"))
-        assertEquals(Cue.entries.size - 1 + bots.size, specs.size)
+        val spoken = Cue.entries - setOf(Cue.Switching, Cue.DeliveryUncertain)
+        for (cue in spoken) {
+            val spec = specs.single { it.key == CueCatalog.key(cue) }
+            assertTrue(cue.name, spec.text.isNotBlank())
+            assertEquals(CueCatalog.text(cue), spec.text)
+        }
+        assertEquals(spoken.size + bots.size, specs.size)
+    }
+
+    @Test
+    fun `the warning never loads cached speech or asks a voice to render the tones`() = runBlocking {
+        val old = listOf(
+            CueCatalog.Spec("delivery-uncertain", "Check before repeating."),
+            CueCatalog.Spec("delivery-unconfirmed", "Unconfirmed."),
+        )
+        cache.ensure(old, "kokoro", "", engine)
+        assertEquals(old.size, cache.load(old, "kokoro", "").size)
+        rendered.clear()
+        val key = CueCatalog.key(Cue.DeliveryUncertain)
+        val specs = CueCatalog.specs(bots)
+        assertEquals("delivery-uncertain-tones", key)
+        assertEquals("", CueCatalog.text(Cue.DeliveryUncertain))
+        assertTrue(specs.none { it.key == key || it.text.isBlank() })
+        cache.ensure(specs, "kokoro", "", engine)
+        assertEquals(specs.map { it.key }.toSet(), cache.load(specs, "kokoro", "").keys)
+        assertTrue(rendered.none { (text, _) -> text.isBlank() || old.any { it.text == text } })
     }
 
     @Test

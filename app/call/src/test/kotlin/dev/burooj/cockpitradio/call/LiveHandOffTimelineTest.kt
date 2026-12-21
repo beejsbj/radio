@@ -2495,7 +2495,7 @@ class LiveHandOffTimelineTest {
         assertEquals(listOf("Otto, add milk"), call.backend.received.map { it.text })
         val milkEnd = call.events.filterIsInstance<CallEvent.Playback>().first { it.state == PlaybackState.Finished }.at
         assertEquals(milkEnd, call.actions.single { it.value is CallAction.NoAnswer }.at)
-        assertTrue(call.cues().none { it.value == Cue.NoSignal })
+        assertTrue(call.cues().none { it.value == Cue.NoSignal || it.value == Cue.DeliveryUncertain })
         assertEquals(listOf("Added milk.", "Otto didn't accept that job. It didn't start."), call.speaker.spoken.map { it.text })
         assertEquals(9_000 + call.speaker.firstAudioMs, call.speaker.spoken.first().at)
         assertEquals(milkEnd + call.speaker.firstAudioMs, call.speaker.spoken.last().at)

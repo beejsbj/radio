@@ -87,6 +87,8 @@ sealed interface CallAction {
      */
     data class SendVoiceTurn(
         val bot: CallBot, val text: String, val clientTurnId: String, val correction: CorrectionPermit? = null,
+        /** A Live request already displayed before the switch. Keep its original feedback permissions. */
+        val transferredLine: TranscriptLine? = null,
     ) : CallAction
 
     /**
@@ -143,15 +145,24 @@ sealed interface CallAction {
     /**
      * The bot did not answer [clientTurnId]: its turn failed or was cancelled, ended with nothing
      * to say, could not be sent, was lost to a backend restart, or went unanswered too long. The
-     * call carries on; Burooj can ask again. Burooj hears it as [Cue.NoSignal] (T-219).
+     * call carries on. An unanswered send may still have reached the bot ([Cue.DeliveryUncertain]).
      */
     data class NoAnswer(val bot: CallBot, val clientTurnId: String) : CallAction
 
+    /** The Direct request may have run. Mark its own line even with cues off. */
+    data class CheckBeforeRepeating(val clientTurnId: String) : CallAction
+
+    /** Only the row changes. A reply after the deadline is never spoken or used for feedback. */
+    data class LateDirectReply(val clientTurnId: String) : CallAction
+
     /**
-     * Play a pre-rendered cue in Hermes's voice (T-219). [bot] is who a [Cue.Switching] cue names;
-     * every other cue leaves it null. The engine emits none while the cues switch is off.
+     * Play a prepared cue (T-219). [bot] is set only for [Cue.Switching].
+     * [warningFor] identifies a Direct request whose notice must still apply at playback.
+     * Both kinds wait for quiet. A connectivity cue has no request. No request text travels here.
      */
-    data class PlayCue(val cue: Cue, val bot: CallBot? = null) : CallAction
+    data class PlayCue(val cue: Cue, val bot: CallBot? = null, val warningFor: String? = null) : CallAction
+    /** Yield the floor even if an earlier cue has yet to start on the audio worker. */
+    data object StopCues : CallAction
 
     /** Lower, restore or cut what is playing (T-217). Push-to-talk stops it. */
     data object DuckPlayback : CallAction
@@ -200,6 +211,8 @@ data class TranscriptLine(
     val turnId: String? = null,
     /** The Live player can have the words before it finishes playing the audio. */
     val readyAt: Long? = null,
+    /** Display only. Never makes words eligible for feedback ([turnId]). */
+    val directRequestId: String? = null,
 )
 
 sealed interface Speaker {
@@ -210,9 +223,10 @@ sealed interface Speaker {
 
 /**
  * What Burooj can hear without looking (T-219): "heard you", "working", "done", "switching to
- * <bot>", "needs a yes or no", "switching to direct mode", "no signal" and the two admission prompts (T-312).
+ * <bot>", "needs a yes or no", "switching to direct mode", "no signal", the two admission prompts
+ * (T-312) and a warning when delivery is uncertain (T-309).
  */
-enum class Cue { HeardYou, Working, Done, Switching, NeedsYesOrNo, SwitchedToDirect, NoSignal, WhoFor, RepeatRequest }
+enum class Cue { HeardYou, Working, Done, Switching, NeedsYesOrNo, SwitchedToDirect, NoSignal, WhoFor, RepeatRequest, DeliveryUncertain }
 
 /** The words Hermes says for this cue (T-219); [botName] is who "switching to" names. */
 fun Cue.phrase(botName: String? = null): String = when (this) {
@@ -223,6 +237,8 @@ fun Cue.phrase(botName: String? = null): String = when (this) {
     Cue.NeedsYesOrNo -> "Needs a yes or no."
     Cue.SwitchedToDirect -> "Switching to direct mode."
     Cue.NoSignal -> "No signal."
+    // Two falling notes. No word in a caller's instruction can be this warning.
+    Cue.DeliveryUncertain -> ""
     // T-312: a line held back because nothing said it was for a bot. A bot's name sends it.
     Cue.WhoFor -> "Who was that for?"
     Cue.RepeatRequest -> "Please repeat the request with the bot’s name."

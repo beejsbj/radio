@@ -17,7 +17,7 @@ internal object CueEcho {
      * and exactly the word ("don't" for "Done." is his). So his real short sentences stay: "how are
      * you", "are you", "heard you wait" (keeps "wait"), "are you also…" (Opus 3 and Hydrogen H1 on efd7d1f).
      */
-    fun strip(transcript: String, phrase: String): String {
+    fun strip(transcript: String, phrase: String, keepCondition: Boolean = true): String {
         val tokens = transcript.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         val want = phrase.split(Regex("\\s+")).map(::norm).filter { it.isNotEmpty() }
         if (tokens.isEmpty() || want.isEmpty()) return tokens.joinToString(" ")
@@ -27,6 +27,9 @@ internal object CueEcho {
         val whole = words(0, tokens.size)
         if (n == 1) return if (whole == want) "" else tokens.joinToString(" ")
         if (whole.size == n && whole.indices.all { near(whole[it], want[it]) }) return ""
+        // “No signal?” can be the condition on the rest of the request. As with
+        // “Done”, remove it only when it accounts for the entire recognition.
+        if (keepCondition && phrase == Cue.NoSignal.phrase()) return tokens.joinToString(" ")
         var from = 0
         var to = tokens.size
         if (to - from > n && words(from, from + n) == want) from += n

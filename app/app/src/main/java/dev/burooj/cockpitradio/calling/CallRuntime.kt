@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
+import dev.burooj.cockpitradio.BuildConfig
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.LiveCredential
@@ -39,6 +40,7 @@ import dev.burooj.cockpitradio.call.TranscriptLine
 import dev.burooj.cockpitradio.call.phrase
 import dev.burooj.cockpitradio.cues.CueCatalog
 import dev.burooj.cockpitradio.cues.CueLibrary
+import dev.burooj.cockpitradio.cues.CuePermit
 import dev.burooj.cockpitradio.cues.prepareClips
 import dev.burooj.cockpitradio.feel.ModeChoice
 import dev.burooj.cockpitradio.settings.RadioSettings
@@ -72,6 +74,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
+/** A screen annotation only. Never included in the caller's words or spoken as a reply. */
+enum class DirectNotice(val label: String) {
+    ReceiptMissing("No delivery receipt. Check before repeating the request."),
+    Unconfirmed("It may have run. Check before repeating."),
+    NotSent("Not sent"),
+    NoAnswer("No answer"),
+    LateReply("Reply arrived late. Check before repeating."),
+}
+
 /** What the call screen shows. */
 data class CallUiState(
     val botId: String,
@@ -90,7 +101,11 @@ data class CallUiState(
     val liveName: String? = null,
     val feedbackStatus: String? = null,
     internal val feedbackMarkId: String? = null,
+    internal val directNotices: Map<String, DirectNotice> = emptyMap(),
+    internal val unansweredName: String? = null,
 ) {
+    internal fun noticeFor(line: TranscriptLine): String? = line.directRequestId?.let { directNotices[it]?.label }
+
     // Check the ID inside the StateFlow update. A newer mark can win while an upload returns.
     internal fun receiptFor(id: String, message: String): CallUiState =
         if (feedbackMarkId == id) copy(feedbackStatus = message) else this
@@ -183,6 +198,7 @@ class CallRuntime(
 
     /** The settings the engine has now: [settings] with the cues switch as it stands. Serial queue only. */
     private var callSettings = startingSettings(settings, radio)
+    private var cuePermit = radio.cuePermit()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     /** Sends Burooj's turns. Ending the call does not cancel it, so a turn sent as the call ends
@@ -225,7 +241,7 @@ class CallRuntime(
     private var downloadConsent: CompletableDeferred<Boolean>? = null
     // Hands-free: the engine opened the gate before the voice was ready; open it once it is.
     private var gateWanted = false
-    // Only this turn can put a send problem on screen. Its reply can beat the HTTP response.
+    // Only this turn owns the header. Every Direct request keeps its own transcript notice.
     private var directTurn: String? = null
     private var directProblem: String? = null
     // Admission, End and a missing recipient compete for each id under the same lock.
@@ -302,6 +318,7 @@ class CallRuntime(
             serially { preparing = CallPhase.VoiceFailed }
         }
         override fun onSpeechStarted(at: Long) {
+            voice.cues.speechStarted()
             speechStartedAt = at
             post { CallEvent.SpeechStarted(at) }
         }
@@ -312,7 +329,8 @@ class CallRuntime(
         // Stamped here, as the speech detector stamps what it hears, not when the queue gets to it.
         override fun onCueSounding(sounding: Boolean, label: String) {
             val at = now()
-            post { CallEvent.CueSounding(at, sounding, cuePhrases[label].orEmpty()) }
+            val tone = label == CueCatalog.key(Cue.DeliveryUncertain)
+            post { CallEvent.CueSounding(at, sounding, cuePhrases[label].orEmpty(), tone) }
         }
     }
 
@@ -473,14 +491,13 @@ class CallRuntime(
             combine(radio.cueVoice, radio.bots, cuesRefresh) { cueVoice, _, _ -> cueVoice }.collectLatest { prepareCues(it) }
         }
         scope.launch {
-            // From the value it has now: a flip since the runtime was built is told, one already known is not.
-            radio.cuesEnabled.collect { on ->
-                post {
-                    // The whole settings, with only the cues switch changed: hands-free and the rest stay as they were.
-                    settingsWithCues(callSettings, on)?.let { changed ->
-                        callSettings = changed
-                        CallEvent.SettingsChanged(now(), changed)
-                    }
+            radio.cueChanges.collect { next ->
+                dispatchEvent {
+                    // Clear the engine's deferred sounds before adopting a fresh permit,
+                    // even if the observer saw on -> on. Only the cues switch changes.
+                    if (cuePermit !== next) updateCues(false)
+                    cuePermit = next
+                    updateCues(next != null)
                 }
             }
         }
@@ -567,6 +584,7 @@ class CallRuntime(
      * cue it gives, through this call's audio. [receivedNs] is when the intent arrived.
      */
     fun fireDebugCue(name: String, to: CallBot, receivedNs: Long) {
+        if (!BuildConfig.DEBUG) return
         scope.launch(serial) {
             val script = DebugCueEvents.script(name, bot, to, CallSettings(cues = radio.cuesEnabled.value))
             if (script == null) {
@@ -577,14 +595,31 @@ class CallRuntime(
             script.before.forEach { engine.handle(it) }
             val cues = engine.handle(script.event).filterIsInstance<CallAction.PlayCue>().filter { it.cue == script.measured }
             Log.i(TAG, "debug_cue event=$name received_ns=$receivedNs cues=${cues.map { it.cue }}")
-            for (cue in cues) playCue(cue, receivedNs)
+            for (cue in cues) {
+                // The scripted request belongs to the isolated engine. It has no row in this call.
+                val measured = if (cue.cue == Cue.DeliveryUncertain) cue.copy(warningFor = null) else cue
+                playCue(measured, receivedNs, radio.cuePermit())
+            }
         }
     }
 
-    private fun playCue(action: CallAction.PlayCue, receivedNs: Long) {
+    private fun updateCues(on: Boolean) {
+        val changed = settingsWithCues(callSettings, on) ?: return
+        callSettings = changed
+        handle(CallEvent.SettingsChanged(now(), changed))
+    }
+
+    private fun playCue(action: CallAction.PlayCue, receivedNs: Long, permit: CuePermit? = cuePermit) {
         val key = CueCatalog.key(action.cue, action.bot?.id)
         cuePhrases[key] = action.cue.phrase(action.bot?.name)
-        voice.cues.play(key, key, receivedNs)
+        val id = action.warningFor
+        voice.cues.play(key, key, receivedNs, permit ?: return, waitForQuiet = id != null) {
+            id == null || when (_state.value.directNotices[id]) {
+                DirectNotice.Unconfirmed, DirectNotice.ReceiptMissing -> action.cue == Cue.DeliveryUncertain
+                DirectNotice.NotSent, DirectNotice.NoAnswer -> action.cue == Cue.NoSignal
+                else -> false
+            }
+        }
     }
 
     /** Whether a phone call holds this call now: set at once, ahead of the serial queue, so a test can see it. */
@@ -654,7 +689,18 @@ class CallRuntime(
 
     private fun handle(event: CallEvent?) {
         if (event is CallEvent.Tick) live?.checkProgress()
-        if (event != null) for (action in engine.handleWithLive(event, live, phoneHeld)) perform(action)
+        if (event == null) return
+        // A finish can both settle a request and end the pause holding its warning.
+        // Keep the first write closed until that event's row changes are visible.
+        val cues = voice.cues
+        if (event is CallEvent.Run && event.event is RunEvent.TurnCompleted) {
+            cues.deliveryWindow(open = false, handledStart = false)
+        }
+        val actions = engine.handleWithLive(event, live, phoneHeld)
+        val open = engine.deliveryWindowOpen
+        if (!open) cues.deliveryWindow(false, event is CallEvent.SpeechStarted)
+        for (action in actions) perform(action)
+        if (open) cues.deliveryWindow(true, event is CallEvent.SpeechStarted)
     }
 
     private fun perform(action: CallAction) {
@@ -738,13 +784,34 @@ class CallRuntime(
                 session.context(action.text, action.spoken, action.relayTurnId, action.pendingResult)
             }
             is CallAction.PlayCue -> playCue(action, eventNs)
+            CallAction.StopCues -> voice.cues.stop()
+            is CallAction.CheckBeforeRepeating -> {
+                if (action.clientTurnId !in _state.value.directNotices)
+                    showDirectNotice(action.clientTurnId, DirectNotice.Unconfirmed)
+            }
+            is CallAction.LateDirectReply -> {
+                val id = action.clientTurnId
+                val prior = _state.value.directNotices[id]
+                if (prior == DirectNotice.Unconfirmed || prior == DirectNotice.ReceiptMissing) {
+                    showDirectNotice(id, DirectNotice.LateReply)
+                    if (directTurn == id) trackDirect(null)
+                }
+            }
             is CallAction.NoAnswer -> {
-                waitingDirect.remove(action.clientTurnId)
+                val id = action.clientTurnId
+                waitingDirect.remove(id)
+                // A run can fail after an effect. Silence never resolves a missing receipt,
+                // and the HTTP result may still arrive after this event.
+                if (id !in _state.value.directNotices) showDirectNotice(id, DirectNotice.NoAnswer)
                 Log.i(TAG, "no answer from ${action.bot.id} for ${action.clientTurnId}")
             }
             is CallAction.AppendTranscript -> {
-                if (action.line.speaker is Speaker.Bot && action.line.turnId == directTurn) trackDirect(null)
-                _state.update { it.copy(lines = it.lines + action.line) }
+                val answered = action.line.turnId?.takeIf { action.line.speaker is Speaker.Bot }
+                if (answered != null && answered == directTurn) trackDirect(null)
+                updateDelivery {
+                    it.copy(lines = it.lines + action.line,
+                        directNotices = if (answered == null) it.directNotices else it.directNotices - answered)
+                }
             }
             // T-298: the judge heard a turn already sent as meant for the room. Its line leaves the screen, and the
             // engine never speaks its reply; its run is stopped (StopBotTurn, below). Ids only in the log.
@@ -752,7 +819,7 @@ class CallRuntime(
                 waitingDirect.remove(action.clientTurnId)
                 if (action.clientTurnId == directTurn) trackDirect(null)
                 Log.i(TAG, takeBackLog(action))
-                _state.update { takenBack(it, action) }
+                updateDelivery { takenBack(it, action) }
             }
             // T-301's route stops only that turn. Asked once: a 404, 503 or 501 is logged, never retried.
             // What the stop did goes back to the engine: a correction says so, and waits on it (T-313).
@@ -902,6 +969,14 @@ class CallRuntime(
             return
         }
         trackDirect(action.clientTurnId)
+        action.transferredLine?.let { original ->
+            // Two requests can have identical words. Relabel only the exact line appended in Live.
+            _state.update { state ->
+                state.copy(lines = state.lines.map { line ->
+                    if (line === original) line.copy(directRequestId = action.clientTurnId) else line
+                })
+            }
+        }
         // Saved changes already have their own subscription-bound admission. For ordinary
         // turns an established stream permits immediate dispatch, even when settling End.
         val stream = follow(action.bot.id)
@@ -919,10 +994,32 @@ class CallRuntime(
         }
     }
 
+    // The player checks this row under the same lock just before its first write.
+    // A refusal, answer or take-back that wins the lock cancels only that request's warning.
+    private fun updateDelivery(change: (CallUiState) -> CallUiState) {
+        synchronized(voice.cues) { _state.update(change) }
+    }
+
+    private fun showDirectNotice(client: String, notice: DirectNotice) {
+        if (dryRun) return
+        updateDelivery { state ->
+            // A reply or take-back can beat the HTTP response. Match only the original row.
+            if (state.lines.none { it.directRequestId == client } ||
+                state.lines.any { it.speaker is Speaker.Bot && it.turnId == client }) state
+            else state.copy(directNotices = state.directNotices + (client to notice))
+        }
+    }
+
     private fun reportDirectProblem(action: CallAction.SendVoiceTurn, message: String, refused: Boolean) = post {
-        if (directTurn == action.clientTurnId) {
-            directProblem = message
-            _state.update { it.copy(problem = message) }
+        val id = action.clientTurnId
+        val prior = _state.value.directNotices[id]
+        if (prior == null || prior == DirectNotice.NoAnswer || prior == DirectNotice.Unconfirmed) {
+            showDirectNotice(id, if (refused) DirectNotice.NotSent else DirectNotice.ReceiptMissing)
+            if (directTurn == id) {
+                val previous = directProblem
+                directProblem = message
+                _state.update { if (it.problem == null || it.problem == previous) it.copy(problem = message) else it }
+            }
         }
         // A lost receipt cannot close a possibly running turn. The stream can still
         // answer it, and the engine's normal start and silence limits bound the wait.
@@ -943,7 +1040,7 @@ class CallRuntime(
                 val message = when {
                     refused -> "Not sent: ${e.message}"
                     action.correction != null -> "I couldn't confirm the change. Check the job before asking again."
-                    else -> "No delivery receipt. Check before repeating the request."
+                    else -> DirectNotice.ReceiptMissing.label
                 }
                 reportDirectProblem(action, message, refused)
             }
@@ -959,7 +1056,7 @@ class CallRuntime(
             !streamOpen -> CallPhase.Connecting
             else -> phaseOf(status)
         }
-        _state.update { it.copy(phase = phase, gateOpen = engine.micOpen && !ended) }
+        _state.update { it.copy(phase = phase, gateOpen = engine.micOpen && !ended, unansweredName = status.unanswered?.name) }
     }
 
     /**
@@ -1159,7 +1256,7 @@ class CallRuntime(
         /** The screen once [action]'s line is taken back (T-298): that line leaves it; every other stays, one said in
          *  the same words at another time too. */
         fun takenBack(state: CallUiState, action: CallAction.TakeBackTurn): CallUiState =
-            state.copy(lines = state.lines - action.line)
+            state.copy(lines = state.lines - action.line, directNotices = state.directNotices - action.clientTurnId)
 
         /**
          * Send [action]'s stop on [sends], the scope that outlives the call: the take-back and the end can come in one

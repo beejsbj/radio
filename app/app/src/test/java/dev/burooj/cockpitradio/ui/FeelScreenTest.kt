@@ -15,6 +15,7 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.geometry.Offset
 import androidx.test.core.app.ApplicationProvider
 import dev.burooj.cockpitradio.call.BargeInStyle
+import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.EndOfTurnMethod
 import dev.burooj.cockpitradio.feel.FeelChoice
@@ -48,6 +49,20 @@ class FeelScreenTest {
     private fun store(): FeelStore = FeelStore(
         ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("feel-test", Context.MODE_PRIVATE),
     )
+
+    @Test
+    fun `the two notes are explained beside the optional cues switch`() {
+        val prefs = ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("feel-cues", Context.MODE_PRIVATE)
+        val settings = RadioSettings(prefs)
+        compose.setContent { CuesSwitch(settings) }
+        assertFalse(settings.cuesEnabled.value)
+        compose.onNodeWithText(
+            "Two falling notes mean a request may have gone through. Check before repeating.", substring = true,
+        ).assertExists()
+        compose.onNodeWithText("Spoken cues").performClick()
+        compose.waitForIdle()
+        assertTrue(RadioSettings(prefs).cuesEnabled.value)
+    }
 
     @Test
     fun `a call starts hands-free, with the turn model and the default voice engine`() {

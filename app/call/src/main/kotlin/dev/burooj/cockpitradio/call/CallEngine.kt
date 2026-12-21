@@ -27,7 +27,8 @@ package dev.burooj.cockpitradio.call
  * in a turn. Done: that turn's reply is ready, if Working was cued. Switching: the judge says
  * Burooj addressed another bot of the call's roster (T-215 owns the rest of that rule). Needs a
  * yes or no: the bot asks for an approval. Switching to direct mode: live mode lost (T-225 owns
- * the rest of that rule). No signal: the network went, or a turn got no answer. With
+ * the rest of that rule). A Direct send that goes quiet may have reached the bot. Distinguish
+ * that from a lost connection or a refusal before sending (T-309). With
  * [CallSettings.cues] off none is emitted.
  *
  * Hands-free calls (T-213, [CallSettings.handsFree]): the gate opens when the call starts, and
@@ -283,6 +284,13 @@ class CallEngine(
     /** Outcomes and provisional warnings waiting for the speaker or Talk, in arrival order. */
     private val readyReplies = ArrayDeque<String>()
 
+    // The row is updated at the deadline. Only its sound waits for a busy speaker.
+    private val deferredNotices = ArrayDeque<CallAction.PlayCue>()
+    private var lastSegmentEnd = Long.MIN_VALUE
+    /** Recheck the same quiet break for a warning still waiting on the serial cue player. */
+    var deliveryWindowOpen = false
+        private set
+
     /** Recovered results and notices are spoken one at a time in the bot's voice. */
     private class LostResult(
         val bot: CallBot, val text: String, val sentAt: Long,
@@ -293,6 +301,8 @@ class CallEngine(
 
     /** After a stop, replies to turns sent before it wait for a gap (T-355): he stopped one, and likely wants quiet. */
     private val replyHold = StopHold()
+    // Quiet after a complaint includes replies to earlier requests still waiting for the judge.
+    private var lastComplaintStartedAt = Long.MIN_VALUE
 
     /** The current listening window: open from [windowOpenedAt] until [windowClosedAt]. While it
      *  is closed but [windowOpenedAt] is still set, the turn is being recognised. */
@@ -380,8 +390,6 @@ class CallEngine(
         var warned: Boolean = false,
         /** Its outcome is in and waits for the judge, Talk, a stop or another reply. */
         var parked: Boolean = false,
-        /** A real completion without speech, retained only until a correction is decided. */
-        var silentOutcome: String? = null,
         var completion: Corrections.End? = null,
         /** A completed Direct reply checked just before its backend epoch ended. */
         var settledBeforeRestart: Boolean = false,
@@ -389,7 +397,9 @@ class CallEngine(
         var needsDirectStart: Boolean = false,
         /** Several runs claim the Direct request. Keep resolving them across the judge's verdict. */
         var awaitingOwner: Boolean = false,
-        /** A terminal outcome held during Talk, even if a bot message arrived first (T-226). */
+        /** Retain a local refusal for the notice only. It cannot settle a correction or a disputed run. */
+        var refusedBeforeStart: Boolean = false,
+        /** Why no reply can play. Keep the distinction through speech, a pending correction or a restart. */
         var missingResult: MissingResult? = null,
         var evidence: Evidence = Evidence.Intact,
     ) {
@@ -411,6 +421,39 @@ class CallEngine(
 
     /** Turns sent and not yet completed, by client turn id. */
     private val sentTurns = linkedMapOf<String, SentTurn>()
+
+    // A timeout ends speech and delivery work. Only IDs remain to settle the notice
+    // if a final message and its successful finish straddle that deadline.
+    private data class LateMessage(val id: String, val seq: Long?)
+    private data class TimedOut(val botId: String, val run: String?, val messageAtTimeout: LateMessage?)
+    private val timedOut = mutableMapOf<String, TimedOut>()
+
+    private fun CompleteReply.finalId(): LateMessage? = latest?.takeIf {
+        !ambiguous && it.complete && it.messageId.isNotBlank() && it.text.isNotBlank()
+    }?.let { LateMessage(it.messageId, it.seq) }
+
+    // A provisional finish can close an ordinary Direct reply. It cannot verify a hand-off or an effect.
+    private fun directReplyOutcome(outcome: String) = outcome == "success" || outcome == "provisional"
+
+    private fun lateReply(run: RunEvent.TurnCompleted): List<CallAction> {
+        val id = run.turnId ?: return emptyList()
+        val key = run.botId to id
+        val client = runOwners[key] ?: return emptyList()
+        val prior = timedOut[client] ?: return emptyList()
+        if (prior.botId != run.botId || (prior.run != null && prior.run != id)) return emptyList()
+        timedOut.remove(client)
+        if (key !in startedRuns || !directReplyOutcome(run.outcome) || runEnds[key]?.disputed != false ||
+            run.botId to client in disputedClients || directRun(run.botId, client) != id) return emptyList()
+        val later = earlyMessages[key]
+        val message = (if (later == null) prior.messageAtTimeout else later.finalId()) ?: return emptyList()
+        if (run.botId to message.id in withdrawn || (prior.messageAtTimeout != null && message != prior.messageAtTimeout) ||
+            (run.verifiedResultSeq != null && run.verifiedResultSeq != message.seq) ||
+            (run.seq != null && message.seq != null && run.seq <= message.seq)) return emptyList()
+        // A reply is evidence of a response, never proof of the requested effect.
+        deferredNotices.removeAll { it.warningFor == client }
+        if (unansweredTurn == client) unanswered = null
+        return listOf(CallAction.LateDirectReply(client))
+    }
 
     /** A backend turn belongs to one bot. Only its own messages and completion can answer it. */
     private fun clientFor(botId: String, turnId: String): String? =
@@ -549,7 +592,7 @@ class CallEngine(
         readyReplies.remove(client)
         parked = false
         completion = null
-        silentOutcome = null
+        missingResult = null
     }
 
     // A valid successor can arrive before the judge admits a correction. Only
@@ -741,6 +784,8 @@ class CallEngine(
     private val speaking: Boolean get() = playing != null || liveSpeaking
 
     private var unanswered: CallBot? = null
+    // The last Direct request owns the header even after its reply leaves sentTurns.
+    private var latestDirectTurn: String? = null
     /** The turn whose missing answer [unanswered] shows: a take-back of it clears the chip too (T-298). */
     private var unansweredTurn: String? = null
 
@@ -800,8 +845,10 @@ class CallEngine(
     private fun continuing() = speechStarts.any { it > resolvedThrough && it in (markDeadline - FeltOff.SPOT_LAG_MS) until markDeadline }
 
     fun handle(event: CallEvent): List<CallAction> {
+        deliveryWindowOpen = false
         if (ended) return emptyList()
         if (!active && event !is CallEvent.CallStarted) return emptyList()
+        if (event is CallEvent.SpeechSegment) lastSegmentEnd = maxOf(lastSegmentEnd, event.endedAt)
         now = event.at
         expireProposal(event)
         // Remember the overlap before a verdict or card close. Recognition can finish after either.
@@ -847,6 +894,7 @@ class CallEngine(
         val ready = if (turnCount == before) batch else batch.filterNot {
             it is CallAction.SendVoiceTurn && it.clientTurnId !in outgoing
         }
+        for (action in ready) if (action is CallAction.SendVoiceTurn) latestDirectTurn = action.clientTurnId
         outgoing.clear()
         val actions = words + waits.saw(event, ready)
         if (readDuringTurn.isNotEmpty() && !bargeIn.active && !handsFree.inProgress && !talking() &&
@@ -1026,7 +1074,15 @@ class CallEngine(
         val resumed = cards.resumeSettled(at) { id ->
             verdicts.all.any { it.correctionBotId == id } || asides.holdingCorrection(id)
         }
-        return resumed + cards.quiet(at)
+        val prompts = resumed + cards.quiet(at)
+        if (!settings.cues || prompts.isNotEmpty() || cards.activePrompt || offline ||
+            waitingForSpeech(at) || replyHold.holds(at) || replyHold.during(at, turnUnderWaySince()))
+            return prompts
+        deliveryWindowOpen = true
+        if (deferredNotices.isEmpty()) return prompts
+        val notices = deferredNotices.toList()
+        deferredNotices.clear()
+        return notices
     }
 
     /** A cue that sounded (or sounds now): what it said, and when it started and stopped. */
@@ -1038,17 +1094,20 @@ class CallEngine(
     }
 
     private val soundedCues = ArrayDeque<SoundedCue>()
+    // A tone may cause a blank noise detection. It has no words, and cannot evict or
+    // change the interpretation of a spoken cue still waiting for recognition.
+    private val soundedTones = ArrayDeque<SoundedCue>()
 
     private fun cueSounding(event: CallEvent.CueSounding): List<CallAction> {
+        val recent = if (event.tone) soundedTones else soundedCues
         if (event.sounding) {
-            // The report is stamped when the runtime's queue reaches it, which under load is after speech
-            // the cue caused was stamped: the cue began no later than the engine asked for it.
-            val asked = askedCues.firstOrNull { it.phrase == event.phrase }?.also { askedCues.remove(it) }
-            soundedCues += SoundedCue(event.phrase, minOf(event.at, asked?.at ?: event.at))
-            while (soundedCues.size > RECENT_CUES) soundedCues.removeFirst()
+            // The player stamps this before starting the track. A request may sit in
+            // its queue while the caller finishes speaking, or never play at all.
+            recent += SoundedCue(event.phrase, event.at)
+            while (recent.size > RECENT_CUES) recent.removeFirst()
         } else {
             // The cue whose stop this is, not the first left open: an older cue's lost stop report must not close it.
-            (soundedCues.firstOrNull { it.endedAt == null && it.phrase == event.phrase } ?: soundedCues.firstOrNull { it.endedAt == null })
+            (recent.firstOrNull { it.endedAt == null && it.phrase == event.phrase } ?: recent.firstOrNull { it.endedAt == null })
                 ?.endedAt = event.at
         }
         return emptyList()
@@ -1057,14 +1116,20 @@ class CallEngine(
     /** When the cue sounding at [at] (or just over) started; null if none. */
     private fun cueWindowStart(at: Long): Long? = soundedCues.lastOrNull { it.covers(at) }?.startedAt
 
-    /**
-     * A stretch's transcript without the words of any cue that sounded when it began. Only speech that
-     * began after a cue did can be its echo, and only the cue's own words are taken out: what Burooj
-     * says as a cue plays is his (T-213: losing his words is worse than anything a cue could cost).
-     */
-    private fun withoutCueWords(event: CallEvent.SpeechSegment): String =
-        soundedCues.filter { it.phrase.isNotBlank() && it.covers(event.startedAt) }
-            .fold(event.transcript) { text, cue -> CueEcho.strip(text, cue.phrase) }
+    /** A spoken cue can account for words only if it had already started at speech onset. */
+    private fun withoutCueWords(event: CallEvent.SpeechSegment): String {
+        val cues = soundedCues.filter { it.phrase.isNotBlank() && it.covers(event.startedAt) }
+        val words = cues.fold(event.transcript) { text, cue -> CueEcho.strip(text, cue.phrase) }
+        // Keep a possible network condition on a real request. Only a whole local
+        // control can stand alone beside the cue, including during a reply.
+        val signal = Cue.NoSignal.phrase()
+        if (cues.any { it.phrase == signal }) {
+            val control = CueEcho.strip(words, signal, keepCondition = false)
+            if (HandsFreeTurns.phraseAlone(control) != null ||
+                (handsFree.pending().isBlank() && Goodbye.isGoodbye(control, bot, roster))) return control
+        }
+        return words
+    }
 
     /** A hands-free call whose microphone is on: its turns are [handsFree]'s to end. */
     private val listening: Boolean get() = settings.handsFree && gateOpen
@@ -1104,15 +1169,18 @@ class CallEngine(
         val was = settings.handsFree
         val style = settings.bargeIn
         val updated = effective(event.settings)
+        // Stop even a cue that has left the engine and is waiting in the audio player.
+        val mute = if (settings.cues && !updated.cues) listOf(CallAction.StopCues) else emptyList()
         if (settings != updated) handsFree.breakCorrection(event.at)
         if (talking() && updated.handsFree) liveQuietSince = event.at
         settings = updated
+        if (!settings.cues) deferredNotices.clear()
         handsFree.settings = settings
         ownVoice?.quietMs = settings.gateQuietMs
         // A stretch over a reply being decided under the old settings is dropped, and the reply's volume comes back
         // (PR #42 round 2): its verdict would otherwise wait for a segment that never comes, and claim a later line.
         val resumed = if (bargeIn.active && (!settings.handsFree || settings.bargeIn != style)) restore() else emptyList()
-        return resumed + when {
+        return mute + resumed + when {
             // Replies held for push-to-talk's Talk are free to play now (Opus on #53, N2).
             settings.handsFree && !was -> openHandsFreeGate(event.at) + nextReply(event.at)
             !settings.handsFree && was && gateOpen -> {
@@ -1140,19 +1208,8 @@ class CallEngine(
     /** [cue] as an action, unless the cues switch is off. */
     private fun cue(cue: Cue, bot: CallBot? = null): List<CallAction> {
         if (!settings.cues) return emptyList()
-        // Only the newest ask of a phrase: one the player skipped (held, not rendered) never reports,
-        // and must not pair with the next report of the same words.
-        val phrase = cue.phrase(bot?.name)
-        askedCues.removeAll { it.phrase == phrase }
-        askedCues += AskedCue(phrase, now)
-        while (askedCues.size > RECENT_CUES * 2) askedCues.removeFirst()
         return listOf(CallAction.PlayCue(cue, bot))
     }
-
-    /** A cue the engine asked for, and when; the player's report that it sounds may be stamped later. */
-    private class AskedCue(val phrase: String, val at: Long)
-
-    private val askedCues = ArrayDeque<AskedCue>()
 
     /** The time of the event being handled. */
     private var now = 0L
@@ -1302,7 +1359,7 @@ class CallEngine(
                     val timing = turn.timing ?: continue
                     val again = JudgeQueue.Line(turn.text, endedAt = timing.turnEndedAt, speechEndedAt = timing.speechEndedAt,
                         spokenFrom = turn.spokenFrom)
-                    actions += dispatch(at, turn.bot, again, inTranscript = true)
+                    actions += dispatch(at, turn.bot, again, transferredLine = turn.line)
                 }
             }
         }
@@ -1796,7 +1853,8 @@ class CallEngine(
             // Only the cue's own words were heard: not Burooj speaking, so it leaves no trace. A stretch
             // the recogniser wrote nothing for, that began while a cue sounded, is the cue as well (not
             // one that was only the marker: that was said).
-            val echo = words.isBlank() && (stretch.transcript.isNotBlank() || (event.transcript.isBlank() && duringCue))
+            val noise = event.transcript.isBlank() && (duringCue || soundedTones.any { it.covers(event.startedAt) })
+            val echo = words.isBlank() && (stretch.transcript.isNotBlank() || noise)
             if (words.isNotBlank() && turnFrom == null) turnFrom = event.startedAt
             val actions = apply(event.at, handsFree.segment(stretch.copy(transcript = words), echo = echo, duringCue = duringCue)) +
                 if (barged) bargedIn(event.at, stretch.copy(transcript = words), cueWordsOnly = duringCue && cueWordsOnly(words, event.startedAt)) else emptyList()
@@ -1820,6 +1878,7 @@ class CallEngine(
     /** Yield playback on this event, including offline. The task and later calls are untouched. */
     private fun giveRoom(event: CallEvent.SpeechSegment): List<CallAction> {
         val actions = mutableListOf<CallAction>()
+        if (mode == CallMode.Direct && settings.cues) actions += CallAction.StopCues
         val utterance = playing
         bargeIn.clear()
         if (speaking) {
@@ -1831,6 +1890,7 @@ class CallEngine(
             } else actions += CallAction.StopPlayback()
             if (utterance != null) actions += cards.stopped(event.at, utterance, event.startedAt)
         }
+        if (mode == CallMode.Direct) lastComplaintStartedAt = event.startedAt
         replyHold.stopped(event.at)
         actions += CallAction.ScheduleTick(replyHold.until)
         actions += markFeltOff(event.at, spotted = false, interruption = true)
@@ -2249,11 +2309,30 @@ class CallEngine(
      *  only. Nothing said, or only the reply's or a sounding cue's own words heard back ([cueWordsOnly], a part of a
      *  cue that [CueEcho] leaves, T-219), restore it. Anything else goes to the judge, or with "stop at once" cuts
      *  the reply at once (PR #42 round 2: the same guard as the judge's). */
-    private fun bargedIn(at: Long, stretch: CallEvent.SpeechSegment, cueWordsOnly: Boolean): List<CallAction> {
+    private fun bargedIn(at: Long, heard: CallEvent.SpeechSegment, cueWordsOnly: Boolean): List<CallAction> {
         val names = botNames()
+        var stretch = heard
+        // “No signal” may be a condition on a real request. Resolve an overlapping network
+        // cue only for playback controls. Never make a new instruction from the remainder.
+        val signal = Cue.NoSignal.phrase()
+        if (mode == CallMode.Direct && soundedCues.any { it.phrase == signal && it.covers(heard.startedAt) }) {
+            val control = CueEcho.strip(heard.transcript, signal, keepCondition = false)
+            if (control != heard.transcript && control.isNotBlank()) {
+                // Both the network cue and a few words from the playing reply can leak
+                // into one segment. Only a verified caller can claim the reply's echo.
+                if (InterruptionRules.echoOf(control, bargeIn.replyText, names, verified(heard))) return restore()
+                if (InterruptionRules.backchannel(control)) {
+                    // Acknowledgements cannot become a card answer or a new request.
+                    if (settings.bargeIn != BargeInStyle.StopAtOnce) return restore()
+                    stretch = heard.copy(transcript = "")
+                } else {
+                    networkStop(heard.transcript, signal, control, names)?.let { stretch = heard.copy(transcript = it) }
+                }
+            }
+        }
         // With a voice enrolled, the gate has let only his voice this far: his words are never the reply's echo (round 3).
         val own = if (mode == CallMode.Live) gate != null else verified(stretch)
-        if (stretch.transcript.isBlank() || cueWordsOnly ||
+        if (heard.transcript.isBlank() || cueWordsOnly ||
             InterruptionRules.echoOf(stretch.transcript, bargeIn.replyText, names, own)) return restore()
         // Even an immediate cut can have a second stretch awaiting its own voice check.
         if (mode == CallMode.Direct) handsFree.awaitingInterruption(bargeIn.utterance)
@@ -2270,6 +2349,33 @@ class CallEngine(
         )
     }
 
+    // The recognizer can omit the cue's punctuation. Match its words, but keep a
+    // network condition attached to a request (“Restart if there is no signal”).
+    private fun networkStop(heard: String, signal: String, control: String, names: List<String>): String? {
+        val end = InterruptionRules.stopPrefixLength(control, names)
+        if (end == 0) return null
+        val rest = InterruptionRules.withoutStop(control, names)
+        if (rest.isBlank()) return control
+        // “Stop the backup” is one instruction. A separate clause or a direct
+        // question such as “stop what about Friday” can follow a playback stop.
+        val separate = control.take(end).trimEnd().last() in ".,!?:;-"
+        val followUp = cueWords(rest)
+        val question = followUp.firstOrNull() in setOf("what", "who", "where", "why", "how", "which")
+        if (!separate && !question) return null
+        val cue = cueWords(signal)
+        val words = heard.trim().split(Regex("\\s+"))
+        if (cueWords(heard).take(cue.size) == cue) {
+            // Remove just the leading cue. A second occurrence can be part of the question.
+            return words.drop(cue.size).joinToString(" ")
+        }
+        if (cueWords(heard).takeLast(cue.size) != cue) return null
+        if (control.last() in ".!?") return control
+        // Without punctuation, a question can still stand alone. Never cut off
+        // its condition or the object of a linking word (“what happens with …”).
+        if (!question || followUp.size < 2 || followUp.any { it in setOf("if", "unless", "when") }) return null
+        return control.takeUnless { followUp.last() in setOf("is", "has", "with", "shows", "about", "of", "for") }
+    }
+
     /** Whether the own-voice gate has said [stretch] is Burooj's: a voice is enrolled, and the check heard his. */
     private fun verified(stretch: CallEvent.SpeechSegment): Boolean =
         mode == CallMode.Direct && gate != null && stretch.ownVoice == OwnVoice.Burooj
@@ -2277,11 +2383,13 @@ class CallEngine(
     /** The names a stop may come after ("Otto, stop"): the call's bots. */
     private fun botNames(): List<String> = (roster.map { it.name } + listOfNotNull(bot?.name)).distinct()
 
-    /** Whether every word of [words] is a word of a cue that sounded when the stretch began at [startedAt]. */
+    private fun cueWords(text: String) = text.lowercase().split(Regex("\\s+"))
+        .map { word -> word.filter { it.isLetterOrDigit() } }.filter { it.isNotEmpty() }
+
+    /** Even a fragment of a spoken clip should not cut an unrelated reply. */
     private fun cueWordsOnly(words: String, startedAt: Long): Boolean {
-        fun split(text: String) = text.lowercase().split(Regex("\\s+")).map { w -> w.filter { it.isLetterOrDigit() } }.filter { it.isNotEmpty() }
-        val said = soundedCues.filter { it.covers(startedAt) }.flatMap { split(it.phrase) }.toSet()
-        return split(words).let { it.isNotEmpty() && said.containsAll(it) }
+        val said = soundedCues.filter { it.covers(startedAt) }.flatMap { cueWords(it.phrase) }.toSet()
+        return cueWords(words).let { it.isNotEmpty() && said.containsAll(it) }
     }
 
     /** The reply's volume comes back, if it is the one that ducked; the stretch over it was nothing to act on. */
@@ -2547,6 +2655,7 @@ class CallEngine(
         else emptyList<CallAction>().also { takenBack[sent.clientTurnId] = sent.bot }
         untrackedStarts.remove(sent.clientTurnId)
         heldTimings.remove(sent.clientTurnId)
+        timedOut.remove(sent.clientTurnId)
         forget(sent.clientTurnId)
         // Its own "no answer" goes with it: the line it was about is off the screen (N5).
         if (unansweredTurn == sent.clientTurnId) unanswered = null
@@ -2658,12 +2767,13 @@ class CallEngine(
         beganInLive(turn) && (turn.quiet || AskOrChangeRules.withdrawn(turn.text))
 
     /** Send [turn] to [to] as one voice turn, or in live mode to the live voice (T-225). With [watch], the judge is
-     *  asked about it as it goes (T-298); never in live mode, where nothing goes to the bot to take back. [inTranscript]:
-     *  its line is already in the call's transcript (a live turn that fell back to direct mode). */
+     *  asked about it as it goes (T-298); never in live mode, where nothing goes to the bot to take back.
+     *  [transferredLine] is the existing transcript entry when an unanswered Live turn falls back to Direct. */
     private fun dispatch(
-        at: Long, to: CallBot, turn: JudgeQueue.Line, watch: Boolean = false, inTranscript: Boolean = false,
+        at: Long, to: CallBot, turn: JudgeQueue.Line, watch: Boolean = false, transferredLine: TranscriptLine? = null,
         correcting: Boolean = true, claimed: Boolean = false,
     ): List<CallAction> {
+        val inTranscript = transferredLine != null
         if (mode == CallMode.Live) return liveDispatch(at, to, turn)
         if (excludedAtFallback(turn)) return emptyList()
         if (beganInLive(turn) && !availableForLive(to)) return cue(Cue.RepeatRequest)
@@ -2764,13 +2874,14 @@ class CallEngine(
         } else null
         trackOverlap(to.id, clientTurnId)
         sentTurns[clientTurnId] = SentTurn(to, payload, lastHeardAt = at, timing = timing, quiet = turn.quiet)
-        val line = TranscriptLine(at, Speaker.Burooj, turn.text, clientTurnId.takeIf { !claimed && eligibleForWords(turn, to) })
+        val line = TranscriptLine(at, Speaker.Burooj, turn.text, clientTurnId.takeIf { !claimed && eligibleForWords(turn, to) },
+            directRequestId = clientTurnId)
         if (line.turnId != null) placedEnd = turn.speechEndedAt
         // [quiet]: made only of speech heard while a cue sounded, so likely the cue itself: no "heard you" for it.
         // A watched line's "heard you" waits for its verdict ([watchDecided]).
         val actions = (if (turn.quiet || watch) emptyList() else cue(Cue.HeardYou)) + listOfNotNull(
             if (inTranscript) null else append(line),
-            CallAction.SendVoiceTurn(to, payload, clientTurnId, permit),
+            CallAction.SendVoiceTurn(to, payload, clientTurnId, permit, transferredLine),
         )
         if (!watch) return actions
         turn.sent = JudgeQueue.Sent(clientTurnId, to, line, neededName)
@@ -2794,6 +2905,9 @@ class CallEngine(
             m.messageId == edit.messageId && m.turnId != edit.turnId
         return cards.hasQuote(::conflicts) || replies.values.any { conflicts(it.latest) } ||
             earlyMessages.values.any { conflicts(it.latest) } ||
+            timedOut.values.any {
+                it.botId == edit.botId && it.messageAtTimeout?.id == edit.messageId && it.run != edit.turnId
+            } ||
             liveTurns.any { conflicts(it.relay?.reply) } || lostResults.any { conflicts(it.reply) } || conflicts(playingReport?.result?.reply)
     }
 
@@ -2835,6 +2949,7 @@ class CallEngine(
     // A missed withdrawal can invalidate words even when the finish is confirmed.
     // Cover both sides of correction admission. Ordinary Direct conversation is unchanged.
     private fun lostEvidence(botId: String, completeNewEpoch: Boolean = false): List<CallAction> {
+        timedOut.entries.removeAll { it.value.botId == botId }
         uninterruptedRequests.entries.removeAll { (key, permit) ->
             if (key.first != botId) false else {
                 permit.revoke()
@@ -2891,11 +3006,12 @@ class CallEngine(
                     if (turn.needsDirectStart) {
                         // A start can race the next tick. A pending stop still needs its target.
                         if (turn.startExpired(event.at) && !awaitingCorrection(client, event.at) &&
-                            corrections.of(client) == null) return noAnswer(event.at, client)
+                            corrections.of(client) == null) return unansweredRun(event.at, client, turn)
                         earlyMessages.remove(key)
                         turn.needsDirectStart = false
                     }
                     turn.backendId = run.turnId
+                    turn.refusedBeforeStart = false
                     // A clientless finish may have arrived before this start.
                     // Resolve its saved reply even if the rival has already gone.
                     if (!turn.handOff && key in runEnds) turn.awaitingOwner = true
@@ -2960,7 +3076,7 @@ class CallEngine(
                     return if (run.botId to run.turnId in runOwners) checkFinish(run) else emptyList()
                 }
                 val revoked = checkFinish(run)
-                revoked + turnCompleted(event.at, run)
+                revoked + lateReply(run) + turnCompleted(event.at, run)
             }
             is RunEvent.ReplayGap -> lostEvidence(run.botId)
             is RunEvent.BackendRestarted -> {
@@ -3104,8 +3220,12 @@ class CallEngine(
         if ((correction?.bot ?: turn?.bot)?.id != run.botId || turn?.parked == true) return emptyList()
         if (run.turnId == null) {
             // A local failure cannot stop a correction or undo the evidence of a Live start.
-            if (correction != null || awaitingCorrection(client, at) ||
-                (turn?.handOff == true && turn.backendId != null)) return emptyList()
+            if (correction != null || (turn?.handOff == true && turn.backendId != null)) return emptyList()
+            if (awaitingCorrection(client, at)) {
+                if (turn != null && !turn.handOff && turn.backendId == null && !turn.awaitingOwner)
+                    turn.refusedBeforeStart = true
+                return emptyList()
+            }
         } else {
             val key = run.botId to run.turnId
             val owned = runOwners[key] == client
@@ -3172,12 +3292,15 @@ class CallEngine(
     private fun completeReply(at: Long, client: String, turn: SentTurn, outcome: String): List<CallAction> {
         val reply = replies[client]?.latest?.text
         // Ordinary Direct still plays v0 replies. Keep the actual outcome for any pending correction.
-        if ((outcome != "success" && outcome != "provisional") || reply.isNullOrBlank()) {
-            if (!awaitingAdmission(client) && !decidingSpeech(at)) return noAnswer(at, client)
+        if (!directReplyOutcome(outcome) || reply.isNullOrBlank()) {
+            // Only a local refusal has no run. Once the bot started it could already have acted,
+            // even if it then failed or finished with no words.
+            val missing = if (turn.backendId == null) MissingResult.Failed else MissingResult.Unconfirmed
+            if (!awaitingAdmission(client) && !decidingSpeech(at)) return noAnswer(at, client, missing)
             // As for a parked reply, admission needs the actual result. On rejection the
             // original gets its usual NoAnswer instead, once, through nextReply.
             turn.parked = true
-            turn.silentOutcome = outcome
+            turn.missingResult = missing
             if (client !in readyReplies) readyReplies.addLast(client)
             return emptyList()
         }
@@ -3200,7 +3323,7 @@ class CallEngine(
     private fun replyForRelease(client: String): RunEvent.BotMessage? {
         val turn = sentTurns[client] ?: return null
         val message = replies[client]?.latest ?: return null
-        if (turn.silentOutcome != null || turn.completion?.disputed == true) return null
+        if (turn.missingResult != null || turn.completion?.disputed == true) return null
         if (turn.parked && !turn.handOff && !turn.settledBeforeRestart) {
             val id = message.turnId ?: return null
             if (turn.completion == null) return null
@@ -3212,8 +3335,7 @@ class CallEngine(
     /** Speak [client]'s turn's reply, which is in; after the reply playing now, if one is (N1: never cut it). */
     private fun speakReply(at: Long, client: String): List<CallAction> {
         // A deletion between completion and the next pause leaves no answer to read.
-        val message = replyForRelease(client) ?: return noAnswer(at, client,
-            if (sentTurns[client]?.handOff == true) MissingResult.Unconfirmed else MissingResult.Failed)
+        val message = replyForRelease(client) ?: return noAnswer(at, client, MissingResult.Unconfirmed)
         val reply = message.text
         val turn = sentTurns[client] ?: return emptyList()
         if (playing != null || talking() || heldBack(at, client) ||
@@ -3248,7 +3370,7 @@ class CallEngine(
         playing = utteranceId
         val speech = CallAction.Speak(utteranceId, reply, to.voice, verifiedResult = report != null)
         if (report != null) playingReport = DirectReport(speech, LostResult(to, reply, at, report, readingId = utteranceId))
-        unanswered = null
+        if (timing == null || timing.clientTurnId == latestDirectTurn) unanswered = null
         lastActiveAt = at
         // Only an ordinary Direct reply has a matching turn. A warning or recovered Live
         // result cannot supply feedback words for the preceding exchange.
@@ -3355,7 +3477,16 @@ class CallEngine(
 
     /** Silence cannot prove failure, even after a receipt. Wait for matching evidence without resending. */
     private fun unansweredRun(at: Long, client: String, turn: SentTurn): List<CallAction> {
-        if (!turn.handOff) return noAnswer(at, client)
+        if (!turn.handOff) {
+            // The POST can outlast the start window. Only a request still waiting for the
+            // first stream can be withdrawn here. Corrections have their own delivery reports.
+            val uncertain = !turn.refusedBeforeStart && corrections.of(client) == null && client !in queuedChanges &&
+                (turn.backendId != null || !withdrawUnsentDirect(client))
+            if (uncertain && turn.evidence == Evidence.Intact && !turn.awaitingOwner && !turn.needsDirectStart) {
+                timedOut[client] = TimedOut(turn.bot.id, turn.backendId, replies[client]?.finalId())
+            }
+            return noAnswer(at, client, if (uncertain) MissingResult.Unconfirmed else MissingResult.Failed)
+        }
         if (turn.warned) return emptyList()
         // Leave the run open to evidence while its warning waits behind the card or Talk.
         return queueReply(at, client)
@@ -3368,7 +3499,7 @@ class CallEngine(
         if (mode == CallMode.Live) relay(at, to, reply = null, warning = job)
         else readResult(at, LostResult(to, checkFirst(to), at, warning = job))
 
-    private fun noAnswer(at: Long, client: String, result: MissingResult = MissingResult.Failed): List<CallAction> {
+    private fun noAnswer(at: Long, client: String, result: MissingResult): List<CallAction> {
         lastActiveAt = at
         // A turn the judge still watches may yet be taken back, and forgetting it forgets its run's id: keep the id (B1).
         if (verdicts.watching(client)) sentTurns[client]?.backendId?.let { untrackedStarts[client] = it }
@@ -3385,6 +3516,7 @@ class CallEngine(
             return queueReply(at, client)
         }
         val warned = sentTurns[client]?.warned == true
+        val holdCue = heldBack(at, client)
         val uncertainJob = if (result == MissingResult.Unconfirmed) sentTurns.getValue(client).job else null
         if (uncertainJob != null) unconfirmedJobs += uncertainJob
         // A restart or quiet timeout can fall between the final text and the matching completion.
@@ -3402,15 +3534,26 @@ class CallEngine(
             val report = if (mode == CallMode.Live) relay(at, to, reply = null) else readResult(at, refusal(to, client, at))
             return report + nextHandOff(at, to)
         }
-        unanswered = to
-        unansweredTurn = client
-        val actions = mutableListOf<CallAction>(CallAction.NoAnswer(to, client))
+        if (client == latestDirectTurn) {
+            unanswered = to
+            unansweredTurn = client
+        }
+        val actions = mutableListOf<CallAction>()
+        if (result == MissingResult.Unconfirmed) actions += CallAction.CheckBeforeRepeating(client)
+        actions += CallAction.NoAnswer(to, client)
         timing?.let {
             val noAnswer = it.copy(outcome = TimingOutcome.NoAnswer)
             if (verdicts.watching(client)) heldTimings[client] = noAnswer else actions += CallAction.RecordTiming(noAnswer)
         }
-        // Burooj hears no signal, unless he already has: the network going is what he was told.
-        if (!offline && !quiet) actions += cue(Cue.NoSignal)
+        // Talk can already be recording when the deadline fires. Keep the notice on its row
+        // without playing into that microphone, over another reply or over a locked card.
+        if (settings.cues && !offline && !quiet && !talking() && !cards.activePrompt && !holdCue) {
+            val notice = if (result == MissingResult.Unconfirmed)
+                CallAction.PlayCue(Cue.DeliveryUncertain, warningFor = client)
+            else CallAction.PlayCue(Cue.NoSignal, warningFor = client)
+            if (speaking || waitingForSpeech(at)) deferredNotices.addLast(notice)
+            else actions += notice
+        }
         return actions + nextHandOff(at, to)
     }
 
@@ -3423,6 +3566,11 @@ class CallEngine(
         discardUnclaimedReplies(turn.bot.id)
         return turn.bot
     }
+
+    // A delayed verdict on an earlier stretch can clear the turn buffer while the
+    // next stretch is still being said. A missing segment has the usual upper bound.
+    private fun waitingForSpeech(at: Long) = bargeIn.pendingSpeechAt != null ||
+        (settings.handsFree && speechStartedAt?.let { it > lastSegmentEnd && at - it < BargeIn.DUCK_WATCHDOG_MS } == true)
 
     private fun playback(event: CallEvent.Playback): List<CallAction> {
         // A reply beginning or ending is the exchange still going: the idle quiet counts from it (T-220).
@@ -3481,15 +3629,13 @@ class CallEngine(
             val client = readyReplies.firstOrNull { id ->
                 val turn = sentTurns[id] ?: return@firstOrNull true
                 !heldBack(at, id) && !awaitingAdmission(id) && !reportPending(id) &&
-                    (!turn.handOff || !holdHandOff()) &&
-                    (turn.silentOutcome == null || !decidingSpeech(at))
+                    (if (turn.handOff) !holdHandOff() else turn.missingResult == null || !decidingSpeech(at))
             } ?: break
             readyReplies.remove(client)
             val turn = sentTurns[client] ?: continue
             // An unfinished run has only a warning here. Its message alone cannot establish success.
             val missing = turn.missingResult
             actions += when {
-                turn.silentOutcome != null -> noAnswer(at, client)
                 !turn.parked && turn.job != null -> {
                     turn.warned = true
                     lastActiveAt = at
@@ -3503,15 +3649,18 @@ class CallEngine(
     }
 
     /**
-     * Whether [client]'s reply waits out a stop's hold: its turn was sent before the stop (T-355). It waits, too, while
-     * a turn of his that began inside the hold is still being said, as a card does, but never past the hold's minute
-     * (PR #56 round 1): once that turn is sent, it renews the hold.
+     * A reply waits if its request was sent before a stop or spoken before a complaint but admitted later (T-367).
+     * Keep the send time for ordinary stops so “stop, what about Friday?” gets its answer immediately.
+     * A turn begun inside the hold keeps a waiting reply back until it renews the hold, up to the minute cap.
      */
-    private fun heldBack(at: Long, client: String): Boolean =
-        heldBack(at, sentTurns[client]?.sentAt ?: Long.MAX_VALUE)
+    private fun heldBack(at: Long, client: String): Boolean {
+        val turn = sentTurns[client] ?: return false
+        val spokenAt = turn.timing?.let { it.speechEndedAt ?: it.turnEndedAt }
+        return heldBack(at, turn.sentAt, spokenAt)
+    }
 
-    private fun heldBack(at: Long, sentAt: Long): Boolean =
-        sentAt < replyHold.stoppedAt &&
+    private fun heldBack(at: Long, sentAt: Long, spokenAt: Long? = null): Boolean =
+        (sentAt < replyHold.stoppedAt || (spokenAt != null && spokenAt <= lastComplaintStartedAt)) &&
             (replyHold.holds(at) || replyHold.during(at, turnUnderWaySince()))
 
     /** When the hands-free turn Burooj is saying now began, or null when he isn't mid-turn. */

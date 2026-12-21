@@ -159,13 +159,57 @@ class PrivateFeelTest {
             call.burooj.says(earlier, 1_000, 2_000)
             call.burooj.says("Otto, you keep cutting me off", 3_000, 3_700)
             if (!addressed) call.burooj.says("Otto", 6_000, 6_500)
-            call.run(untilMs = 12_000)
+            call.run(untilMs = 18_000)
             val mark = call.marks.single()
             assertTrue(mark.interruption && !mark.verified)
             assertTrue(call.events.filterIsInstance<CallEvent.JudgeAnswered>().first().at > mark.at)
             assertEquals(if (addressed) 1 else 0, call.backend.received.count { it.text == earlier })
             assertTrue(call.actions.none { it.value is CallAction.StopBotTurn })
+            if (addressed) {
+                val due = mark.at + StopHold.HOLD_MS
+                val heard = call.speaker.spoken.single().at
+                assertTrue("reply began at $heard, quiet until $due", heard in due..(due + 1_500))
+            } else assertTrue(call.speaker.spoken.isEmpty())
         }
+    }
+
+    @Test fun aSilentFinishDuringComplaintQuietWarnsOnTheRowWithoutSpeaking() {
+        val call = call(CallMode.Direct)
+        call.judgeLatencyMs = 2_500
+        call.backend.answers("otto", "")
+        call.burooj.says("Read the next item", 1_000, 2_000)
+        call.burooj.says("Otto, you keep cutting me off", 3_000, 3_700)
+        call.run(untilMs = 18_000)
+        val mark = call.marks.single()
+        assertTrue(call.backend.received.single().at > mark.at)
+        val warning = call.actions.single { it.value is CallAction.CheckBeforeRepeating }
+        assertTrue(warning.at in mark.at until mark.at + StopHold.HOLD_MS)
+        assertTrue(call.actions.none { (it.value as? CallAction.PlayCue)?.cue == Cue.DeliveryUncertain })
+    }
+
+    @Test fun complaintCutsAnOlderWarningThatTheWorkerCouldStillBePreparing() {
+        val call = call(CallMode.Direct)
+        call.backend.answers("otto", "")
+        call.burooj.says("Otto, read the next item", 1_000, 2_000)
+        call.burooj.says("Otto, you keep cutting me off", 4_200, 4_900)
+        call.run(untilMs = 10_000)
+        val warning = call.actions.single { (it.value as? CallAction.PlayCue)?.cue == Cue.DeliveryUncertain }
+        val stop = call.actions.single { it.value == CallAction.StopCues }
+        assertTrue(warning.at < stop.at)
+        assertEquals(call.marks.single().at, stop.at)
+        assertEquals(1, call.actions.count { it.value is CallAction.CheckBeforeRepeating })
+    }
+
+    @Test fun aNewRequestAfterAComplaintCanStillBeAnsweredImmediately() {
+        val call = call(CallMode.Direct)
+        call.backend.answers("otto", "Synthetic reply.")
+        call.burooj.says("Otto, you keep cutting me off", 3_000, 3_700)
+        call.burooj.says("Otto, read the next item", 6_000, 7_000)
+        call.run(untilMs = 18_000)
+        val sent = call.backend.received.single().at
+        val heard = call.speaker.spoken.single().at
+        assertTrue(heard < call.marks.single().at + StopHold.HOLD_MS)
+        assertTrue("sent at $sent, reply began at $heard", heard in (sent + 1_200)..(sent + 2_000))
     }
 
     @Test fun quotedAndOtherVoiceDoNotMarkEvenWithSpotter() {

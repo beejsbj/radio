@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.calling
 
 import dev.burooj.cockpitradio.call.CallBot
+import dev.burooj.cockpitradio.call.CallEngine
 import dev.burooj.cockpitradio.call.CallEvent
 import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.CallSettings
@@ -24,7 +25,7 @@ object DebugCueEvents {
     /** [measured] is the cue the event is for: the event may bring others (the judge's answer also sends the turn, so "heard you"). */
     class Script(val before: List<CallEvent>, val event: CallEvent, val measured: Cue)
 
-    val names = listOf("heard_you", "working", "done", "switching", "needs_yes_or_no", "switched_to_direct", "no_signal", "who_for", "repeat_request")
+    val names = listOf("heard_you", "working", "done", "switching", "needs_yes_or_no", "switched_to_direct", "no_signal", "who_for", "repeat_request", "delivery_uncertain")
 
     fun script(name: String, current: CallBot, to: CallBot, settings: CallSettings): Script? {
         val start = CallEvent.CallStarted(0, current, CallMode.Direct, settings, roster = listOf(current, to))
@@ -60,6 +61,7 @@ object DebugCueEvents {
             "needs_yes_or_no" -> Script(listOf(start), CallEvent.Run(500, RunEvent.ApprovalRequested(current.id, "dbg-req", "add a debug item")), Cue.NeedsYesOrNo)
             "switched_to_direct" -> Script(listOf(start.copy(mode = CallMode.Live)), CallEvent.Credit(500, liveAvailable = false), Cue.SwitchedToDirect)
             "no_signal" -> Script(listOf(start), CallEvent.Connectivity(500, online = false), Cue.NoSignal)
+            "delivery_uncertain" -> Script(listOf(start) + sent, CallEvent.Tick(1_300 + CallEngine.TURN_START_TIMEOUT_MS), Cue.DeliveryUncertain)
             // T-312: hands-free with a voice enrolled and `WithoutJudge.NameOnly`, a line that calls no bot by name, and
             // the plugin saying its judge is off: it has no authority, so it stays on the phone and Radio asks who it was
             // for. Not a failed judge: before the call knows the judge is on, a failure lets the line go (#48 round 1).

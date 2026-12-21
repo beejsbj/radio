@@ -1117,6 +1117,19 @@ class CorrectionAdmissionTest {
         }
     }
 
+    @Test fun `a refused original stays refused when the pending correction is rejected`() {
+        for (atMs in listOf(21_800L, 23_600L)) {
+            val call = deadline(reject = true, start = 60_000, effect = 65_000)
+            call.at(atMs) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", null, first, "failure")) }
+            call.run(untilMs = 27_000)
+            assertEquals(1, call.actions.count { it.value == CallAction.NoAnswer(otto, first) })
+            assertTrue(call.actions.none { it.value == CallAction.CheckBeforeRepeating(first) })
+            assertTrue(call.actions.none { (it.value as? CallAction.PlayCue)?.cue == Cue.DeliveryUncertain })
+            assertTrue(call.backend.stopped.isEmpty())
+            assertEquals(listOf(original, timer), call.backend.received.map { it.text })
+        }
+    }
+
     @Test fun `rejection releases the start timeout without stopping the late run`() {
         val call = deadline(reject = true)
         call.run(untilMs = 45_000)

@@ -78,7 +78,7 @@ internal class WaitClock {
             is CallEvent.Playback -> span(event.utteranceId)?.let {
                 if (event.state == PlaybackState.Started) it.firstAudioAt = event.at else it.endedAt = event.at
             }
-            is CallEvent.CueSounding -> if (event.sounding) sounded(event.at, event.phrase)
+            is CallEvent.CueSounding -> if (event.sounding) sounded(event)
             // The live voice stopped speaking: the reply it was giving has ended.
             is CallEvent.LiveVoice -> if ((event.event as? LiveVoiceEvent.Speaking)?.started == false) {
                 spans.firstOrNull { it.live && it.firstAudioAt != null && it.endedAt == null }?.endedAt = event.at
@@ -183,11 +183,14 @@ internal class WaitClock {
         waiting.values.forEach { it.cues += cue }
     }
 
-    /** The player says a cue began to sound: the oldest asked with those words (any, if it didn't say which). */
-    private fun sounded(at: Long, phrase: String) {
-        val cue = unsounded.firstOrNull { phrase.isEmpty() || it.phrase == phrase } ?: return
+    /** A tone has no words. Match it explicitly so it cannot stand in for a skipped spoken cue. */
+    private fun sounded(event: CallEvent.CueSounding) {
+        val cue = unsounded.firstOrNull {
+            if (event.tone) it.cue == Cue.DeliveryUncertain
+            else it.cue != Cue.DeliveryUncertain && (event.phrase.isEmpty() || it.phrase == event.phrase)
+        } ?: return
         unsounded.remove(cue)
-        cue.soundedAt = at
+        cue.soundedAt = event.at
     }
 
     /** The engine recorded [timing]: add what the clock saw. A reply that began to play is held until it stops. */
