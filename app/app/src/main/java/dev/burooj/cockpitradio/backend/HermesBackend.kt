@@ -489,11 +489,11 @@ class HermesBackend(
         var from = after?.seq
         var response = openStream(botId, segments, from, inFlight)
         val epoch = response.header(EPOCH_HEADER)
-        // Each bot's cursor carries the epoch its seq counts in. A different epoch means the
-        // backend restarted and numbers from 1 again: the old seq would skip events, so replay
-        // everything it holds instead.
-        val restarted = after != null && after.seq > 0 && epoch != null && epoch != after.epoch
-        if (restarted) {
+        // A quiet subscription already has an epoch at zero. Report its restart too,
+        // but only rewind if the request skipped events. (null, 0) is an initial replay.
+        val restarted = after != null && !epoch.isNullOrBlank() && epoch != after.epoch &&
+            (after.seq > 0 || !after.epoch.isNullOrBlank())
+        if (restarted && from != 0L) {
             response.close()
             from = 0
             response = openStream(botId, segments, 0, inFlight)
@@ -503,8 +503,7 @@ class HermesBackend(
         val baseline = from ?: response.header("X-Cockpit-After")?.toLongOrNull()?.takeIf { it >= 0 }
         // A retained suffix can omit a competing answer. A saved zero is a cursor too.
         // Older servers make no promise, so do not certify a hand-off across that gap.
-        // After a restart only the second GET supplies events. It must still be in the
-        // epoch that triggered the rewind and prove its own replay from zero.
+        // A second GET after a rewind must still prove replay in the expected epoch.
         val replayEpoch = response.headers.values(EPOCH_HEADER).singleOrNull()
         val expectedEpoch = if (restarted) epoch else after?.epoch
         val gap = after != null && (replayEpoch.isNullOrBlank() || replayEpoch != expectedEpoch ||
