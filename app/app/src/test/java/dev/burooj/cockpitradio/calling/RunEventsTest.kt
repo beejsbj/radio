@@ -175,6 +175,7 @@ class RunEventsTest {
             post(CallEvent.Run(at, checkNotNull(ContractCodec.decodeEvent(json).toRunEvent())))
         }
         suspend fun play(at: Long, speech: CallAction.Speak) {
+            assertTrue(speech.beginPlayback())
             post(CallEvent.Playback(at, speech.utteranceId, PlaybackState.Started))
             post(CallEvent.Playback(at + 5_000, speech.utteranceId, PlaybackState.Finished))
         }
@@ -263,7 +264,15 @@ class RunEventsTest {
         assertTrue("I didn't send it." !in result.text)
         val delay = if (lost) 3_000L else 0L
         if (started) timer(6_600 + delay)
-        play(6_800 + delay, result)
+        // A timer approval arriving before first audio retracts a reuse invitation.
+        // The runtime can start only the replacement, never the withdrawn utterance.
+        val report = actions.filterIsInstance<CallAction.Speak>().last()
+        if ("use my correction" in result.text) {
+            assertTrue(started)
+            assertTrue(!result.beginPlayback())
+            assertEquals("$expected I didn't send the change. Check first, then ask Otto again.", report.text)
+        } else assertEquals(result, report)
+        play(6_800 + delay, report)
         if (!started) wire(11_900, "turn.started", """{"turn_id":"email","client_message_id":"$email"}""")
         val card = actions.filterIsInstance<CallAction.Speak>().last()
         assertEquals("Otto wants to run set timer. Yes or no?", card.text)
