@@ -29,7 +29,13 @@ class QueuedSendNowTest {
     @Test fun delayedServiceDeliveryCannotSendAnAside() = tap(before = true, viaService = true)
     @Test fun serviceTapDuringNewSpeechStillIncludesTheQualifier() = tap(before = false, viaService = true)
 
-    private fun tap(before: Boolean, viaService: Boolean = false) {
+    @Test fun deliveryAfterTheInterruptionStillUsesThePhysicalPress() =
+        tap(before = true, viaService = true, afterVerdict = true)
+
+    @Test fun deliveryAfterTheInterruptionStillWaitsForSpeechInProgressAtTheTap() =
+        tap(before = false, viaService = true, afterVerdict = true)
+
+    private fun tap(before: Boolean, viaService: Boolean = false, afterVerdict: Boolean = false) {
         CallRuntimeHarness().use { call ->
             val asked = CompletableDeferred<Unit>()
             val decide = CompletableDeferred<Unit>()
@@ -71,6 +77,12 @@ class QueuedSendNowTest {
                 if (viaService) CallService.talk(call.app) else runtime.talk()
             }
 
+            fun cut() {
+                at(7_850)
+                decide.complete(Unit)
+                call.waitFor("the judge cuts playback") { call.voice.playingId == null }
+            }
+
             // A retired recorder's check runs on the serial queue. Returning false emits no event.
             val busy = CountDownLatch(1)
             val release = CountDownLatch(1)
@@ -88,6 +100,11 @@ class QueuedSendNowTest {
                 if (service != null) {
                     val intent = checkNotNull(shadowOf(call.app).nextStartedService)
                     assertEquals(CallService.ACTION_TALK, intent.action)
+                    if (afterVerdict) {
+                        release.countDown()
+                        cut()
+                        at(7_875)
+                    }
                     service.withIntent(intent).startCommand(0, 1)
                 }
                 input.onInterrupted("retired recorder") { drained.countDown(); false }
@@ -100,9 +117,7 @@ class QueuedSendNowTest {
             }
             assertTrue(drained.await(5, SECONDS))
             assertTrue(runtime.state.value.gateOpen)
-            at(7_850)
-            decide.complete(Unit)
-            call.waitFor("the judge cuts playback") { call.voice.playingId == null }
+            if (!afterVerdict) cut()
             at(10_550)
             input.onTurnModel(10_000, 0.99f)
             input.onSegment(7_800, 10_000, next, OwnVoice.Burooj)

@@ -77,20 +77,23 @@ object AddressingRules {
         if (parts.size != 2) return PressBoundary.Unclear
         val left = visible.first().trimEnd()
         val right = visible.last()
-        if (right != unquoted(parts.last())) {
-            return if (right.isBlank()) PressBoundary.Continuation else PressBoundary.Unclear
-        }
         if (first == null) return PressBoundary.Unclear
+        // Joining two stretches can create a different multi-word name. Use
+        // the same joined text and quote handling as ordinary admission.
+        val whole = recipient(unquoted(parts.joinToString(" ")))
+        val together = if (whole == first) PressBoundary.Continuation else PressBoundary.Unclear
+        if (right != unquoted(parts.last())) {
+            return if (right.isBlank()) together else PressBoundary.Unclear
+        }
         val changed = recipient(right)
         if (changed == null) {
-            return if (left.last() !in ".?!;" && DAY_RESTRICTION.matches(parts.last().trim())) PressBoundary.Continuation
+            return if (left.last() !in ".?!;" && DAY_RESTRICTION.matches(parts.last().trim())) together
             else PressBoundary.Unclear
         }
         val opening = sentences(right).singleOrNull() ?: return PressBoundary.Unclear
         val words = opening.map { it.word }
         if (aliases.none { (id, name) -> id == changed && startsWith(words, 0, name) }) return PressBoundary.Unclear
-        if (changed == first) return PressBoundary.Continuation
-        val whole = recipient("$left $right")
+        if (changed == first) return together
         // A roster name after a relationship can be a description or a
         // fresh request. Never pick one recipient on conflicting evidence.
         if (left.last() !in ".?!;") return PressBoundary.Unclear

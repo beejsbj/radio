@@ -444,11 +444,27 @@ internal class HandsFreeTurns(
 
     /** The talk control, in a hands-free call: send the turn now. Nothing was said aloud. */
     fun sendNowPressed(at: Long, pressedAt: Long = at): Step {
+        // Android can deliver a press on either side of an interruption
+        // decision. Never let it finish a turn that began after the tap.
+        if (heard.firstOrNull()?.let { it.start > pressedAt } == true) return Step()
+        val newer = stretchSince?.takeIf { it > pressedAt && deciding == null }
+        if (newer != null && heard.isEmpty()) return Step()
         breakCorrection(pressedAt)
         // Burooj's own "send now": no phrase is left waiting for the spotter.
         unconfirmed = null
         sendPressedAt = pressedAt
         holding = false
+        if (newer != null) {
+            // The verdict already restored this pending stretch. Replay the
+            // same boundary as a press received while the verdict was pending.
+            val command = spotted
+            val earlier = finishBefore(newer)
+            if (earlier != null) {
+                speechStarted(newer, replyPlaying = false)
+                spotted = command
+                return earlier
+            }
+        }
         return decide(at)
     }
 
@@ -573,7 +589,10 @@ internal class HandsFreeTurns(
     private fun finish(): Step {
         // A completed pause already split the turns. If later words actually joined this one,
         // neither stretch can lend the other its address. Retain no claimable text.
-        if (heard.dropLast(1).any { it.uncertainSend }) {
+        // If recognition also beat the button event, a merged draft may
+        // already contain later speech. A stale press cannot authorize it.
+        val crossedTap = sendPressedAt?.let { press -> heard.any { it.start > press } } == true
+        if (crossedTap || heard.dropLast(1).any { it.uncertainSend }) {
             val end = heardEndedAt
             clearTurn()
             return Step(speechEndedAt = end, repeatRequest = true)

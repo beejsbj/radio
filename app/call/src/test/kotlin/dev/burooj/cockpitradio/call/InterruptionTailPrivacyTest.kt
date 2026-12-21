@@ -20,6 +20,7 @@ class InterruptionTailPrivacyTest {
         other: Boolean = false,
         echo: Boolean = false,
         twoBots: Boolean = false,
+        extraBot: String? = null,
         cues: Boolean = true,
         opening: String = "Otto, stop, ",
     ) = CallTimeline(CallEngine("stop-tail")).apply {
@@ -31,7 +32,8 @@ class InterruptionTailPrivacyTest {
         burooj.checksVoice = true
         val settings = CallSettings(handsFree = true, cues = cues, withoutJudge = WithoutJudge.NameOnly)
         at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings,
-            roster = if (twoBots) listOf(otto, CallBot("rose", "Rose", voice = "synthetic")) else listOf(otto),
+            roster = listOfNotNull(otto, if (twoBots) CallBot("rose", "Rose", voice = "synthetic") else null,
+                extraBot?.let { CallBot("other", it, voice = "synthetic") }),
             ownVoice = true, startedLocked = true, protectDirect = true) }
         ticks(untilMs = 25_000)
         val reply = "Monday should be calm with a few light showers. Tuesday and Wednesday will be warmer, " +
@@ -76,6 +78,44 @@ class InterruptionTailPrivacyTest {
             else burooj.says(continuation, 7_800, 10_000)
             at(atMs) { CallEvent.TalkPressed(it) }
         }
+
+    @Test fun aPressCannotJoinTwoAddressesIntoADifferentBotsName() {
+        for (press in listOf(7_825L, 7_875L)) {
+            val call = call(words = "note the tag: Coach", next = null, delay = 100, extraBot = "Coach Otto").apply {
+                burooj.says("Otto, $room.", 7_800, 10_000)
+                at(press) { CallEvent.TalkPressed(it) }
+            }.run(untilMs = 15_000)
+            assertEquals(listOf("otto" to first), call.backend.received.map { it.botId to it.text })
+            assertTrue(call.backend.toolCalls.isEmpty())
+            assertEquals(1, call.actions.count { it.value == CallAction.PlayCue(Cue.RepeatRequest) })
+        }
+    }
+
+    @Test fun aPressDeliveredAfterTheVerdictStillEndsBeforeNewSpeech() {
+        val draft = "Otto, read the sample draft"
+        for (delivery in listOf(7_825L, 7_875L, 9_800L)) for (next in listOf(room, "and Saturday", "Rose, $room")) {
+            val call = call(words = draft, next = null, opening = "", delay = 100, twoBots = true).apply {
+                burooj.says(next, 7_800, 10_000)
+                at(delivery) { CallEvent.TalkPressed(it, pressedAt = 7_770) }
+            }.run(untilMs = 15_000)
+            val expected = listOf("otto" to first, "otto" to draft)
+            val rose = next.startsWith("Rose")
+            assertEquals(if (rose) expected + ("rose" to next) else expected,
+                call.backend.received.map { it.botId to it.text })
+            assertEquals(if (rose) listOf(next) else emptyList(), call.backend.toolCalls.map { it.third })
+        }
+    }
+
+    @Test fun anOlderPressCannotAuthorizeWordsAlreadyTranscribedAfterIt() {
+        for (next in listOf(room, "and Saturday")) {
+            val call = call(words = "Otto, read the sample draft", next = null, opening = "", delay = 100).apply {
+                burooj.says(next, 7_800, 10_000, TurnModelSays.Incomplete)
+                at(10_650) { CallEvent.TalkPressed(it, pressedAt = 7_770) }
+            }.run(untilMs = 15_000)
+            assertTrue(call.backend.received.none { next in it.text })
+            assertTrue(call.backend.toolCalls.isEmpty())
+        }
+    }
 
     @Test fun aQueuedPressEndsBeforeSpeechThatStartedAfterThePhysicalTap() {
         val draft = "read the sample draft"
