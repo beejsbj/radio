@@ -73,7 +73,7 @@ class LiveModeTimelineTest {
 
         assertEquals(listOf("how's it going"), call.toLiveVoice())
         assertTrue("no run: the bot was sent nothing", call.backend.received.isEmpty())
-        assertEquals(listOf(Speaker.Burooj to "how's it going", Speaker.Hermes to "Not bad at all. Busy route today?"),
+        assertEquals(listOf(Speaker.Burooj to "how's it going", Speaker.Radio to "Not bad at all. Busy route today?"),
             call.transcript.map { it.speaker to it.text })
         // Kept as Radio's own: the action names no bot (the live voice is the app, not a bot).
         val kept = call.kept().single()

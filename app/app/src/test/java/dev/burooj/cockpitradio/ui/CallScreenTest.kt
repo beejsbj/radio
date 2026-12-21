@@ -102,20 +102,31 @@ class CallScreenTest {
         assertEquals(expected, accent)
     }
 
-    @Test fun `in live mode Hermes is the large face and the bot is beside him`() {
+    @Test fun `in live mode Radio is the large face beside the bot`() {
         compose.setContent { RadioTheme { CallContent(state(CallPhase.Speaking, mode = CallMode.Live), otto, onTalk = {}, onEnd = {}, onAllowDownload = {}) } }
         compose.waitForIdle()
-        val hermes = compose.onNodeWithTag(FACE_TAG).getUnclippedBoundsInRoot()
+        val radio = compose.onNodeWithTag(FACE_TAG).getUnclippedBoundsInRoot()
         val bot = compose.onNodeWithTag(SMALL_FACE_TAG).getUnclippedBoundsInRoot()
-        assertTrue("Hermes's face is the large one", hermes.width > bot.width * 2)
+        assertTrue("Radio's face is the large one", radio.width > bot.width * 2)
         assertEquals(BotPresence.Speaking, compose.onNodeWithTag(FACE_TAG).fetchSemanticsNode().config.getOrNull(FacePresenceKey))
     }
 
-    @Test fun `in live mode a bot's words are labelled as Hermes relaying it`() {
-        val lines = listOf(TranscriptLine(1, Speaker.Hermes, "Asking Otto now."), TranscriptLine(2, Speaker.Bot("otto"), "It came at eleven."))
+    @Test fun `in live mode a bot's words are labelled as Radio relaying it`() {
+        val lines = listOf(TranscriptLine(1, Speaker.Radio, "Asking Otto now."), TranscriptLine(2, Speaker.Bot("otto"), "It came at eleven."))
         compose.setContent { RadioTheme { CallContent(state(CallPhase.Speaking, lines, mode = CallMode.Live), otto, onTalk = {}, onEnd = {}, onAllowDownload = {}) } }
         compose.waitForIdle()
-        compose.onNodeWithText("Hermes · relaying Otto").assertIsDisplayed()
+        compose.onNodeWithText("Radio · relaying Otto").assertIsDisplayed()
+        compose.onNodeWithText("Radio is speaking").assertIsDisplayed()
+    }
+
+    @Test fun `a configured Live name leaves the Hermes bot distinct`() {
+        val bot = otto.copy(id = "hermes", name = "Hermes")
+        val lines = listOf(TranscriptLine(1, Speaker.Bot(bot.id), "Synthetic answer."))
+        val call = CallUiState(bot.id, bot.name, mode = CallMode.Live, phase = CallPhase.Speaking,
+            lines = lines, liveName = "Studio")
+        compose.setContent { RadioTheme { CallContent(call, bot, onTalk = {}, onEnd = {}, onAllowDownload = {}) } }
+        compose.onNodeWithText("Studio · relaying Hermes").assertIsDisplayed()
+        compose.onNodeWithText("Studio is speaking").assertIsDisplayed()
     }
 
     // T-457. The HTTP read can outlast both the start window and a second, answered request.
@@ -216,7 +227,8 @@ class CallScreenTest {
     @Test fun `TalkBack hears the bot and its state once, from the status line`() {
         var shown by mutableStateOf(state(CallPhase.Listening))
         compose.setContent { RadioTheme { CallContent(shown, otto, onTalk = {}, onEnd = {}, onAllowDownload = {}) } }
-        for (call in listOf(state(CallPhase.Listening), state(CallPhase.Waiting, mode = CallMode.Live))) {
+        for (call in listOf(state(CallPhase.Listening), state(CallPhase.Waiting, mode = CallMode.Live),
+            state(CallPhase.Speaking, mode = CallMode.Live))) {
             shown = call
             compose.waitForIdle()
             for (tag in listOfNotNull(FACE_TAG, SMALL_FACE_TAG.takeIf { call.mode == CallMode.Live })) {
@@ -227,7 +239,7 @@ class CallScreenTest {
             compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription), useUnmergedTree = true).assertCountEquals(0)
             val live = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion), useUnmergedTree = true).fetchSemanticsNodes()
             assertEquals("one live region", 1, live.size)
-            val name = if (call.mode == CallMode.Live) "Hermes" else "Otto"
+            val name = if (call.mode == CallMode.Live) "Radio" else "Otto"
             assertEquals(statusLine(call.phase, "Otto", call.handsFree, voice = name), live.single().config[SemanticsProperties.Text].joinToString())
         }
     }

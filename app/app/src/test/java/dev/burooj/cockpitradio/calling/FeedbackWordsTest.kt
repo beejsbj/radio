@@ -2,8 +2,10 @@ package dev.burooj.cockpitradio.calling
 
 import dev.burooj.cockpitradio.backend.FeedbackCodec
 import dev.burooj.cockpitradio.backend.FeedbackQueueCodec
+import dev.burooj.cockpitradio.backend.Fixtures
 import dev.burooj.cockpitradio.call.*
 import dev.burooj.cockpitradio.voice.VoiceEngine
+import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -35,7 +37,7 @@ class FeedbackWordsTest {
                 question.copy(turnId = "turn-0", text = "earlier"),
                 question.copy(turnId = null, text = "aside"),
                 question,
-                if (mode == CallMode.Live) answer.copy(speaker = Speaker.Hermes) else answer,
+                if (mode == CallMode.Live) answer.copy(speaker = Speaker.Radio) else answer,
                 question.copy(at = 9_500, text = "after marker began"),
             )
             assertFalse(FeedbackCodec.encode(base).contains("synthetic question"))
@@ -54,6 +56,22 @@ class FeedbackWordsTest {
         }
     }
 
+    @Test fun liveWordsMatchThePluginContractEvenWhenTheCallIsWithTheHermesBot() {
+        val call = CallFeedback("c_0a1b2c3d4e5f", VoiceEngine.Kokoro, 0L) { "fb_mark_0001" }
+        val marker = call.marker(FeltOffMark(51_750, "hermes", CallSettings(), "turn-1", MarkMoment.Playing, CallMode.Live))
+        val target = FeedbackWords(call) { CallMode.Live }
+        target.marked(marker, 51_750, verified = true)
+        val exchange = listOf(
+            question.copy(at = 41_900, text = "Synthetic question."),
+            answer.copy(at = 42_920, speaker = Speaker.Radio, text = "Synthetic reply."),
+        )
+        val words = requireNotNull(target.request(request.copy(requestedAt = 52_000), 55_000, "hermes", exchange))
+        assertEquals(Json.parseToJsonElement(Fixtures.read("feedback-words-live.json")),
+            Json.parseToJsonElement(FeedbackCodec.encodeWords(words)))
+        assertEquals("hermes", words.botId)
+        assertNull(FeedbackQueueCodec.accept(words))
+    }
+
     @Test fun twoRecentMarksCannotBecomeUnambiguousDuringThePause() {
         val target = FeedbackWords(feel) { CallMode.Direct }
         target.marked(mark(), 9_000, true)
@@ -67,7 +85,7 @@ class FeedbackWordsTest {
         target.invalidate() // The switch to Direct happened before recognition.
         val late = mark(7_550, CallMode.Live, MarkMoment.Listening)
         target.marked(late, 6_000, true)
-        val live = listOf(question, answer.copy(speaker = Speaker.Hermes))
+        val live = listOf(question, answer.copy(speaker = Speaker.Radio))
         assertNull(target.request(request.copy(requestedAt = 10_000), 13_001, "otto", live))
         assertTrue(late.transcript.isEmpty())
     }
@@ -110,7 +128,7 @@ class FeedbackWordsTest {
     @Test fun liveReplyBeforeAndAfterDrainRequiresTheExactTurnAndPreexistingWords() {
         fun target(start: Long = 9_000) = FeedbackWords(feel) { CallMode.Live }.apply { marked(mark(mode = CallMode.Live), start, true) }
         val ask = request.copy(liveTurnId = "turn-1")
-        val live = answer.copy(speaker = Speaker.Hermes)
+        val live = answer.copy(speaker = Speaker.Radio)
         fun active(line: TranscriptLine?) = target().request(ask, 12_000, "otto", listOf(question)) { line }
         assertEquals(2, active(live)?.transcript?.size)
         assertNull(active(null))

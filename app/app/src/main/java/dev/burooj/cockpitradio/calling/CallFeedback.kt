@@ -65,7 +65,7 @@ class CallFeedback(
                     speaker = when (speaker) {
                         Speaker.Burooj -> "burooj"
                         is Speaker.Bot -> "bot"
-                        Speaker.Hermes -> "hermes"
+                        Speaker.Radio -> "radio"
                     },
                     botId = (speaker as? Speaker.Bot)?.botId,
                     text = words(line.text),
