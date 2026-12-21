@@ -44,12 +44,14 @@ class CuePlayer(
     /**
      * Told, with the cue's label, when it starts to sound (true, once its first frame is written) and when it stops (false,
      * whatever ends it: the end of the clip, [stop], a failure). The call engine uses it to know the
-     * microphone may be hearing a cue (hands-free). Set once, before the first cue.
+     * microphone may be hearing a cue. Set once, before the first cue.
      */
     @Volatile var onSounding: ((sounding: Boolean, label: String) -> Unit)? = null
 
     /** A test's hook: runs on the worker once it has taken a request, before it starts to play it. */
     @Volatile internal var afterTake: (() -> Unit)? = null
+    /** A test can let Talk stop an already built track just before playback. */
+    @Volatile internal var beforePlayback: (() -> Unit)? = null
 
     /** Nothing plays while held: another app has the audio (a phone call, an interruption). See [hold]. */
     @Volatile private var held = false
@@ -62,7 +64,7 @@ class CuePlayer(
     private val pending = AtomicInteger(0)
 
     @Volatile private var clips: Map<String, Clip> = emptyMap()
-    @Volatile private var track: AudioTrack? = null
+    private var track: AudioTrack? = null // Under the same monitor as stop and the first write.
     @Volatile private var generation = 0
     @Volatile private var lastCueEndNs = 0L
 
@@ -93,7 +95,7 @@ class CuePlayer(
      * behind it was received; [label] names it in the log. A cue not rendered yet is skipped, never
      * synthesized now.
      */
-    fun play(key: String, label: String, eventNs: Long) {
+    @Synchronized fun play(key: String, label: String, eventNs: Long) {
         if (held) {
             Log.i(TAG, "cue_skipped label=$label reason=held")
             return
@@ -111,18 +113,18 @@ class CuePlayer(
      * more, so a cue is never laid over someone else's audio, until [release]. Cues that fall due
      * meanwhile are dropped, not saved up.
      */
-    fun hold() {
+    @Synchronized fun hold() {
         held = true
         stop()
     }
 
     /** The call has the audio again (the gate opened): cues play. */
-    fun release() {
+    @Synchronized fun release() {
         held = false
     }
 
     /** Cut the cue that is playing and drop those waiting. */
-    fun stop() {
+    @Synchronized fun stop() {
         generation++
         while (requests.tryReceive().isSuccess) pending.decrementAndGet()
         runCatching { track?.pause(); track?.flush() }
@@ -155,16 +157,22 @@ class CuePlayer(
             val focusNs = System.nanoTime()
             if (generation != mine) return
             t = (trackFactory ?: ::newTrack)(clip)
-            track = t
-            // stop() reads [track] after it bumps [generation]: if it ran before the line above, it
-            // missed this track, and the generation tells us so.
-            if (generation != mine) return
             val builtNs = System.nanoTime()
-            t.play()
-            val playNs = System.nanoTime()
-            // The whole clip fits the track's buffer, so this returns once it has been copied.
-            val written = t.write(clip.samples, 0, clip.samples.size)
-            started.incrementAndGet()
+            beforePlayback?.invoke()
+            val playNs: Long
+            val written: Int
+            // Talk stops us before opening the microphone. Either it wins and nothing plays,
+            // or it flushes this write. Never wait for playback or call a listener under the lock.
+            synchronized(this) {
+                if (generation != mine || held) return
+                track = t
+                t.play()
+                playNs = System.nanoTime()
+                // The entire clip fits the new track's buffer.
+                written = t.write(clip.samples, 0, clip.samples.size, AudioTrack.WRITE_NON_BLOCKING)
+                if (written <= 0) return
+                started.incrementAndGet()
+            }
             sounding = true
             onSounding?.invoke(true, request.label)
             val writtenNs = System.nanoTime()
@@ -188,10 +196,12 @@ class CuePlayer(
                 delay(15)
             }
         } finally {
-            if (track === t) track = null
             lastCueEndNs = System.nanoTime()
             t?.let {
-                runCatching { it.pause(); it.flush() }
+                synchronized(this) {
+                    runCatching { it.pause(); it.flush() }
+                    if (track === it) track = null
+                }
                 it.release()
             }
             focus?.let { audio.abandonAudioFocusRequest(it) }

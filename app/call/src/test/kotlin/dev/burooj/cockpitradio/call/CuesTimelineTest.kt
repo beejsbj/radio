@@ -369,6 +369,25 @@ class CuesTimelineTest {
     }
 
     @Test
+    fun `Talk ignores the tail of an already sounding warning and keeps the actual request`() {
+        val warning = Cue.DeliveryUncertain.phrase()
+        for ((heard, request) in listOf(warning to "", "before repeating" to "",
+            "check before noon" to "check before noon", "$warning what time is it" to "what time is it")) {
+            val call = call().apply {
+                backend.ignores("otto")
+                backend.answers("otto", "OK")
+                askOtto("set a timer")
+                ticks(untilMs = 40_000)
+                run(untilMs = 23_000)
+                val due = cues().single { it.value.cue == Cue.DeliveryUncertain }.at
+                askOtto(heard, due + 100, due + 900)
+                run()
+            }
+            assertEquals(heard, listOf("set a timer", request).filter { it.isNotEmpty() }, call.backend.received.map { it.text })
+        }
+    }
+
+    @Test
     fun `a started job can have an effect before failing or finishing without words`() {
         for (failed in listOf(false, true)) for (duringSpeech in listOf(false, true)) for (cues in listOf(false, true)) {
             val call = call(settings = CallSettings(handsFree = true, cues = cues)).apply {

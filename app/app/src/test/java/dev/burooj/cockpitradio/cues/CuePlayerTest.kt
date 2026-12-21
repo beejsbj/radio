@@ -14,12 +14,32 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowAudioTrack
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /** The cue player gives back what it takes, and doesn't play a cue that was stopped while it was getting ready. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], shadows = [CuePlayerTest.PcmTrack::class])
 class CuePlayerTest {
+    // Robolectric models byte writes but its native short-array write always returns zero.
+    // Count the actual calls at this boundary, independently of the player's start reports.
+    @Implements(AudioTrack::class)
+    class PcmTrack : ShadowAudioTrack() {
+        val writes = AtomicInteger()
+
+        @Implementation
+        @Suppress("UNUSED_PARAMETER")
+        protected fun native_write_short(data: ShortArray, offset: Int, size: Int, format: Int, blocking: Boolean): Int {
+            writes.incrementAndGet()
+            return size
+        }
+    }
+
     private val audio: AudioManager get() = RuntimeEnvironment.getApplication().getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val clip = Clip(48_000, ShortArray(4_800))
 
@@ -59,6 +79,36 @@ class CuePlayerTest {
         assertEquals(0, player.started.get())
         assertNotNull("focus was still given back", shadowOf(audio).lastAbandonedAudioFocusRequest)
         player.close()
+    }
+
+    @Test
+    fun `a stopped warning cannot write after Talk opens while the track is ready`() {
+        val ready = CountDownLatch(1)
+        val proceed = CountDownLatch(1)
+        val tracks = java.util.Collections.synchronizedList(mutableListOf<PcmTrack>())
+        val player = CuePlayer(audio, { false }) { c ->
+            realTrack(c).also { tracks.add(Shadow.extract<PcmTrack>(it)) }
+        }
+        val labels = java.util.Collections.synchronizedList(mutableListOf<String>())
+        player.onSounding = { on, label -> if (on) labels += label }
+        player.setClips(mapOf("warning" to clip))
+        player.beforePlayback = { ready.countDown(); proceed.await(5, TimeUnit.SECONDS) }
+        try {
+            player.play("warning", "delivery-uncertain", System.nanoTime())
+            assertTrue("track ready", ready.await(3, TimeUnit.SECONDS))
+            player.stop() // Talk opens the microphone once this returns.
+            proceed.countDown()
+            player.awaitIdle(2_000)
+            assertEquals("stopped before the native write", 0, tracks.single().writes.get())
+            assertEquals("no audio written into Talk", 0, player.started.get())
+            player.play("warning", "later", System.nanoTime())
+            player.awaitIdle(2_000)
+            assertEquals(listOf(0, 1), tracks.map { it.writes.get() })
+            assertEquals(listOf("later"), labels.toList())
+        } finally {
+            proceed.countDown()
+            player.close()
+        }
     }
 
     @Test

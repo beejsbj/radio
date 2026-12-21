@@ -41,6 +41,7 @@ import dev.burooj.cockpitradio.call.TranscriptLine
 import dev.burooj.cockpitradio.calling.CallPhase
 import dev.burooj.cockpitradio.calling.CallRuntimeHarness
 import dev.burooj.cockpitradio.calling.CallUiState
+import dev.burooj.cockpitradio.calling.DirectNotice
 import dev.burooj.cockpitradio.ui.face.isFold
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
@@ -135,6 +136,7 @@ class CallScreenTest {
             val runtime = call.start(settings = CallSettings(handsFree = true, cues = false), gateway = slow)
             call.says(first)
             call.waitFor("first POST") { call.backend.voiceTurns.size == 1 }
+            val firstId = call.backend.voiceTurns.first().third
             call.says(second)
             call.waitFor("second POST") { call.backend.voiceTurns.size == 2 }
             call.backend.turnStarted("otto", "clock", call.backend.voiceTurns.last().third)
@@ -143,33 +145,37 @@ class CallScreenTest {
             // Until the first request has a run of its own, the second answer is held.
             call.justAfterALockTick()
             ShadowSystemClock.advanceBy(Duration.ofMillis(CallEngine.TURN_START_TIMEOUT_MS + 1))
-            // The lock is read before posting a tick. Let a full tick cross the serial queue.
-            repeat(2) { call.justAfterALockTick() }
+            call.waitFor("the first request times out before the HTTP response") {
+                runtime.state.value.directNotices[firstId] == DirectNotice.Unconfirmed
+            }
             assertEquals(CallPhase.Waiting, runtime.state.value.phase)
             assertTrue(call.voice.said.isEmpty())
 
             var shown by mutableStateOf(runtime.state.value)
             compose.setContent { RadioTheme { CallContent(shown, otto, onTalk = {}, onEnd = {}, onAllowDownload = {}) } }
-            fun checkOriginal() {
+            fun checkOriginal(expected: String = "It may have run. Check before repeating.") {
                 compose.waitForIdle()
                 assertNull(shown.problem)
-                val warning = compose.onNodeWithText("It may have run. Check before repeating.").assertIsDisplayed()
+                assertEquals(setOf(firstId), shown.directNotices.keys)
+                val warning = compose.onNodeWithText(expected).assertIsDisplayed()
                 val top = warning.getUnclippedBoundsInRoot().top
                 assertTrue(top > compose.onNodeWithText(first).getUnclippedBoundsInRoot().top)
                 assertTrue(top < compose.onNodeWithText(second).getUnclippedBoundsInRoot().top)
             }
             checkOriginal()
             // A late start identifies the two jobs. It cannot re-open the expired one.
-            call.backend.turnStarted("otto", "forecast", call.backend.voiceTurns.first().third)
+            call.backend.turnStarted("otto", "forecast", firstId)
             call.saidLine("Three.")
             call.waitFor("the second reply finished") { runtime.state.value.phase == CallPhase.Listening }
             shown = runtime.state.value
             checkOriginal()
             ShadowSystemClock.advanceBy(Duration.ofSeconds(40))
             release.complete(Unit)
-            call.justAfterALockTick()
+            call.waitFor("the late HTTP failure updated the first request") {
+                runtime.state.value.directNotices[firstId] == DirectNotice.ReceiptMissing
+            }
             shown = runtime.state.value
-            checkOriginal()
+            checkOriginal("No delivery receipt. Check before repeating the request.")
             assertEquals(listOf(first, second), call.backend.voiceTurns.map { it.second })
             assertEquals(listOf("Three."), call.voice.said.map { it.text })
         } finally {

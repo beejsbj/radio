@@ -173,6 +173,20 @@ class PrivateFeelTest {
         }
     }
 
+    @Test fun aSilentFinishDuringComplaintQuietWarnsOnTheRowWithoutSpeaking() {
+        val call = call(CallMode.Direct)
+        call.judgeLatencyMs = 2_500
+        call.backend.answers("otto", "")
+        call.burooj.says("Read the next item", 1_000, 2_000)
+        call.burooj.says("Otto, you keep cutting me off", 3_000, 3_700)
+        call.run(untilMs = 18_000)
+        val mark = call.marks.single()
+        assertTrue(call.backend.received.single().at > mark.at)
+        val warning = call.actions.single { it.value is CallAction.CheckBeforeRepeating }
+        assertTrue(warning.at in mark.at until mark.at + StopHold.HOLD_MS)
+        assertTrue(call.actions.none { (it.value as? CallAction.PlayCue)?.cue == Cue.DeliveryUncertain })
+    }
+
     @Test fun aNewRequestAfterAComplaintCanStillBeAnsweredImmediately() {
         val call = call(CallMode.Direct)
         call.backend.answers("otto", "Synthetic reply.")

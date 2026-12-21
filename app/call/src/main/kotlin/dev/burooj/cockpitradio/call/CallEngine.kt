@@ -1066,7 +1066,8 @@ class CallEngine(
      * says as a cue plays is his (T-213: losing his words is worse than anything a cue could cost).
      */
     private fun withoutCueWords(event: CallEvent.SpeechSegment): String =
-        soundedCues.filter { it.phrase.isNotBlank() && it.covers(event.startedAt) }
+        soundedCues.filter { it.phrase.isNotBlank() && it.covers(event.startedAt) &&
+            (settings.handsFree || it.phrase == Cue.DeliveryUncertain.phrase()) }
             .fold(event.transcript) { text, cue -> CueEcho.strip(text, cue.phrase) }
 
     /** A hands-free call whose microphone is on: its turns are [handsFree]'s to end. */
@@ -1813,8 +1814,10 @@ class CallEngine(
             val edited = FeltOff.withoutHead(heard.last(), split)
             if (edited.isEmpty()) heard.removeAt(heard.lastIndex) else heard[heard.lastIndex] = edited
         }
-        if (stretch.transcript.isNotBlank()) {
-            heard += stretch.transcript.trim()
+        // Talk cuts playback before opening the mic, but a warning can already be in the air.
+        val words = withoutCueWords(stretch)
+        if (words.isNotBlank()) {
+            heard += words.trim()
             heardEndedAt = event.endedAt
         }
         return if (markAt != null) markFeltOff(markAt, spotted = spotted != null) else emptyList()
@@ -3404,6 +3407,7 @@ class CallEngine(
             return queueReply(at, client)
         }
         val warned = sentTurns[client]?.warned == true
+        val holdCue = heldBack(at, client)
         val uncertainJob = if (result == MissingResult.Unconfirmed) sentTurns.getValue(client).job else null
         if (uncertainJob != null) unconfirmedJobs += uncertainJob
         // A restart or quiet timeout can fall between the final text and the matching completion.
@@ -3432,7 +3436,7 @@ class CallEngine(
         }
         // Talk can already be recording when the deadline fires. Keep the notice on its row
         // without playing into that microphone, over another reply or over a locked card.
-        if (!offline && !quiet && !speaking && !talking() && !cards.activePrompt)
+        if (!offline && !quiet && !speaking && !talking() && !cards.activePrompt && !holdCue)
             actions += cue(if (result == MissingResult.Unconfirmed) Cue.DeliveryUncertain else Cue.NoSignal)
         return actions + nextHandOff(at, to)
     }
