@@ -1235,11 +1235,14 @@ class CallEngine(
         val parts = step.pressedParts
         val bots = botsFor(current)
         fun recipient(text: String) = AddressingRules.addressed(text, current.id, bots).botId
-        val first = recipient(parts.first().address())
-        val changed = parts.drop(1).any { words -> recipient(words.address())?.let { it != first } == true }
-        if (!changed) return null
-        // Without two clear addresses, ask again. Never turn a correction into two jobs.
-        val unclear = first == null || parts.size != 2 || step.joinedNegation || parts.any {
+        val addresses = parts.map { it.address() }
+        val visible = AddressingRules.unquotedParts(addresses)
+        val first = recipient(visible.first())
+        if (visible.drop(1).none { recipient(it)?.let { id -> id != first } == true }) return null
+        // If a quote closes in the later stretch, some of that speech still
+        // belongs to the first request. Neither recipient may get the whole stretch.
+        val crossesQuote = addresses.indices.any { visible[it] != AddressingRules.unquoted(addresses[it]) }
+        val unclear = crossesQuote || first == null || parts.size != 2 || step.joinedNegation || parts.any {
             it.prefix?.correctionMarker != null || AddressingRules.ambiguousName(it.address(), bots) ||
                 AsideGuard.bareName(it.address(), bots) != null
         }

@@ -105,6 +105,32 @@ class InterruptionTailPrivacyTest {
         }
     }
 
+    @Test fun quotedSpeechAcrossTheTapNeverAddressesTheBotInsideIt() {
+        for ((left, right) in listOf(
+            "Otto, transcribe this: “" to "Rose, $room.”",
+            "Otto, write for Rose: \"" to "Rose, $room.\"",
+            "Otto, read this: «He said ‘" to "Rose, $room.’»",
+            "Otto, read the label: “" to "Rose, $room",
+        )) for (press in listOf(7_825L, 7_875L)) {
+            val call = call(words = left, next = null, opening = "", delay = 100, twoBots = true).apply {
+                burooj.says(right, 7_800, 10_000)
+                at(press) { CallEvent.TalkPressed(it) }
+            }.run(untilMs = 15_000)
+            assertEquals(listOf("otto" to first, "otto" to "$left $right"),
+                call.backend.received.map { it.botId to it.text })
+        }
+    }
+
+    @Test fun aQuoteClosingBeforeAnotherRequestCannotBeSplitAtThePause() {
+        val call = call(words = "Otto, take this note: “", next = null, opening = "", delay = 100, twoBots = true).apply {
+            burooj.says("Rose, hurry.” Rose, $room.", 7_800, 10_000)
+            at(7_875) { CallEvent.TalkPressed(it) }
+        }.run(untilMs = 15_000)
+        assertEquals(listOf(first), call.backend.received.map { it.text })
+        assertTrue(call.backend.toolCalls.isEmpty())
+        assertEquals(1, call.actions.count { it.value == CallAction.PlayCue(Cue.RepeatRequest) })
+    }
+
     @Test fun noSecondRequestIsInventedForAnAmbiguousAddressOrPossibleCommand() {
         for (second in listOf("Rose", "Rose, $room")) {
             val draft = if (second == "Rose") "read the draft" else "read the draft, send now"

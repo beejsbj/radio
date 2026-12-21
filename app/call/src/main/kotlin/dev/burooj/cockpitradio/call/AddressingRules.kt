@@ -53,8 +53,16 @@ object AddressingRules {
     )
 
     /** Omit reported speech, including nested quotes. An unmatched opener hides the rest. */
-    internal fun unquoted(transcript: String): String = buildString {
+    internal fun unquoted(transcript: String): String = unquoted(transcript, ArrayDeque())
+
+    /** Recognition can split reported speech across pauses. Carry the open
+     *  quotes into the next stretch before looking for a new addressee. */
+    internal fun unquotedParts(stretches: List<String>): List<String> {
         val closing = ArrayDeque<String>()
+        return stretches.map { unquoted(it, closing) }
+    }
+
+    private fun unquoted(transcript: String, closing: ArrayDeque<String>): String = buildString {
         for ((i, mark) in transcript.withIndex()) {
             val single = mark in SINGLE
             val pair = pairs[mark]
