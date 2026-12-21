@@ -34,7 +34,10 @@ class CallTimeline(val engine: CallEngine) {
     /** Cues asked for before this time are not played (the player skipped them: held, or not rendered). */
     var skipCuesBeforeMs = 0L
 
-    /** How late the runtime's report that a cue sounds is stamped (a busy queue). */
+    /** Time in the player queue, before the first sample can sound. */
+    var cuePlaybackDelayMs = 0L
+
+    /** Time in the event queue, after the audio thread stamps its report. */
     var cueReportDelayMs = 0L
 
     /** What the recogniser hears of every cue that plays, if anything. */
@@ -146,12 +149,12 @@ class CallTimeline(val engine: CallEngine) {
             // The cue player starts about 40 ms after the event and reports when it starts and stops.
             is CallAction.PlayCue -> if (now >= skipCuesBeforeMs) {
                 val phrase = action.cue.phrase(action.bot?.name)
-                // The runtime stamps the report when its queue gets to it: [cueReportDelayMs] late under load.
-                at(now + CUE_START_MS + cueReportDelayMs) { CallEvent.CueSounding(it, true, phrase) }
-                at(now + CUE_START_MS + cueMs + cueReportDelayMs) { CallEvent.CueSounding(it, false, phrase) }
+                val start = now + CUE_START_MS + cuePlaybackDelayMs
+                at(start + cueReportDelayMs) { CallEvent.CueSounding(start, true, phrase) }
+                at(start + cueMs + cueReportDelayMs) { CallEvent.CueSounding(start + cueMs, false, phrase) }
                 // The echo canceller lets a bit of the cue through: the recogniser hears [leak] a moment into it.
                 leak?.let { text ->
-                    burooj.stretch(text, now + CUE_START_MS + 120, now + CUE_START_MS + 700).forEach { (time, make) -> at(time, make) }
+                    burooj.stretch(text, start + 120, start + 700).forEach { (time, make) -> at(time, make) }
                 }
             }
             else -> Unit

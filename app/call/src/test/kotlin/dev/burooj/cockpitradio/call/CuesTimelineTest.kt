@@ -76,7 +76,7 @@ class CuesTimelineTest {
     }
 
     private fun noReceipt(cueDelay: Long = 0) = handsFreeCall().apply {
-        cueReportDelayMs = cueDelay
+        cuePlaybackDelayMs = cueDelay
         backend.ignores("otto")
         burooj.says("set a timer", fromMs = 1_000, toMs = 2_000)
         ticks(untilMs = 60_000)
@@ -485,7 +485,7 @@ class CuesTimelineTest {
         }
 
     @Test fun `a preceding multiword cue cannot leave the warning behind as caller speech`() {
-        for (heard in listOf("No signal. Unconfirmed.", "Unconfirmed.", "unconfirmed unconfirmed")) {
+        for (heard in listOf("No signal. Unconfirmed.", "signal. Unconfirmed.", "Unconfirmed.", "unconfirmed unconfirmed")) {
             val call = afterAdjacentClips(heard)
             assertEquals(heard, emptyList<String>(), call.backend.received.map { it.text })
             assertTrue(heard, call.transcript.isEmpty())
@@ -529,6 +529,8 @@ class CuesTimelineTest {
                 assertTrue(case, call.actions.none { (it.value as? CallAction.AskJudge)?.question is JudgeQuestion.Interruption })
             }
         }
+        checkPlayback(listOf(Cue.DeliveryUncertain, Cue.Working), "on it")
+        checkPlayback(listOf(Cue.Working, Cue.DeliveryUncertain), "on it. Unconfirmed.")
         // Check both playback orders, with either clip omitted or both recognized.
         for (other in Cue.entries) {
             val pair = listOf(Cue.DeliveryUncertain, other)
@@ -540,9 +542,50 @@ class CuesTimelineTest {
     }
 
     @Test fun `a real interruption is still heard across the same two cues`() {
-        val call = warningOverReply(BargeInStyle.StopAtOnce, "what about the weekend")
-        assertEquals(1, call.speaker.stoppedAt.size)
-        assertEquals(listOf("check Wednesday", "what about the weekend"), call.backend.received.map { it.text })
+        for (words in listOf("what about the weekend", "on it, wait for my call")) {
+            val call = warningOverReply(BargeInStyle.StopAtOnce, words, listOf(Cue.DeliveryUncertain, Cue.Working))
+            assertEquals(1, call.speaker.stoppedAt.size)
+            assertEquals(listOf("check Wednesday", words), call.backend.received.map { it.text })
+        }
+    }
+
+    @Test fun `a cue requested mid sentence cannot erase words that ended before playback`() {
+        for (delay in listOf(0L, 400L)) {
+            val call = handsFreeCall().apply {
+                cuePlaybackDelayMs = delay
+                at(2_000) { CallEvent.CueSounding(it, true, Cue.DeliveryUncertain.phrase()) }
+                at(2_300) { CallEvent.CueSounding(it, false, Cue.DeliveryUncertain.phrase()) }
+                burooj.says("No signal.", 2_100, 2_750)
+                at(2_400) { CallEvent.Connectivity(it, online = false) }
+                at(3_000) { CallEvent.Connectivity(it, online = true) }
+                run(untilMs = 9_000)
+            }
+            assertEquals(2_400L, call.cues().single { it.value.cue == Cue.NoSignal }.at)
+            val start = call.events.filterIsInstance<CallEvent.CueSounding>()
+                .single { it.sounding && it.phrase == Cue.NoSignal.phrase() }.at
+            assertEquals(2_440L + delay, start)
+            val expected = if (start > 2_750) listOf("No signal.") else emptyList()
+            assertEquals(expected, call.backend.received.map { it.text })
+            assertEquals(expected, call.transcript.filter { it.speaker == Speaker.Burooj }.map { it.text })
+        }
+    }
+
+    @Test fun `an adjacent cue cannot take the condition off a caller's request`() {
+        val clips = listOf(Cue.NoSignal, Cue.DeliveryUncertain)
+        for (request in listOf("No signal? Restart the router.", "Restart only if there is no signal.")) {
+            val ordinary = afterAdjacentClips(request)
+            val interrupted = warningOverReply(BargeInStyle.StopAtOnce, request, clips)
+            assertEquals(1, interrupted.speaker.stoppedAt.size)
+            for (call in listOf(ordinary, interrupted)) {
+                assertEquals(request, call.backend.received.last().text)
+                assertEquals(request, call.transcript.last { it.speaker == Speaker.Burooj }.text)
+            }
+            val judged = warningOverReply(BargeInStyle.DuckThenJudge, request, clips)
+            val question = judged.actions.mapNotNull {
+                (it.value as? CallAction.AskJudge)?.question as? JudgeQuestion.Interruption
+            }.single()
+            assertEquals(request, question.transcript)
+        }
     }
 
     private fun unfinishedAroundWarning(hold: Boolean, delayedVerdict: Boolean) {
@@ -971,11 +1014,9 @@ class CuesTimelineTest {
         assertEquals("the stray word went to the bot once", listOf("what time is it", "you"), call.backend.received.map { it.text })
     }
 
-    // The runtime stamps "a cue sounds" when its queue gets to it, which under load is later than the
-    // speech detector stamps the cue's echo. The engine takes the earlier of when it asked and when
-    // the report is stamped.
+    // A late report still has the timestamp taken just before the track played.
     @Test
-    fun `an echo is still taken out when the cue's report is stamped late`() {
+    fun `an echo is still taken out when the cue's report arrives late`() {
         val call = handsFreeCall().apply {
             cueReportDelayMs = 700
             backend.answers("otto", "It's twenty past three.", afterMs = 20_000)
@@ -1248,10 +1289,9 @@ class CuesTimelineTest {
         assertEquals(listOf("tell the depot the meeting moved to Thursday at ten"), call.backend.received.map { it.text })
     }
 
-    // The report is stamped late and recognition is slow: the echo's transcript still arrives after the
-    // cue's report, which pairs with its ask however late it is stamped.
+    // The player reported late, but the slower recognition still arrived after the report.
     @Test
-    fun `S8c a report stamped 4 and a half seconds late with slow recognition still takes the echo out`() {
+    fun `S8c a report arriving 4 and a half seconds late with slow recognition still takes the echo out`() {
         val call = handsFreeCall().apply {
             leak = "heard you"
             cueReportDelayMs = 4_500
