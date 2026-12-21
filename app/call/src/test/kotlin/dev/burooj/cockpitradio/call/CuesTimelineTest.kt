@@ -654,6 +654,55 @@ class CuesTimelineTest {
         }
     }
 
+    // Let the player report No signal at 3.04–3.94 s. The network comes back before
+    // speech starts. There is no keyword hit to rescue a missed standalone control.
+    private fun duringNoSignal(words: String, unfinished: Boolean = false) = handsFreeCall().apply {
+        if (unfinished) {
+            burooj.says("Archive the draft", 1_000, 2_000, TurnModelSays.Incomplete)
+            burooj.says("only after review", 9_000, 10_000)
+        }
+        at(3_000) { CallEvent.Connectivity(it, online = false) }
+        at(3_070) { CallEvent.Connectivity(it, online = true) }
+        burooj.says(words, 3_100, 4_100)
+        run(untilMs = 8_500)
+        assertEquals(listOf(3_040L, 3_940L), events.filterIsInstance<CallEvent.CueSounding>()
+            .filter { it.phrase == Cue.NoSignal.phrase() }.map { it.at })
+    }
+
+    @Test fun `no signal beside hold on keeps the request until the caller finishes`() {
+        for (words in listOf("No signal. Hold on.", "Hold on. No signal.")) {
+            val call = duringNoSignal(words, unfinished = true)
+            assertTrue(words, call.backend.received.isEmpty() && call.actions.none { it.value is CallAction.SendVoiceTurn })
+            call.run(untilMs = 15_000)
+            val expected = listOf("Archive the draft only after review")
+            assertEquals(words, expected, call.backend.received.map { it.text })
+            assertEquals(words, expected, call.transcript.filter { it.speaker == Speaker.Burooj }.map { it.text })
+        }
+    }
+
+    @Test fun `no signal beside bye ends the call without sending a request`() {
+        for (words in listOf("No signal. Bye.", "Bye. No signal.")) {
+            val call = duringNoSignal(words)
+            assertTrue(words, call.backend.received.isEmpty() && call.actions.none { it.value is CallAction.SendVoiceTurn })
+            assertEquals(words, listOf(EndReason.Bye), call.actions.mapNotNull { (it.value as? CallAction.EndCall)?.reason })
+        }
+    }
+
+    @Test fun `no signal beside send now never becomes a new request`() {
+        for (words in listOf("No signal. Send now.", "Send now. No signal.")) {
+            val call = duringNoSignal(words)
+            assertTrue(words, call.backend.received.isEmpty() && call.actions.none { it.value is CallAction.SendVoiceTurn })
+        }
+    }
+
+    @Test fun `no signal still qualifies a request that only resembles a control`() {
+        for (words in listOf("No signal? Hold on to the draft.", "Keep the draft if there is no signal.")) {
+            val call = duringNoSignal(words)
+            assertEquals(listOf(words), call.backend.received.map { it.text })
+            assertEquals(listOf(words), call.transcript.filter { it.speaker == Speaker.Burooj }.map { it.text })
+        }
+    }
+
     @Test fun `an adjacent cue cannot take the condition off a caller's request`() {
         val clips = listOf(Cue.NoSignal, Cue.DeliveryUncertain)
         for (request in listOf("No signal? Restart the router.", "Restart only if there is no signal.")) {

@@ -565,7 +565,7 @@ internal class HandsFreeTurns(
         private val TRAILING_HOLD_ON = Regex("""[\s,.;:!?-]*\bhold on[\s,.;:!?]*$""", RegexOption.IGNORE_CASE)
         private val TRAILING_SEND_NOW = Regex("""[\s,.;:!?-]*\bsend now[\s,.;:!?]*$""", RegexOption.IGNORE_CASE)
 
-        private fun phraseAlone(text: String): Keyword? = when {
+        fun phraseAlone(text: String): Keyword? = when {
             SEND_NOW_ALONE.matches(text) -> Keyword.SendNow
             HOLD_ON_ALONE.matches(text) -> Keyword.HoldOn
             else -> null

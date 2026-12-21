@@ -1084,9 +1084,19 @@ class CallEngine(
     private fun cueWindowStart(at: Long): Long? = soundedCues.lastOrNull { it.covers(at) }?.startedAt
 
     /** A spoken cue can account for words only if it had already started at speech onset. */
-    private fun withoutCueWords(event: CallEvent.SpeechSegment): String =
-        soundedCues.filter { it.phrase.isNotBlank() && it.covers(event.startedAt) }
-            .fold(event.transcript) { text, cue -> CueEcho.strip(text, cue.phrase) }
+    private fun withoutCueWords(event: CallEvent.SpeechSegment, barged: Boolean): String {
+        val cues = soundedCues.filter { it.phrase.isNotBlank() && it.covers(event.startedAt) }
+        val words = cues.fold(event.transcript) { text, cue -> CueEcho.strip(text, cue.phrase) }
+        // Keep a possible network condition on a real request. Only a whole local
+        // control can stand alone beside the cue. Barge-in has its own stop rules.
+        val signal = Cue.NoSignal.phrase()
+        if (!barged && cues.any { it.phrase == signal }) {
+            val control = CueEcho.strip(words, signal, keepCondition = false)
+            if (HandsFreeTurns.phraseAlone(control) != null ||
+                (handsFree.pending().isBlank() && Goodbye.isGoodbye(control, bot, roster))) return control
+        }
+        return words
+    }
 
     /** A hands-free call whose microphone is on: its turns are [handsFree]'s to end. */
     private val listening: Boolean get() = settings.handsFree && gateOpen
@@ -1803,7 +1813,7 @@ class CallEngine(
         if (settings.handsFree) {
             if (!gateOpen) return emptyList()
             if (split > 0) handsFree.editLast { FeltOff.withoutHead(it, split) }
-            val words = withoutCueWords(stretch)
+            val words = withoutCueWords(stretch, barged)
             // Short as well as inside a cue's window: his requests are longer than any cue, so a real
             // follow-up that starts as "heard you" sounds is still acknowledged.
             val duringCue = soundedCues.any { it.covers(event.startedAt) } && words.trim().split(Regex("\\s+")).size <= MAX_ECHO_WORDS
