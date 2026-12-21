@@ -2140,7 +2140,13 @@ class LiveHandOffTimelineTest {
                 val call = milkRequest("add milk", answer, loss)
                 val label = "$answer / loss=$loss"
                 assertEquals(label, "Want me to pass that to Otto?", call.questionFor("add milk"))
-                assertEquals(label, loss != null, call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+                val heardAt = call.events.filterIsInstance<CallEvent.SpeechSegment>().single { it.transcript == answer }.at
+                val switches = call.actions.filter { it.value == CallAction.SwitchMode(CallMode.Direct) }
+                when (loss) {
+                    null -> assertTrue(label, switches.isEmpty())
+                    7_600L -> assertTrue(label, switches.single().at < heardAt)
+                    else -> assertTrue(label, switches.single().at > heardAt)
+                }
                 assertEquals(label, emptyList<ReceivedTurn>(), call.backend.received)
                 assertTrue(label, call.handOffs().isEmpty())
             }
