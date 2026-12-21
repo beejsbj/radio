@@ -16,6 +16,11 @@ plugin/test.sh
 - Without Hermes Agent, it runs only the contract, key-store and event-hub tests.
 - `COCKPIT_RECORD_FIXTURES=1 plugin/test.sh` rewrites `contract/fixtures/v0/` from the tests. Without it, a test fails when its output differs from the recording. Commit changed recordings with the change that caused them, then run the app tests.
 
+GitHub Actions runs the Hermes-free suite and **Plugin tests (with Hermes Agent)** in parallel.
+The second job uses pinned public Hermes Agent source, CPython, uv and wheels. It runs the
+synthetic Hermes Agent-backed tests with a clean home and loopback-only networking.
+The job allows one skip for the test that requires the private spoken-style plugin.
+
 On bjslab:
 
 ```sh
@@ -146,7 +151,7 @@ Hermes Agent's `/voice` mode makes the gateway speak replies through its own pai
 
 What it is and how it travels: `docs/contract/v0.md`, "Attachments". The pieces:
 
-- **Plugin:** `plugin/cockpit/attachments.py` (types, limits, the store), the multipart branch in `server.py`'s `post_message`, and `adapter.py`'s `_attach`, which hands the files to Hermes Agent's own media cache and sets the message event's `media_*` fields. Uploads are in `~/.hermes/plugin-data/cockpit/uploads/` (`extra.upload_store`, `extra.attachment_days`). A new install needs no setup: the folder is made on first use, and the purge starts with the gateway. The plugin's Hermes-backed tests (`test_attachments_hermes.py`) run only where Hermes Agent is importable, so run them on bjslab, as under "Plugin tests".
+- **Plugin:** `plugin/cockpit/attachments.py` (types, limits, the store), the multipart branch in `server.py`'s `post_message`, and `adapter.py`'s `_attach`, which hands the files to Hermes Agent's own media cache and sets the message event's `media_*` fields. Uploads are in `~/.hermes/plugin-data/cockpit/uploads/` (`extra.upload_store`, `extra.attachment_days`). A new install needs no setup: the folder is made on first use, and the purge starts with the gateway. The attachment tests (`test_attachments_hermes.py`) run in **Plugin tests (with Hermes Agent)** in CI and under the queued plugin test command on bjslab.
 - **App:** `attachments/` (the policy, the stager that copies the file and has `ImageScrubber` rewrite every still image, the share-intent parser), `store/ConversationStore.kt`'s `attachment` table, and the outbox, which sends the files with the message and deletes the phone's copy once the backend has the message. `RadioGraph` sweeps `files/outgoing` at startup for any file no queued message holds (older than an hour).
 - **Share target:** a share of text, a link, images or a PDF to Radio opens a bot picker (`SharePickerScreen`); `file://` addresses and addresses of Radio's own providers in a share are dropped (`ShareIntents`), because another app could use them to make Radio read its own files; the chosen bot's composer gets the text and files, and nothing is sent until Burooj taps send.
 - **Camera:** the "Camera" item uses `ACTION_IMAGE_CAPTURE` through a `FileProvider` into `cache/camera/`, so Radio asks for no camera permission.
