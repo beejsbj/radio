@@ -1,6 +1,6 @@
 # Tool parity: a bot over Radio has the tools it has on Telegram (T-236)
 
-Burooj: "Why are tools even different when its the same bots? … tool parity definitely is a must."
+T-236 requires each bot to have the same tools in Radio that it has in Telegram, including terminal access when the profile grants it there.
 
 ## Why they differed
 
