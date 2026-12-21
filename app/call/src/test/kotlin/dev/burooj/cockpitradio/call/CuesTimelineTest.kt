@@ -331,20 +331,58 @@ class CuesTimelineTest {
         }
     }
 
-    @Test
-    fun `an echoed warning cannot start another request or swallow real speech over the cue`() {
-        for (extra in listOf("", " what time is it")) {
-            val call = noReceipt()
-            val heard = Cue.DeliveryUncertain.phrase() + extra
-            call.burooj.stretch(heard, 23_160, 23_800).forEach { (at, make) -> call.at(at, make) }
+    /** Start on an unanswered request. Both microphones must agree about whose words these are. */
+    private fun duringWarning(heard: String, echo: Boolean = false) {
+        for (handsFree in listOf(true, false)) {
+            val call = if (handsFree) noReceipt() else call().apply {
+                backend.ignores("otto")
+                askOtto("set a timer")
+                ticks(untilMs = 40_000)
+                run(untilMs = 23_000)
+            }
+            val due = call.cues().single { it.value.cue == Cue.DeliveryUncertain }.at
             call.backend.answers("otto", "Three.")
+            if (handsFree) {
+                call.burooj.stretch(heard, due + 160, due + 800).forEach { (at, make) -> call.at(at, make) }
+            } else call.askOtto(heard, due + 100, due + 900)
             call.run()
 
-            val words = listOf("set a timer") + listOfNotNull(extra.trim().takeIf { it.isNotEmpty() })
-            assertEquals(words, call.backend.received.map { it.text })
-            assertEquals(1, call.cueNames().count { it == Cue.DeliveryUncertain })
-            assertTrue(call.transcript.none { Cue.DeliveryUncertain.phrase() in it.text })
+            val expected = if (echo) listOf("set a timer") else listOf("set a timer", heard)
+            val case = "handsFree=$handsFree, heard=$heard"
+            assertEquals(case, expected, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
+            assertEquals(case, expected, call.backend.received.map { it.text })
+            assertEquals(case, expected, call.transcript.filter { it.speaker == Speaker.Burooj }.map { it.text })
+            assertEquals(case, 1, call.actions.count { it.value == CallAction.CheckBeforeRepeating("call-1-turn-1") })
+            assertEquals(case, 1, call.cueNames().count { it == Cue.DeliveryUncertain })
         }
+    }
+
+    @Test
+    fun `only the warning itself is suppressed and mixed speech is never rewritten`() {
+        val warning = Cue.DeliveryUncertain.phrase()
+        assertEquals("Unconfirmed.", warning)
+        duringWarning(warning, echo = true)
+        duringWarning("unconfirmed", echo = true)
+        duringWarning("$warning What time is it")
+        duringWarning("If unconfirmed don't reboot")
+        duringWarning("Unconfirmed orders must wait")
+    }
+
+    @Test
+    fun `a real condition must reach the bot and transcript intact during a warning`() {
+        duringWarning("Before repeating, save a copy of the current plan")
+        duringWarning("before repeating check before rebooting")
+        duringWarning("Before repeating, don't reboot")
+        duringWarning("check before noon")
+        duringWarning("check before rebooting")
+    }
+
+    @Test
+    fun `a short answer during a warning is still the caller's answer`() {
+        duringWarning("before repainting")
+        duringWarning("before repainting the hallway")
+        duringWarning("before rebooting")
+        duringWarning("before repeating")
     }
 
     @Test
@@ -365,30 +403,6 @@ class CuesTimelineTest {
             assertEquals(1, call.actions.count { it.value == CallAction.CheckBeforeRepeating("call-1-turn-1") })
             assertEquals(listOf("set a timer", next).filter { it.isNotEmpty() }, call.backend.received.map { it.text })
             assertTrue(Cue.DeliveryUncertain !in call.cueNames())
-        }
-    }
-
-    @Test
-    fun `Talk ignores the tail of an already sounding warning and keeps the actual request`() {
-        val warning = Cue.DeliveryUncertain.phrase()
-        for ((heard, request) in listOf(warning to "", "before repeating" to "",
-            "before repeating check before rebooting" to "check before rebooting", "before repainting" to "",
-            "Before repeating, don't reboot" to "don't reboot",
-            "before repainting the hallway" to "before repainting the hallway",
-            "before rebooting" to "before rebooting",
-            "check before noon" to "check before noon", "check before rebooting" to "check before rebooting",
-            "$warning what time is it" to "what time is it")) {
-            val call = call().apply {
-                backend.ignores("otto")
-                backend.answers("otto", "OK")
-                askOtto("set a timer")
-                ticks(untilMs = 40_000)
-                run(untilMs = 23_000)
-                val due = cues().single { it.value.cue == Cue.DeliveryUncertain }.at
-                askOtto(heard, due + 100, due + 900)
-                run()
-            }
-            assertEquals(heard, listOf("set a timer", request).filter { it.isNotEmpty() }, call.backend.received.map { it.text })
         }
     }
 
@@ -458,33 +472,6 @@ class CuesTimelineTest {
         assertTrue(call.backend.cardAnswers.isEmpty())
         assertEquals(1, call.actions.count { it.value is CallAction.CheckBeforeRepeating })
         assertTrue(Cue.DeliveryUncertain !in call.cueNames())
-    }
-
-    @Test
-    fun `a clipped delivery warning starts no work and a real interruption still gets through`() {
-        fun heardDuringWarning(heard: String, vararg followUps: String) {
-            val call = noReceipt()
-            call.burooj.stretch(heard, 23_160, 23_800).forEach { (at, make) -> call.at(at, make) }
-            call.backend.answers("otto", "Three.")
-            call.run()
-
-            val expected = listOf("set a timer") + followUps
-            assertEquals(heard, expected, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
-            assertEquals(heard, expected, call.backend.received.map { it.text })
-            assertEquals(heard, expected, call.transcript.filter { it.speaker == Speaker.Burooj }.map { it.text })
-            assertEquals(heard, 1, call.cueNames().count { it == Cue.DeliveryUncertain })
-        }
-
-        val warning = Cue.DeliveryUncertain.phrase().trimEnd('.')
-        heardDuringWarning(warning.substringBeforeLast(' '))
-        heardDuringWarning(warning.substringAfter(' '))
-        for (word in warning.split(' ')) heardDuringWarning(word)
-        heardDuringWarning("check before noon", "check before noon")
-        heardDuringWarning("check before rebooting", "check before rebooting")
-        heardDuringWarning("before repeating check before rebooting", "check before rebooting")
-        heardDuringWarning("before repainting")
-        heardDuringWarning("before repeating don't reboot", "don't reboot")
-        heardDuringWarning("before rebooting", "before rebooting")
     }
 
     // -- the cues switch -----------------------------------------------------------------------

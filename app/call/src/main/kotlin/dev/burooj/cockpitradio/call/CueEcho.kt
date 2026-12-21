@@ -22,23 +22,14 @@ internal object CueEcho {
         val want = phrase.split(Regex("\\s+")).map(::norm).filter { it.isNotEmpty() }
         if (tokens.isEmpty() || want.isEmpty()) return tokens.joinToString(" ")
         val n = want.size
+        val target = want.joinToString(" ")
         fun words(from: Int, to: Int) = tokens.subList(from, to).map(::norm).filter { it.isNotEmpty() }
         val whole = words(0, tokens.size)
         if (n == 1) return if (whole == want) "" else tokens.joinToString(" ")
-        val warning = phrase == Cue.DeliveryUncertain.phrase()
-        if (warning) {
-            // Never fuzzy-match a request such as "check before rebooting". Only a clipped
-            // "before rep..." on its own can be a misheard tail ("before repainting").
-            if (whole.size in 1..n && whole in want.windowed(whole.size)) return ""
-            if (whole.size == 2 && whole.first() == want[n - 2] &&
-                whole.last().startsWith(want.last().take(3)) && near(whole.last(), want.last())) return ""
-        } else if (whole.size == n && whole.indices.all { near(whole[it], want[it]) }) return ""
+        if (whole.size == n && whole.indices.all { near(whole[it], want[it]) }) return ""
         var from = 0
         var to = tokens.size
         if (to - from > n && words(from, from + n) == want) from += n
-        // Recognition can join the audible tail to the first words after Talk opens.
-        // Remove only the exact two-word suffix at the front. Keep "check before noon".
-        else if (warning && to > 2 && words(0, 2) == want.takeLast(2)) from = 2
         if (to - from > n && words(to - n, to) == want) to -= n
         return tokens.subList(from, to).joinToString(" ")
     }

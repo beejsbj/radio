@@ -43,13 +43,27 @@ class CueCacheTest {
         val specs = CueCatalog.specs(bots)
 
         assertEquals(
-            setOf("heard-you", "working", "done", "needs-yes-or-no", "switched-to-direct", "no-signal", "who-for", "repeat-request", "switching-otto", "switching-rose", "delivery-uncertain"),
+            setOf("heard-you", "working", "done", "needs-yes-or-no", "switched-to-direct", "no-signal", "who-for", "repeat-request", "switching-otto", "switching-rose", "delivery-unconfirmed"),
             specs.map { it.key }.toSet(),
         )
         assertEquals("Switching to Rose.", specs.single { it.key == "switching-rose" }.text)
         // A cue added to the engine without a line here would play nothing.
         for (cue in Cue.entries) assertNotNull(cue.name, CueCatalog.text(cue, "Rose"))
         assertEquals(Cue.entries.size - 1 + bots.size, specs.size)
+    }
+
+    @Test
+    fun `an old multiword warning can never play under the new echo window`() = runBlocking {
+        val old = CueCatalog.Spec("delivery-uncertain", "Check before repeating.")
+        cache.ensure(listOf(old), "kokoro", "", engine)
+        assertNotNull(cache.load(listOf(old), "kokoro", "")[old.key])
+
+        val key = CueCatalog.key(Cue.DeliveryUncertain)
+        val current = CueCatalog.specs(bots).single { it.key == key }
+        assertEquals("Unconfirmed.", current.text)
+        assertNull(cache.load(listOf(current), "kokoro", "")[key])
+        cache.ensure(listOf(current), "kokoro", "", engine)
+        assertNotNull(cache.load(listOf(current), "kokoro", "")[key])
     }
 
     @Test

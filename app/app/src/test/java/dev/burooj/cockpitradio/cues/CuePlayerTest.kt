@@ -110,7 +110,7 @@ class CuePlayerTest {
         player.setClips(mapOf("warning" to clip))
         player.beforePlayback = { ready.countDown(); proceed.await(5, TimeUnit.SECONDS) }
         try {
-            player.play("warning", "delivery-uncertain", System.nanoTime())
+            player.play("warning", "delivery-unconfirmed", System.nanoTime())
             assertTrue("track ready", ready.await(3, TimeUnit.SECONDS))
             player.stop() // Talk opens the microphone once this returns.
             proceed.countDown()
@@ -146,7 +146,7 @@ class CuePlayerTest {
             realTrack(c).also {
                 Shadow.extract<PcmTrack>(it).onAudible = {
                     events += CallEvent.TalkPressed(22_350)
-                    events += CallEvent.SpeechSegment(22_800, 22_400, 22_750, "before repeating")
+                    events += CallEvent.SpeechSegment(22_800, 22_400, 22_750, cue.cue.phrase())
                     events += CallEvent.TalkReleased(22_850)
                     events += CallEvent.EndOfTurn(23_100)
                 }
@@ -155,7 +155,7 @@ class CuePlayerTest {
         try {
             player.setClips(mapOf("warning" to clip))
             player.onSounding = { on, _ -> events += CallEvent.CueSounding(if (on) 22_300 else 23_110, on, cue.cue.phrase()) }
-            player.play("warning", "delivery-uncertain", System.nanoTime())
+            player.play("warning", "delivery-unconfirmed", System.nanoTime())
             player.awaitIdle(3_000)
             assertEquals(1, events.count { it is CallEvent.SpeechSegment })
             val all = initial + events.flatMap(engine::handle)

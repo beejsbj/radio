@@ -26,7 +26,8 @@ object CueCatalog {
         Cue.NeedsYesOrNo -> "needs-yes-or-no"
         Cue.SwitchedToDirect -> "switched-to-direct"
         Cue.NoSignal -> "no-signal"
-        Cue.DeliveryUncertain -> "delivery-uncertain"
+        // CueCache can fall back to older speech under the same key until this clip is ready.
+        Cue.DeliveryUncertain -> "delivery-unconfirmed"
         Cue.WhoFor -> "who-for"
         Cue.RepeatRequest -> "repeat-request"
     }
