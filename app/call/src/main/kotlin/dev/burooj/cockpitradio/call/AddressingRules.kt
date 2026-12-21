@@ -55,8 +55,10 @@ object AddressingRules {
     /** Omit reported speech, including nested quotes. An unmatched opener hides the rest. */
     internal fun unquoted(transcript: String): String = unquoted(transcript, ArrayDeque())
 
-    private val CONDITION = Regex(
-        """(?:only (?:if|for|when|until|after|before|on|from|in)|unless|except|provided that) [\p{L}\p{N}'’ -]+[.!?]?""",
+    // Recognizers can omit every pause and comma. A free-text tail can
+    // include a second listener, so admit only a complete day restriction.
+    private val DAY_RESTRICTION = Regex(
+        """only (?:for|on) (?:today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)[.!?]?""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -71,7 +73,7 @@ object AddressingRules {
         fun recipient(text: String) = sentences(text).mapNotNull { vocative(it, aliases) }.lastOrNull()
         val first = recipient(visible.first())
         // A press spanning a second stretch cannot donate an address to an aside.
-        // Treat quoted dictation and a single explicit condition as continuations.
+        // Treat quoted dictation and a complete day restriction as continuations.
         if (parts.size != 2) return PressBoundary.Unclear
         val left = visible.first().trimEnd()
         val right = visible.last()
@@ -81,7 +83,7 @@ object AddressingRules {
         if (first == null) return PressBoundary.Unclear
         val changed = recipient(right)
         if (changed == null) {
-            return if (left.last() !in ".?!;" && CONDITION.matches(right.trim())) PressBoundary.Continuation
+            return if (left.last() !in ".?!;" && DAY_RESTRICTION.matches(parts.last().trim())) PressBoundary.Continuation
             else PressBoundary.Unclear
         }
         val opening = sentences(right).singleOrNull() ?: return PressBoundary.Unclear

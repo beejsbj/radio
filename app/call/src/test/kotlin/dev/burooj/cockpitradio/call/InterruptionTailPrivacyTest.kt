@@ -108,7 +108,10 @@ class InterruptionTailPrivacyTest {
     @Test fun pressingDuringAnAsideCannotLendTheOriginalAddressToTheRoom() {
         for (draft in listOf("Otto, read the sample draft.", "Otto, read the sample draft")) {
             val asides = listOf("Sam, $room.", "Sam $room", room, "Sam, $room. Otto, keep reading.",
-                "Only for Saturday. Sam, $room.", "Only for Saturday, Sam, $room.")
+                "Only for Saturday. Sam, $room.", "Only for Saturday, Sam, $room.",
+                "only for Saturday and Sam $room", "only for tomorrow Sam $room",
+                "only for Saturday hey Sam $room", "only for Saturday - hey Sam $room",
+                "unless Sam $room", "only for Sam", "only for Sunday “Sam $room”")
             for (aside in asides) {
                 for (press in listOf(7_825L, 7_875L)) {
                     val call = call(words = draft, next = null, opening = "", delay = 100, cues = false).apply {
