@@ -291,10 +291,10 @@ internal class HandsFreeTurns(
      *  Keep any later pause verdicts already received while the reply was ducked. */
     private fun finishBefore(nextStart: Long?): Step? {
         val pause = pausedAt ?: return null
-        // A tap covers the speech already in progress when the caller pressed. A spoken
-        // command in the older stretch still belongs only to that stretch.
-        val tappedBefore = sendPressedAt?.let { nextStart == null || it < nextStart } == true
-        if (!sendNow && !tappedBefore && (nextStart == null || heard.isEmpty() || nextStart - pause < pauseLimit(pause) ||
+        // Recognition can report the start after the physical tap even when speech
+        // began before it. A tap cannot create a boundary inside an unfinished turn.
+        // A spoken command belongs to the stretch that contains it.
+        if (!sendNow && (nextStart == null || heard.isEmpty() || nextStart - pause < pauseLimit(pause) ||
                 !separateCompletedTurn())) return null
         val future = completePauses.filter { it > pause }
         val step = finish()

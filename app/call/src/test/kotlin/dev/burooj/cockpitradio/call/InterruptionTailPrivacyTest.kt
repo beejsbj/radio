@@ -110,18 +110,23 @@ class InterruptionTailPrivacyTest {
         }
     }
 
-    @Test fun aPressDeliveredAfterTheVerdictStillEndsBeforeNewSpeech() {
+    @Test fun aPressKeepsACompletedPauseSeparateButCannotSplitAnUnfinishedRequest() {
         val draft = "Otto, read the sample draft"
         for (delivery in listOf(7_825L, 7_875L, 9_800L)) for (next in listOf(room, "and Saturday", "Rose, $room")) {
-            val call = call(words = draft, next = null, opening = "", delay = 100, twoBots = true).apply {
-                burooj.says(next, 7_800, 10_000)
-                at(delivery) { CallEvent.TalkPressed(it, pressedAt = 7_770) }
-            }.run(untilMs = 15_000)
-            val expected = listOf("otto" to first, "otto" to draft)
-            val rose = next.startsWith("Rose")
-            assertEquals(if (rose) expected + ("rose" to next) else expected,
-                call.backend.received.map { it.botId to it.text })
-            assertEquals(if (rose) listOf(next) else emptyList(), call.backend.toolCalls.map { it.third })
+            for (pause in listOf(TurnModelSays.Complete, TurnModelSays.Incomplete)) {
+                val call = call(words = draft, next = null, opening = "", delay = 100, twoBots = true, pause = pause).apply {
+                    burooj.says(next, 7_800, 10_000)
+                    at(delivery) { CallEvent.TalkPressed(it, pressedAt = 7_770) }
+                }.run(untilMs = 15_000)
+                val complete = pause == TurnModelSays.Complete
+                val expected = if (complete) listOf("otto" to first, "otto" to draft) else listOf("otto" to first)
+                val rose = complete && next.startsWith("Rose")
+                assertEquals("delivery $delivery, next $next, pause $pause",
+                    if (rose) expected + ("rose" to next) else expected,
+                    call.backend.received.map { it.botId to it.text })
+                assertEquals(if (rose) listOf(next) else emptyList(), call.backend.toolCalls.map { it.third })
+                if (!complete) assertEquals(1, call.actions.count { it.value == CallAction.PlayCue(Cue.RepeatRequest) })
+            }
         }
     }
 
@@ -138,7 +143,7 @@ class InterruptionTailPrivacyTest {
 
     @Test fun aQueuedPressEndsBeforeSpeechThatStartedAfterThePhysicalTap() {
         val draft = "read the sample draft"
-        val call = call(words = draft, next = null, opening = "Otto, ", delay = 100).apply {
+        val call = call(words = draft, next = null, opening = "Otto, ", delay = 100, pause = TurnModelSays.Complete).apply {
             burooj.says(room, 7_800, 10_000)
             at(7_825) { CallEvent.TalkPressed(it, pressedAt = 7_770) }
         }.run(untilMs = 15_000)
@@ -375,6 +380,22 @@ class InterruptionTailPrivacyTest {
             val text = "$room$mark only for Saturday"
             assertEquals(listOf("otto" to first, "otto" to text), call.backend.received.map { it.botId to it.text })
             assertEquals(listOf("lookup" to text), call.backend.toolCalls.map { it.second to it.third })
+        }
+    }
+
+    @Test fun aQueuedTapCannotRunALookupWhenTheRestrictionMayHaveBegunBeforeIt() {
+        for (at in listOf(7_845L, 7_875L, 10_650L)) {
+            val call = call(words = room, next = null, delay = 100).apply {
+                // The recognizer observes a new stretch after the physical press.
+                // Nothing proves that it also began after the press.
+                burooj.says("only for Saturday", 7_840, 10_000, TurnModelSays.Incomplete)
+                at(at) { CallEvent.TalkPressed(it, pressedAt = 7_825) }
+            }.run(untilMs = 9_900)
+            assertTrue("Unqualified lookup at $at", call.backend.toolCalls.isEmpty())
+            call.run(untilMs = 15_000)
+            assertEquals(listOf(first), call.backend.received.map { it.text })
+            assertTrue(call.backend.toolCalls.isEmpty())
+            assertEquals(1, call.actions.count { it.value == CallAction.PlayCue(Cue.RepeatRequest) })
         }
     }
 

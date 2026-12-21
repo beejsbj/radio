@@ -35,7 +35,19 @@ class QueuedSendNowTest {
     @Test fun deliveryAfterTheInterruptionStillWaitsForSpeechInProgressAtTheTap() =
         tap(before = false, viaService = true, afterVerdict = true)
 
-    private fun tap(before: Boolean, viaService: Boolean = false, afterVerdict: Boolean = false) {
+    @Test fun aLateSpeechStartCannotReleaseAnUnqualifiedLookup() =
+        tap(before = false, viaService = true, afterVerdict = true, delayedOnset = true)
+
+    @Test fun aTapCannotSeparateAnAsideAcrossAnUnfinishedPause() {
+        tap(before = true, complete = false)
+        tap(before = true, viaService = true, complete = false)
+        tap(before = true, viaService = true, afterVerdict = true, complete = false)
+    }
+
+    private fun tap(
+        before: Boolean, viaService: Boolean = false, afterVerdict: Boolean = false,
+        delayedOnset: Boolean = false, complete: Boolean = before,
+    ) {
         CallRuntimeHarness().use { call ->
             val asked = CompletableDeferred<Unit>()
             val decide = CompletableDeferred<Unit>()
@@ -54,8 +66,11 @@ class QueuedSendNowTest {
             val bot = call.backend
             val input = call.voice.heard
             val first = "Otto, read the weekly forecast"
-            val request = "what about Friday"
-            val next = if (before) "check the blue timetable" else "and Saturday"
+            val request = if (delayedOnset) "check the blue timetable" else "what about Friday"
+            val next = if (delayedOnset) "only for Saturday" else if (before) "check the blue timetable" else "and Saturday"
+            // A microphone frame can straddle the press. Only the callback reaches Radio.
+            val onset = if (delayedOnset) 7_810L else 7_800L
+            val reported = if (delayedOnset) onset + 30 else onset
             call.voice.holdPlayback = true
             call.says(first, OwnVoice.Burooj)
             call.waitFor("the first request") { bot.voiceTurns.isNotEmpty() }
@@ -67,7 +82,7 @@ class QueuedSendNowTest {
             at(6_000)
             input.onSpeechStarted(6_000)
             at(7_750)
-            input.onTurnModel(7_200, 0f)
+            input.onTurnModel(7_200, if (complete) 0.99f else 0f)
             input.onSegment(6_000, 7_200, "Otto, stop, $request", OwnVoice.Burooj)
             call.waitFor("interruption awaiting judgment") { asked.isCompleted }
 
@@ -93,10 +108,14 @@ class QueuedSendNowTest {
                 assertTrue(busy.await(5, SECONDS))
                 at(7_770)
                 if (before) press()
-                at(7_800)
-                input.onSpeechStarted(7_800)
+                at(onset)
+                if (!delayedOnset) input.onSpeechStarted(reported)
                 at(7_825)
                 if (!before) press()
+                if (delayedOnset) {
+                    at(reported)
+                    input.onSpeechStarted(reported)
+                }
                 if (service != null) {
                     val intent = checkNotNull(shadowOf(call.app).nextStartedService)
                     assertEquals(CallService.ACTION_TALK, intent.action)
@@ -120,10 +139,13 @@ class QueuedSendNowTest {
             if (!afterVerdict) cut()
             at(10_550)
             input.onTurnModel(10_000, 0.99f)
-            input.onSegment(7_800, 10_000, next, OwnVoice.Burooj)
+            input.onSegment(reported, 10_000, next, OwnVoice.Burooj)
             runtime.end()
-            call.waitFor("both deliveries and End") { runtime.state.value.phase == CallPhase.Ended && bot.voiceTurns.size >= 2 }
-            val expected = listOf(first, if (before) request else "$request $next")
+            val uncertain = !complete && reported > if (before) 7_770L else 7_825L
+            call.waitFor("deliveries and End") {
+                runtime.state.value.phase == CallPhase.Ended && (uncertain || bot.voiceTurns.size >= 2)
+            }
+            val expected = if (uncertain) listOf(first) else listOf(first, if (before) request else "$request $next")
             assertEquals(expected, bot.delivered.map { it.text })
             assertEquals(expected, runtime.state.value.lines.filter { it.speaker == Speaker.Burooj }.map { it.text })
         }
