@@ -80,4 +80,42 @@ class DirectDepthTimelineTest {
         assertEquals(Stalls(0, 0), times.last().stalls)
         assertEquals(listOf(EndReason.Bye), call.actions.mapNotNull { (it.value as? CallAction.EndCall)?.reason })
     }
+
+    @Test fun `asking for the short version cuts the explanation and a replay cannot resume it`() {
+        val otto = CallBot("otto", "Otto", voice = "synthetic")
+        val detail = "Otto, walk me through how the fridge stays cold"
+        val shorten = "Otto, give me the short version"
+        val next = "Otto, how cold is it now"
+        val explanation = "The coolant absorbs heat inside the fridge. The compressor raises its pressure. " +
+            "The coils outside release the heat. The coolant then flows back inside and the cycle repeats."
+        val replies = listOf(explanation, "It moves heat outside.", "Four degrees.")
+        val call = CallTimeline(CallEngine("brief")).apply {
+            judge = FallbackJudge(chain = null)
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, cues = false),
+                roster = listOf(otto), ownVoice = true, startedLocked = true, protectDirect = true) }
+            replies.forEach { backend.answers(otto.id, it) }
+            burooj.says(detail, 1_000, 2_000)
+            burooj.says(shorten, 6_000, 7_000)
+            burooj.says(next, 16_000, 17_000)
+            ticks(untilMs = 25_000)
+            run(12_000)
+            // Replay the actual first reply after the short answer, before the next question.
+            val original = events.filterIsInstance<CallEvent.Run>().map { it.event }
+                .filterIsInstance<RunEvent.BotMessage>().single { it.complete && it.text == explanation }
+            at(13_000) { CallEvent.Run(it, original) }
+            run(25_000)
+        }
+
+        assertEquals(listOf(detail, shorten, next), call.backend.received.map { it.text })
+        assertTrue(call.backend.received.all { it.botId == otto.id })
+        assertEquals(replies, call.transcript.filter { it.speaker == Speaker.Bot(otto.id) }.map { it.text })
+        assertEquals(replies, call.speaker.spoken.map { it.text })
+        assertEquals(listOf(6_000L to true), call.speaker.volume)
+        val times = call.actions.mapNotNull { (it.value as? CallAction.RecordTiming)?.timing }
+        assertEquals(listOf(PlaybackEnd.Stopped, PlaybackEnd.Finished, PlaybackEnd.Finished), times.map { it.playbackEnd })
+        assertTrue(checkNotNull(times.first().firstAudioAt) < 6_000 && call.speaker.stoppedAt.single() > 6_000)
+        assertTrue(checkNotNull(times[1].playbackEndedAt) < 13_000)
+    }
 }
