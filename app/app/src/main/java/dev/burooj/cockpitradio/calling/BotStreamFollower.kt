@@ -25,9 +25,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * before any event in the new epoch would reconnect with the old epoch's cursor, be told "restarted"
  * again, and tell the engine the turn it just sent was lost (a false "No answer").
  *
- * A second restart before any event in the new epoch isn't reported as a restart again: the cursor
- * is already at seq 0 in the new epoch, so the stream just replays from the start. The turn that
- * was running is then ended by the call engine's silence limit, not by a restart notice.
+ * A reconnect in the same epoch at seq 0 replays without a new restart notice.
+ * A different epoch is a real restart even at seq 0, where no second GET is needed.
  */
 internal class BotStreamFollower(
     private val backend: Backend,
@@ -86,7 +85,16 @@ internal class BotStreamFollower(
     val readyForDirect: Boolean
         get() = subscribed.value?.closed == false
 
-    suspend fun awaitBaseline(remainingMs: Long, direct: Boolean): Boolean =
+    suspend fun awaitDirect(deadline: Long, now: () -> Long): Boolean {
+        // The reader can close after waking us. A reconnect may still admit this one POST.
+        while (awaitBaseline(deadline - now(), direct = true)) {
+            if (now() >= deadline) return false
+            if (readyForDirect) return true
+        }
+        return false
+    }
+
+    private suspend fun awaitBaseline(remainingMs: Long, direct: Boolean): Boolean =
         withTimeoutOrNull(remainingMs) {
             subscribed.first { it != null && (!direct || !it.closed) }
         } != null

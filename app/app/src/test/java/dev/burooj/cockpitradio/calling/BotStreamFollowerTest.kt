@@ -51,6 +51,36 @@ import org.junit.Test
 class BotStreamFollowerTest {
     private val bots = """{"contract":"v0","bots":[{"id":"otto","name":"Otto"}]}"""
 
+    @Test fun aDropBeforeDirectAdmissionWaitsOnlyUntilTheOriginalDeadline() = runTest {
+        for (firstOpen in listOf(500L, 4_500L)) {
+            val stream = FakeBackend(bots, null, stayOpen = true, epoch = "e1")
+            val follower = BotStreamFollower(stream, "otto", { false }, {}, {}, {}, {})
+            val deadline = testScheduler.currentTime + 5_000
+            var dropped = false
+            val send = async(start = CoroutineStart.UNDISPATCHED) {
+                val ready = follower.awaitDirect(deadline) {
+                    // Disconnect between observing the first baseline and admitting the POST.
+                    if (!dropped && follower.readyForDirect) {
+                        dropped = true
+                        stream.dropConnection()
+                        runCurrent()
+                        assertFalse(follower.readyForDirect)
+                    }
+                    testScheduler.currentTime
+                }
+                if (ready) CallRuntime.sendDirect(stream, CallAction.SendVoiceTurn(CallBot("otto", "Otto"), "Hi", "one"))
+            }
+            advanceTimeBy(firstOpen)
+            val reader = backgroundScope.launch { follower.run() }
+            advanceTimeBy(1_001) // one-second reconnect backoff
+            send.await()
+            assertTrue(dropped)
+            assertEquals(2, stream.streamRequests.size)
+            assertEquals(if (firstOpen == 500L) listOf("one") else emptyList(), stream.voiceTurns.map { it.third })
+            reader.cancel()
+        }
+    }
+
     @Test fun aSavedChangeNeedsTheOriginalStreamUntilThePostBegins() = runTest {
         for (loss in listOf("none", "rose", "otto", "drop", "reconnect")) {
             val stream = FakeBackend(bots, null, stayOpen = true, epoch = "e1")

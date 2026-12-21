@@ -913,9 +913,9 @@ class CallRuntime(
         val deadline = at + BotStreamFollower.BASELINE_WAIT_MS
         waitingDirect[action.clientTurnId] = action
         scope.launch(serial) {
-            val ready = stream.awaitBaseline(deadline - now(), direct = true)
+            val ready = stream.awaitDirect(deadline, ::now)
             if (waitingDirect.remove(action.clientTurnId) == null) return@launch
-            if (ready && now() < deadline && stream.readyForDirect) sendAdmittedDirect(action)
+            if (ready) sendAdmittedDirect(action)
             else reportDirectProblem(action, "Not sent: couldn't connect to ${action.bot.name}.", refused = true)
         }
     }
