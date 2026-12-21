@@ -27,6 +27,8 @@ import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.annotation.LooperMode
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * T-273, PR #55 review (Sonnet 1, Opus 5): the call service gives the phone's audio back on every way a
@@ -157,14 +159,63 @@ class CallServiceCallAudioTest {
         assertAudioGivenBack()
     }
 
-    private fun finishLookup(): CallRuntime {
-        lookup.complete("v")
+    private fun finishLookup(pending: CompletableDeferred<String> = lookup): CallRuntime {
+        pending.complete("v")
         val deadline = System.currentTimeMillis() + 5_000
         while (Calls.current.value == null && System.currentTimeMillis() < deadline) {
             shadowOf(Looper.getMainLooper()).idle()
             Thread.sleep(10)
         }
         return checkNotNull(Calls.current.value) { "the call never began" }
+    }
+
+    @LooperMode(LooperMode.Mode.PAUSED)
+    @Test fun `a queued end cannot take the next call's audio or let an install through during lookup`() {
+        // Invoke the service's actual per-runtime callback, including its captured notification
+        // follower, without starting speech models or a connection to a bot.
+        fun retire(runtime: CallRuntime) {
+            val ended = ReflectionHelpers.getField<() -> Unit>(runtime, "onEnded")
+            Thread { ended() }.apply { start(); join() }
+            assertNull(Calls.current.value)
+        }
+
+        val secondLookup = CompletableDeferred<String>()
+        CallService.startRuntime = { }
+        try {
+            val service = starting().get()
+            val first = finishLookup()
+            val oldMode = audio.modeWatchers.single()
+            retire(first)
+            // The next start reaches the main thread ahead of the posted cleanup.
+            CallService.voiceLookup = { _, _, _ -> secondLookup.await() }
+            service.onStartCommand(CallService.startIntent(context, "rose", "Rose", null), 0, 2)
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertFalse("the old cleanup stopped the next call", shadowOf(service).isStoppedBySelf)
+            assertFalse(shadowOf(service).isForegroundStopped)
+            assertEquals(MODE_IN_COMMUNICATION, audio.radioRequest)
+            assertTrue(Calls.isActive)
+            val reserved = Calls.reserveInstall()
+            if (reserved) Calls.releaseInstall()
+            assertFalse("no update during the second lookup", reserved)
+
+            oldMode(MODE_RINGTONE)
+            val second = finishLookup(secondLookup)
+            assertEquals("rose", second.state.value.botId)
+            assertFalse("an old watcher held the new call", second.phoneHeld)
+            audio.phone(MODE_RINGTONE)
+            assertTrue("the new watcher still works", second.phoneHeld)
+
+            retire(second)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(shadowOf(service).isStoppedBySelf)
+            assertAudioGivenBack()
+            assertTrue(Calls.reserveInstall())
+            Calls.releaseInstall()
+        } finally {
+            secondLookup.cancel()
+            CallService.startRuntime = { it.start() }
+        }
     }
 
     // PR #8 round 4 (Opus): the phone call's hold is reported before the call has begun (the voice lookup is still
