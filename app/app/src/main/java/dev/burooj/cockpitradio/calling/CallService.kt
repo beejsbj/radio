@@ -211,8 +211,6 @@ class CallService : Service() {
         // so no call begins in a service that is already stopping.
         startJob?.cancel()
         callOver()
-        follow?.end { }
-        follow = null
         clearStarting()
         startingName = null
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -236,6 +234,9 @@ class CallService : Service() {
         }
         val botName = name ?: botId.replaceFirstChar { it.uppercase() }
         if (!starting) {
+            // The previous runtime retired on its worker, but its cleanup can still be queued
+            // behind this start. Retire its listeners before attaching this call's audio.
+            if (follow != null) callOver()
             // Before the first notification, so it has the bot's face and the timer starts now (PR #55 review).
             startingBotId = botId
             startedAt = System.currentTimeMillis()
@@ -371,9 +372,7 @@ class CallService : Service() {
         // A switch moves the call to another bot (the call screen follows); the notification does too.
         // Posted again under the same id, so the foreground service and its types are left alone.
         // Built outside the follower's lock (it reads the face); only the post is under it.
-        follower = NotificationFollow(scope, runtime.state.map { it.botName }, ::notification) { built ->
-            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, built)
-        }
+        follower = NotificationFollow(scope, runtime.state.map { it.botName }, ::notification, ::postNotification)
         follow = follower
         clearStarting()
         startingName = null
@@ -391,8 +390,9 @@ class CallService : Service() {
         val callAudio = CallAudio(callAudioDevices(this)) { phoneCall ->
             held = phoneCall
             Log.i(TAG, if (phoneCall) "held for a phone call" else "back from the phone call")
-            repost()
+            // Close capture before doing any notification work, even if Android refuses the update.
             if (phoneCall) Calls.current.value?.holdBegan() else afterPhoneCall()
+            repost()
         }
         audio = callAudio
         try {
@@ -411,7 +411,16 @@ class CallService : Service() {
      */
     private fun repost() {
         val name = Calls.current.value?.state?.value?.botName ?: startingName ?: return
-        follow?.repost(name) ?: getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(name))
+        follow?.repost(name) ?: postNotification(notification(name))
+    }
+
+    private fun postNotification(built: Notification) {
+        try {
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, built)
+        } catch (e: RuntimeException) {
+            if (e !is SecurityException && e !is IllegalArgumentException && e !is IllegalStateException) throw e
+            Log.w(TAG, "Android refused the ongoing call notification update")
+        }
     }
 
     /**
@@ -432,22 +441,24 @@ class CallService : Service() {
      */
     @VisibleForTesting
     internal fun callEnded(follower: NotificationFollow<*>? = null) {
-        proofWake?.takeIf { it.isHeld }?.release()
-        proofWake = null
-        if (Calls.current.value != null) return
+        // A replacement owns the service even while it is still looking up its voice.
+        if (follow !== follower || Calls.isActive) return
         callOver()
-        if (follow === follower) follow = null
-        val stop = { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
-        follower?.end(stop) ?: stop()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
-    /** Give the audio back and let go of the headset's button. Main thread; more than once is harmless. */
+    /** Retire this call's resources without stopping the service. Main thread, safe to repeat. */
     private fun callOver() {
+        proofWake?.takeIf { it.isHeld }?.release()
+        proofWake = null
         audio?.stop()
         audio = null
         buttons?.close()
         buttons = null
         held = false
+        follow?.end { }
+        follow = null
     }
 
     /**

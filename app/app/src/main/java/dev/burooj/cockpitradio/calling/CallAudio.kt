@@ -48,19 +48,23 @@ interface CallAudioDevices {
  */
 class CallAudio(private val audio: CallAudioDevices, private val onHold: (Boolean) -> Unit) {
     private var watching: List<AutoCloseable> = emptyList()
-    private var started = false
+    private var session: Any? = null
+    private val main by lazy(LazyThreadSafetyMode.NONE) { Handler(Looper.getMainLooper()) }
+    private var retry: Runnable? = null
     /** Whether Radio has asked for communication mode in this call, and so must withdraw it. */
     private var claimed = false
     private var held = false
 
     fun start() {
-        if (started) return
-        started = true
+        if (session != null) return
+        val owner = Any()
+        session = owner
         try {
             held = audio.mode in PHONE_MODES
             if (held) onHold(true) else claim()
-            watching += audio.watchMode(::modeChanged)
-            watching += audio.watchOutputs { if (started && !held) routeBest() }
+            // Android can deliver posts from an earlier call even after stop and a fresh start.
+            watching += audio.watchMode { mode -> if (session === owner) modeChanged(mode) }
+            watching += audio.watchOutputs { if (session === owner && !held) refreshRoute { routeBest() } }
         } catch (e: RuntimeException) {
             stop()
             throw e
@@ -68,8 +72,9 @@ class CallAudio(private val audio: CallAudioDevices, private val onHold: (Boolea
     }
 
     fun stop() {
-        if (!started) return
-        started = false
+        if (session == null) return
+        session = null
+        cancelRetry()
         watching.forEach { it.close() }
         watching = emptyList()
         audio.clearRoute()
@@ -84,28 +89,65 @@ class CallAudio(private val audio: CallAudioDevices, private val onHold: (Boolea
         routeBest()
     }
 
+    // Only a route refresh may fail quietly. Never swallow the call's own hold or resume callback.
+    private inline fun refreshRoute(block: () -> Unit) {
+        try {
+            block()
+        } catch (e: RuntimeException) {
+            if (e !is SecurityException && e !is IllegalStateException && e !is IllegalArgumentException) throw e
+            Log.w(TAG, "Couldn't refresh the call's audio")
+        }
+    }
+
     private fun modeChanged(mode: Int) {
-        if (!started) return
         when {
             mode in PHONE_MODES -> if (!held) {
                 held = true
+                cancelRetry()
                 onHold(true)
             }
             held && (mode == AudioManager.MODE_NORMAL || mode == AudioManager.MODE_IN_COMMUNICATION) -> {
                 held = false
-                claim()
-                onHold(false)
+                try {
+                    refreshRoute { claim() }
+                } finally {
+                    // The phone call ended even if Android couldn't restore the route.
+                    onHold(false)
+                }
             }
         }
     }
 
+    private fun cancelRetry() {
+        retry?.let { main.removeCallbacks(it) }
+        retry = null
+    }
+
     private fun routeBest() {
+        cancelRetry()
         val best = pick(audio.communicationDevices) ?: return
-        if (!audio.route(best)) Log.w(TAG, "Android refused the call's route (type ${best.type})")
+        if (audio.route(best)) return
+        Log.w(TAG, "Android refused the call's route (type ${best.type})")
+        if (best.type !in HEADSETS) return
+        // A headset can be listed before Android is ready to route to it. Try once,
+        // without changing the mode or falling through to a different output.
+        val owner = session ?: return
+        val attempt = object : Runnable {
+            override fun run() {
+                if (session !== owner || retry !== this) return
+                retry = null
+                refreshRoute {
+                    if (held || pick(audio.communicationDevices) != best || audio.mode in PHONE_MODES) return@refreshRoute
+                    if (!audio.route(best)) Log.w(TAG, "Android still refused the headset route")
+                }
+            }
+        }
+        if (main.postDelayed(attempt, RETRY_MS)) retry = attempt
     }
 
     companion object {
         private const val TAG = "RadioCallAudio"
+        private const val RETRY_MS = 250L
 
         /** Modes that mean a phone call has the audio. */
         private val PHONE_MODES = setOf(
@@ -115,13 +157,16 @@ class CallAudio(private val audio: CallAudioDevices, private val onHold: (Boolea
             AudioManager.MODE_CALL_REDIRECT,
         )
 
-        /** Where a call goes, best first; the loudspeaker when no headset is connected. */
-        private val PREFERENCE = listOf(
+        /** Only the external headset routes can get a second attempt. */
+        private val HEADSETS = listOf(
             AudioDeviceInfo.TYPE_BLE_HEADSET,
             AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
             AudioDeviceInfo.TYPE_WIRED_HEADSET,
             AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
             AudioDeviceInfo.TYPE_USB_HEADSET,
+        )
+        /** Preserve the call's original preference order, including speaker fallback. */
+        private val PREFERENCE = HEADSETS + listOf(
             AudioDeviceInfo.TYPE_HEARING_AID,
             AudioDeviceInfo.TYPE_BLE_SPEAKER,
             AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
