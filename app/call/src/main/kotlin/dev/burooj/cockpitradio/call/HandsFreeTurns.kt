@@ -282,12 +282,20 @@ internal class HandsFreeTurns(
     /** [event]'s words join the turn being said, and its pause is the turn's latest. Never touches the ignore of a
      *  stretch begun over a reply: that is [segment]'s, for that stretch's own words. */
     private fun absorb(event: CallEvent.SpeechSegment, duringCue: Boolean, prefix: StopPrefix? = null) {
-        if (event.transcript.isNotBlank() && !duringCue) ownSpeech = true
         speaking = false
+        val text = event.transcript.trim()
+        if (text.isNotEmpty() && possibleWarning(event)) {
+            // Keep a possible qualifier, but its pause and verdict cannot finish earlier
+            // speech, release “hold on” or act on a command the spotter heard in the cue.
+            spotted = null
+            if (pausedAt == null) pausedAt = event.endedAt
+            heard += Words(text, prefix, event.endedAt, possibleWarning = true)
+            return
+        }
+        if (text.isNotEmpty() && !duringCue) ownSpeech = true
         // Burooj carries on after "hold on": the usual rules apply from the next pause.
         holding = false
         pausedAt = event.endedAt
-        val text = event.transcript.trim()
         val alone = phraseAlone(text)
         val trailing = trailingPhrase(text)
         val spottedHere = spotted
@@ -318,7 +326,7 @@ internal class HandsFreeTurns(
                 unconfirmedStretchStartedAt = event.startedAt
             }
             text.isNotEmpty() -> {
-                heard += Words(text, prefix, event.endedAt, possibleWarning(event))
+                heard += Words(text, prefix, event.endedAt)
                 heardEndedAt = event.endedAt
             }
         }

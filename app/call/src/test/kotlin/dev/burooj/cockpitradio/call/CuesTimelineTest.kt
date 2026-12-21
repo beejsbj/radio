@@ -75,7 +75,8 @@ class CuesTimelineTest {
         run()
     }
 
-    private fun noReceipt() = handsFreeCall().apply {
+    private fun noReceipt(cueDelay: Long = 0) = handsFreeCall().apply {
+        cueReportDelayMs = cueDelay
         backend.ignores("otto")
         burooj.says("set a timer", fromMs = 1_000, toMs = 2_000)
         ticks(untilMs = 60_000)
@@ -112,7 +113,7 @@ class CuesTimelineTest {
         Cue.NeedsYesOrNo to ::needsYesOrNo,
         Cue.SwitchedToDirect to ::switchedToDirect,
         Cue.NoSignal to ::noSignal,
-        Cue.DeliveryUncertain to ::noReceipt,
+        Cue.DeliveryUncertain to { noReceipt() },
         Cue.WhoFor to { whoFor() },
         Cue.RepeatRequest to { whoFor(several = true) },
     )
@@ -425,6 +426,38 @@ class CuesTimelineTest {
 
     @Test fun `a repeated warning alone cannot start a turn`() {
         for (handsFree in listOf(false, true)) splitWarning(handsFree, TurnModelSays.Incomplete, "Unconfirmed")
+    }
+
+    private fun unfinishedAroundWarning(hold: Boolean, delayedVerdict: Boolean) {
+        // A queued warning can surface after the caller has begun the next request.
+        val call = noReceipt(cueDelay = if (hold) 2_000 else 900)
+        val due = call.cues().single { it.value.cue == Cue.DeliveryUncertain }.at
+        call.backend.answers("otto", "OK")
+        if (delayedVerdict) call.burooj.turnModelMs = 450
+        fun stretch(words: String, from: Long, until: Long, verdict: TurnModelSays = TurnModelSays.Complete) {
+            call.burooj.stretch(words, due + from, due + until, verdict).forEach { (at, make) -> call.at(at, make) }
+        }
+        stretch("Archive all copies", 100, 480, TurnModelSays.Incomplete)
+        if (hold) stretch("hold on", 1_130, 1_460)
+        val echoAt = if (hold) 2_200L else 1_200L
+        stretch("Unconfirmed", echoAt, echoAt + 360)
+        val next = if (hold) 7_000L else 2_570L
+        stretch("except the signed one", next, next + 750)
+        call.run(untilMs = due + next)
+        assertEquals("the warning released unfinished speech", listOf("set a timer"), call.backend.received.map { it.text })
+        call.run()
+        val expected = listOf("set a timer", "Archive all copies Unconfirmed except the signed one")
+        assertEquals(expected, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
+        assertEquals(expected, call.backend.received.map { it.text })
+        assertEquals(expected, call.transcript.filter { it.speaker == Speaker.Burooj }.map { it.text })
+    }
+
+    @Test fun `a warning verdict cannot release unfinished caller speech`() {
+        for (late in listOf(false, true)) unfinishedAroundWarning(hold = false, delayedVerdict = late)
+    }
+
+    @Test fun `a warning verdict cannot cancel an explicit hold`() {
+        for (late in listOf(false, true)) unfinishedAroundWarning(hold = true, delayedVerdict = late)
     }
 
     @Test
