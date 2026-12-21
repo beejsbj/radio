@@ -27,6 +27,9 @@ internal object CueEcho {
         val whole = words(0, tokens.size)
         if (n == 1) return if (whole == want) "" else tokens.joinToString(" ")
         if (whole.size == n && whole.indices.all { near(whole[it], want[it]) }) return ""
+        // “No signal?” can be the condition on the rest of the request. As with
+        // “Done”, remove it only when it accounts for the entire recognition.
+        if (phrase == Cue.NoSignal.phrase()) return tokens.joinToString(" ")
         var from = 0
         var to = tokens.size
         if (to - from > n && words(from, from + n) == want) from += n

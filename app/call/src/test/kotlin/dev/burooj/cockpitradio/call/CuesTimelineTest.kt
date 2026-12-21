@@ -587,6 +587,44 @@ class CuesTimelineTest {
         }
     }
 
+    // A tone has no words. Adding it to either end of a spoken cue must not change
+    // whether the same recognition is a request, an interruption or an echo.
+    private fun ordinaryBesideTone(words: String, order: List<Cue>) = handsFreeCall().apply {
+        order.forEachIndexed { i, cue ->
+            val start = 2_000L + i * 850
+            at(start) { CallEvent.CueSounding(it, true, cue.phrase(), tone = cue == Cue.DeliveryUncertain) }
+            at(start + 800) { CallEvent.CueSounding(it, false, cue.phrase(), tone = cue == Cue.DeliveryUncertain) }
+        }
+        val speechAt = if (order.first() == Cue.HeardYou) 2_100L else 2_950L
+        burooj.says(words, speechAt, 3_650)
+        run()
+    }
+
+    @Test fun `neighbouring tones cannot let a near miss of heard you become a request`() {
+        for (pair in listOf(listOf(Cue.HeardYou), listOf(Cue.HeardYou, Cue.DeliveryUncertain),
+            listOf(Cue.DeliveryUncertain, Cue.HeardYou))) {
+            val call = ordinaryBesideTone("hurt you", pair)
+            assertTrue("$pair", call.backend.received.isEmpty())
+            assertTrue(call.transcript.isEmpty())
+            assertEquals(listOf("wait"), ordinaryBesideTone("heard you wait", pair).backend.received.map { it.text })
+            val mine = "are you also checking the depot"
+            assertEquals(listOf(mine), ordinaryBesideTone(mine, pair).backend.received.map { it.text })
+        }
+    }
+
+    @Test fun `neighbouring tones cannot turn misheard words into an interruption`() {
+        for (style in listOf(BargeInStyle.StopAtOnce, BargeInStyle.DuckThenJudge)) {
+            val pair = listOf(Cue.HeardYou, Cue.DeliveryUncertain)
+            for (clips in listOf(pair, pair.reversed())) {
+                val onset = if (clips.first() == Cue.HeardYou) 6_000L else 6_750L
+                val call = warningOverReply(style, "hurt you", clips, speechAt = onset)
+                assertTrue(call.speaker.stoppedAt.isEmpty())
+                assertEquals(listOf("check Wednesday"), call.backend.received.map { it.text })
+                assertTrue(call.actions.none { (it.value as? CallAction.AskJudge)?.question is JudgeQuestion.Interruption })
+            }
+        }
+    }
+
     @Test fun `a real interruption is still heard across the same two cues`() {
         for (words in listOf("what about the weekend", "on it, wait for my call", "Unconfirmed unconfirmed orders must wait")) {
             val call = warningOverReply(BargeInStyle.StopAtOnce, words, listOf(Cue.DeliveryUncertain, Cue.Working))
