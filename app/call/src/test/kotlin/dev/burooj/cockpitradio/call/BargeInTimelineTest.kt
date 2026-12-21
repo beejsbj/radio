@@ -572,6 +572,37 @@ class BargeInTimelineTest {
     }
 
     @Test
+    fun `two replies queued behind the one he stops keep their order across ticks`() {
+        // A tick that moves a held reply to the back would swap the two on every tick.
+        for (extraTick in listOf(false, true)) {
+            val call = CallTimeline(CallEngine("call-1")).apply {
+                judge = FallbackJudge(chain = null)
+                burooj.handsFree = true
+                burooj.checksVoice = true
+                val settings = CallSettings(handsFree = true, cues = false)
+                at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster,
+                    ownVoice = true, startedLocked = true, protectDirect = true) }
+                backend.answers("otto", long, afterMs = 5_000)
+                backend.answers("otto", "Tuesday is wet.", afterMs = 4_500)
+                backend.answers("otto", "Wednesday is dry.", afterMs = 3_500)
+                burooj.says("Otto, what about Monday", 1_000, 1_600)
+                burooj.says("Otto, what about Tuesday", 3_000, 3_600)
+                burooj.says("Otto, what about Wednesday", 5_000, 5_600)
+                burooj.says("stop", 10_500, 10_850)
+                ticks(untilMs = 28_000)
+                if (extraTick) at(15_500) { CallEvent.Tick(it) }
+            }.run(untilMs = 28_000)
+
+            val cut = call.speaker.stoppedAt.single()
+            val completed = call.events.filterIsInstance<CallEvent.Run>().count { it.at < cut && it.event is RunEvent.TurnCompleted }
+            assertEquals("both other answers arrived before the cut", 3, completed)
+            assertEquals("extra tick: $extraTick", listOf(long, "Tuesday is wet.", "Wednesday is dry."), call.speaker.spoken.map { it.text })
+            val due = cut + StopHold.HOLD_MS
+            assertTrue(call.speaker.spoken[1].at in due..(due + 1_500))
+        }
+    }
+
+    @Test
     fun `after a stop, a held reply waits for a turn he began inside the hold, and a reply to that turn plays as usual`() {
         // Round 1, B1: he stops, pauses to think, and starts a sentence just before the hold runs out. The reply held
         // by the stop waits for him to finish, then for the hold his turn renews; the reply to his new turn plays at once.
@@ -590,7 +621,8 @@ class BargeInTimelineTest {
         val answer = call.speaker.spoken.single { it.text.startsWith("Saturday") }.at
         assertTrue("the reply to his new turn plays as usual: sent at $sent, began at $answer", answer in (sent + 1_200)..(sent + 2_000))
         val held = call.speaker.spoken.single { it.text.startsWith("And tomorrow") }.at
-        assertTrue("the held reply began at $held, his turn ended at 22000 and was sent at $sent", held >= sent + StopHold.HOLD_MS)
+        val due = sent + StopHold.HOLD_MS
+        assertTrue("the held reply was due at $due and began at $held", held in due..(due + 1_500))
     }
 
     @Test
@@ -657,7 +689,7 @@ class BargeInTimelineTest {
         ticks(untilMs = 120_000)
     }
 
-    /** The call switches to push-to-talk at [atMs], and Burooj holds Talk down from [pressMs] to [releaseMs], saying nothing. */
+    /** The call switches to push-to-talk at [atMs], and Burooj holds Talk down from [pressMs] to [releaseMs]. */
     private fun CallTimeline.talkDown(atMs: Long, pressMs: Long, releaseMs: Long) {
         at(atMs) {
             burooj.handsFree = false
@@ -668,6 +700,23 @@ class BargeInTimelineTest {
     }
 
     private fun CallTimeline.heldReplyAt(): Long = speaker.spoken.single { it.text.startsWith("And tomorrow") }.at
+
+    @Test
+    fun `a spoken turn begun with Talk during a stop hold renews it even when Talk comes up later`() {
+        val call = stoppedWithAReplyHeld()
+        call.talkDown(atMs = 8_000, pressMs = 16_000, releaseMs = 19_000)
+        // Script these words after switching modes so the hands-free gate doesn't also report them.
+        call.run(untilMs = 9_000)
+        call.burooj.says("Otto, what about Saturday", 16_250, 18_750)
+        call.run(untilMs = 40_000)
+
+        val original = call.speaker.stoppedAt.single() + StopHold.HOLD_MS
+        assertTrue("Talk straddles the hold ending at $original", 16_000 < original && original < 19_000)
+        val sent = call.backend.received.single { it.text == "Otto, what about Saturday" }.at
+        val due = sent + StopHold.HOLD_MS
+        val held = call.heldReplyAt()
+        assertTrue("the old reply was due at $due and began at $held", held in due..(due + 1_500))
+    }
 
     @Test
     fun `a reply held by a stop and by Talk waits for Talk, when Talk is down longer`() {

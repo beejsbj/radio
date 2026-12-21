@@ -16,6 +16,7 @@ import org.junit.Test
 class LiveHandOffTimelineTest {
     private val otto = CallBot("otto", "Otto", voice = "am_michael")
     private val rose = CallBot("rose", "Rose", voice = "af_nicole")
+    private val finch = CallBot("finch", "Blue Finch")
 
     /** The judge chain off (the default): the phone's rules answer everything. */
     private fun call(cues: Boolean = true, locked: Boolean = true) = CallTimeline(CallEngine("call-1")).apply {
@@ -409,16 +410,17 @@ class LiveHandOffTimelineTest {
         prompt: String = namedPrompt,
         answer: String = "Otto, yes",
         start: Long = 9_000,
+        recipient: CallBot = otto,
         interrupt: CallTimeline.() -> Unit = {},
     ) = CallTimeline(CallEngine("offer")).apply {
         judge = FallbackJudge(null)
         burooj.handsFree = true
         burooj.checksVoice = true
-        at(0) { CallEvent.CallStarted(it, otto, CallMode.Live, CallSettings(handsFree = true, cues = false),
-            roster = listOf(otto, rose), ownVoice = true, startedLocked = true, protectDirect = true) }
+        at(0) { CallEvent.CallStarted(it, recipient, CallMode.Live, CallSettings(handsFree = true, cues = false),
+            roster = listOf(recipient, rose), ownVoice = true, startedLocked = true, protectDirect = true) }
         liveVoice.answers(prompt)
         liveVoice.answers("Okay.")
-        backend.ignores(otto.id)
+        backend.ignores(recipient.id)
         burooj.says(request, 1_000, 2_000)
         interrupt()
         burooj.says(answer, start, start + 600)
@@ -463,6 +465,38 @@ class LiveHandOffTimelineTest {
         assertTrue(old.noteFor("yes").orEmpty(), "repeat the full request" in old.noteFor("yes").orEmpty())
         for (words in listOf("yes", "Otto, yes, actually no", "Rose, yes")) {
             assertTrue(words, enrolledOffer(answer = words).backend.received.isEmpty())
+        }
+    }
+
+    @Test fun aTwoWordAddressInEitherPositionNeedsConfirmationInTalk() {
+        val prompt = "Want me to pass that to Blue Finch?"
+        val valid = listOf("yes", "Blue Finch, yes")
+        for (request in listOf("Blue Finch, add eggs", "add eggs, Blue Finch")) {
+            for (answer in valid + listOf("yes, Blue Finch", "yes Blue Finch")) {
+                val call = pushToTalkCall(recipient = finch)
+                call.liveVoice.answers(prompt)
+                call.pressAndSay(request, 500)
+                call.run(5_500)
+                assertEquals(request, prompt, call.questionFor(request))
+                assertTrue(request, call.handOffs().isEmpty() && call.backend.received.isEmpty())
+                call.pressAndSay(answer, 6_000)
+                call.run(12_000)
+                val expected = if (answer in valid) listOf(finch.id to request) else emptyList()
+                assertEquals(answer, expected, call.handOffs().map { it.value.bot.id to it.value.text })
+                assertEquals(answer, expected, call.backend.received.map { it.botId to it.text })
+            }
+        }
+    }
+
+    @Test fun enrolledHandsFreeNeedsTheWholeTwoWordNameBeforeYes() {
+        val prompt = "Say the name before yes. Want me to pass that to Blue Finch?"
+        val valid = listOf("Blue Finch, yes", "Blue Finch yes")
+        for (answer in valid + listOf("Blue, yes", "yes", "yes, Blue Finch", "yes Blue Finch")) {
+            val call = enrolledOffer("add eggs", prompt, answer, recipient = finch)
+            assertEquals(answer, prompt, call.questionFor("add eggs"))
+            val expected = if (answer in valid) listOf(finch.id to "add eggs") else emptyList()
+            assertEquals(answer, expected, call.handOffs().map { it.value.bot.id to it.value.text })
+            assertEquals(answer, expected, call.backend.received.map { it.botId to it.text })
         }
     }
 
@@ -1364,7 +1398,7 @@ class LiveHandOffTimelineTest {
 
     @Test fun aLaterNegationStopsTheWholeRequestInLiveAndOnFallback() {
         for (words in listOf("Otto, send my draft. Wait, don't send it.", "Otto, send my draft. Do not send it.",
-            "Otto send my draft wait dont send it", "Otto, add milk and then don’t add it",
+            "Otto send my draft wait dont send it", "Otto, add milk and then don’t add it", "Otto, add milk. No, wait.",
             "Otto, make a booking. Do not book anything.", "Otto, send my draft. Forget it.",
             "Otto, send my draft to Sam. Please never send it.", "Otto send my draft never send it",
             "Otto send my draft to Sam hold off on that", "Otto send my draft to Sam forget about it",
@@ -1383,7 +1417,10 @@ class LiveHandOffTimelineTest {
                 call.run(12_000)
                 assertEquals("$loss $words", loss != "none", call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
                 assertEquals("$loss $words", emptyList<ReceivedTurn>(), call.backend.received)
-                if (loss == "none") assertTrue(words, "passed nothing" in call.noteFor(words).orEmpty())
+                if (loss == "none") {
+                    assertTrue(words, "passed nothing" in call.noteFor(words).orEmpty())
+                    assertEquals(words, null, call.questionFor(words))
+                }
                 assertTrue("$loss $words", call.handOffs().isEmpty())
             }
         }
@@ -2087,6 +2124,47 @@ class LiveHandOffTimelineTest {
         assertTrue(call.handOffs().single().at > 12_000)
     }
 
+    private fun milkRequest(request: String, answer: String, loss: Long? = null) = pushToTalkCall().apply {
+        // The voice can sound like it asked even when the app made no offer.
+        liveVoice.answers("Want me to pass that to Otto?")
+        liveVoice.answers("Okay.")
+        pressAndSay(request, 500)
+        pressAndSay(answer, 6_000)
+        if (loss != null) at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+        run(18_000)
+    }
+
+    @Test fun aRetractedYesCannotPassTheOfferAcrossLiveLoss() {
+        for (answer in listOf("yes, and on second thought, cancel that", "yes and you know what, cancel it")) {
+            for (loss in listOf(null, 7_600L, 8_000L)) {
+                val call = milkRequest("add milk", answer, loss)
+                val label = "$answer / loss=$loss"
+                assertEquals(label, "Want me to pass that to Otto?", call.questionFor("add milk"))
+                val heardAt = call.events.filterIsInstance<CallEvent.SpeechSegment>().single { it.transcript == answer }.at
+                val switches = call.actions.filter { it.value == CallAction.SwitchMode(CallMode.Direct) }
+                when (loss) {
+                    null -> assertTrue(label, switches.isEmpty())
+                    7_600L -> assertTrue(label, switches.single().at < heardAt)
+                    else -> assertTrue(label, switches.single().at > heardAt)
+                }
+                assertEquals(label, emptyList<ReceivedTurn>(), call.backend.received)
+                assertTrue(label, call.handOffs().isEmpty())
+            }
+        }
+    }
+
+    @Test fun aBareYesCanAcceptAnOfferButCannotReviveAWithdrawnRequest() {
+        for (request in listOf("add milk", "Otto, add milk. No, wait.")) {
+            val call = milkRequest(request, "yes")
+            val offered = request == "add milk"
+            assertEquals(request, if (offered) "Want me to pass that to Otto?" else null, call.questionFor(request))
+            assertTrue(request, call.transcript.any { it.speaker == Speaker.Burooj && it.text == "yes" })
+            val expected = if (offered) listOf(otto.id to request) else emptyList()
+            assertEquals(request, expected, call.handOffs().map { it.value.bot.id to it.value.text })
+            assertEquals(request, expected, call.backend.received.map { it.botId to it.text })
+        }
+    }
+
     @Test fun aLaterClauseCanWithdrawTheOriginalConsent() {
         for (answer in listOf("Yes, and add eggs. Never send my draft.", "Yes and add eggs but never send the draft",
             "Yes, and Otto, add eggs. Never send my draft.", "Yes, and add eggs. Don't send it.",
@@ -2662,9 +2740,11 @@ class LiveHandOffTimelineTest {
 
     // Opus's merge check (Codex at CallEngine.kt:1397): in push-to-talk, two hand-off results that come in while Talk is
     // held are both relayed once it is released. A relay doesn't take the speaker, so the first mustn't hold up the next.
-    private fun pushToTalkCall(locked: Boolean = true, mode: CallMode = CallMode.Live) = CallTimeline(CallEngine("call-1")).apply {
+    private fun pushToTalkCall(
+        locked: Boolean = true, mode: CallMode = CallMode.Live, recipient: CallBot = otto,
+    ) = CallTimeline(CallEngine("call-1")).apply {
         judge = FallbackJudge(chain = null)
-        at(0) { CallEvent.CallStarted(it, otto, mode, CallSettings(), roster = listOf(otto, rose), startedLocked = locked) }
+        at(0) { CallEvent.CallStarted(it, recipient, mode, CallSettings(), roster = listOf(recipient, rose), startedLocked = locked) }
         ticks(untilMs = 60_000)
     }
 
