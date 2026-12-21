@@ -166,7 +166,7 @@ class CallEngine(
             corrections.of(client) == null && corrections.waiting(botId) == null
     }
 
-    private val handsFree = HandsFreeTurns(settings, ::separateCompletedTurn, ::continueCorrection) {
+    private val handsFree = HandsFreeTurns(settings, ::separateCompletedTurn, ::continueCorrection, ::possibleWarning) {
         CorrectionRules.unfinishedNegation(it, botNames())
     }
 
@@ -305,7 +305,8 @@ class CallEngine(
     /** Hands-free: when the speech of the turn being said began, so a card knows whether it was said after its reading (T-218). */
     private var turnFrom: Long? = null
     private var windowClosedAt: Long? = null
-    private val heard = mutableListOf<String>()
+    private data class TalkPart(val text: String, val possibleWarning: Boolean)
+    private val heard = mutableListOf<TalkPart>()
 
     /** Push-to-talk: when the last speech [heard] holds ended (T-214's timings). */
     private var heardEndedAt: Long? = null
@@ -1067,8 +1068,16 @@ class CallEngine(
      */
     private fun withoutCueWords(event: CallEvent.SpeechSegment): String =
         soundedCues.filter { it.phrase.isNotBlank() && it.covers(event.startedAt) &&
-            (settings.handsFree || it.phrase == Cue.DeliveryUncertain.phrase()) }
+            it.phrase != Cue.DeliveryUncertain.phrase() }
             .fold(event.transcript) { text, cue -> CueEcho.strip(text, cue.phrase) }
+
+    // An isolated “unconfirmed” can qualify the next stretch. Mark it while the cue window
+    // is known, then suppress only a whole turn consisting of possible warning echoes.
+    private fun possibleWarning(event: CallEvent.SpeechSegment): Boolean {
+        val phrase = Cue.DeliveryUncertain.phrase()
+        return soundedCues.any { it.phrase == phrase && it.covers(event.startedAt) } &&
+            CueEcho.strip(event.transcript, phrase).isBlank()
+    }
 
     /** A hands-free call whose microphone is on: its turns are [handsFree]'s to end. */
     private val listening: Boolean get() = settings.handsFree && gateOpen
@@ -1811,13 +1820,12 @@ class CallEngine(
         val inWindow = event.startedAt >= opened - SEGMENT_HEAD_MS && (closed == null || event.startedAt < closed)
         if (!inWindow) return emptyList()
         if (split > 0 && heard.isNotEmpty()) {
-            val edited = FeltOff.withoutHead(heard.last(), split)
-            if (edited.isEmpty()) heard.removeAt(heard.lastIndex) else heard[heard.lastIndex] = edited
+            val edited = FeltOff.withoutHead(heard.last().text, split)
+            if (edited.isEmpty()) heard.removeAt(heard.lastIndex) else heard[heard.lastIndex] = heard.last().copy(text = edited)
         }
         // Talk cuts playback before opening the mic, but a warning can already be in the air.
-        val words = withoutCueWords(stretch)
-        if (words.isNotBlank()) {
-            heard += words.trim()
+        if (stretch.transcript.isNotBlank()) {
+            heard += TalkPart(stretch.transcript.trim(), possibleWarning(stretch))
             heardEndedAt = event.endedAt
         }
         return if (markAt != null) markFeltOff(markAt, spotted = spotted != null) else emptyList()
@@ -1850,7 +1858,7 @@ class CallEngine(
 
     private fun endOfTurn(at: Long): List<CallAction> {
         if (settings.handsFree || gateOpen || windowOpenedAt == null) return emptyList()
-        val text = heard.joinToString(" ").trim()
+        val text = if (heard.all { it.possibleWarning }) "" else heard.joinToString(" ") { it.text }.trim()
         val speechEndedAt = heardEndedAt
         val pressedAt = windowOpenedAt
         heard.clear()

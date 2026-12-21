@@ -46,6 +46,7 @@ internal class HandsFreeTurns(
     var settings: CallSettings,
     private val separateCompletedTurn: () -> Boolean = { false },
     private val continuation: (StopPrefix, String, Boolean) -> StopPrefix? = { _, _, _ -> null },
+    private val possibleWarning: (CallEvent.SpeechSegment) -> Boolean = { false },
     private val unfinishedNegation: (String) -> Boolean = { false },
 ) {
     /** What a rule decided: a tick to ask for, and the finished turn's text if the turn ended,
@@ -64,7 +65,7 @@ internal class HandsFreeTurns(
 
     /** Parts of an interruption used for addressing and job selection, never local commands. */
     data class StopPrefix(val botName: String?, val correctionMarker: String?)
-    private data class Words(val text: String, val prefix: StopPrefix?, val end: Long)
+    private data class Words(val text: String, val prefix: StopPrefix?, val end: Long, val possibleWarning: Boolean = false)
 
     // A bare “no wait” has no words to send. Only the very next verified stretch can complete it.
     private var split: Pair<Long, StopPrefix>? = null
@@ -317,7 +318,7 @@ internal class HandsFreeTurns(
                 unconfirmedStretchStartedAt = event.startedAt
             }
             text.isNotEmpty() -> {
-                heard += Words(text, prefix, event.endedAt)
+                heard += Words(text, prefix, event.endedAt, possibleWarning(event))
                 heardEndedAt = event.endedAt
             }
         }
@@ -517,6 +518,9 @@ internal class HandsFreeTurns(
     private fun pauseLimit(pause: Long): Long = when {
         holding -> settings.holdOnMaxMs
         settings.endOfTurn == EndOfTurnMethod.Pause -> settings.pauseMs
+        // A single recogniser segment can be just the qualifier of a longer instruction.
+        // Give it the usual continuation pause even if the turn model says it is complete.
+        pause in completePauses && heard.isNotEmpty() && heard.all { it.possibleWarning } -> continuationLimit()
         // Use the same short window while replaying a delayed interruption and when
         // its verdict beats the next stretch. "Don't" alone can invert what follows.
         pause in completePauses && separateCompletedTurn() && unfinishedNegation(pending()) ->
@@ -532,7 +536,7 @@ internal class HandsFreeTurns(
     }
 
     private fun finish(): Step {
-        val text = pending()
+        val text = if (heard.all { it.possibleWarning }) "" else pending()
         val marker = heard.firstOrNull()?.prefix?.correctionMarker
         val joinedNegation = heard.size > 1 && heard.first().end in completePauses &&
             separateCompletedTurn() && unfinishedNegation(heard.first().text)

@@ -385,6 +385,48 @@ class CuesTimelineTest {
         duringWarning("before repeating")
     }
 
+    private fun splitWarning(handsFree: Boolean, verdict: TurnModelSays, second: String) {
+        val call = if (handsFree) noReceipt() else call().apply {
+            backend.ignores("otto")
+            askOtto("set a timer")
+            ticks(untilMs = 40_000)
+            run(untilMs = 23_000)
+        }
+        val due = call.cues().single { it.value.cue == Cue.DeliveryUncertain }.at
+        call.backend.answers("otto", "OK")
+        val first = "Unconfirmed"
+        val echo = second == first
+        val next = due + if (echo) 1_200 else 1_600
+        if (handsFree) {
+            call.burooj.stretch(first, due + 160, due + 650, verdict).forEach { (at, make) -> call.at(at, make) }
+            call.burooj.stretch(second, next, next + 750).forEach { (at, make) -> call.at(at, make) }
+        } else {
+            call.at(due + 100) { CallEvent.TalkPressed(it) }
+            call.burooj.says(first, due + 160, due + 650)
+            call.burooj.says(second, next, next + 750)
+            call.at(next + 900) { CallEvent.TalkReleased(it) }
+        }
+        call.run()
+        val expected = if (echo) listOf("set a timer") else listOf("set a timer", "$first $second")
+        assertEquals(expected, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
+        assertEquals(expected, call.backend.received.map { it.text })
+        assertEquals(expected, call.transcript.filter { it.speaker == Speaker.Burooj }.map { it.text })
+        assertEquals(1, call.cueNames().count { it == Cue.DeliveryUncertain })
+    }
+
+    @Test fun `a Talk press preserves a warning word that qualifies the next segment`() =
+        splitWarning(false, TurnModelSays.Incomplete, "orders, cancel them")
+
+    @Test fun `hands-free keeps the warning qualifier across a hesitation`() =
+        splitWarning(true, TurnModelSays.Incomplete, "orders, cancel them")
+
+    @Test fun `hands-free gives a warning qualifier time even after a complete verdict`() =
+        splitWarning(true, TurnModelSays.Complete, "orders, cancel them")
+
+    @Test fun `a repeated warning alone cannot start a turn`() {
+        for (handsFree in listOf(false, true)) splitWarning(handsFree, TurnModelSays.Incomplete, "Unconfirmed")
+    }
+
     @Test
     fun `an unanswered request cannot play a warning into the open Talk microphone`() {
         for (next in listOf("", "check before noon")) {
