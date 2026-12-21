@@ -355,8 +355,18 @@ def test_a_long_memory_is_capped(tmp_path):
     (home / "memories").mkdir(parents=True)
     (home / "memories" / "MEMORY.md").write_text("\n§\n".join("x" * 900 for _ in range(10)), "utf-8")
     out = live.read_summary(home)
-    assert out["truncated"] is True and len(out["summary"]) <= live.MAX_SUMMARY_CHARS + 1
+    assert out["truncated"] is True and out["entries"] == 10
+    assert len(out["summary"]) == live.MAX_SUMMARY_CHARS == 4_000
+    assert out["summary"].endswith("…")
     assert live.read_summary(tmp_path / "none") == {"summary": "", "entries": 0, "truncated": False}
+
+
+def test_the_ellipsis_only_uses_space_when_the_summary_needs_it(tmp_path):
+    home = _memories(tmp_path)["otto"]
+    full = live.read_summary(home)
+    assert live.read_summary(home, limit=len(full["summary"])) == full
+    assert live.read_summary(home, limit=1)["summary"] == "…"
+    assert live.read_summary(home, limit=0)["summary"] == ""
 
 
 # Radio's own conversation ------------------------------------------------------------------------
@@ -439,3 +449,15 @@ def test_config_problems_keep_the_defaults():
     assert settings.persona.name == "Radio" and settings.persona.context_bots == ()
     assert len(problems) == 3
     assert live.from_config(None) == (live.Settings(), [])
+
+
+def test_nonblank_model_and_voice_names_reach_the_provider_even_if_misspelled(tmp_path):
+    settings, problems = live.from_config({"model": " unknown-model ", "voice": " unknown-voice "})
+    assert problems == []
+    fake = FakeOpenAI()
+    fake.status, fake.error = 400, {"type": "invalid_request_error"}
+    status, _, _ = _credential_call(tmp_path, fake, settings=settings)
+    session = fake.requests[0][1]["session"]
+    assert session["model"] == "unknown-model"
+    assert session["audio"]["output"]["voice"] == "unknown-voice"
+    assert status == 503

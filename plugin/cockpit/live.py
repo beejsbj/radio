@@ -185,7 +185,7 @@ def read_summary(home: Path, limit: int = MAX_SUMMARY_CHARS) -> dict[str, Any]:
     summary = "\n\n".join(sections)
     truncated = len(summary) > limit
     if truncated:
-        summary = summary[:limit].rstrip() + "…"
+        summary = summary[:limit - 1].rstrip() + "…" if limit > 0 else ""
     return {"summary": summary, "entries": count, "truncated": truncated}
 
 
