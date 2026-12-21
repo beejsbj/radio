@@ -13,7 +13,7 @@ class DeferredDeliveryWarningTest {
     private val answer = "The ferry is painted blue, with a wide yellow stripe along the side and a white roof."
 
     private fun CallTimeline.requests() = actions.mapNotNull { it.value as? CallAction.SendVoiceTurn }
-    private fun CallTimeline.tones() = actions.filter { it.value == CallAction.PlayCue(Cue.DeliveryUncertain) }
+    private fun CallTimeline.tones() = actions.filter { (it.value as? CallAction.PlayCue)?.cue == Cue.DeliveryUncertain }
 
     private fun call(
         cues: Boolean = true, style: BargeInStyle = BargeInStyle.DuckThenJudge, handsFree: Boolean = true,
@@ -70,7 +70,11 @@ class DeferredDeliveryWarningTest {
         assertEquals(listOf(otto.id, rose.id), call.backend.received.map { it.botId })
         assertEquals(listOf(answer), call.speaker.spoken.map { it.text })
         assertEquals(if (cues) 1 else 0, call.tones().size)
-        if (cues) assertTrue(call.tones().single().at in end..(end + 1_000))
+        if (cues) {
+            val tone = call.tones().single()
+            assertTrue(tone.at in end..(end + 1_000))
+            assertEquals(call.requests().first().clientTurnId, (tone.value as CallAction.PlayCue).warningFor)
+        }
         assertEquals(call.tones().size, call.events.filterIsInstance<CallEvent.CueSounding>().count { it.tone && it.sounding })
     }
 

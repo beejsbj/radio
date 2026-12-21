@@ -5,6 +5,10 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.SystemClock
+import dev.burooj.cockpitradio.backend.Backend
+import dev.burooj.cockpitradio.backend.BackendException
+import dev.burooj.cockpitradio.backend.FakeBackend
+import dev.burooj.cockpitradio.backend.SendReceipt
 import dev.burooj.cockpitradio.call.CallAction
 import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallEngine
@@ -270,6 +274,86 @@ class CuePlayerTest {
                 assertEquals(DirectNotice.Unconfirmed.label, state.noticeFor(state.lines.first()))
                 assertEquals(2, call.backend.voiceTurns.size)
             } finally {
+                proceed.countDown()
+                player.close()
+            }
+        }
+    }
+
+    @Test
+    fun aLateRefusalRetractsTheWarningWhileAnotherAnswerPlays() = lateReceipt(413, atWorker = false)
+
+    @Test
+    fun aLateRefusalRetractsTheWarningBeforeItsFirstWrite() = lateReceipt(413, atWorker = true)
+
+    @Test
+    fun aLateMissingReceiptStillWarnsOnce() = lateReceipt(503, atWorker = true)
+
+    private fun lateReceipt(status: Int, atWorker: Boolean) {
+        // Separate streams let Otto answer without a start for Rose's outstanding POST.
+        val backend = FakeBackend(
+            """{"contract":"v0","bots":[{"id":"otto","name":"Otto"},{"id":"rose","name":"Rose"}]}""",
+            null, stayOpen = true,
+        )
+        val posts = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val receipt = CountDownLatch(1)
+        val slow = object : Backend by backend {
+            override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt {
+                posts.add(botId)
+                if (botId != "rose") return backend.sendVoiceTurn(botId, transcript, clientMessageId)
+                check(receipt.await(15, TimeUnit.SECONDS))
+                throw BackendException.Http(status, "late response")
+            }
+        }
+        CallRuntimeHarness(backend = backend).use { call ->
+            RadioSettings.of(call.app).setCuesEnabled(true)
+            val state = call.start(gateway = slow).state
+            val voice = call.voice
+            val player = voice.cues
+            val ready = CountDownLatch(1)
+            val proceed = CountDownLatch(1)
+            try {
+                player.hold()
+                voice.holdPlayback = true
+                call.waitFor("both bots in the roster") { "rose" in state.value.botNames }
+                call.says("Rose, what is the forecast")
+                call.waitFor("Rose's POST") { "rose" in posts }
+                val original = state.value.lines.first()
+                ShadowSystemClock.advanceBy(Duration.ofMillis(CallEngine.TURN_START_TIMEOUT_MS - 5_000))
+                call.says("Otto, what time is it")
+                call.waitFor("Otto's POST") { backend.voiceTurns.isNotEmpty() }
+                backend.turnStarted("otto", "clock", backend.voiceTurns.single().third)
+                backend.botSays("otto", "time", "Noon.", turnId = "clock")
+                backend.turnCompleted("otto", "clock")
+                val answer = call.saidLine("Noon.")
+                call.waitFor("answer playing") { voice.playingId == answer.utteranceId }
+                assertNull(state.value.noticeFor(original))
+                player.beforePlayback = { ready.countDown(); proceed.await(5, TimeUnit.SECONDS) }
+                player.release()
+                ShadowSystemClock.advanceBy(Duration.ofMillis(5_000))
+                call.waitFor("Rose missed the start deadline") {
+                    state.value.noticeFor(original) == DirectNotice.Unconfirmed.label
+                }
+                assertEquals(CallPhase.Speaking, state.value.phase)
+                assertEquals("warning is deferred", 1L, ready.count)
+                if (atWorker) {
+                    voice.finish(answer.utteranceId)
+                    assertTrue("warning reached the worker", ready.await(3, TimeUnit.SECONDS))
+                }
+                receipt.countDown()
+                val notice = if (status == 413) DirectNotice.NotSent else DirectNotice.ReceiptMissing
+                call.waitFor("late HTTP result on Rose's row") { state.value.noticeFor(original) == notice.label }
+                if (!atWorker) voice.finish(answer.utteranceId)
+                proceed.countDown()
+                call.waitFor("the reply ended") { state.value.phase == CallPhase.Listening }
+                if (atWorker) call.waitFor("track released") { shadowOf(audio).lastAbandonedAudioFocusRequest != null }
+                player.awaitIdle(4_000)
+                assertEquals(if (status == 413) 0 else 1, player.started.get())
+                assertEquals(notice.label, state.value.noticeFor(state.value.lines.first()))
+                assertEquals(listOf("Noon."), voice.said.map { it.text })
+                assertEquals(listOf("rose", "otto"), posts.toList())
+            } finally {
+                receipt.countDown()
                 proceed.countDown()
                 player.close()
             }

@@ -605,7 +605,13 @@ class CallRuntime(
     private fun playCue(action: CallAction.PlayCue, receivedNs: Long, permit: CuePermit? = cuePermit) {
         val key = CueCatalog.key(action.cue, action.bot?.id)
         cuePhrases[key] = action.cue.phrase(action.bot?.name)
-        voice.cues.play(key, key, receivedNs, permit ?: return)
+        val id = action.warningFor
+        voice.cues.play(key, key, receivedNs, permit ?: return) {
+            id == null || when (_state.value.directNotices[id]) {
+                DirectNotice.Unconfirmed, DirectNotice.ReceiptMissing -> true
+                else -> false
+            }
+        }
     }
 
     /** Whether a phone call holds this call now: set at once, ahead of the serial queue, so a test can see it. */
@@ -778,7 +784,7 @@ class CallRuntime(
             is CallAction.AppendTranscript -> {
                 val answered = action.line.turnId?.takeIf { action.line.speaker is Speaker.Bot }
                 if (answered != null && answered == directTurn) trackDirect(null)
-                _state.update {
+                updateDelivery {
                     it.copy(lines = it.lines + action.line,
                         directNotices = if (answered == null) it.directNotices else it.directNotices - answered)
                 }
@@ -789,7 +795,7 @@ class CallRuntime(
                 waitingDirect.remove(action.clientTurnId)
                 if (action.clientTurnId == directTurn) trackDirect(null)
                 Log.i(TAG, takeBackLog(action))
-                _state.update { takenBack(it, action) }
+                updateDelivery { takenBack(it, action) }
             }
             // T-301's route stops only that turn. Asked once: a 404, 503 or 501 is logged, never retried.
             // What the stop did goes back to the engine: a correction says so, and waits on it (T-313).
@@ -964,9 +970,15 @@ class CallRuntime(
         }
     }
 
+    // The player checks this row under the same lock just before its first write.
+    // A refusal, answer or take-back that wins the lock cancels only that request's warning.
+    private fun updateDelivery(change: (CallUiState) -> CallUiState) {
+        synchronized(voice.cues) { _state.update(change) }
+    }
+
     private fun showDirectNotice(client: String, notice: DirectNotice) {
         if (dryRun) return
-        _state.update { state ->
+        updateDelivery { state ->
             // A reply or take-back can beat the HTTP response. Match only the original row.
             if (state.lines.none { it.directRequestId == client } ||
                 state.lines.any { it.speaker is Speaker.Bot && it.turnId == client }) state

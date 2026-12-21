@@ -285,7 +285,7 @@ class CallEngine(
     private val readyReplies = ArrayDeque<String>()
 
     // The row is updated at the deadline. Only its sound waits for a busy speaker.
-    private val deferredNotices = ArrayDeque<Cue>()
+    private val deferredNotices = ArrayDeque<CallAction.PlayCue>()
     private var lastSegmentEnd = Long.MIN_VALUE
     /** Recheck the same quiet break for a warning still waiting on the serial cue player. */
     var deliveryWindowOpen = false
@@ -1047,7 +1047,7 @@ class CallEngine(
             return prompts
         deliveryWindowOpen = true
         if (deferredNotices.isEmpty()) return prompts
-        val notices = deferredNotices.flatMap { cue(it) }
+        val notices = deferredNotices.toList()
         deferredNotices.clear()
         return notices
     }
@@ -3471,9 +3471,11 @@ class CallEngine(
         // Talk can already be recording when the deadline fires. Keep the notice on its row
         // without playing into that microphone, over another reply or over a locked card.
         if (settings.cues && !offline && !quiet && !talking() && !cards.activePrompt && !holdCue) {
-            val notice = if (result == MissingResult.Unconfirmed) Cue.DeliveryUncertain else Cue.NoSignal
+            val notice = if (result == MissingResult.Unconfirmed)
+                CallAction.PlayCue(Cue.DeliveryUncertain, warningFor = client)
+            else CallAction.PlayCue(Cue.NoSignal)
             if (speaking || waitingForSpeech(at)) deferredNotices.addLast(notice)
-            else actions += cue(notice)
+            else actions += notice
         }
         return actions + nextHandOff(at, to)
     }
