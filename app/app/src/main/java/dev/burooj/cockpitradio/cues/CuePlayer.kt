@@ -68,7 +68,7 @@ class CuePlayer(
     @Volatile private var held = false
 
     private class Request(val key: String, val label: String, val eventNs: Long, val generation: Int,
-        val permit: CuePermit, val stillNeeded: () -> Boolean)
+        val permit: CuePermit, val waitForQuiet: Boolean, val stillNeeded: () -> Boolean)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val requests = Channel<Request>(capacity = QUEUE_SIZE)
@@ -118,7 +118,8 @@ class CuePlayer(
     fun play(key: String, label: String, eventNs: Long) = play(key, label, eventNs, CuePermit())
 
     @Synchronized internal fun play(
-        key: String, label: String, eventNs: Long, permit: CuePermit, stillNeeded: () -> Boolean = { true },
+        key: String, label: String, eventNs: Long, permit: CuePermit,
+        waitForQuiet: Boolean = false, stillNeeded: () -> Boolean = { true },
     ) {
         if (!stillNeeded()) return
         if (held) {
@@ -130,7 +131,9 @@ class CuePlayer(
             return
         }
         // Keep the existing limit of one in playback plus the bounded queue.
-        if (pending.get() + parked.size <= QUEUE_SIZE) enqueue(Request(key, label, eventNs, generation, permit, stillNeeded))
+        if (pending.get() + parked.size <= QUEUE_SIZE) {
+            enqueue(Request(key, label, eventNs, generation, permit, waitForQuiet || key == warning.first, stillNeeded))
+        }
     }
 
     private fun enqueue(request: Request): Boolean {
@@ -218,7 +221,7 @@ class CuePlayer(
             synchronized(request.permit) {
                 synchronized(this) {
                     if (generation != mine || held || request.permit.revoked || !request.stillNeeded()) return
-                    if (request.key == warning.first && !quiet) {
+                    if (request.waitForQuiet && !quiet) {
                         parked.addLast(request)
                         return
                     }

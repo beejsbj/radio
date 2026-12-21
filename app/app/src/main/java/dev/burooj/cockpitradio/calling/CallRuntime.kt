@@ -613,9 +613,10 @@ class CallRuntime(
         val key = CueCatalog.key(action.cue, action.bot?.id)
         cuePhrases[key] = action.cue.phrase(action.bot?.name)
         val id = action.warningFor
-        voice.cues.play(key, key, receivedNs, permit ?: return) {
+        voice.cues.play(key, key, receivedNs, permit ?: return, waitForQuiet = id != null) {
             id == null || when (_state.value.directNotices[id]) {
-                DirectNotice.Unconfirmed, DirectNotice.ReceiptMissing -> true
+                DirectNotice.Unconfirmed, DirectNotice.ReceiptMissing -> action.cue == Cue.DeliveryUncertain
+                DirectNotice.NotSent, DirectNotice.NoAnswer -> action.cue == Cue.NoSignal
                 else -> false
             }
         }

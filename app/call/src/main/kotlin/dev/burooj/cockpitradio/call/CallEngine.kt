@@ -3547,7 +3547,7 @@ class CallEngine(
         if (settings.cues && !offline && !quiet && !talking() && !cards.activePrompt && !holdCue) {
             val notice = if (result == MissingResult.Unconfirmed)
                 CallAction.PlayCue(Cue.DeliveryUncertain, warningFor = client)
-            else CallAction.PlayCue(Cue.NoSignal)
+            else CallAction.PlayCue(Cue.NoSignal, warningFor = client)
             if (speaking || waitingForSpeech(at)) deferredNotices.addLast(notice)
             else actions += notice
         }

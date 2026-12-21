@@ -40,6 +40,9 @@ class DeferredNetworkCueConditionTest {
             val cue = call.events.filterIsInstance<CallEvent.CueSounding>()
                 .single { it.sounding && it.phrase == Cue.NoSignal.phrase() }
             val case = "refusal=$refusal, No signal at ${cue.at}, speech at ${end + 200}"
+            val first = call.actions.mapNotNull { it.value as? CallAction.SendVoiceTurn }.first()
+            val refusalCue = call.actions.mapNotNull { it.value as? CallAction.PlayCue }.single { it.cue == Cue.NoSignal }
+            assertEquals(case, first.clientTurnId, refusalCue.warningFor)
             assertEquals(case, listOf(otto.id, rose.id, rose.id), call.backend.received.map { it.botId })
             assertEquals(case, words, call.backend.received.last().text)
             assertEquals(case, words, call.transcript.last { it.speaker == Speaker.Burooj }.text)

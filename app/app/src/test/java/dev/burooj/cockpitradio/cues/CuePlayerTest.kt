@@ -505,6 +505,111 @@ class CuePlayerTest {
         }
     }
 
+    private fun CallRuntimeHarness.cacheNoSignal(): String {
+        val radio = RadioSettings.of(app)
+        radio.setCuesEnabled(true)
+        val key = CueCatalog.key(Cue.NoSignal)
+        val spec = CueCatalog.Spec(key, Cue.NoSignal.phrase())
+        // Use the normal cache loader, including any refresh after a bot switch.
+        CueLibrary.cache(app).file(spec, CueLibrary.ENGINE, radio.cueVoice.value).apply {
+            checkNotNull(parentFile).mkdirs()
+            writeBytes(Wav.encode(Clip(48_000, ShortArray(4_800) { (if (it % 96 < 48) 800 else -800).toShort() })))
+        }
+        return key
+    }
+
+    @Test fun aRefusedRequestWaitsForQuietAfterNoSignalReachesTheWorker() {
+        val backend = FakeBackend(
+            """{"contract":"v0","bots":[{"id":"otto","name":"Otto"},{"id":"rose","name":"Rose"}]}""",
+            null, stayOpen = true,
+        )
+        val attempts = AtomicInteger()
+        val refuse = CountDownLatch(1)
+        val gateway = object : Backend by backend {
+            override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt {
+                if (botId != "otto") return backend.sendVoiceTurn(botId, transcript, clientMessageId)
+                attempts.incrementAndGet()
+                check(refuse.await(15, TimeUnit.SECONDS))
+                throw BackendException.Http(413, "refused")
+            }
+        }
+        CallRuntimeHarness(backend = backend).use { call ->
+            val key = call.cacheNoSignal()
+            val origin = SystemClock.elapsedRealtime()
+            val state = call.start(gateway = gateway).state
+            val voice = call.voice
+            val player = voice.cues
+            val built = CountDownLatch(1)
+            val proceed = CountDownLatch(1)
+            val labels = java.util.concurrent.CopyOnWriteArrayList<String>()
+            try {
+                voice.holdPlayback = true
+                call.waitFor("roster and signal clip") { "rose" in state.value.botNames && player.has(key) }
+                call.says("Otto, what is the forecast")
+                call.waitFor("Otto's POST") { attempts.get() == 1 }
+                val original = state.value.lines.first()
+                call.says("Rose, what time is it")
+                call.waitFor("Rose's POST") { backend.voiceTurns.size == 1 }
+                backend.turnStarted("rose", "clock", backend.voiceTurns.single().third)
+                backend.botSays("rose", "time", "Noon.", turnId = "clock")
+                backend.turnCompleted("rose", "clock")
+                val answer = call.saidLine("Noon.")
+                call.waitFor("Rose playing") { voice.playingId == answer.utteranceId && state.value.phase == CallPhase.Speaking }
+                player.onSounding = { on, label -> if (on) labels.add(label) }
+                player.beforePlayback = { built.countDown(); proceed.await(5, TimeUnit.SECONDS) }
+                refuse.countDown()
+                call.waitFor("Otto refused before starting") { state.value.noticeFor(original) == DirectNotice.NotSent.label }
+                assertEquals(1L, built.count)
+                voice.finish(answer.utteranceId)
+                assertTrue("deferred refusal reached the worker", built.await(3, TimeUnit.SECONDS))
+                val at = SystemClock.elapsedRealtime() - origin
+                voice.heard.onSpeechStarted(at)
+                assertNull(shadowOf(audio).lastAbandonedAudioFocusRequest)
+                proceed.countDown()
+                call.waitFor("first track released") { shadowOf(audio).lastAbandonedAudioFocusRequest != null }
+                player.awaitIdle(4_000)
+                assertEquals("No signal played over the caller", 0, player.started.get())
+                ShadowSystemClock.advanceBy(Duration.ofMillis(600))
+                voice.heard.onSegment(at, at + 500, "")
+                voice.heard.onTurnModel(at + 500, 0.99f)
+                call.waitFor("refusal after quiet") { player.started.get() > 0 }
+                player.awaitIdle(4_000)
+                assertEquals(listOf(key), labels.toList())
+                assertEquals(1, player.started.get())
+                assertEquals(DirectNotice.NotSent.label, state.value.noticeFor(original))
+                assertEquals(1, attempts.get())
+                assertEquals(listOf("rose"), backend.voiceTurns.map { it.first })
+            } finally {
+                refuse.countDown()
+                proceed.countDown()
+                player.close()
+            }
+        }
+    }
+
+    @Test fun aConnectionLossStillPlaysNoSignalWithTheDeliveryWindowClosed() {
+        assumeTrue(BuildConfig.DEBUG)
+        CallRuntimeHarness().use { call ->
+            val key = call.cacheNoSignal()
+            val runtime = call.start()
+            val player = call.voice.cues
+            try {
+                call.waitFor("signal clip loaded") { player.has(key) }
+                ShadowSystemClock.advanceBy(Duration.ofMillis(1_000))
+                call.voice.heard.onSpeechStarted(1_000)
+                // The debug script runs the real Connectivity(online = false) rule. No request owns it.
+                runtime.fireDebugCue("no_signal", CallBot("rose", "Rose"), System.nanoTime())
+                call.waitFor("connection cue during the stretch") { player.started.get() > 0 }
+                player.awaitIdle(4_000)
+                assertEquals(1, player.started.get())
+                assertTrue(runtime.state.value.directNotices.isEmpty())
+                assertTrue(call.backend.voiceTurns.isEmpty())
+            } finally {
+                player.close()
+            }
+        }
+    }
+
     @Test
     fun aLateRefusalRetractsTheWarningWhileAnotherAnswerPlays() = lateReceipt(413, atWorker = false)
 

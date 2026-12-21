@@ -157,8 +157,8 @@ sealed interface CallAction {
 
     /**
      * Play a prepared cue (T-219). [bot] is set only for [Cue.Switching].
-     * [warningFor] identifies a Direct request so a late refusal can cancel its pending
-     * warning. No request text travels with the cue. The cues switch controls both kinds.
+     * [warningFor] identifies a Direct request whose notice must still apply at playback.
+     * Both kinds wait for quiet. A connectivity cue has no request. No request text travels here.
      */
     data class PlayCue(val cue: Cue, val bot: CallBot? = null, val warningFor: String? = null) : CallAction
     /** Yield the floor even if an earlier cue has yet to start on the audio worker. */
