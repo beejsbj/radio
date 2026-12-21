@@ -184,7 +184,7 @@ class CallRuntime(
     },
     /** The phone was locked when the call started (T-218): it answers no approval or question by voice. Unknown is locked. */
     val startedLocked: Boolean = true,
-    /** Whether the phone is locked, or its screen dark, now: a spoken answer is sent only when it isn't (T-218). */
+    /** The lock check at answer time. Only an approval denial on a call started unlocked can pass while locked. */
     private val lockedNow: () -> Boolean = { CallService.phoneLocked(context) },
     /** Makes the call's audio front around the runtime's own listener. Null, always outside tests: the real
      *  [VoiceFront]. Tests give a stand-in ([CallVoice]), so a whole runtime runs with no native speech library, and
@@ -1199,9 +1199,8 @@ class CallRuntime(
                 protectDirect = ownVoice && settings.handsFree)
 
         /**
-         * Whether a spoken answer may be sent now (T-218): never from a call started on a locked phone, nor while the
-         * phone is locked or its screen dark ([lockedNow]), whenever the call started, unless it only [denies] an
-         * approval: a deny is safe whoever says it (T-345 item 3, Burooj's call).
+         * A locked start rules out all spoken card answers. A later lock or dark screen ([lockedNow]) still
+         * allows an approval denial (T-345 item 3). Denial closes the card, even if the word was unintended.
          */
         fun mayAnswerByVoice(startedLocked: Boolean, lockedNow: Boolean, denies: Boolean = false): Boolean =
             !startedLocked && (denies || !lockedNow)
