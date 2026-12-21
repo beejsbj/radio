@@ -695,8 +695,15 @@ class CallEngine(
     private var playingReport: DirectReport? = null
     private var playingJob: Pair<String, SentTurn>? = null
     private var playingWarning: JobKey? = null
+    // A request to synthesize is not audio. Only a matching first frame can leave an echo.
+    private var directAudioStarted = false
+    private var lastReplyEnd: Long? = null
+    private fun inReplyTail(at: Long) = lastReplyEnd?.let { at - it in 0..ECHO_TAIL_MS } == true
+
     private var playing: String? = null
         set(value) {
+            if (directAudioStarted) lastReplyEnd = now
+            directAudioStarted = false
             playingJob = null
             // Keep a warning's job only for speech that overlapped it, even if
             // recognition finishes after a cut. Its repeat guard is independent.
@@ -774,6 +781,10 @@ class CallEngine(
 
     /** The live voice's audio is playing. */
     private var liveSpeaking = false
+        set(value) {
+            if (field && !value) lastReplyEnd = now
+            field = value
+        }
 
     /** When the live voice last finished a reply: a turn queued behind it waits from here, not from when it was sent. */
     private var liveQuietSince = 0L
@@ -985,7 +996,10 @@ class CallEngine(
                 // whether it comes before that stretch's segment or after it.
                 gate?.othersHit(event.at, speechStartedAt) == true -> emptyList()
                 event.keyword == Keyword.ThatFeltOff -> spottedFeltOff(event.at)
-                listening -> apply(event.at, handsFree.keyword(event.at, event.keyword, replyPlaying = speaking, cueSince = cueWindowStart(event.at)))
+                // A lagging hit has no speaker verdict. Do not let it release or hold older words.
+                // A real follow-up still gets its transcript and voice check, and Talk still works.
+                listening -> apply(event.at, handsFree.keyword(event.at, event.keyword,
+                    replyPlaying = speaking || inReplyTail(event.at), cueSince = cueWindowStart(event.at)))
                 else -> emptyList()
             }
             // T-211's timeouts, and in a hands-free call the pause that may have run out.
@@ -3595,6 +3609,7 @@ class CallEngine(
             asides.playback(event)
             cards.reportPlayback(event)
             if (event.state == PlaybackState.Started) {
+                directAudioStarted = true
                 reading = cards.startedReading(event.utteranceId)
                 if (event.utteranceId in unreadJobs) startedReading = event.utteranceId
                 question?.asked = false
@@ -3749,7 +3764,7 @@ class CallEngine(
         /** The longest a cue is taken to sound without reporting its end (the longest is about 2 s). */
         const val CUE_MAX_MS = 4_000L
 
-        /** How long after a cue the recogniser may still be hearing it (the speech detector's start, the spotter's lag). */
+        /** How long after a cue or reply the recogniser may still hear it (speech detection and spotter lag). */
         const val ECHO_TAIL_MS = 600L
         const val RECENT_CUES = 4
 
