@@ -116,9 +116,11 @@ sealed interface CallAction {
     /**
      * Live mode (T-225): an exchange with the live voice, [lines] (Burooj's turn, then what the live voice said),
      * is kept in Radio's own conversation, never a bot's: the live voice is Radio, the app. [exchangeId] makes a
-     * retry the same append.
+     * retry the same append. Only an admitted conversation can opt in to one transient retry.
      */
-    data class KeepLiveExchange(val exchangeId: String, val lines: List<TranscriptLine>) : CallAction
+    data class KeepLiveExchange(
+        val exchangeId: String, val lines: List<TranscriptLine>, val retryEligible: Boolean = false,
+    ) : CallAction
     data class PassContextToLiveVoice(
         val text: String, val spoken: Boolean, val relayTurnId: String? = null, val pendingResult: PendingLiveResult? = null,
     ) : CallAction

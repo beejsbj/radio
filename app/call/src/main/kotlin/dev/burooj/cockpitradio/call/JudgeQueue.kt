@@ -40,6 +40,8 @@ internal class JudgeQueue {
         val correctionText: String = text,
         /** When Talk opened or the first words began. Recognition and the verdict may arrive much later. */
         val spokenFrom: Long? = null,
+        /** Live history only. A completed Talk press cannot authorize a different recipient after a wait. */
+        val talkRecipient: CallBot? = null,
     ) {
         /** A proven result outlives the reply only while a name can still claim its correction. */
         var finishedTarget: FinishedTarget? = null

@@ -421,7 +421,7 @@ class LiveSessionEngineTest {
         assertEquals("the cut turn and the one behind it go to the bot", listOf("How are you?", "What time is it?"), sentToBot)
     }
 
-    private fun finishEmptyWithSecondWaiting(expectedDirect: List<String>) {
+    private fun finishEmptyWithSecondWaiting(expectedDirect: List<String>, expectedHistory: List<List<String>> = emptyList()) {
         says("How are you?")
         now += 300 // EndOfTurn
         // If the session releases the next turn, answer it. The engine used to file this
@@ -432,7 +432,8 @@ class LiveSessionEngineTest {
         if (player.writes > 0) relay(2) // its words and stop
         handle(CallEvent.Tick(now + CallEngine.LIVE_REPLY_TIMEOUT_MS + 1))
 
-        assertEquals("no answer credited to the wrong turn", emptyList<List<String>>(), exchanges)
+        assertTrue("no answer credited to the wrong turn", answers.isEmpty())
+        assertEquals(expectedHistory, exchanges)
         assertEquals(expectedDirect, sentToBot)
         assertEquals(0, jobs.size)
     }
@@ -475,7 +476,8 @@ class LiveSessionEngineTest {
     }
 
     @Test fun emptyToolContinuationWithoutPreambleTransfersOnlyTheOrdinaryTurn() {
-        says("what's on my calendar")
+        val question = "what's on my calendar"
+        says(question)
         provider.takeTurn()
         provider.send("""{"type":"response.function_call_arguments.done","call_id":"c1","name":"calendar","arguments":"{}"}""")
         provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
@@ -483,7 +485,7 @@ class LiveSessionEngineTest {
         provider.expect(listOf(LiveProtocol.toolOutput("c1", "{}"), LiveProtocol.reply()))
         session.toolResult(readId, "{}")
         provider.takeTurn()
-        finishEmptyWithSecondWaiting(listOf("How are you?"))
+        finishEmptyWithSecondWaiting(listOf("How are you?"), expectedHistory = listOf(listOf(question)))
     }
 
     @Test fun aDeletedWaitingResultNeverReachesTheSocket() = waitingResult(deletedBy = "otto")
@@ -836,9 +838,11 @@ class LiveSessionEngineTest {
         relay(if (preamble) 2 else 1)
         assertEquals(listOf("How are you?"), sentToBot)
         assertEquals(1, cues.count { it == Cue.RepeatRequest })
-        assertTrue(jobs.isEmpty() && answers.isEmpty() && exchanges.isEmpty())
+        assertTrue(jobs.isEmpty() && answers.isEmpty())
+        assertEquals(listOf(listOf(question)), exchanges)
         says(question) // A fresh Direct request is still his to make.
         assertEquals(listOf("How are you?", question), sentToBot)
+        assertEquals(listOf(listOf(question)), exchanges)
     }
 
     @Test fun `a dropped tool preamble neither answers nor authorizes a calendar request`() {
