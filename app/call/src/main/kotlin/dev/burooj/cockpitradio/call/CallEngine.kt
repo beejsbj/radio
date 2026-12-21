@@ -1080,12 +1080,11 @@ class CallEngine(
         if (soundedCues.none { it.covers(event.startedAt) }) return false
         val clips = soundedCues.filter { it.startedAt <= event.endedAt && it.windowEnd() >= event.startedAt }
         if (clips.none { it.phrase == warning }) return false
-        // The player can run several clips together without the microphone hearing a pause.
-        // Match whole clips in playback order, never a prefix or a bag of familiar words.
+        // The recognizer can omit any clip, including the warning. Match a nonempty
+        // sequence of whole clips in playback order, never just a prefix of the speech.
         fun words(text: String) = CUE_WORD.findAll(text.lowercase()).map { it.value }.toList()
         val heard = words(event.transcript)
         var offset = 0
-        var matchedWarning = false
         for (cue in clips) {
             val clip = words(cue.phrase)
             if (clip.isEmpty()) continue
@@ -1094,10 +1093,9 @@ class CallEngine(
                 val end = offset + clip.size
                 if (end > heard.size || heard.subList(offset, end) != clip) break
                 offset = end
-                if (cue.phrase == warning) matchedWarning = true
             } while (cue.phrase == warning)
         }
-        return matchedWarning && offset == heard.size
+        return offset > 0 && offset == heard.size
     }
 
     /** A hands-free call whose microphone is on: its turns are [handsFree]'s to end. */

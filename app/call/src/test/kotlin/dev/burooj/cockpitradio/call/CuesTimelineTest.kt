@@ -496,7 +496,9 @@ class CuesTimelineTest {
         assertEquals(listOf("Unconfirmed."), afterAdjacentClips("Unconfirmed.", 1_700).backend.received.map { it.text })
     }
 
-    private fun warningOverReply(style: BargeInStyle, words: String) =
+    private fun warningOverReply(
+        style: BargeInStyle, words: String, clips: List<Cue> = listOf(Cue.DeliveryUncertain, Cue.NoSignal),
+    ) =
         call(settings = CallSettings(handsFree = true, bargeIn = style)).apply {
             judge = FallbackJudge(null)
             burooj.handsFree = true
@@ -504,7 +506,8 @@ class CuesTimelineTest {
             backend.answers("otto", answer)
             burooj.says("check Wednesday", 1_000, 2_500)
             // Report two queued clips over the reply. The second starts after speech detection.
-            for ((start, cue) in listOf(5_800L to Cue.DeliveryUncertain, 6_650L to Cue.NoSignal)) {
+            clips.forEachIndexed { index, cue ->
+                val start = 5_800L + index * 850L
                 at(start) { CallEvent.CueSounding(it, true, cue.phrase()) }
                 at(start + 800) { CallEvent.CueSounding(it, false, cue.phrase()) }
             }
@@ -515,13 +518,24 @@ class CuesTimelineTest {
             assertEquals(6_000L to true, speaker.volume.first())
         }
 
-    @Test fun `a joined warning and signal cue cannot cut a newer reply or go to the judge`() {
-        for (style in listOf(BargeInStyle.StopAtOnce, BargeInStyle.DuckThenJudge)) {
-            val call = warningOverReply(style, "Unconfirmed. No signal.")
-            assertTrue(call.speaker.stoppedAt.isEmpty())
-            assertEquals(listOf("check Wednesday"), call.backend.received.map { it.text })
-            assertEquals(listOf(true, false), call.speaker.volume.map { it.second })
-            assertTrue(call.actions.none { (it.value as? CallAction.AskJudge)?.question is JudgeQuestion.Interruption })
+    @Test fun `a joined warning and another cue cannot cut a newer reply or go to the judge`() {
+        fun checkPlayback(clips: List<Cue>, heard: String) {
+            for (style in listOf(BargeInStyle.StopAtOnce, BargeInStyle.DuckThenJudge)) {
+                val call = warningOverReply(style, heard, clips)
+                val case = "$style heard $heard during $clips"
+                assertTrue(case, call.speaker.stoppedAt.isEmpty())
+                assertEquals(case, listOf("check Wednesday"), call.backend.received.map { it.text })
+                assertEquals(case, listOf(true, false), call.speaker.volume.map { it.second })
+                assertTrue(case, call.actions.none { (it.value as? CallAction.AskJudge)?.question is JudgeQuestion.Interruption })
+            }
+        }
+        // Check both playback orders, with either clip omitted or both recognized.
+        for (other in Cue.entries) {
+            val pair = listOf(Cue.DeliveryUncertain, other)
+            for (clips in listOf(pair, pair.reversed())) {
+                val words = clips.map { it.phrase() }
+                for (heard in (words + words.joinToString(" ")).distinct()) checkPlayback(clips, heard)
+            }
         }
     }
 
