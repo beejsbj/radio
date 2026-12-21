@@ -132,6 +132,21 @@ class FeedbackCodecTest {
         assertEquals(FeedbackCodec.encode(markerT310.copy(transcript = emptyList())), server.takeRequest().body!!.utf8())
     }
 
+    @Test fun aPluginThatAcceptsWordsButRefusesRadioKeepsTheMarkWithoutASecondUpload() = runTest {
+        answer(modern)
+        server.enqueue(MockResponse.Builder().code(400).body("""{"error":"bad_request"}""").build())
+        val live = markerT310.copy(about = markerT310.about!!.copy(mode = "live"), transcript = listOf(
+            FeedbackRecord.Marker.Line(41_900, "burooj", null, "Synthetic question."),
+            FeedbackRecord.Marker.Line(42_920, "radio", null, "Synthetic reply."),
+        ))
+        var receipts = 0
+        assertEquals(FeedbackWords.UNAVAILABLE, FeedbackWords.attach(backend, live) { receipts++ })
+        assertEquals(1, receipts)
+        assertEquals(2, server.requestCount)
+        assertEquals(FeedbackCodec.encode(live.copy(transcript = emptyList())), server.takeRequest().body!!.utf8())
+        sameJson("feedback-words-live.json", server.takeRequest().body!!.utf8())
+    }
+
     @Test fun onlyExplicitWordsUseTheSecondRouteForTheSameMarker() = runTest {
         answer(modern)
         answer(receipt.dropLast(1) + ""","words_attached":true}""")

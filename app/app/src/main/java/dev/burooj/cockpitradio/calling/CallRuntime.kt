@@ -848,7 +848,7 @@ class CallRuntime(
                 val connected = { feedbackConnection.permits(action.requestedAt) }
                 val checked = if (connected()) action else action.copy(allowed = false)
                 val words = feedbackWords.request(checked, now(), _state.value.botId, _state.value.lines) {
-                    live?.currentWords()?.let { TranscriptLine(it.readyAt, Speaker.Hermes, it.text, it.turnId) }
+                    live?.currentWords()?.let { TranscriptLine(it.readyAt, Speaker.Radio, it.text, it.turnId) }
                 }
                 receiptJob?.cancel()
                 val message = if (words == null) FeedbackWords.UNAVAILABLE else "Checking whether words can be attached…"
@@ -1145,7 +1145,7 @@ class CallRuntime(
         fun liveLines(lines: List<TranscriptLine>): List<LiveLine> = lines.mapNotNull { line ->
             when (line.speaker) {
                 Speaker.Burooj -> LiveLine(LiveSpeaker.Burooj, line.text)
-                Speaker.Hermes -> LiveLine(LiveSpeaker.LiveVoice, line.text)
+                Speaker.Radio -> LiveLine(LiveSpeaker.LiveVoice, line.text)
                 is Speaker.Bot -> null
             }
         }

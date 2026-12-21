@@ -124,8 +124,8 @@ class LiveProtocolTest {
         val lines = CallRuntime.liveLines(
             listOf(
                 TranscriptLine(1, Speaker.Burooj, "hi there"),
-                TranscriptLine(2, Speaker.Bot("otto"), "a relayed line"),
-                TranscriptLine(3, Speaker.Hermes, "hello"),
+                TranscriptLine(2, Speaker.Bot("hermes"), "a relayed line"),
+                TranscriptLine(3, Speaker.Radio, "hello"),
             ),
         )
         assertEquals(listOf(LiveSpeaker.Burooj, LiveSpeaker.LiveVoice), lines.map { it.speaker })

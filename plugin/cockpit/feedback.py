@@ -60,7 +60,7 @@ logger = logging.getLogger(__name__)
 
 KINDS = ("tap", "marker", "timings")
 FELT = ("good", "off")
-SPEAKERS = ("burooj", "bot", "hermes")
+SPEAKERS = ("burooj", "bot", "radio")
 OUTCOMES = ("spoken", "unspoken", "no_answer", "call_ended")
 # T-310: what a turn's wait may say, and a marker's moment.
 WAIT_FROM = ("speech_end", "turn_end")
@@ -235,6 +235,11 @@ def _settings(value: Any) -> dict[str, Any]:
     return kept
 
 
+def _speaker(value: Any) -> Any:
+    # Older phones and stored marks called the Live speaker "hermes". Bot ids are independent.
+    return "radio" if value == "hermes" else value
+
+
 def _transcript(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list) or len(value) > MAX_LINES:
         raise _bad(f"transcript must be a list of at most {MAX_LINES} lines.")
@@ -243,18 +248,19 @@ def _transcript(value: Any) -> list[dict[str, Any]]:
         if not isinstance(line, dict):
             raise _bad("each transcript line must be an object.")
         _only(line, {"at_ms", "speaker", "bot", "text"}, "a transcript line")
-        if line.get("speaker") not in SPEAKERS:
+        speaker = _speaker(line.get("speaker"))
+        if speaker not in SPEAKERS:
             raise _bad(f"a transcript line's speaker must be one of {', '.join(SPEAKERS)}.")
         text = line.get("text")
         if not isinstance(text, str) or not text.strip() or len(text) > MAX_LINE_CHARS:
             raise _bad(f"a transcript line's text must be 1-{MAX_LINE_CHARS} characters.")
         bot = line.get("bot")
-        if line["speaker"] == "bot":
+        if speaker == "bot":
             _id(bot, "a bot line's bot")
         elif bot is not None:
             raise _bad("only a bot line names a bot.")
         lines.append({"at_ms": _int(line.get("at_ms"), "a transcript line's at_ms"),
-                      "speaker": line["speaker"], "bot": bot, "text": text})
+                      "speaker": speaker, "bot": bot, "text": text})
     return lines
 
 
@@ -576,6 +582,11 @@ class FeedbackStore:
             stored = None
         if not isinstance(stored, dict):
             raise Refused("internal_error", "The stored record could not be read to check this request.", 500)
+        # Compare a retry in today's vocabulary without rewriting the original attachment.
+        if isinstance(stored.get("transcript"), list):
+            for line in stored["transcript"]:
+                if isinstance(line, dict) and "speaker" in line:
+                    line["speaker"] = _speaker(line["speaker"])
         return stored
 
     def _same_record(self, path: Path, record: dict[str, Any], device_id: str) -> None:
@@ -661,7 +672,7 @@ class FeedbackStore:
             if len(lines) == 2:
                 reply = lines[1]
                 live = stored.get("mode") == "live"
-                if (reply["at_ms"] < lines[0]["at_ms"] or reply["speaker"] != ("hermes" if live else "bot")
+                if (reply["at_ms"] < lines[0]["at_ms"] or reply["speaker"] != ("radio" if live else "bot")
                         or (not live and reply["bot"] != stored["bot"])):
                     raise _bad("The reply must match the marked conversation.")
             stored["transcript"] = lines

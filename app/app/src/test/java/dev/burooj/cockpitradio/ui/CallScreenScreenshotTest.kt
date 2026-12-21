@@ -24,7 +24,7 @@ import java.io.File
 
 /**
  * T-289: the call screen at four moments of a call, light and dark: push-to-talk while Burooj talks, hands-free
- * while the bot speaks, held by a phone call, and live mode while Hermes relays the bot. Synthetic bots and lines
+ * while the bot speaks, held by a phone call, and live mode while Radio relays the bot. Synthetic bots and lines
  * only (T-274). Saved under build/screenshots/T-289/, committed under docs/proof/T-289/.
  *
  * T-294 adds landscape (a car mount, 800 by 360 dp and 640 by 360 dp) and the two moments the face used to fold
@@ -98,14 +98,14 @@ class CallScreenScreenshotTest {
             compose.onNodeWithText("End call").assertIsDisplayed()
         }
 
-    @Test fun `live mode, Hermes relaying the bot`() =
+    @Test fun `live mode, Radio relaying the bot`() =
         shoot(
             "live",
             state(
                 CallPhase.Speaking, handsFree = true, gateOpen = true, mode = CallMode.Live,
                 lines = listOf(
                     TranscriptLine(1_000, Speaker.Burooj, "Ask Otto whether the parcel came."),
-                    TranscriptLine(2_500, Speaker.Hermes, "Sure, asking Otto now."),
+                    TranscriptLine(2_500, Speaker.Radio, "Sure, asking Otto now."),
                     TranscriptLine(9_000, Speaker.Bot("otto"), "It came at eleven. It's at the front desk under your name."),
                 ),
             ),
@@ -172,7 +172,7 @@ class CallScreenScreenshotTest {
         val SPOKEN = TranscriptLine(18_000, Speaker.Bot("otto"), "I'll remind you at three thirty about the garage.")
         val LIVE_LINES = listOf(
             TranscriptLine(1_000, Speaker.Burooj, "Ask Otto whether the parcel came."),
-            TranscriptLine(2_500, Speaker.Hermes, "Sure, asking Otto now."),
+            TranscriptLine(2_500, Speaker.Radio, "Sure, asking Otto now."),
         )
     }
 }

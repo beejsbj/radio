@@ -122,7 +122,7 @@ class LiveHandOffTimelineTest {
         assertTrue("no result given to the live voice", call.liveVoice.contexts.none { it.third })
         assertTrue("no \"done\" cue", call.cues().none { it.value == Cue.Done })
         assertTrue("nothing in the transcript under a bot's name", call.transcript.none { it.speaker is Speaker.Bot })
-        assertEquals("its words are only its own line", listOf(Speaker.Burooj, Speaker.Hermes), call.transcript.map { it.speaker })
+        assertEquals("its words are only its own line", listOf(Speaker.Burooj, Speaker.Radio), call.transcript.map { it.speaker })
     }
 
     @Test
@@ -858,7 +858,7 @@ class LiveHandOffTimelineTest {
         val completed = call.events.filterIsInstance<CallEvent.Run>().filter { it.event is RunEvent.TurnCompleted }
         assertEquals(2, completed.count { it.at < 10_000 })
         assertEquals(2, call.liveVoice.contexts.count { it.third && it.first < 10_000 })
-        assertEquals(listOf("Checking.", "That too."), call.transcript.filter { it.speaker == Speaker.Hermes }.map { it.text })
+        assertEquals(listOf("Checking.", "That too."), call.transcript.filter { it.speaker == Speaker.Radio }.map { it.text })
         val expected = if (expectSecond) listOf(first, "No mail.") else listOf(first)
         assertEquals("deletion at $deletedAt", expected, call.speaker.spoken.map { it.text })
         assertEquals(expected, call.actions.mapNotNull { (it.value as? CallAction.Speak)?.text })
@@ -883,7 +883,7 @@ class LiveHandOffTimelineTest {
         call.run(26_000)
 
         assertEquals(listOf("Checking.", "Want me to pass that to Otto?", "Otto says: Two invoices. Want the dates?"),
-            call.transcript.filter { it.speaker == Speaker.Hermes && it.at < 16_000 }.map { it.text })
+            call.transcript.filter { it.speaker == Speaker.Radio && it.at < 16_000 }.map { it.text })
         assertEquals(listOf(check), call.backend.received.map { it.text })
         assertTrue(call.noteFor("yes").orEmpty().contains("NOT passed"))
     }

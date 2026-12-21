@@ -50,6 +50,16 @@ class FeedbackQueueCodecTest {
         }
     }
 
+    @Test fun aPendingLiveMarkKeepsTheHermesBotAndNoWordsAcrossAnUpgrade() {
+        val mark = marker(botId = "hermes", about = about.copy(mode = "live"))
+        for (legacy in listOf(true, false)) {
+            val pending = Stored.Pending(mark, 1_000L, legacy)
+            val disk = FeedbackQueueCodec.encode(pending)
+            assertFalse(disk.contains("transcript"))
+            assertEquals(pending, FeedbackQueueCodec.decode(disk))
+        }
+    }
+
     @Test fun directCuesSurviveRestartWithoutOpeningTheQueueToFreeText() {
         val direct = settings + mapOf("admission" to "isolated", "without_judge" to "name_while_busy")
         for (name in listOf("who_for", "repeat_request", "delivery_uncertain")) {

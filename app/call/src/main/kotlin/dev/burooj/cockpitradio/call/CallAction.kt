@@ -218,7 +218,7 @@ data class TranscriptLine(
 sealed interface Speaker {
     data object Burooj : Speaker
     data class Bot(val botId: String) : Speaker
-    data object Hermes : Speaker
+    data object Radio : Speaker
 }
 
 /**

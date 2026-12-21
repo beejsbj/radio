@@ -250,7 +250,11 @@ def summary(records: list[dict], show_transcripts: bool) -> list[dict]:
             moment = {"record_id": mark["record_id"], "at": mark["at"], "bot": mark["bot"],
                       "lines": len(mark.get("transcript", [])), **about(mark, turns)}
             if show_transcripts:
-                moment["transcript"] = [f"{line['speaker']}: {line['text']}" for line in mark.get("transcript", [])]
+                moment["transcript"] = []
+                for line in mark.get("transcript", []):
+                    # The pre-T-302 Live label. The mark's bot may itself be Hermes.
+                    speaker = "radio" if line["speaker"] == "hermes" else line["speaker"]
+                    moment["transcript"].append(f"{speaker}: {line['text']}")
             entry["moments"].append(moment)
         out.append(entry)
     return out

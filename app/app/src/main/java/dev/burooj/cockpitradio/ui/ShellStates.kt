@@ -38,7 +38,7 @@ import dev.burooj.cockpitradio.backend.Bot
  */
 
 /** Radio's own face, for states that belong to no one bot. */
-private val RadioItself = Bot("radio", "Radio", null, "purple", null, isDefault = false)
+internal val RadioItself = Bot("radio", "Radio", null, "purple", null, isDefault = false)
 
 /** A face, a heading and a line, centred: the shape every empty or failed state takes. */
 @Composable

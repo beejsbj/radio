@@ -1271,7 +1271,7 @@ class CallEngine(
                 val result = next?.relay?.takeIf { it.reply != null }?.pending
                 val turn = if (result === live.localResult) liveTurns.removeFirstOrNull() else null
                 val id = turn?.id?.takeIf { live.readyAt == null || live.turnId == it }
-                val said = TranscriptLine(at, Speaker.Hermes, live.text.trim(), id, live.readyAt)
+                val said = TranscriptLine(at, Speaker.Radio, live.text.trim(), id, live.readyAt)
                 val shown = append(said)
                 if (id != null && result != null && turn?.heard == true && !turn.retired) finishedReading(turn.id, at)
                 // The reply that was to ask whether to pass a line on: his next yes answers it only if it did (round 4).

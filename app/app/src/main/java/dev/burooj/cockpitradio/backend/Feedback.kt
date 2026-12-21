@@ -41,7 +41,7 @@ sealed interface FeedbackRecord {
         val transcript: List<Line>,
         val about: About? = null,
     ) : FeedbackRecord {
-        /** [speaker] is `burooj`, `bot` or `hermes`; [botId] is set on a `bot` line only. */
+        /** [speaker] is `burooj`, `bot` or `radio`; [botId] is set on a `bot` line only. */
         data class Line(val atMs: Long, val speaker: String, val botId: String?, val text: String)
 
         /** The turn a mark is about, or null before any; [during] is `waiting`, `playing` or

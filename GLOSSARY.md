@@ -7,7 +7,7 @@ Cockpit's presence on Burooj's S23+: a native Android app for talking to his bot
 ### The app
 
 **Cockpit Radio**:
-The Android app that is how Cockpit operates on the phone. Short form: CP Radio. "Cockpit" alone still means the whole system: the CLI, handbook and tracker.
+The Android app through which Cockpit operates on the phone, called Radio or CP Radio for short. "Cockpit" alone means the whole system, including the CLI, handbook and tracker.
 _Avoid_: Cockpit app, familiar, earshot, phone app, companion app
 
 ### Who you talk to
@@ -17,7 +17,7 @@ A persistent assistant with its own memory, tools and approvals, such as Otto, R
 _Avoid_: agent, assistant, profile
 
 **Hermes**:
-The messenger bot and Cockpit's custodian. On Cockpit Radio, Hermes is the voice between Burooj and his other bots: he speaks every cue, and in live mode he also chats and relays.
+The messenger bot and Cockpit's custodian. Like any bot, Hermes can take a call or receive a hand-off.
 _Avoid_: the middle thing, operator, front desk
 
 **Default bot**:
@@ -93,15 +93,15 @@ A short pre-recorded sound or phrase in Hermes's voice, such as "asking Otto" or
 _Avoid_: filler, earcon, clip
 
 **Live voice**:
-The fast speech-to-speech model Burooj hears in live mode, such as GPT-Live or Gemini Live. It speaks as Hermes and is never a bot itself.
+Radio's conversational voice in live mode. It speaks as Radio and has no Hermes Agent profile or memory of its own.
 _Avoid_: front model, voice agent, realtime bot
 
 **Live mode**:
-A call in which the live voice, speaking as Hermes, chats with Burooj and the app hands work to the bot.
+A call in which Radio chats with Burooj through the live voice and the call engine hands work to the bot.
 _Avoid_: duplex mode, realtime mode
 
 **Direct mode**:
-A call without a live voice: the phone turns speech into text, the bot answers, and the phone speaks the answer in that bot's own voice. Hermes only gives cues.
+A call without a live voice. The phone turns speech into text, the bot answers, and the phone speaks the answer in that bot's own voice.
 _Avoid_: fallback mode, turn-by-turn mode, cascade
 
 **Hand-off**:

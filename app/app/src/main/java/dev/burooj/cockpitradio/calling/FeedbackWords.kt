@@ -62,9 +62,9 @@ internal class FeedbackWords(private val feel: CallFeedback, private val activeM
         }
         if (exchange.count { it.speaker == Speaker.Burooj } != 1) return null
         if (exchange.any { it.speaker != Speaker.Burooj &&
-                it.speaker != (if (about.mode == "live") Speaker.Hermes else Speaker.Bot(bot)) }) return null
+                it.speaker != (if (about.mode == "live") Speaker.Radio else Speaker.Bot(bot)) }) return null
         val reply = if (turn == action.liveTurnId && about.mode == "live" && about.during == "playing") {
-            liveReply()?.takeIf { it.at in window && it.speaker == Speaker.Hermes && it.turnId == turn }
+            liveReply()?.takeIf { it.at in window && it.speaker == Speaker.Radio && it.turnId == turn }
         } else null
         // If the marked reply couldn't be identified, don't substitute an older one or send half the exchange.
         val available = if (reply == null) exchange else exchange + reply

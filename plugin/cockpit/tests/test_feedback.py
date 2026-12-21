@@ -1301,6 +1301,7 @@ def test_two_sends_of_the_same_new_mark_at_once_store_one_record(tmp_path):
     WORDS_LINES + [WORDS_LINES[0]], [WORDS_LINES[0]] * 2, [WORDS_LINES[1]],
     [WORDS_LINES[0], {**WORDS_LINES[1], "bot": "rose"}],
     [WORDS_LINES[0], {**WORDS_LINES[1], "speaker": "hermes", "bot": None}],
+    [WORDS_LINES[0], {**WORDS_LINES[1], "speaker": "radio", "bot": None}],
 ])
 def test_only_one_matching_exchange_is_eligible(tmp_path, line):
     app, key, store = _setup(tmp_path)
@@ -1310,11 +1311,61 @@ def test_only_one_matching_exchange_is_eligible(tmp_path, line):
     assert _digest(store.root) == before
 
 
-def test_a_live_mark_only_takes_its_live_reply(tmp_path):
+def _live_words(speaker):
+    return {**WORDS, "transcript": [
+        {"at_ms": 41900, "speaker": "burooj", "bot": None, "text": "Synthetic question."},
+        {"at_ms": 42920, "speaker": speaker, "bot": None, "text": "Synthetic reply."},
+    ]}
+
+
+@pytest.mark.parametrize("speaker", ["hermes", "radio"])
+def test_live_feedback_from_either_phone_keeps_only_opted_in_radio_words(tmp_path, speaker):
     app, key, store = _setup(tmp_path)
-    run(_post(app, key, body={**MARKER_METADATA, "mode": "live"}))
-    assert _words(app, key)[0] == 400
-    lines = [WORDS_LINES[0], {**WORDS_LINES[1], "speaker": "hermes", "bot": None}]
+    marker = {**MARKER_METADATA, "mode": "live", "bot": "hermes"}
+    words = _live_words(speaker)
+    check_fixture("feedback-words-live.json", _live_words("radio"))
+    # Even older phones also put words on the base request. Those words must still be dropped.
+    base = {**marker, "transcript": words["transcript"]} if speaker == "hermes" else marker
+    assert run(_post(app, key, body=base))[0] == 201
+    assert "transcript" not in _record(store)
+    assert _words(app, key)[0] == 400  # A bot reply cannot stand in for Radio.
+    assert _words(app, key, words)[0] == 201
+    assert _record(store)["transcript"] == _live_words("radio")["transcript"]
+    assert _record(store)["bot"] == "hermes"
+    before = _digest(store.root)
+    assert run(_post(app, key, body=marker))[0] == 200
+    assert _words(app, key, _live_words("hermes"))[0] == 200
+    assert _words(app, key, _live_words("radio"))[0] == 200
+    assert "Synthetic reply." not in _report(store.root).stdout
+    assert "radio: Synthetic reply." in _report(store.root, "--show-transcripts").stdout
+    assert _digest(store.root) == before
+
+
+def test_old_live_feedback_reads_as_radio_and_retries_without_rewriting_the_record(tmp_path):
+    app, key, store = _setup(tmp_path)
+    marker = {**MARKER_METADATA, "mode": "live", "bot": "hermes"}
+    assert run(_post(app, key, body=marker))[0] == 201
+    path = store.find(marker["record_id"])
+    old = {**_record(store), "transcript": _live_words("hermes")["transcript"]}
+    path.write_text(json.dumps(old), encoding="utf-8")
+    before = _digest(store.root)
+    assert store._read(path)["transcript"] == _live_words("radio")["transcript"]
+    private = _report(store.root, "--json").stdout
+    assert "Synthetic reply." not in private
+    assert json.loads(private)[0]["moments"][0]["bot"] == "hermes"
+    assert "radio: Synthetic reply." in _report(store.root, "--show-transcripts").stdout
+    for speaker in ("hermes", "radio"):
+        assert _words(app, key, _live_words(speaker))[0] == 200
+    changed = _live_words("radio")
+    changed["transcript"][1]["text"] = "Different reply."
+    assert _words(app, key, changed)[0] == 409
+    assert _digest(store.root) == before
+
+
+def test_direct_feedback_keeps_the_hermes_bot_as_a_bot(tmp_path):
+    app, key, store = _setup(tmp_path)
+    assert run(_post(app, key, body={**MARKER_METADATA, "bot": "hermes"}))[0] == 201
+    lines = [WORDS_LINES[0], {**WORDS_LINES[1], "bot": "hermes"}]
     assert _words(app, key, {**WORDS, "transcript": lines})[0] == 201
     assert _record(store)["transcript"] == lines
 
