@@ -279,6 +279,18 @@ class InterruptionTailPrivacyTest {
             at(14_000) { CallEvent.TalkPressed(it) }
         }
 
+    @Test fun aTrailingHoldBeforeTheCutStillKeepsTheQualifiedLookupBack() {
+        for (transcriptAt in listOf(9_450L, 9_550L)) {
+            val call = acrossCut(Keyword.HoldOn, transcriptAt, to = 8_800).run(untilMs = 13_900)
+            assertEquals(listOf(8_950L), call.speaker.stoppedAt)
+            assertTrue("Ran before the tap after transcript at $transcriptAt", call.backend.toolCalls.isEmpty())
+            assertEquals(listOf(first), call.backend.received.map { it.text })
+            call.run(untilMs = 17_000)
+            assertEquals(listOf(first, "$room only for Sunday"), call.backend.received.map { it.text })
+            assertEquals(listOf("$room only for Sunday"), call.backend.toolCalls.map { it.third })
+        }
+    }
+
     @Test fun holdOnAcrossTheCutKeepsTheWholeLookupBackInEitherOrder() {
         for (transcriptAt in listOf(9_450L, 9_550L)) {
             val call = acrossCut(Keyword.HoldOn, transcriptAt).run(untilMs = 13_900)

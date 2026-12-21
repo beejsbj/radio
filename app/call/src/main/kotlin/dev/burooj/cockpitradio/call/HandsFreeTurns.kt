@@ -387,11 +387,12 @@ internal class HandsFreeTurns(
             if (!saidBefore) return Step()
         }
         if (keyword != Keyword.SendNow && keyword != Keyword.HoldOn) return Step()
-        // A late hit could be from the reply. Match only a caller's trailing phrase
-        // that ended between the cut and this hit. A continuation may have started
-        // over playback. Use the same interval whichever observation arrives first.
+        // A late hit could be from the reply. Never let it confirm words that end
+        // after the hit. A send also needs evidence after playback stopped. For a
+        // hold, keep back even a matching pending phrase that ended before the cut:
+        // dropping that hold could run the request. Both arrival orders use this range.
         if (replyEndedAt != null) {
-            val tail = replyEndedAt..at
+            val tail = if (keyword == Keyword.HoldOn) 0L..at else replyEndedAt..at
             val matchesLast = unconfirmed == keyword && heardEndedAt?.let { it in tail } == true &&
                 at - unconfirmedSince < KEYWORD_WAIT_MS
             // The same minimum phrase length as below decides ownership. If speech
