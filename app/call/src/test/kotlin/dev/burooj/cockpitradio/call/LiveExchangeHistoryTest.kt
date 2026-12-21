@@ -42,14 +42,14 @@ class LiveExchangeHistoryTest {
             event(CallEvent.JudgeAnswered(at, actions.filterIsInstance<CallAction.AskJudge>().last().questionId, answer))
         }
 
-        fun end(): List<CallAction.KeepLiveExchange> {
-            val result = event(CallEvent.EndRequested(8_000))
+        fun end(at: Long = 8_000): List<CallAction.KeepLiveExchange> {
+            val result = event(CallEvent.EndRequested(at))
             assertTrue(result.last() is CallAction.EndCall)
             assertTrue("End must not dispatch, speak or append to the visible transcript", result.all {
                 it is CallAction.EndCall || it is CallAction.RecordTiming || it == CallAction.CloseGate ||
                     it is CallAction.KeepLiveExchange
             })
-            assertTrue(event(CallEvent.EndRequested(8_001)).isEmpty())
+            assertTrue(event(CallEvent.EndRequested(at + 1)).isEmpty())
             return result.filterIsInstance<CallAction.KeepLiveExchange>()
         }
 
@@ -76,6 +76,45 @@ class LiveExchangeHistoryTest {
 
     private val otto = CallBot("otto", "Otto")
     private val rose = CallBot("rose", "Rose")
+
+    @Test fun theAddressingDeadlinePlacesOnlyTheNamedPressForEndAndRetry() {
+        for (answered in listOf(false, true)) {
+            val call = Call()
+            call.event(CallEvent.Roster(500, listOf(otto, rose)))
+            call.press("Rose, hello.")
+            call.press("Hello.", 3_000) // Still with Otto when this press began.
+            call.event(CallEvent.Tick(5_999))
+            assertTrue(call.sent.isEmpty())
+            call.event(CallEvent.Tick(6_000))
+            assertEquals(rose, call.actions.filterIsInstance<CallAction.SwitchBot>().single().bot)
+            assertEquals(2, call.sent.size)
+            val id = call.sent.first().clientTurnId
+            call.verdict(JudgeAnswer.Addressed("otto"), 6_100) // Late, after the local verdict.
+            if (answered) {
+                call.live(6_200, LiveVoiceEvent.Speaking(true))
+                call.live(6_500, LiveVoiceEvent.Said("Hi.", 6_300, id))
+                call.live(6_600, LiveVoiceEvent.Speaking(false))
+            }
+            call.end()
+            assertEquals(listOf(id), call.kept.map { it.exchangeId })
+            assertTrue(call.kept.single().retryEligible)
+            assertEquals(listOfNotNull("Rose, hello.", "Hi.".takeIf { answered }), call.kept.single().lines.map { it.text })
+            call.noWork()
+        }
+    }
+
+    @Test fun theDeadlineCannotResolveAnAmbiguousNameOrBorrowARejectedPress() {
+        for (ambiguous in listOf(true, false)) {
+            val call = Call()
+            call.event(CallEvent.Roster(500, listOf(otto, rose)))
+            call.press("Rose, hello.", voice = if (ambiguous) OwnVoice.Unchecked else OwnVoice.SomeoneElse)
+            if (ambiguous) call.event(CallEvent.Roster(3_000, listOf(otto, rose, CallBot("other", "Rose"))))
+            call.event(CallEvent.Tick(6_000))
+            if (ambiguous) assertTrue(call.sent.isEmpty())
+            assertTrue(call.end().isEmpty())
+            call.noWork()
+        }
+    }
 
     @Test fun aConfirmedSwitchPreservesTheOriginalTalkPressForEndAndRetry() {
         for (answered in listOf(false, true)) {
@@ -261,16 +300,93 @@ class LiveExchangeHistoryTest {
         call.noWork()
     }
 
-    @Test fun fallbackCannotSaveTheSameLineAsLiveHistoryAtEnd() {
+    private fun Call.offer(finished: Boolean) {
+        press("Add a pear.")
+        val route = sent.single().route
+        live(2_100, LiveVoiceEvent.Speaking(true))
+        live(2_200, LiveVoiceEvent.Said(checkNotNull(route.question), localQuestion = route))
+        if (finished) live(2_300, LiveVoiceEvent.Speaking(false))
+        assertFalse(kept.single().retryEligible)
+    }
+
+    @Test fun independentTalkAfterAnOfferKeepsItsOwnAdmission() {
+        for (at in listOf(3_000L, 3_000L + CallEngine.CONFIRM_MS)) {
+            val call = Call()
+            call.offer(finished = true)
+            call.press("How are you?", at)
+            val id = call.sent.last().clientTurnId
+            val saved = call.end(at + 2_000).single()
+            assertEquals(id, saved.exchangeId)
+            assertTrue(saved.retryEligible)
+            assertEquals("How are you?", saved.lines.single().text)
+            call.noWork()
+        }
+    }
+
+    @Test fun aPendingOrStillPlayingOfferCannotTakeTheNextPress() {
+        for (playing in listOf(false, true)) {
+            val call = Call()
+            if (playing) call.offer(finished = false) else call.press("Add a pear.")
+            call.press("How are you?", 3_000)
+            assertEquals(2, call.sent.size)
+            val saved = call.end().single()
+            assertEquals(call.sent.last().clientTurnId, saved.exchangeId)
+            assertEquals("How are you?", saved.lines.single().text)
+            assertTrue(saved.retryEligible)
+            call.noWork()
+        }
+    }
+
+    @Test fun anAnswerToAnOfferNeverBecomesIndependentConversation() {
+        for (answer in listOf("Yes.", "No.", "Yes, never mind.")) {
+            for (finished in listOf(true, false)) {
+                val call = Call()
+                call.offer(finished)
+                call.press(answer, 3_000)
+                assertTrue(call.end().isEmpty())
+                val jobs = call.actions.filterIsInstance<CallAction.StartHandOff>()
+                assertEquals(if (finished && answer == "Yes.") 1 else 0, jobs.size)
+            }
+            val expired = Call()
+            expired.offer(finished = true)
+            expired.press(answer, 3_000 + CallEngine.CONFIRM_MS)
+            assertTrue(expired.end(5_000 + CallEngine.CONFIRM_MS).isEmpty())
+            expired.noWork()
+        }
+    }
+
+    @Test fun endKeepsTheCallerOnlyUntilDirectTakesTheLine() {
         for (playing in listOf(false, true)) {
             val call = Call()
             call.press("Hello.")
             if (playing) call.live(2_100, LiveVoiceEvent.Speaking(true))
             call.live(2_500, LiveVoiceEvent.Refused(LiveRefusal.Network))
             assertEquals(if (playing) 0 else 1, call.actions.filterIsInstance<CallAction.SendVoiceTurn>().size)
-            assertTrue(call.end().isEmpty())
-            assertTrue(call.kept.isEmpty())
+            val saved = call.end()
+            if (playing) {
+                // Refusal deferred transfer until quiet. End wins, so no Direct request owns the line.
+                assertEquals(call.sent.single().clientTurnId, saved.single().exchangeId)
+                assertEquals("Hello.", saved.single().lines.single().text)
+                assertTrue(saved.single().retryEligible)
+                assertTrue(call.live(8_002, LiveVoiceEvent.Speaking(false)).isEmpty())
+                assertEquals(saved, call.kept)
+                call.noWork()
+            } else {
+                assertTrue(saved.isEmpty())
+                assertTrue(call.kept.isEmpty())
+            }
         }
+    }
+
+    @Test fun quietBeforeEndTransfersTheLineOnceEvenAfterDeferredFallback() {
+        val call = Call()
+        call.press("Hello.")
+        call.live(2_100, LiveVoiceEvent.Speaking(true))
+        call.live(2_500, LiveVoiceEvent.Refused(LiveRefusal.Network))
+        call.live(2_600, LiveVoiceEvent.Speaking(false))
+        assertTrue(call.end().isEmpty())
+        assertEquals("Hello.", call.actions.filterIsInstance<CallAction.SendVoiceTurn>().single().text)
+        assertTrue(call.kept.isEmpty())
     }
 
     @Test fun neitherAHandOffNorItsQueuedLocalReadingGetsAnEndAppend() {

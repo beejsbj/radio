@@ -735,8 +735,9 @@ class CallEngine(
         var handedOff: Boolean = false,
         /** A closed question or revoked report can no longer transfer to Direct. */
         var retired: Boolean = false,
-        /** Fixed by the original admission and Live decision. Never inferred from a later gate or roster. */
-        var admittedConversation: Boolean = false,
+        /** History uses this turn's admission and the decision on its whole line, never a clause after consent. */
+        val admitted: Boolean = false,
+        var decision: AskVerdict? = null,
     )
 
     /** A hand-off's result, failure or warning. A warning never becomes a failure at fallback. */
@@ -1358,7 +1359,8 @@ class CallEngine(
 
     private fun LiveTurn.callerLine() = TranscriptLine(timing?.turnEndedAt ?: sentAt, Speaker.Burooj, text)
 
-    private fun LiveTurn.eligibleForHistory() = mode == CallMode.Live && !liveLost && admittedConversation &&
+    // Refusal can wait for playback. Only the switch to Direct transfers ownership and clears liveTurns.
+    private fun LiveTurn.eligibleForHistory() = mode == CallMode.Live && admitted && decision == AskVerdict.Talk &&
         !retired && !handedOff && relay == null && route.reading == null
 
     private fun LiveTurn.keepCaller() = CallAction.KeepLiveExchange(id, listOf(callerLine()), retryEligible = eligibleForHistory())
@@ -1454,7 +1456,9 @@ class CallEngine(
      * When consent is needed the phone reads the question locally. Only a fresh yes after
      * playback can authorize the offer. A quiet turn may be a cue echo and cannot start work.
      */
-    private fun liveDispatch(at: Long, to: CallBot, turn: JudgeQueue.Line, claimed: Boolean? = null): List<CallAction> {
+    private fun liveDispatch(
+        at: Long, to: CallBot, turn: JudgeQueue.Line, claimed: Boolean? = null, settledAddress: JudgeAnswer.Addressed? = null,
+    ): List<CallAction> {
         val id = "$callId-live-${++liveCount}"
         lastActiveAt = at
         val timing = TurnTiming(id, to.id, turn.speechEndedAt, turn.endedAt, sentAt = at, firstAudioAt = null,
@@ -1482,14 +1486,14 @@ class CallEngine(
         // A Live fallback guess or a later claim can permit delivery without permitting feedback.
         val verified = claimed == null && placed && !namedAnswer && eligibleForWords(turn, to)
         // A press can wait for a switch or an earlier verdict. Never borrow a later press or infer one
-        // from the current mode. A judge asked about this line must have placed it for this recipient.
+        // from the current mode. Use the address that settled this line, including the phone's timeout verdict.
         val pressed = turn.talkRecipient == to && (turn.questionId == null ||
-            verdict != null && verdict.toABot && (verdict.botId == null || verdict.botId == to.id))
+            settledAddress != null && settledAddress.toABot && (settledAddress.botId == null || settledAddress.botId == to.id))
         val line = TranscriptLine(at, Speaker.Burooj, turn.text, id.takeIf { verified })
         if (line.turnId != null) placedEnd = turn.speechEndedAt
         val original = placed && !namedAnswer && !turn.quiet && !AskOrChangeRules.withdrawn(turn.text)
         val live = LiveTurn(id, to, turn.text, sentAt = at, timing = timing, line = line,
-            spokenFrom = turn.spokenFrom ?: turn.spokenAt, mayTransfer = original)
+            spokenFrom = turn.spokenFrom ?: turn.spokenAt, mayTransfer = original, admitted = original && (pressed || verified))
         liveTurns.addLast(live)
         val actions = mutableListOf<CallAction>(append(line))
         // A quiet turn (likely a cue's echo) answers nothing, so it leaves a question standing.
@@ -1522,8 +1526,7 @@ class CallEngine(
                 live.mayTransfer = false
                 "The question expired. The app passed nothing on. Ask him to repeat the full request."
             }
-            pending == null || expired -> decided(at, live, live.text, names, actions,
-                admitted = pending == null && original && (pressed || verified))
+            pending == null || expired -> decided(at, live, live.text, names, actions)
             pending.asked && pending.finishedAt?.let { (turn.spokenFrom ?: Long.MIN_VALUE) > it } == true ->
                 answered(at, pending.line, live, names, actions)
             else -> unasked(at, pending.line, live, names, actions) ?: decided(at, live, live.text, names, actions)
@@ -1601,15 +1604,16 @@ class CallEngine(
      */
     private fun decided(
         at: Long, live: LiveTurn, text: String, names: List<String>, actions: MutableList<CallAction>, also: Boolean = false,
-        admitted: Boolean = false,
     ): String {
         val to = live.bot
         val which = if (also) "that" else "this line of Burooj's"
         val verdict = AskOrChangeRules.decide(text, names, to.name, liveReadTools)
-        live.admittedConversation = admitted && verdict == AskVerdict.Talk
         // Keep the original decision across roster changes and out of a later Direct mark.
         // An answer with more words already has its own fallback path.
-        if (!also && needsFreshRequest(verdict, text, to)) live.mayTransfer = false
+        if (!also) {
+            live.decision = verdict
+            if (needsFreshRequest(verdict, text, to)) live.mayTransfer = false
+        }
         return when (verdict) {
             AskVerdict.Ask -> {
                 if (alreadySent(to, text, live.spokenFrom)) {
@@ -2781,7 +2785,10 @@ class CallEngine(
         }
         // A line placed for a bot says what it wants itself: the held lines go, as for a named one (#48 round 3, Sonnet).
         asides.clear()
-        bot?.let { actions += dispatch(at, it, head) }
+        bot?.let {
+            actions += if (mode == CallMode.Live) liveDispatch(at, it, head, settledAddress = answer)
+            else dispatch(at, it, head)
+        }
         return actions
     }
 

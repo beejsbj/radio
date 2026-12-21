@@ -107,8 +107,8 @@ class LiveSwitchTest {
         server.start()
     }
 
-    private fun startCall(backend: Backend, judge: Judge = FallbackJudge(null), cues: Boolean = true) {
-        call.start(settings = CallSettings(handsFree = true, cues = cues), gateway = backend, judge = judge, live = { credential, listener ->
+    private fun startCall(backend: Backend, judge: Judge = FallbackJudge(null), cues: Boolean = true, handsFree: Boolean = true) {
+        call.start(settings = CallSettings(handsFree = handsFree, cues = cues), gateway = backend, judge = judge, live = { credential, listener ->
             LiveSession(credential, player, object : LiveSession.Listener by listener {
                 override suspend fun renderLocalSpeech(text: String): ByteArray {
                     localQuestions.add(text)
@@ -152,29 +152,40 @@ class LiveSwitchTest {
         assertEquals("missing end of playback", Unit, finished.poll(5, TimeUnit.SECONDS))
     }
 
-    @Test fun aLostAppendReceiptRetriesTheSameTalkExchangeOnlyInRadio() {
+    @Test fun aLostAppendReceiptRetriesTheSameTalkExchangeOnlyInRadio() = lostReceipt(afterOffer = false)
+
+    @Test fun aLostReceiptAfterAnOfferRetriesOnlyTheNewConversation() = lostReceipt(afterOffer = true)
+
+    private fun lostReceipt(afterOffer: Boolean) {
         val appends = LinkedBlockingQueue<Pair<String, List<LiveLine>>>()
+        val asked = if (afterOffer) "How are you?" else "Otto, how are you"
         val recording = object : Backend by gateway {
             private var first = true
             override suspend fun keepLiveExchange(exchangeId: String, lines: List<LiveLine>) {
                 appends.add(exchangeId to lines)
-                if (first) {
+                if (first && lines.first().text == asked) {
                     first = false
                     throw BackendException.Unreachable(java.io.IOException("lost append receipt"))
                 }
             }
         }
-        call.start(settings = CallSettings(handsFree = false), gateway = recording, live = { credential, listener ->
-            LiveSession(credential, player, listener)
-        })
+        startCall(recording, handsFree = false)
         call.waitFor("roster in Live") { "rose" in call.runtime.state.value.botNames }
-        call.runtime.talk()
-        call.waitFor("Talk pressed") { call.voice.isListening }
-        val asked = "Otto, how are you"
-        call.says(asked)
-        call.runtime.talk()
-        call.waitFor("Talk released") { !call.voice.isListening }
-        call.voice.heard.onEndOfTurn()
+        fun press(text: String) {
+            call.runtime.talk()
+            call.waitFor("Talk pressed") { call.voice.isListening }
+            call.says(text)
+            call.runtime.talk()
+            call.waitFor("Talk released") { !call.voice.isListening }
+            call.voice.heard.onEndOfTurn()
+        }
+        if (afterOffer) {
+            press("Add a pear.")
+            assertEquals("Want me to pass that to Otto?", localQuestions.poll(5, TimeUnit.SECONDS))
+            assertEquals(Unit, finished.poll(5, TimeUnit.SECONDS))
+            assertEquals("Add a pear.", appends.poll(5, TimeUnit.SECONDS)?.second?.first()?.text)
+        }
+        press(asked)
         assertTrue(asked in throughReply())
         val first = appends.poll(5, TimeUnit.SECONDS) ?: error("missing original append")
         assertEquals(listOf(LiveLine(LiveSpeaker.Burooj, asked), LiveLine(LiveSpeaker.LiveVoice, "Reply.")), first.second)
