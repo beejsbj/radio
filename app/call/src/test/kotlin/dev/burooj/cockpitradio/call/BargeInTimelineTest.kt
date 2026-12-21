@@ -659,6 +659,7 @@ class BargeInTimelineTest {
         val line = call.transcript.single { it.text.startsWith("And tomorrow") }
         assertEquals(12_000L, line.at)
         assertEquals(Speaker.Bot("otto"), line.speaker)
+        assertEquals("an unplayed reply cannot supply feedback words", null, line.turnId)
     }
 
     @Test

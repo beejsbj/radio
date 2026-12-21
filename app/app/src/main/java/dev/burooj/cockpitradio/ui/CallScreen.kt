@@ -256,7 +256,12 @@ private fun transcriptLines(state: CallUiState, bot: Bot, live: Boolean): List<L
         Speaker.Burooj -> Line("You", line.text, ofBot = false, notice = state.noticeFor(line))
         is Speaker.Bot -> {
             val name = state.botNames[speaker.botId] ?: bot.name
-            Line(if (live) "${state.liveVoiceName} · relaying $name" else name, line.text, ofBot = true)
+            val label = when {
+                line.unplayedAtEnd -> "$name · Not played"
+                live -> "${state.liveVoiceName} · relaying $name"
+                else -> name
+            }
+            Line(label, line.text, ofBot = true)
         }
         Speaker.Radio -> Line(state.liveVoiceName, line.text, ofBot = false)
     }

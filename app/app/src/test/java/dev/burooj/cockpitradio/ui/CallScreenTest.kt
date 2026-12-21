@@ -33,9 +33,14 @@ import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.backend.SendReceipt
+import dev.burooj.cockpitradio.call.CallAction
+import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallEngine
+import dev.burooj.cockpitradio.call.CallEvent
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.CallMode
+import dev.burooj.cockpitradio.call.PlaybackState
+import dev.burooj.cockpitradio.call.RunEvent
 import dev.burooj.cockpitradio.call.Speaker
 import dev.burooj.cockpitradio.call.TranscriptLine
 import dev.burooj.cockpitradio.calling.CallPhase
@@ -117,6 +122,47 @@ class CallScreenTest {
         compose.waitForIdle()
         compose.onNodeWithText("Radio · relaying Otto").assertIsDisplayed()
         compose.onNodeWithText("Radio is speaking").assertIsDisplayed()
+    }
+
+    @Test fun `only a Direct reply still waiting at End is marked not played`() {
+        // The same locked call and answer, once held by Talk, once cut short and once played through.
+        fun reply(playback: PlaybackState?): TranscriptLine {
+            val engine = CallEngine("synthetic")
+            val settings = CallSettings(handsFree = false, cues = false)
+            engine.handle(CallEvent.CallStarted(0, CallBot("otto", "Otto"), CallMode.Direct, settings, startedLocked = true))
+            engine.handle(CallEvent.TalkPressed(100))
+            engine.handle(CallEvent.SpeechSegment(500, 200, 400, "What is the forecast?"))
+            engine.handle(CallEvent.TalkReleased(600))
+            val send = engine.handle(CallEvent.EndOfTurn(700)).filterIsInstance<CallAction.SendVoiceTurn>().single()
+            engine.handle(CallEvent.Run(800, RunEvent.TurnStarted("otto", "run", send.clientTurnId)))
+            if (playback == null) engine.handle(CallEvent.TalkPressed(900))
+            engine.handle(CallEvent.Run(1_000, RunEvent.BotMessage("otto", "run", "answer", "Sunny all day.", true)))
+            val ready = engine.handle(CallEvent.Run(1_100, RunEvent.TurnCompleted("otto", "run", send.clientTurnId, "success")))
+            if (playback != null) {
+                val speech = ready.filterIsInstance<CallAction.Speak>().single()
+                engine.handle(CallEvent.Playback(1_200, speech.utteranceId, PlaybackState.Started))
+                engine.handle(CallEvent.Playback(2_000, speech.utteranceId, playback))
+            }
+            val actions = ready + engine.handle(CallEvent.EndRequested(2_100))
+            val line = actions.filterIsInstance<CallAction.AppendTranscript>().single().line
+            if (playback == null) {
+                assertTrue(actions.none { it is CallAction.Speak })
+                assertNull(line.turnId)
+            }
+            return line
+        }
+
+        var line by mutableStateOf(reply(PlaybackState.Finished))
+        compose.setContent {
+            RadioTheme { CallContent(state(CallPhase.Ended, listOf(line), handsFree = false, gateOpen = false),
+                otto, onTalk = {}, onEnd = {}, onAllowDownload = {}) }
+        }
+        compose.onNodeWithText("Otto · Not played").assertDoesNotExist()
+        line = reply(PlaybackState.Stopped)
+        compose.onNodeWithText("Otto · Not played").assertDoesNotExist()
+        line = reply(null)
+        compose.onNodeWithText("Otto · Not played").assertIsDisplayed()
+        compose.onNodeWithText("Sunny all day.").assertIsDisplayed()
     }
 
     @Test fun `a configured Live name leaves the Hermes bot distinct`() {
