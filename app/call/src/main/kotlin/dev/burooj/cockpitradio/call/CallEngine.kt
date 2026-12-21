@@ -744,6 +744,8 @@ class CallEngine(
     private val speaking: Boolean get() = playing != null || liveSpeaking
 
     private var unanswered: CallBot? = null
+    // The last Direct request owns the header even after its reply leaves sentTurns.
+    private var latestDirectTurn: String? = null
     /** The turn whose missing answer [unanswered] shows: a take-back of it clears the chip too (T-298). */
     private var unansweredTurn: String? = null
 
@@ -850,6 +852,7 @@ class CallEngine(
         val ready = if (turnCount == before) batch else batch.filterNot {
             it is CallAction.SendVoiceTurn && it.clientTurnId !in outgoing
         }
+        for (action in ready) if (action is CallAction.SendVoiceTurn) latestDirectTurn = action.clientTurnId
         outgoing.clear()
         val actions = words + waits.saw(event, ready)
         if (readDuringTurn.isNotEmpty() && !bargeIn.active && !handsFree.inProgress && !talking() &&
@@ -3262,7 +3265,7 @@ class CallEngine(
         playing = utteranceId
         val speech = CallAction.Speak(utteranceId, reply, to.voice, verifiedResult = report != null)
         if (report != null) playingReport = DirectReport(speech, LostResult(to, reply, at, report, readingId = utteranceId))
-        unanswered = null
+        if (timing == null || timing.clientTurnId == latestDirectTurn) unanswered = null
         lastActiveAt = at
         // Only an ordinary Direct reply has a matching turn. A warning or recovered Live
         // result cannot supply feedback words for the preceding exchange.
@@ -3423,8 +3426,10 @@ class CallEngine(
             val report = if (mode == CallMode.Live) relay(at, to, reply = null) else readResult(at, refusal(to, client, at))
             return report + nextHandOff(at, to)
         }
-        unanswered = to
-        unansweredTurn = client
+        if (client == latestDirectTurn) {
+            unanswered = to
+            unansweredTurn = client
+        }
         val actions = mutableListOf<CallAction>()
         if (result == MissingResult.Unconfirmed) actions += CallAction.CheckBeforeRepeating(client)
         actions += CallAction.NoAnswer(to, client)
