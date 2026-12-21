@@ -28,6 +28,9 @@ class CallTimeline(val engine: CallEngine) {
     /** How long a cue sounds, from the cue player's first frame. */
     var cueMs = 900L
 
+    /** Time a saved change spends on the worker queue before the POST. */
+    var correctionDelayMs = 0L
+
     /** Cues asked for before this time are not played (the player skipped them: held, or not rendered). */
     var skipCuesBeforeMs = 0L
 
@@ -112,7 +115,16 @@ class CallTimeline(val engine: CallEngine) {
         when (action) {
             CallAction.OpenGate -> burooj.gateOpened(now).forEach { (time, make) -> at(time, make) }
             CallAction.CloseGate -> burooj.gateClosed(now).forEach { (time, make) -> at(time, make) }
-            is CallAction.SendVoiceTurn -> runs(backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.Voice))
+            is CallAction.SendVoiceTurn -> {
+                val permit = action.correction
+                fun send(at: Long) = runs(backend.receive(at, action.bot.id, action.text, action.clientTurnId, TurnKind.Voice))
+                if (permit == null) send(now) else maybeAt(now + correctionDelayMs) { at ->
+                    if (permit.admit()) {
+                        send(at)
+                        null
+                    } else CallEvent.Run(at, RunEvent.TurnCompleted(action.bot.id, null, action.clientTurnId, "failure"))
+                }
+            }
             is CallAction.StopBotTurn -> backend.stop(now, action.turnId)
             is CallAction.StartHandOff -> runs(backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.HandOff))
             is CallAction.PassContextToLiveVoice -> liveVoice.context(now, action.text, action.spoken, action.pendingResult).forEach { (time, make) -> maybeAt(time, make) }

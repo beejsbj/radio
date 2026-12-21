@@ -121,7 +121,10 @@ package dev.burooj.cockpitradio.call
  * meanwhile, the result is spoken in the bot's own voice, as in direct mode. Nothing the live voice says starts a
  * run or counts as one: its words are only its own line.
  */
-class CallEngine(private val callId: String) {
+class CallEngine(
+    private val callId: String,
+    private val correctionPermit: (String) -> CorrectionPermit? = { CorrectionPermit() },
+) {
     private var active = false
     private var ended = false
     private var bot: CallBot? = null
@@ -192,12 +195,14 @@ class CallEngine(private val callId: String) {
 
     // A change can wait for a name past the original reply's playback.
     // Only a fresh send can establish continuity after a missing boundary.
-    private val uninterruptedRequests = mutableSetOf<Pair<String, String>>()
+    private val uninterruptedRequests = mutableMapOf<Pair<String, String>, CorrectionPermit>()
+    private val queuedChanges = mutableMapOf<String, Proposal>()
+    private val Proposal.permit get() = uninterruptedRequests[bot.id to target]
 
     // A later finish can dispute the same object even after the offer played.
     private fun Proposal.canReuse(): Boolean {
         val result = end ?: return false
-        return bot.id to target in uninterruptedRequests && !result.disputed && result.botId == bot.id &&
+        return permit?.valid == true && !result.disputed && result.botId == bot.id &&
             bot.id to target !in disputedClients &&
             runEnds[bot.id to result.turnId] === result && directRun(bot.id, target) == result.turnId
     }
@@ -206,7 +211,7 @@ class CallEngine(private val callId: String) {
     private fun expireProposal(event: CallEvent) {
         val saved = proposal ?: return
         val heard = cards.heardReport(saved.bot.id, saved.target)
-        if (cards.activePrompt || (heard != null && event.at > heard + Corrections.REUSE_MS) || when (event) {
+        if (saved.permit?.valid != true || cards.activePrompt || (heard != null && event.at > heard + Corrections.REUSE_MS) || when (event) {
             is CallEvent.PhoneHold, is CallEvent.EndRequested, is CallEvent.TalkReleased,
             is CallEvent.SettingsChanged, is CallEvent.Connectivity -> true
             is CallEvent.Roster -> roster != event.bots
@@ -960,6 +965,14 @@ class CallEngine(private val callId: String) {
             is CallEvent.LiveVoice -> liveVoice(event)
         }
         if (!bargeIn.active && !decidingSpeech(event.at)) answeredDuringSpeech.clear()
+        // Recheck ownership until transport admission. The worker only
+        // touches the permit, never the engine's mutable run records.
+        queuedChanges.entries.removeAll { (client, change) ->
+            if (!ended && client in sentTurns && change.canReuse()) false else {
+                change.permit?.revoke()
+                true
+            }
+        }
         // Both stream evidence and local events such as a phone hold can
         // invalidate the instructions in a reading that hasn't started yet.
         val withdrawn = if (!ended && cards.withdrawStaleReading()) {
@@ -2452,7 +2465,7 @@ class CallEngine(private val callId: String) {
         // A late result still matters, but cannot replace a newer warning or reopen old instructions.
         if (correction.released || !correction.change) cards.tell(correction.bot, report, quote, end, correction.target)
         else cards.reportChange(correction.bot, report, correction.target, quote = quote, end = end,
-            offer = { !cards.activePrompt && proposal?.target == correction.target })
+            offer = { !cards.activePrompt && proposal?.let { it.target == correction.target && it.canReuse() } == true })
         // Its run's later words, its reply included, are never spoken.
         correction.turnId?.let { earlyMessages.remove(correction.bot.id to it) }
         val timing = sentTurns[correction.target]?.timing
@@ -2710,7 +2723,12 @@ class CallEngine(private val callId: String) {
         lastActiveAt = at
         val timing = TurnTiming(clientTurnId, to.id, turn.speechEndedAt, turn.endedAt, sentAt = at,
             firstAudioAt = null, outcome = TimingOutcome.Spoken)
-        if (protectDirect) uninterruptedRequests.add(to.id to clientTurnId)
+        if (protectDirect) correctionPermit(to.id)?.let { uninterruptedRequests[to.id to clientTurnId] = it }
+        val permit = if (reuse) {
+            val change = checkNotNull(saved)
+            queuedChanges[clientTurnId] = change
+            checkNotNull(change.permit)
+        } else null
         trackOverlap(to.id, clientTurnId)
         sentTurns[clientTurnId] = SentTurn(to, payload, lastHeardAt = at, timing = timing, quiet = turn.quiet)
         val line = TranscriptLine(at, Speaker.Burooj, turn.text, clientTurnId.takeIf { !claimed && eligibleForWords(turn, to) })
@@ -2719,7 +2737,7 @@ class CallEngine(private val callId: String) {
         // A watched line's "heard you" waits for its verdict ([watchDecided]).
         val actions = (if (turn.quiet || watch) emptyList() else cue(Cue.HeardYou)) + listOfNotNull(
             if (inTranscript) null else append(line),
-            CallAction.SendVoiceTurn(to, payload, clientTurnId),
+            CallAction.SendVoiceTurn(to, payload, clientTurnId, permit),
         )
         if (!watch) return actions
         turn.sent = JudgeQueue.Sent(clientTurnId, to, line, neededName)
@@ -2784,7 +2802,12 @@ class CallEngine(private val callId: String) {
     // A missed withdrawal can invalidate words even when the finish is confirmed.
     // Cover both sides of correction admission. Ordinary Direct conversation is unchanged.
     private fun lostEvidence(botId: String, completeNewEpoch: Boolean = false): List<CallAction> {
-        uninterruptedRequests.removeAll { it.first == botId }
+        uninterruptedRequests.entries.removeAll { (key, permit) ->
+            if (key.first != botId) false else {
+                permit.revoke()
+                true
+            }
+        }
         if (proposal?.bot?.id == botId) proposal = null
         for (turn in sentTurns.values) {
             if (turn.bot.id != botId) continue

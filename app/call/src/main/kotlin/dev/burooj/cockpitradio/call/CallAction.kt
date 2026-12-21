@@ -3,6 +3,15 @@ package dev.burooj.cockpitradio.call
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
+/** Saved words only. The original stream must still be continuous when
+ * the worker takes the request, even if the engine already queued it. */
+class CorrectionPermit(private val connected: () -> Boolean = { true }) {
+    private val pending = AtomicBoolean(true)
+    internal val valid get() = pending.get() && connected()
+    internal fun revoke() = pending.set(false)
+    fun admit(): Boolean = pending.getAndSet(false) && connected()
+}
+
 /** Shared by the engine and the socket for one unanswered turn. A read can race
  *  fallback. More reads may follow the first, but the turn cannot take both routes. */
 class LiveTurnRoute internal constructor() {
@@ -72,7 +81,9 @@ sealed interface CallAction {
      * Direct mode: send Burooj's turn to [bot] as a voice turn. It reaches Hermes Agent as a voice
      * message holding only the transcript. [clientTurnId] comes back on the bot's run events.
      */
-    data class SendVoiceTurn(val bot: CallBot, val text: String, val clientTurnId: String) : CallAction
+    data class SendVoiceTurn(
+        val bot: CallBot, val text: String, val clientTurnId: String, val correction: CorrectionPermit? = null,
+    ) : CallAction
 
     /**
      * A turn sent at once while the judge was still deciding about it, which the judge then heard as meant

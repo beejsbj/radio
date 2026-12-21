@@ -121,6 +121,15 @@ class HermesBackend(
         sendMessage(botId, transcript, clientMessageId, ContractCodec.VOICE_TURN)
 
     override suspend fun sendHandOff(botId: String, transcript: String, clientMessageId: String): SendReceipt =
+        checkNotNull(sendOnce(botId, transcript, clientMessageId) { true })
+
+    override suspend fun sendCorrection(
+        botId: String, transcript: String, clientMessageId: String, admit: () -> Boolean,
+    ): SendReceipt? = sendOnce(botId, transcript, clientMessageId, admit)
+
+    private suspend fun sendOnce(
+        botId: String, transcript: String, clientMessageId: String, admit: () -> Boolean,
+    ): SendReceipt? =
         withContext(Dispatchers.IO) {
             // A gateway can return 503 with Retry-After: 0 after delivery (T-382). Prevent even
             // an automatic OkHttp follow-up, without changing ordinary messages or Direct turns.
@@ -131,7 +140,9 @@ class HermesBackend(
                 override fun isOneShot() = true
                 override fun writeTo(sink: okio.BufferedSink) { sink.write(bytes) }
             }
-            exchange(request("bots", botId, "messages").post(body).build(), botId) { ContractCodec.decodeReceipt(it) }
+            val call = http.newCall(request("bots", botId, "messages").post(body).build())
+            if (!admit()) return@withContext null
+            exchange(call, botId) { ContractCodec.decodeReceipt(it) }
         }
 
     override suspend fun sendVoiceMessage(botId: String, transcript: String, clientMessageId: String): SendReceipt =

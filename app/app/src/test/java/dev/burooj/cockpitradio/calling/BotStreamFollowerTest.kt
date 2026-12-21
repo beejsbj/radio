@@ -4,13 +4,24 @@ import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.ConversationEvent
 import dev.burooj.cockpitradio.backend.FakeBackend
 import dev.burooj.cockpitradio.backend.StreamCursor
+import dev.burooj.cockpitradio.backend.HermesBackend
+import dev.burooj.cockpitradio.call.CallAction
+import dev.burooj.cockpitradio.call.CallBot
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
 import org.junit.Test
 
@@ -18,6 +29,53 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class BotStreamFollowerTest {
     private val bots = """{"contract":"v0","bots":[{"id":"otto","name":"Otto"}]}"""
+
+    @Test fun aSavedChangeNeedsTheOriginalStreamUntilThePostBegins() = runTest {
+        for (loss in listOf("none", "rose", "otto", "drop", "reconnect")) {
+            val stream = FakeBackend(bots, null, stayOpen = true, epoch = "e1")
+            val follower = BotStreamFollower(stream, "otto", { false }, {}, {}, {}, { error(it) })
+            val job = backgroundScope.launch { follower.run() }
+            runCurrent()
+            stream.turnStarted("otto", "original", "first")
+            runCurrent()
+            val permit = checkNotNull(follower.correctionPermit())
+            val action = CallAction.SendVoiceTurn(CallBot("otto", "Otto"), "Send it tomorrow", "change", permit)
+            MockWebServer().use { server ->
+                server.start()
+                server.enqueue(MockResponse.Builder().code(202)
+                    .body("""{"bot":"otto","client_message_id":"change","message_id":"m"}""").build())
+                // Pause inside the real worker after dispatch but before HTTP admission.
+                val ready = CountDownLatch(1)
+                val release = CountDownLatch(1)
+                val backend = HermesBackend(server.url("/cockpit/v0").toString(), deviceKey = {
+                    ready.countDown()
+                    check(release.await(10, TimeUnit.SECONDS))
+                    "fixture"
+                })
+                val send = async(Dispatchers.IO) { CallRuntime.sendDirect(backend, action) }
+                try {
+                    assertTrue(ready.await(10, TimeUnit.SECONDS))
+                    when (loss) {
+                        "rose", "otto" -> stream.publish(ConversationEvent.Unknown(0, loss, "unreadable"))
+                        "drop", "reconnect" -> stream.dropConnection()
+                    }
+                    runCurrent()
+                    if (loss == "drop" || loss == "reconnect") assertNull(follower.correctionPermit())
+                    if (loss == "reconnect") {
+                        advanceTimeBy(1_001)
+                        assertTrue(checkNotNull(follower.correctionPermit()).admit())
+                    }
+                } finally {
+                    release.countDown()
+                }
+                val sent = loss == "none" || loss == "rose"
+                assertEquals(loss, sent, send.await())
+                assertEquals(loss, if (sent) 1 else 0, server.requestCount)
+                assertFalse(permit.admit())
+            }
+            job.cancel()
+        }
+    }
 
     @Test fun unreadableFrameSignalsAGapWithoutMovingTheCursor() = runTest {
         val backend = object : Backend by FakeBackend(bots, null) {

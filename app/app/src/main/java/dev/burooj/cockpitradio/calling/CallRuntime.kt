@@ -195,7 +195,9 @@ class CallRuntime(
     @Volatile private var speechStartedAt = 0L
 
     private val callId = "c_" + UUID.randomUUID().toString().replace("-", "").take(12)
-    private val engine = CallEngine(callId)
+    // Accessed on the serial queue. Only the connection check crosses to the send worker.
+    private val followed = mutableMapOf<String, BotStreamFollower>()
+    private val engine = CallEngine(callId) { id -> followed[id]?.correctionPermit() }
     private val feel = CallFeedback(callId, voiceEngine, System.currentTimeMillis() - (SystemClock.elapsedRealtime() - startedAt))
     private var receiptJob: Job? = null
     private val sendsFeedback = !dryRun || feedbackInDryRun
@@ -217,8 +219,6 @@ class CallRuntime(
     private var downloadConsent: CompletableDeferred<Boolean>? = null
     // Hands-free: the engine opened the gate before the voice was ready; open it once it is.
     private var gateWanted = false
-    // The bots whose streams this call follows: its own, and each one it has moved to.
-    private val followed = mutableMapOf<String, BotStreamFollower>()
     // Admission, End and a missing recipient compete for each id under the same lock.
     // Once admitted, a POST may already have reached the bot and cannot be recalled.
     private val waitingForStream = mutableMapOf<String, CallBot>()
@@ -848,7 +848,10 @@ class CallRuntime(
         }
         sends.launch {
             try {
-                backend.sendVoiceTurn(action.bot.id, action.text, action.clientTurnId)
+                if (!sendDirect(backend, action)) {
+                    _state.update { it.copy(problem = "Change not sent. Check the original job and ask again.") }
+                    post { CallEvent.Run(now(), RunEvent.TurnCompleted(action.bot.id, null, action.clientTurnId, "failure")) }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1013,6 +1016,14 @@ class CallRuntime(
 
         /** How long a proof call's bot takes to answer (T-217's barge-in proofs). */
         const val PROOF_REPLY_DELAY_MS = 1_000L
+
+        internal suspend fun sendDirect(backend: Backend, action: CallAction.SendVoiceTurn): Boolean {
+            val permit = action.correction
+            if (permit != null)
+                return backend.sendCorrection(action.bot.id, action.text, action.clientTurnId, permit::admit) != null
+            backend.sendVoiceTurn(action.bot.id, action.text, action.clientTurnId)
+            return true
+        }
 
         /** One attempt. A lost response says nothing about what the bot did. Only a definite refusal ends
          *  the hand-off here. Even a 503 not_accepted can follow an applied redirect (T-382). */

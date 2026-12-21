@@ -1374,6 +1374,32 @@ class CorrectionAdmissionTest {
         }
     }
 
+    @Test fun aConfirmedChangeCanStillLoseItsEvidenceOnTheSendQueue() {
+        val conflict = RunEvent.TurnCompleted("otto", "t_1", "finished-turn-1", "interrupted", seq = 81)
+        val updates = listOf(null, RunEvent.ReplayGap("rose"), RunEvent.ReplayGap("otto"),
+            RunEvent.BackendRestarted("otto"), conflict, RunEvent.TurnStarted("otto", "rival", "finished-turn-1"))
+        for (fallback in listOf(false, true)) for (update in updates) {
+            val call = heldUntilName(correction, "Sent.", fallback = fallback)
+            call.correctionDelayMs = 2_000
+            call.burooj.says("Otto, I checked, use my correction", 24_000, 24_800)
+            call.run(untilMs = 26_000)
+            val queued = call.actions.mapNotNull { it.value as? CallAction.SendVoiceTurn }.last()
+            assertEquals(correction, queued.text)
+            assertTrue(queued.correction != null)
+            assertEquals(listOf(original), call.backend.received.map { it.text })
+            if (update != null) call.at(26_100) { CallEvent.Run(it, update) }
+            call.run(untilMs = 45_000)
+            if (update?.botId == "otto") {
+                assertEquals(listOf(original), call.backend.received.map { it.text })
+                assertEquals(mapOf("original" to 1), call.backend.effects)
+            } else {
+                call.checkDispatch(original, correction)
+                assertEquals(mapOf("original" to 1, "new" to 1), call.backend.effects)
+            }
+            assertTrue(!checkNotNull(queued.correction).admit())
+        }
+    }
+
     @Test fun aContradictoryFinishRetiresReuseBeforeOrAfterTheOfferPlays() {
         // Before the name, during synthesis, after playback and during the spoken confirmation.
         for (fallback in listOf(false, true)) for (at in listOf(10_000L, 12_200L, 23_500L, 24_500L)) {
