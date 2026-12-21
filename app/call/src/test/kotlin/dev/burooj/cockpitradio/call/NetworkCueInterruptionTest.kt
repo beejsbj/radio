@@ -12,6 +12,7 @@ class NetworkCueInterruptionTest {
         enrolled: Boolean,
         cueDelayMs: Long = 0,
         style: BargeInStyle = BargeInStyle.DuckThenJudge,
+        reply: String = "Monday around the station, I see rain in the afternoon, and the rest of the week stays mild and dry.",
     ) = CallTimeline(CallEngine("network")).apply {
         judge = FallbackJudge(null)
         burooj.handsFree = true
@@ -19,7 +20,7 @@ class NetworkCueInterruptionTest {
         val settings = CallSettings(handsFree = true, gateQuietMs = 10_000, bargeIn = style)
         at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster = listOf(otto), ownVoice = enrolled) }
         ticks(untilMs = 20_000)
-        backend.answers("otto", "Monday around the station, I see rain in the afternoon, and the rest of the week stays mild and dry.")
+        backend.answers("otto", reply)
         burooj.says(ask, fromMs = 1_000, toMs = 2_500)
         cuePlaybackDelayMs = cueDelayMs
         at(6_000) { CallEvent.Connectivity(it, online = false) }
@@ -73,6 +74,38 @@ class NetworkCueInterruptionTest {
         val text = "No signal? Restart the router."
         val call = overReply(text, enrolled = true)
         assertEquals(listOf(ask, text), call.backend.received.map { it.text })
+    }
+
+    private fun besideCue(words: String) = listOf("No signal. $words.", "$words. No signal.")
+
+    @Test
+    fun `a farewell beside a network cue ends the call instead of starting work`() {
+        for (words in besideCue("Bye") + besideCue("Goodbye Otto")) {
+            val call = overReply(words, enrolled = false, style = BargeInStyle.StopAtOnce)
+            assertEquals(words, listOf(ask), call.backend.received.map { it.text })
+            assertEquals(words, listOf(EndReason.Bye), call.actions.mapNotNull { (it.value as? CallAction.EndCall)?.reason })
+        }
+    }
+
+    @Test
+    fun `send now and hold on beside a network cue stay local while a reply plays`() {
+        for (words in besideCue("Send now") + besideCue("Hold on")) {
+            val call = overReply(words, enrolled = false, style = BargeInStyle.StopAtOnce)
+            assertEquals(words, 1, call.speaker.stoppedAt.size)
+            assertEquals(words, listOf(ask), call.backend.received.map { it.text })
+        }
+    }
+
+    @Test
+    fun `a bare stop still cuts a reply that contains the whole mixed recognition`() {
+        for (style in listOf(BargeInStyle.StopAtOnce, BargeInStyle.DuckThenJudge)) {
+            for (words in besideCue("Stop")) {
+                val call = overReply(words, enrolled = false, style = style,
+                    reply = "No signal means you should stop recording. Stop if the display shows no signal again.")
+                assertEquals("$style $words", 1, call.speaker.stoppedAt.size)
+                assertEquals(listOf(ask), call.backend.received.map { it.text })
+            }
+        }
     }
 
     @Test

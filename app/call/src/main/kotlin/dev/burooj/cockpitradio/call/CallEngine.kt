@@ -1084,13 +1084,13 @@ class CallEngine(
     private fun cueWindowStart(at: Long): Long? = soundedCues.lastOrNull { it.covers(at) }?.startedAt
 
     /** A spoken cue can account for words only if it had already started at speech onset. */
-    private fun withoutCueWords(event: CallEvent.SpeechSegment, barged: Boolean): String {
+    private fun withoutCueWords(event: CallEvent.SpeechSegment): String {
         val cues = soundedCues.filter { it.phrase.isNotBlank() && it.covers(event.startedAt) }
         val words = cues.fold(event.transcript) { text, cue -> CueEcho.strip(text, cue.phrase) }
         // Keep a possible network condition on a real request. Only a whole local
-        // control can stand alone beside the cue. Barge-in has its own stop rules.
+        // control can stand alone beside the cue, including during a reply.
         val signal = Cue.NoSignal.phrase()
-        if (!barged && cues.any { it.phrase == signal }) {
+        if (cues.any { it.phrase == signal }) {
             val control = CueEcho.strip(words, signal, keepCondition = false)
             if (HandsFreeTurns.phraseAlone(control) != null ||
                 (handsFree.pending().isBlank() && Goodbye.isGoodbye(control, bot, roster))) return control
@@ -1813,7 +1813,7 @@ class CallEngine(
         if (settings.handsFree) {
             if (!gateOpen) return emptyList()
             if (split > 0) handsFree.editLast { FeltOff.withoutHead(it, split) }
-            val words = withoutCueWords(stretch, barged)
+            val words = withoutCueWords(stretch)
             // Short as well as inside a cue's window: his requests are longer than any cue, so a real
             // follow-up that starts as "heard you" sounds is still acknowledged.
             val duringCue = soundedCues.any { it.covers(event.startedAt) } && words.trim().split(Regex("\\s+")).size <= MAX_ECHO_WORDS
@@ -2301,7 +2301,7 @@ class CallEngine(
         // With a voice enrolled, the gate has let only his voice this far: his words are never the reply's echo (round 3).
         val own = if (mode == CallMode.Live) gate != null else verified(stretch)
         if (heard.transcript.isBlank() || cueWordsOnly ||
-            InterruptionRules.echoOf(heard.transcript, bargeIn.replyText, names, own)) return restore()
+            InterruptionRules.echoOf(stretch.transcript, bargeIn.replyText, names, own)) return restore()
         // Even an immediate cut can have a second stretch awaiting its own voice check.
         if (mode == CallMode.Direct) handsFree.awaitingInterruption(bargeIn.utterance)
         if (settings.bargeIn == BargeInStyle.StopAtOnce) {
