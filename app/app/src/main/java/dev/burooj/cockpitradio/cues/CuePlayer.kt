@@ -19,6 +19,13 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
 import kotlin.math.sin
 
+/** A mute and a first frame share this lock, even before the call queue processes the switch. */
+internal class CuePermit {
+    @Volatile var revoked = false
+        private set
+    @Synchronized fun revoke() { revoked = true }
+}
+
 /**
  * Plays Hermes's cues through the call's audio path (T-219): the same media usage and routing as
  * the bots' spoken replies, so a cue follows Burooj to a headset or the car.
@@ -60,7 +67,7 @@ class CuePlayer(
     /** Nothing plays while held: another app has the audio (a phone call, an interruption). See [hold]. */
     @Volatile private var held = false
 
-    private class Request(val key: String, val label: String, val eventNs: Long, val generation: Int)
+    private class Request(val key: String, val label: String, val eventNs: Long, val generation: Int, val permit: CuePermit)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val requests = Channel<Request>(capacity = 8)
@@ -101,7 +108,9 @@ class CuePlayer(
      * behind it was received; [label] names it in the log. A cue not rendered yet is skipped, never
      * synthesized now.
      */
-    @Synchronized fun play(key: String, label: String, eventNs: Long) {
+    fun play(key: String, label: String, eventNs: Long) = play(key, label, eventNs, CuePermit())
+
+    @Synchronized internal fun play(key: String, label: String, eventNs: Long, permit: CuePermit) {
         if (held) {
             Log.i(TAG, "cue_skipped label=$label reason=held")
             return
@@ -111,7 +120,7 @@ class CuePlayer(
             return
         }
         pending.incrementAndGet()
-        if (!requests.trySend(Request(key, label, eventNs, generation)).isSuccess) pending.decrementAndGet()
+        if (!requests.trySend(Request(key, label, eventNs, generation, permit)).isSuccess) pending.decrementAndGet()
     }
 
     /**
@@ -152,7 +161,7 @@ class CuePlayer(
         // The generation it was asked for under, not the one now: a stop or hold that landed after the
         // worker took the request has to cancel it, and reading it here would miss that.
         val mine = request.generation
-        if (generation != mine || held) return
+        if (generation != mine || held || request.permit.revoked) return
         val startNs = System.nanoTime()
         var focus: AudioFocusRequest? = null
         var t: AudioTrack? = null
@@ -171,22 +180,24 @@ class CuePlayer(
             // Talk stops us before opening the microphone. Either it wins and nothing plays,
             // or it flushes this write. Prime the silent track, then queue the echo window
             // before play: no captured sample can get ahead of that event on the call queue.
-            synchronized(this) {
-                if (generation != mine || held) return
-                track = t
-                // The entire clip fits the new track's buffer.
-                written = t.write(clip.samples, 0, clip.samples.size, AudioTrack.WRITE_NON_BLOCKING)
-                writtenNs = System.nanoTime()
-                if (written != clip.samples.size) {
-                    Log.w(TAG, "cue_skipped label=${request.label} reason=short_write frames=$written")
-                    return
+            synchronized(request.permit) {
+                synchronized(this) {
+                    if (generation != mine || held || request.permit.revoked) return
+                    track = t
+                    // The entire clip fits the new track's buffer.
+                    written = t.write(clip.samples, 0, clip.samples.size, AudioTrack.WRITE_NON_BLOCKING)
+                    writtenNs = System.nanoTime()
+                    if (written != clip.samples.size) {
+                        Log.w(TAG, "cue_skipped label=${request.label} reason=short_write frames=$written")
+                        return
+                    }
+                    sounding = true
+                    onSounding?.invoke(true, request.label)
+                    if (generation != mine || held || request.permit.revoked) return
+                    t.play()
+                    playNs = System.nanoTime()
+                    started.incrementAndGet()
                 }
-                sounding = true
-                onSounding?.invoke(true, request.label)
-                if (generation != mine || held) return
-                t.play()
-                playNs = System.nanoTime()
-                started.incrementAndGet()
             }
             Log.i(
                 TAG,

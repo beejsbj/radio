@@ -1036,9 +1036,8 @@ class CallEngine(
             verdicts.all.any { it.correctionBotId == id } || asides.holdingCorrection(id)
         }
         val prompts = resumed + cards.quiet(at)
-        // A reply can finish during a duck, before the caller's words reach the turn buffer.
         if (deferredNotices.isEmpty() || prompts.isNotEmpty() || cards.activePrompt || offline ||
-            bargeIn.pendingSpeechAt != null || replyHold.holds(at) || replyHold.during(at, turnUnderWaySince()))
+            waitingForSpeech(at) || replyHold.holds(at) || replyHold.during(at, turnUnderWaySince()))
             return prompts
         val notices = deferredNotices.flatMap { cue(it) }
         deferredNotices.clear()
@@ -1119,6 +1118,8 @@ class CallEngine(
         val was = settings.handsFree
         val style = settings.bargeIn
         val updated = effective(event.settings)
+        // Stop even a cue that has left the engine and is waiting in the audio player.
+        val mute = if (settings.cues && !updated.cues) listOf(CallAction.StopCues) else emptyList()
         if (settings != updated) handsFree.breakCorrection(event.at)
         if (talking() && updated.handsFree) liveQuietSince = event.at
         settings = updated
@@ -1128,7 +1129,7 @@ class CallEngine(
         // A stretch over a reply being decided under the old settings is dropped, and the reply's volume comes back
         // (PR #42 round 2): its verdict would otherwise wait for a segment that never comes, and claim a later line.
         val resumed = if (bargeIn.active && (!settings.handsFree || settings.bargeIn != style)) restore() else emptyList()
-        return resumed + when {
+        return mute + resumed + when {
             // Replies held for push-to-talk's Talk are free to play now (Opus on #53, N2).
             settings.handsFree && !was -> openHandsFreeGate(event.at) + nextReply(event.at)
             !settings.handsFree && was && gateOpen -> {
@@ -2257,12 +2258,29 @@ class CallEngine(
      *  only. Nothing said, or only the reply's or a sounding cue's own words heard back ([cueWordsOnly], a part of a
      *  cue that [CueEcho] leaves, T-219), restore it. Anything else goes to the judge, or with "stop at once" cuts
      *  the reply at once (PR #42 round 2: the same guard as the judge's). */
-    private fun bargedIn(at: Long, stretch: CallEvent.SpeechSegment, cueWordsOnly: Boolean): List<CallAction> {
+    private fun bargedIn(at: Long, heard: CallEvent.SpeechSegment, cueWordsOnly: Boolean): List<CallAction> {
         val names = botNames()
+        var stretch = heard
+        // “No signal” may be a condition on a real request. Resolve an overlapping network
+        // cue only for playback controls. Never make a new instruction from the remainder.
+        val signal = Cue.NoSignal.phrase()
+        if (mode == CallMode.Direct && soundedCues.any { it.phrase == signal && it.covers(heard.startedAt) }) {
+            val control = CueEcho.strip(heard.transcript, signal, keepCondition = false)
+            if (control != heard.transcript && control.isNotBlank()) {
+                if (InterruptionRules.backchannel(control)) {
+                    // Acknowledgements cannot become a card answer or a new request.
+                    if (settings.bargeIn != BargeInStyle.StopAtOnce) return restore()
+                    stretch = heard.copy(transcript = "")
+                } else if (InterruptionRules.beginsWithStop(control, names) &&
+                    InterruptionRules.withoutStop(control, names).isBlank()) {
+                    stretch = heard.copy(transcript = control)
+                }
+            }
+        }
         // With a voice enrolled, the gate has let only his voice this far: his words are never the reply's echo (round 3).
         val own = if (mode == CallMode.Live) gate != null else verified(stretch)
-        if (stretch.transcript.isBlank() || cueWordsOnly ||
-            InterruptionRules.echoOf(stretch.transcript, bargeIn.replyText, names, own)) return restore()
+        if (heard.transcript.isBlank() || cueWordsOnly ||
+            InterruptionRules.echoOf(heard.transcript, bargeIn.replyText, names, own)) return restore()
         // Even an immediate cut can have a second stretch awaiting its own voice check.
         if (mode == CallMode.Direct) handsFree.awaitingInterruption(bargeIn.utterance)
         if (settings.bargeIn == BargeInStyle.StopAtOnce) {
@@ -3443,7 +3461,7 @@ class CallEngine(
         // without playing into that microphone, over another reply or over a locked card.
         if (settings.cues && !offline && !quiet && !talking() && !cards.activePrompt && !holdCue) {
             val notice = if (result == MissingResult.Unconfirmed) Cue.DeliveryUncertain else Cue.NoSignal
-            if (speaking || bargeIn.pendingSpeechAt != null) deferredNotices.addLast(notice)
+            if (speaking || waitingForSpeech(at)) deferredNotices.addLast(notice)
             else actions += cue(notice)
         }
         return actions + nextHandOff(at, to)
@@ -3458,6 +3476,9 @@ class CallEngine(
         discardUnclaimedReplies(turn.bot.id)
         return turn.bot
     }
+
+    private fun waitingForSpeech(at: Long) =
+        bargeIn.pendingSpeechAt != null || handsFree.waitingForOverlap(at)
 
     private fun playback(event: CallEvent.Playback): List<CallAction> {
         // A reply beginning or ending is the exchange still going: the idle quiet counts from it (T-220).

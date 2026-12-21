@@ -39,6 +39,7 @@ import dev.burooj.cockpitradio.call.TranscriptLine
 import dev.burooj.cockpitradio.call.phrase
 import dev.burooj.cockpitradio.cues.CueCatalog
 import dev.burooj.cockpitradio.cues.CueLibrary
+import dev.burooj.cockpitradio.cues.CuePermit
 import dev.burooj.cockpitradio.cues.prepareClips
 import dev.burooj.cockpitradio.feel.ModeChoice
 import dev.burooj.cockpitradio.settings.RadioSettings
@@ -195,6 +196,7 @@ class CallRuntime(
 
     /** The settings the engine has now: [settings] with the cues switch as it stands. Serial queue only. */
     private var callSettings = startingSettings(settings, radio)
+    private var cuePermit = radio.cuePermit()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     /** Sends Burooj's turns. Ending the call does not cancel it, so a turn sent as the call ends
@@ -486,14 +488,13 @@ class CallRuntime(
             combine(radio.cueVoice, radio.bots, cuesRefresh) { cueVoice, _, _ -> cueVoice }.collectLatest { prepareCues(it) }
         }
         scope.launch {
-            // From the value it has now: a flip since the runtime was built is told, one already known is not.
-            radio.cuesEnabled.collect { on ->
-                post {
-                    // The whole settings, with only the cues switch changed: hands-free and the rest stay as they were.
-                    settingsWithCues(callSettings, on)?.let { changed ->
-                        callSettings = changed
-                        CallEvent.SettingsChanged(now(), changed)
-                    }
+            radio.cueChanges.collect { next ->
+                dispatchEvent {
+                    // Clear the engine's deferred sounds before adopting a fresh permit,
+                    // even if the observer saw on -> on. Only the cues switch changes.
+                    if (cuePermit !== next) updateCues(false)
+                    cuePermit = next
+                    updateCues(next != null)
                 }
             }
         }
@@ -590,14 +591,20 @@ class CallRuntime(
             script.before.forEach { engine.handle(it) }
             val cues = engine.handle(script.event).filterIsInstance<CallAction.PlayCue>().filter { it.cue == script.measured }
             Log.i(TAG, "debug_cue event=$name received_ns=$receivedNs cues=${cues.map { it.cue }}")
-            for (cue in cues) playCue(cue, receivedNs)
+            for (cue in cues) playCue(cue, receivedNs, radio.cuePermit())
         }
     }
 
-    private fun playCue(action: CallAction.PlayCue, receivedNs: Long) {
+    private fun updateCues(on: Boolean) {
+        val changed = settingsWithCues(callSettings, on) ?: return
+        callSettings = changed
+        handle(CallEvent.SettingsChanged(now(), changed))
+    }
+
+    private fun playCue(action: CallAction.PlayCue, receivedNs: Long, permit: CuePermit? = cuePermit) {
         val key = CueCatalog.key(action.cue, action.bot?.id)
         cuePhrases[key] = action.cue.phrase(action.bot?.name)
-        voice.cues.play(key, key, receivedNs)
+        voice.cues.play(key, key, receivedNs, permit ?: return)
     }
 
     /** Whether a phone call holds this call now: set at once, ahead of the serial queue, so a test can see it. */

@@ -11,6 +11,10 @@ import dev.burooj.cockpitradio.call.CallEvent
 import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.Cue
 import dev.burooj.cockpitradio.call.phrase
+import dev.burooj.cockpitradio.calling.CallPhase
+import dev.burooj.cockpitradio.calling.CallRuntimeHarness
+import dev.burooj.cockpitradio.calling.DirectNotice
+import dev.burooj.cockpitradio.settings.RadioSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -178,6 +182,95 @@ class CuePlayerTest {
             player.awaitIdle(4_000)
             assertEquals(listOf(0, 1), tracks.map { it.writes.get() })
             assertEquals(listOf("later"), labels.toList())
+        } finally {
+            proceed.countDown()
+            player.close()
+        }
+    }
+
+    @Test
+    fun aMuteAfterTheReplyEndsCancelsTheReleasedWarning() = muteDuringReply(beforeRelease = false)
+
+    @Test
+    fun aFastMuteBeforeTheReplyEndsDiscardsTheDeferredWarning() = muteDuringReply(beforeRelease = true)
+
+    private fun muteDuringReply(beforeRelease: Boolean) {
+        CallRuntimeHarness().use { call ->
+            val radio = RadioSettings.of(call.app)
+            radio.setCuesEnabled(true)
+            val runtime = call.start()
+            val voice = call.voice
+            val player = voice.cues
+            val ready = CountDownLatch(1)
+            val proceed = CountDownLatch(1)
+            try {
+                player.hold() // Ignore ordinary acknowledgements during setup.
+                voice.holdPlayback = true
+                call.says("what is the forecast")
+                call.waitFor("first request") { call.backend.voiceTurns.size == 1 }
+                call.backend.turnStarted("otto", "forecast", call.backend.voiceTurns.first().third)
+                call.says("what time is it")
+                call.waitFor("second request") { call.backend.voiceTurns.size == 2 }
+                call.backend.turnStarted("otto", "clock", call.backend.voiceTurns.last().third)
+                call.backend.botSays("otto", "time", "Noon.", turnId = "clock")
+                call.backend.turnCompleted("otto", "clock")
+                val answer = call.saidLine("Noon.")
+                call.waitFor("answer playing") { voice.playingId == answer.utteranceId }
+                call.backend.turnCompleted("otto", "forecast", "failure")
+                call.waitFor("the older request is marked") { runtime.state.value.directNotices.isNotEmpty() }
+                assertEquals(CallPhase.Speaking, runtime.state.value.phase)
+                player.beforePlayback = { ready.countDown(); proceed.await(5, TimeUnit.SECONDS) }
+                player.release()
+                if (!beforeRelease) {
+                    voice.finish(answer.utteranceId)
+                    assertTrue("deferred warning reached the worker", ready.await(3, TimeUnit.SECONDS))
+                }
+                radio.setCuesEnabled(false)
+                radio.setCuesEnabled(true)
+                if (beforeRelease) voice.finish(answer.utteranceId)
+                proceed.countDown()
+                call.waitFor("the reply ended") { runtime.state.value.phase == CallPhase.Listening }
+                player.awaitIdle(4_000)
+                assertEquals("unmuting cannot revive the warning", 0, player.started.get())
+                val state = runtime.state.value
+                assertEquals(DirectNotice.Unconfirmed.label, state.noticeFor(state.lines.first()))
+                assertEquals(2, call.backend.voiceTurns.size)
+            } finally {
+                proceed.countDown()
+                player.close()
+            }
+        }
+    }
+
+    @Test
+    fun muteBeforeTheFirstWriteRevokesBothTakenAndQueuedTonesEvenWithoutACollector() {
+        val radio = RadioSettings.create(RuntimeEnvironment.getApplication()
+            .getSharedPreferences("tone_switch", Context.MODE_PRIVATE))
+        radio.setCuesEnabled(true)
+        val ready = CountDownLatch(1)
+        val proceed = CountDownLatch(1)
+        val tracks = java.util.concurrent.CopyOnWriteArrayList<PcmTrack>()
+        val player = CuePlayer(audio, { true }) { c ->
+            realTrack(c).also { tracks.add(Shadow.extract<PcmTrack>(it)) }
+        }
+        val key = CueCatalog.key(Cue.DeliveryUncertain)
+        val labels = java.util.concurrent.CopyOnWriteArrayList<String>()
+        player.onSounding = { on, label -> if (on) labels.add(label) }
+        player.beforePlayback = { ready.countDown(); proceed.await(5, TimeUnit.SECONDS) }
+        try {
+            val permit = checkNotNull(radio.cuePermit())
+            player.play(key, "taken", System.nanoTime(), permit)
+            assertTrue("track built", ready.await(3, TimeUnit.SECONDS))
+            player.play(key, "waiting", System.nanoTime(), permit)
+            radio.setCuesEnabled(false)
+            assertNull(radio.cuePermit())
+            radio.setCuesEnabled(true)
+            player.play(key, "new", System.nanoTime(), checkNotNull(radio.cuePermit()))
+            proceed.countDown()
+            player.awaitIdle(4_000)
+            assertEquals(listOf(0, 1), tracks.map { it.writes.get() })
+            assertEquals(listOf("new"), labels.toList())
+            assertEquals(1, player.started.get())
         } finally {
             proceed.countDown()
             player.close()

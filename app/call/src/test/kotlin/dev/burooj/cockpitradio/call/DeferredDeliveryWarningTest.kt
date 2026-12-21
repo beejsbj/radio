@@ -15,12 +15,14 @@ class DeferredDeliveryWarningTest {
     private fun CallTimeline.requests() = actions.mapNotNull { it.value as? CallAction.SendVoiceTurn }
     private fun CallTimeline.tones() = actions.filter { it.value == CallAction.PlayCue(Cue.DeliveryUncertain) }
 
-    private fun call(cues: Boolean = true) = CallTimeline(CallEngine("deferred")).apply {
+    private fun call(
+        cues: Boolean = true, style: BargeInStyle = BargeInStyle.DuckThenJudge, handsFree: Boolean = true,
+    ) = CallTimeline(CallEngine("deferred")).apply {
         judge = FallbackJudge(null)
         judgeLatencyMs = 100
-        burooj.handsFree = true
+        burooj.handsFree = handsFree
         burooj.checksVoice = true
-        val settings = CallSettings(handsFree = true, cues = cues, withoutJudge = WithoutJudge.NameOnly)
+        val settings = CallSettings(handsFree = handsFree, cues = cues, bargeIn = style, withoutJudge = WithoutJudge.NameOnly)
         at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster = listOf(otto, rose),
             ownVoice = true, startedLocked = true, protectDirect = true) }
         backend.ignores(otto.id)
@@ -28,6 +30,12 @@ class DeferredDeliveryWarningTest {
         at(started) { CallEvent.Run(it, RunEvent.TurnStarted(otto.id, "forecast", requests().single().clientTurnId)) }
         backend.answers(rose.id, answer)
         burooj.says("Rose, what colour is the ferry", deadline - 6_000, deadline - 5_000)
+        if (!handsFree) {
+            at(900) { CallEvent.TalkPressed(it) }
+            at(2_100) { CallEvent.TalkReleased(it) }
+            at(deadline - 6_100) { CallEvent.TalkPressed(it) }
+            at(deadline - 4_900) { CallEvent.TalkReleased(it) }
+        }
         ticks(untilMs = deadline + 12_000)
     }
 
@@ -68,24 +76,87 @@ class DeferredDeliveryWarningTest {
 
     @Test fun anOlderTimeoutWaitsForTheOtherReplyAndSoundsOnlyOnce() = missing(cues = true)
 
+    private fun CallTimeline.replyEnd(): Long {
+        val start = events.filterIsInstance<CallEvent.Playback>().single { it.state == PlaybackState.Started }
+        return start.at + answer.length * speaker.msPerChar
+    }
+
     @Test fun aReplyEndingMidAcknowledgementIsNotYetAQuietBreak() {
-        val call = call().run(untilMs = deadline)
+        for (style in BargeInStyle.entries) {
+            val call = call(style = style).run(untilMs = deadline)
+            call.checkRows()
+            val end = call.replyEnd()
+            // Rose finishes naturally while the caller is still speaking. Off never ducks.
+            val words = if (style == BargeInStyle.StopAtOnce) "stop" else "mm-hm"
+            call.burooj.stretch(words, end - 200, end + 400, voice = OwnVoice.Burooj)
+                .forEach { (time, make) -> call.at(time, make) }
+            call.run(untilMs = end + 350)
+            if (style == BargeInStyle.Off) assertTrue(call.speaker.volume.isEmpty())
+            else assertEquals((end - 200) to true, call.speaker.volume.first())
+            assertEquals(end, call.events.filterIsInstance<CallEvent.Playback>().single { it.state == PlaybackState.Finished }.at)
+            assertTrue("$style played over the caller", call.tones().isEmpty())
+            call.run(untilMs = deadline + 12_000)
+            assertTrue(call.tones().single().at in (end + 400)..(end + 2_500))
+            assertEquals(listOf(otto.id, rose.id), call.backend.received.map { it.botId })
+        }
+    }
+
+    @Test fun anOlderVoiceVerdictCannotReleaseTheToneAcrossANewerStretch() {
+        for (style in BargeInStyle.entries) {
+            val call = call(style = style).run(untilMs = deadline)
+            val end = call.replyEnd()
+            call.at(end - 1_450) { CallEvent.SpeechStarted(it) }
+            call.at(end + 100) { CallEvent.SpeechSegment(it, end - 1_450, end - 950, "yes", OwnVoice.SomeoneElse) }
+            call.burooj.stretch("mm-hm", end - 200, end + 400, voice = OwnVoice.Burooj)
+                .forEach { (time, make) -> call.at(time, make) }
+            call.run(untilMs = end + 350)
+            assertTrue("$style released on the older segment", call.tones().isEmpty())
+            call.run(untilMs = end + 2_500)
+            assertTrue(call.tones().single().at >= end + 400)
+        }
+    }
+
+    @Test fun aMissingSegmentWaitsOnlyForTheSpeechWatchdog() {
+        for (style in BargeInStyle.entries) {
+            val call = call(style = style).run(untilMs = deadline)
+            val onset = call.replyEnd() - 200
+            val limit = onset + BargeIn.DUCK_WATCHDOG_MS
+            call.at(onset) { CallEvent.SpeechStarted(it) }
+            call.at(limit) { CallEvent.Tick(it) }
+            call.run(untilMs = limit - 1)
+            assertTrue("$style ignored unresolved speech", call.tones().isEmpty())
+            call.run(untilMs = limit + 1_000)
+            assertTrue(call.tones().single().at >= limit)
+        }
+    }
+
+    @Test fun pressingTalkCutsRoseButDefersTheToneThroughRecognition() {
+        val call = call(handsFree = false).run(untilMs = deadline)
         call.checkRows()
-        val start = call.events.filterIsInstance<CallEvent.Playback>().single { it.state == PlaybackState.Started }
-        val end = start.at + answer.length * call.speaker.msPerChar
-        // The caller ducks Rose. Her reply finishes naturally while he is still speaking.
-        call.burooj.stretch("mm-hm", end - 200, end + 400, voice = OwnVoice.Burooj)
-            .forEach { (time, make) -> call.at(time, make) }
-        call.run(untilMs = end + 350)
-        assertEquals((end - 200) to true, call.speaker.volume.first())
-        assertEquals(end, call.events.filterIsInstance<CallEvent.Playback>().single { it.state == PlaybackState.Finished }.at)
-        assertTrue("The notice played over the caller", call.tones().isEmpty())
-        call.run(untilMs = deadline + 12_000)
-        assertTrue(call.tones().single().at >= end + 400)
+        call.at(deadline + 100) { CallEvent.TalkPressed(it) }
+        call.at(deadline + 900) { CallEvent.TalkReleased(it) }
+        call.run(untilMs = deadline + 1_100)
+        assertEquals(listOf(deadline + 100), call.speaker.stoppedAt)
+        assertTrue(call.tones().isEmpty())
+        call.run(untilMs = deadline + 3_000)
+        assertTrue(call.tones().single().at >= deadline + 900 + call.burooj.sttMs)
         assertEquals(listOf(otto.id, rose.id), call.backend.received.map { it.botId })
     }
 
     @Test fun aMutedTimeoutKeepsOnlyTheOriginalRowNotice() = missing(cues = false)
+
+    @Test fun switchingOffAfterReleaseAlsoStopsThePlayerQueue() {
+        val call = call().run(untilMs = deadline)
+        val end = call.replyEnd()
+        call.cuePlaybackDelayMs = 2_000
+        val muted = CallSettings(handsFree = true, cues = false, withoutJudge = WithoutJudge.NameOnly)
+        call.at(end + 100) { CallEvent.SettingsChanged(it, muted) }
+        call.at(end + 200) { CallEvent.SettingsChanged(it, muted.copy(cues = true)) }
+        call.run(untilMs = end + 500)
+        assertEquals(end, call.tones().single().at)
+        assertEquals(listOf(end + 100), call.actions.filter { it.value == CallAction.StopCues }.map { it.at })
+        call.checkRows()
+    }
 
     @Test fun turningCuesOffOrEndingWhileTheSpeakerIsBusyDiscardsTheSound() {
         for (end in listOf(false, true)) {
