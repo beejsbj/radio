@@ -1068,7 +1068,7 @@ class CallEngine(
     private fun withoutCueWords(event: CallEvent.SpeechSegment): String =
         soundedCues.filter { it.phrase.isNotBlank() && it.covers(event.startedAt) &&
             (settings.handsFree || it.phrase == Cue.DeliveryUncertain.phrase()) }
-            .fold(event.transcript) { text, cue -> CueEcho.strip(text, cue.phrase, allowMishearing = settings.handsFree) }
+            .fold(event.transcript) { text, cue -> CueEcho.strip(text, cue.phrase) }
 
     /** A hands-free call whose microphone is on: its turns are [handsFree]'s to end. */
     private val listening: Boolean get() = settings.handsFree && gateOpen

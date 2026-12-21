@@ -372,6 +372,10 @@ class CuesTimelineTest {
     fun `Talk ignores the tail of an already sounding warning and keeps the actual request`() {
         val warning = Cue.DeliveryUncertain.phrase()
         for ((heard, request) in listOf(warning to "", "before repeating" to "",
+            "before repeating check before rebooting" to "check before rebooting", "before repainting" to "",
+            "Before repeating, don't reboot" to "don't reboot",
+            "before repainting the hallway" to "before repainting the hallway",
+            "before rebooting" to "before rebooting",
             "check before noon" to "check before noon", "check before rebooting" to "check before rebooting",
             "$warning what time is it" to "what time is it")) {
             val call = call().apply {
@@ -476,6 +480,11 @@ class CuesTimelineTest {
         heardDuringWarning(warning.substringAfter(' '))
         for (word in warning.split(' ')) heardDuringWarning(word)
         heardDuringWarning("check before noon", "check before noon")
+        heardDuringWarning("check before rebooting", "check before rebooting")
+        heardDuringWarning("before repeating check before rebooting", "check before rebooting")
+        heardDuringWarning("before repainting")
+        heardDuringWarning("before repeating don't reboot", "don't reboot")
+        heardDuringWarning("before rebooting", "before rebooting")
     }
 
     // -- the cues switch -----------------------------------------------------------------------

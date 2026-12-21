@@ -17,7 +17,7 @@ internal object CueEcho {
      * and exactly the word ("don't" for "Done." is his). So his real short sentences stay: "how are
      * you", "are you", "heard you wait" (keeps "wait"), "are you also…" (Opus 3 and Hydrogen H1 on efd7d1f).
      */
-    fun strip(transcript: String, phrase: String, allowMishearing: Boolean = true): String {
+    fun strip(transcript: String, phrase: String): String {
         val tokens = transcript.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         val want = phrase.split(Regex("\\s+")).map(::norm).filter { it.isNotEmpty() }
         if (tokens.isEmpty() || want.isEmpty()) return tokens.joinToString(" ")
@@ -25,15 +25,20 @@ internal object CueEcho {
         fun words(from: Int, to: Int) = tokens.subList(from, to).map(::norm).filter { it.isNotEmpty() }
         val whole = words(0, tokens.size)
         if (n == 1) return if (whole == want) "" else tokens.joinToString(" ")
-        // A deliberate Talk press can start with a similar request, such as "check before rebooting".
-        if (whole == want || (allowMishearing && whole.size == n && whole.indices.all { near(whole[it], want[it]) })) return ""
-        // A clipped delivery warning must not trigger another delivery. Only discard a
-        // whole fragment during the cue, never a partial match in "check before noon".
-        if (phrase == Cue.DeliveryUncertain.phrase() && whole.size in 1 until n &&
-            whole in want.windowed(whole.size)) return ""
+        val warning = phrase == Cue.DeliveryUncertain.phrase()
+        if (warning) {
+            // Never fuzzy-match a request such as "check before rebooting". Only a clipped
+            // "before rep..." on its own can be a misheard tail ("before repainting").
+            if (whole.size in 1..n && whole in want.windowed(whole.size)) return ""
+            if (whole.size == 2 && whole.first() == want[n - 2] &&
+                whole.last().startsWith(want.last().take(3)) && near(whole.last(), want.last())) return ""
+        } else if (whole.size == n && whole.indices.all { near(whole[it], want[it]) }) return ""
         var from = 0
         var to = tokens.size
         if (to - from > n && words(from, from + n) == want) from += n
+        // Recognition can join the audible tail to the first words after Talk opens.
+        // Remove only the exact two-word suffix at the front. Keep "check before noon".
+        else if (warning && to > 2 && words(0, 2) == want.takeLast(2)) from = 2
         if (to - from > n && words(to - n, to) == want) to -= n
         return tokens.subList(from, to).joinToString(" ")
     }
