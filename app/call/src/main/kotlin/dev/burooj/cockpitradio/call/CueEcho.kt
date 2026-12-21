@@ -17,7 +17,7 @@ internal object CueEcho {
      * and exactly the word ("don't" for "Done." is his). So his real short sentences stay: "how are
      * you", "are you", "heard you wait" (keeps "wait"), "are you also…" (Opus 3 and Hydrogen H1 on efd7d1f).
      */
-    fun strip(transcript: String, phrase: String): String {
+    fun strip(transcript: String, phrase: String, allowMishearing: Boolean = true): String {
         val tokens = transcript.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         val want = phrase.split(Regex("\\s+")).map(::norm).filter { it.isNotEmpty() }
         if (tokens.isEmpty() || want.isEmpty()) return tokens.joinToString(" ")
@@ -25,7 +25,8 @@ internal object CueEcho {
         fun words(from: Int, to: Int) = tokens.subList(from, to).map(::norm).filter { it.isNotEmpty() }
         val whole = words(0, tokens.size)
         if (n == 1) return if (whole == want) "" else tokens.joinToString(" ")
-        if (whole.size == n && whole.indices.all { near(whole[it], want[it]) }) return ""
+        // A deliberate Talk press can start with a similar request, such as "check before rebooting".
+        if (whole == want || (allowMishearing && whole.size == n && whole.indices.all { near(whole[it], want[it]) })) return ""
         // A clipped delivery warning must not trigger another delivery. Only discard a
         // whole fragment during the cue, never a partial match in "check before noon".
         if (phrase == Cue.DeliveryUncertain.phrase() && whole.size in 1 until n &&

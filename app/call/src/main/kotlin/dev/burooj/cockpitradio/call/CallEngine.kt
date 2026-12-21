@@ -1068,7 +1068,7 @@ class CallEngine(
     private fun withoutCueWords(event: CallEvent.SpeechSegment): String =
         soundedCues.filter { it.phrase.isNotBlank() && it.covers(event.startedAt) &&
             (settings.handsFree || it.phrase == Cue.DeliveryUncertain.phrase()) }
-            .fold(event.transcript) { text, cue -> CueEcho.strip(text, cue.phrase) }
+            .fold(event.transcript) { text, cue -> CueEcho.strip(text, cue.phrase, allowMishearing = settings.handsFree) }
 
     /** A hands-free call whose microphone is on: its turns are [handsFree]'s to end. */
     private val listening: Boolean get() = settings.handsFree && gateOpen
@@ -1826,6 +1826,7 @@ class CallEngine(
     /** Yield playback on this event, including offline. The task and later calls are untouched. */
     private fun giveRoom(event: CallEvent.SpeechSegment): List<CallAction> {
         val actions = mutableListOf<CallAction>()
+        if (mode == CallMode.Direct && settings.cues) actions += CallAction.StopCues
         val utterance = playing
         bargeIn.clear()
         if (speaking) {

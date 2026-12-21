@@ -44,7 +44,8 @@ class CuePlayer(
     /**
      * Told, with the cue's label, when it starts to sound (true, once its first frame is written) and when it stops (false,
      * whatever ends it: the end of the clip, [stop], a failure). The call engine uses it to know the
-     * microphone may be hearing a cue. Set once, before the first cue.
+     * microphone may be hearing a cue. Set once, before the first cue. The start callback queues
+     * the event before play under the stop lock. It must never wait for the call to handle it.
      */
     @Volatile var onSounding: ((sounding: Boolean, label: String) -> Unit)? = null
 
@@ -160,28 +161,31 @@ class CuePlayer(
             val builtNs = System.nanoTime()
             beforePlayback?.invoke()
             val playNs: Long
+            val writtenNs: Long
             val written: Int
             // Talk stops us before opening the microphone. Either it wins and nothing plays,
-            // or it flushes this write. Never wait for playback or call a listener under the lock.
+            // or it flushes this write. Prime the silent track, then queue the echo window
+            // before play: no captured sample can get ahead of that event on the call queue.
             synchronized(this) {
                 if (generation != mine || held) return
                 track = t
-                t.play()
-                playNs = System.nanoTime()
                 // The entire clip fits the new track's buffer.
                 written = t.write(clip.samples, 0, clip.samples.size, AudioTrack.WRITE_NON_BLOCKING)
-                if (written <= 0) return
+                writtenNs = System.nanoTime()
+                if (written <= 0 || written != clip.samples.size) return
+                sounding = true
+                onSounding?.invoke(true, request.label)
+                if (generation != mine || held) return
+                t.play()
+                playNs = System.nanoTime()
                 started.incrementAndGet()
             }
-            sounding = true
-            onSounding?.invoke(true, request.label)
-            val writtenNs = System.nanoTime()
             Log.i(
                 TAG,
                 "cue_played label=${request.label} event_ns=${request.eventNs} first_frame_written_ns=$writtenNs " +
                     "event_to_first_frame_ms=${ms(writtenNs - request.eventNs)} " +
                     "worker_wait_ms=${ms(startNs - request.eventNs)} focus_ms=${ms(focusNs - startNs)} " +
-                    "track_build_ms=${ms(builtNs - focusNs)} play_ms=${ms(playNs - builtNs)} write_ms=${ms(writtenNs - playNs)} " +
+                    "track_build_ms=${ms(builtNs - focusNs)} play_ms=${ms(playNs - writtenNs)} write_ms=${ms(writtenNs - builtNs)} " +
                     "frames=$written clip_ms=${clip.durationMs} focus=${focus != null} " +
                     "since_last_cue_ms=${if (lastCueEndNs == 0L) -1 else ms(startNs - lastCueEndNs)} " +
                     "perf_mode=${t.performanceMode} buffer_frames=${t.bufferSizeInFrames} rate=${clip.sampleRate}",

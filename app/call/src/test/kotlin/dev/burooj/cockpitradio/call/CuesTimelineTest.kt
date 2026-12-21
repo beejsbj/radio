@@ -372,7 +372,8 @@ class CuesTimelineTest {
     fun `Talk ignores the tail of an already sounding warning and keeps the actual request`() {
         val warning = Cue.DeliveryUncertain.phrase()
         for ((heard, request) in listOf(warning to "", "before repeating" to "",
-            "check before noon" to "check before noon", "$warning what time is it" to "what time is it")) {
+            "check before noon" to "check before noon", "check before rebooting" to "check before rebooting",
+            "$warning what time is it" to "what time is it")) {
             val call = call().apply {
                 backend.ignores("otto")
                 backend.answers("otto", "OK")

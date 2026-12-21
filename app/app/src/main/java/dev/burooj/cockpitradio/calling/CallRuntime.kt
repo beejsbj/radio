@@ -750,6 +750,7 @@ class CallRuntime(
                 session.context(action.text, action.spoken, action.relayTurnId, action.pendingResult)
             }
             is CallAction.PlayCue -> playCue(action, eventNs)
+            CallAction.StopCues -> voice.cues.stop()
             is CallAction.CheckBeforeRepeating -> {
                 if (action.clientTurnId !in _state.value.directNotices)
                     showDirectNotice(action.clientTurnId, DirectNotice.Unconfirmed)

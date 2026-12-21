@@ -187,6 +187,19 @@ class PrivateFeelTest {
         assertTrue(call.actions.none { (it.value as? CallAction.PlayCue)?.cue == Cue.DeliveryUncertain })
     }
 
+    @Test fun complaintCutsAnOlderWarningThatTheWorkerCouldStillBePreparing() {
+        val call = call(CallMode.Direct)
+        call.backend.answers("otto", "")
+        call.burooj.says("Otto, read the next item", 1_000, 2_000)
+        call.burooj.says("Otto, you keep cutting me off", 4_200, 4_900)
+        call.run(untilMs = 10_000)
+        val warning = call.actions.single { (it.value as? CallAction.PlayCue)?.cue == Cue.DeliveryUncertain }
+        val stop = call.actions.single { it.value == CallAction.StopCues }
+        assertTrue(warning.at < stop.at)
+        assertEquals(call.marks.single().at, stop.at)
+        assertEquals(1, call.actions.count { it.value is CallAction.CheckBeforeRepeating })
+    }
+
     @Test fun aNewRequestAfterAComplaintCanStillBeAnsweredImmediately() {
         val call = call(CallMode.Direct)
         call.backend.answers("otto", "Synthetic reply.")

@@ -4,6 +4,13 @@ import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import dev.burooj.cockpitradio.call.CallAction
+import dev.burooj.cockpitradio.call.CallBot
+import dev.burooj.cockpitradio.call.CallEngine
+import dev.burooj.cockpitradio.call.CallEvent
+import dev.burooj.cockpitradio.call.CallMode
+import dev.burooj.cockpitradio.call.Cue
+import dev.burooj.cockpitradio.call.phrase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -31,11 +38,20 @@ class CuePlayerTest {
     @Implements(AudioTrack::class)
     class PcmTrack : ShadowAudioTrack() {
         val writes = AtomicInteger()
+        var onAudible: (() -> Unit)? = null
+        private var playing = false
+
+        @Implementation
+        protected fun native_start() {
+            playing = true
+            if (writes.get() > 0) onAudible?.invoke()
+        }
 
         @Implementation
         @Suppress("UNUSED_PARAMETER")
         protected fun native_write_short(data: ShortArray, offset: Int, size: Int, format: Int, blocking: Boolean): Int {
             writes.incrementAndGet()
+            if (playing) onAudible?.invoke()
             return size
         }
     }
@@ -107,6 +123,45 @@ class CuePlayerTest {
             assertEquals(listOf("later"), labels.toList())
         } finally {
             proceed.countDown()
+            player.close()
+        }
+    }
+
+    @Test
+    fun `the warning reaches the call queue before Talk can capture the first audible sample`() {
+        val engine = CallEngine("call-1")
+        val initial = listOf(
+            CallEvent.CallStarted(0, CallBot("otto", "Otto"), CallMode.Direct),
+            CallEvent.TalkPressed(1_000),
+            CallEvent.SpeechSegment(1_900, 1_100, 1_800, "set a timer"),
+            CallEvent.TalkReleased(2_000),
+            CallEvent.EndOfTurn(2_250),
+        ).flatMap(engine::handle)
+        val cue = engine.handle(CallEvent.Tick(22_250)).filterIsInstance<CallAction.PlayCue>().single()
+        assertEquals(Cue.DeliveryUncertain, cue.cue)
+        // Delay the worker at the first instant when both play and write have happened.
+        // Queue the entire Talk turn before letting it make any further reports.
+        val events = java.util.concurrent.CopyOnWriteArrayList<CallEvent>()
+        val player = CuePlayer(audio, { false }) { c ->
+            realTrack(c).also {
+                Shadow.extract<PcmTrack>(it).onAudible = {
+                    events += CallEvent.TalkPressed(22_350)
+                    events += CallEvent.SpeechSegment(22_800, 22_400, 22_750, "before repeating")
+                    events += CallEvent.TalkReleased(22_850)
+                    events += CallEvent.EndOfTurn(23_100)
+                }
+            }
+        }
+        try {
+            player.setClips(mapOf("warning" to clip))
+            player.onSounding = { on, _ -> events += CallEvent.CueSounding(if (on) 22_300 else 23_110, on, cue.cue.phrase()) }
+            player.play("warning", "delivery-uncertain", System.nanoTime())
+            player.awaitIdle(3_000)
+            assertEquals(1, events.count { it is CallEvent.SpeechSegment })
+            val all = initial + events.flatMap(engine::handle)
+            assertEquals(listOf("set a timer"), all.filterIsInstance<CallAction.SendVoiceTurn>().map { it.text })
+            assertTrue(events.first() is CallEvent.CueSounding)
+        } finally {
             player.close()
         }
     }

@@ -157,6 +157,8 @@ sealed interface CallAction {
      * every other cue leaves it null. The engine emits none while the cues switch is off.
      */
     data class PlayCue(val cue: Cue, val bot: CallBot? = null) : CallAction
+    /** Yield the floor even if an earlier cue has yet to start on the audio worker. */
+    data object StopCues : CallAction
 
     /** Lower, restore or cut what is playing (T-217). Push-to-talk stops it. */
     data object DuckPlayback : CallAction
