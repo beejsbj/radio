@@ -1067,26 +1067,26 @@ class CallEngine(
      * says as a cue plays is his (T-213: losing his words is worse than anything a cue could cost).
      */
     private fun withoutCueWords(event: CallEvent.SpeechSegment): String =
-        // Keep the full playback sequence until the whole-turn check. Stripping the first
-        // clip could make the remaining warning look like speech that predated that warning.
-        if (possibleWarning(event)) event.transcript else soundedCues.filter { it.phrase.isNotBlank() && it.covers(event.startedAt) &&
-            it.phrase != Cue.DeliveryUncertain.phrase() }
-            .fold(event.transcript) { text, cue -> CueEcho.strip(text, cue.phrase) }
+        soundedCues.filter {
+            it.phrase.isNotBlank() && it.covers(event.startedAt) && it.phrase != Cue.DeliveryUncertain.phrase()
+        }.fold(event.transcript) { text, cue -> CueEcho.strip(text, cue.phrase) }
 
     // An isolated “unconfirmed” can qualify the next stretch. Mark it while the cue window
     // is known, then suppress only a whole turn consisting of possible warning echoes.
     private fun possibleWarning(event: CallEvent.SpeechSegment): Boolean {
         val warning = Cue.DeliveryUncertain.phrase()
-        if (soundedCues.none { it.phrase == warning && it.startedAt <= event.endedAt && it.windowEnd() >= event.startedAt }) return false
+        // A clip must cover the onset, but recognition may omit that clip and return only
+        // a later one. Speech begun before playback still belongs to the caller.
+        if (soundedCues.none { it.covers(event.startedAt) }) return false
+        val clips = soundedCues.filter { it.startedAt <= event.endedAt && it.windowEnd() >= event.startedAt }
+        if (clips.none { it.phrase == warning }) return false
         // The player can run several clips together without the microphone hearing a pause.
         // Match whole clips in playback order, never a prefix or a bag of familiar words.
         fun words(text: String) = CUE_WORD.findAll(text.lowercase()).map { it.value }.toList()
         val heard = words(event.transcript)
         var offset = 0
         var matchedWarning = false
-        for (cue in soundedCues) {
-            if (cue.windowEnd() < event.startedAt || cue.startedAt > event.endedAt) continue
-            if (offset == 0 && !cue.covers(event.startedAt)) continue
+        for (cue in clips) {
             val clip = words(cue.phrase)
             if (clip.isEmpty()) continue
             // Recognition can repeat the one status word even when the player said it once.
@@ -1823,7 +1823,10 @@ class CallEngine(
         if (settings.handsFree) {
             if (!gateOpen) return emptyList()
             if (split > 0) handsFree.editLast { FeltOff.withoutHead(it, split) }
-            val words = withoutCueWords(stretch)
+            // One recognition may span several clips. Keep the exact sequence intact for
+            // the whole-turn check, and use the same match when deciding whether to cut a reply.
+            val warning = possibleWarning(stretch)
+            val words = if (warning) stretch.transcript else withoutCueWords(stretch)
             // Short as well as inside a cue's window: his requests are longer than any cue, so a real
             // follow-up that starts as "heard you" sounds is still acknowledged.
             val duringCue = soundedCues.any { it.covers(event.startedAt) } && words.trim().split(Regex("\\s+")).size <= MAX_ECHO_WORDS
@@ -1833,7 +1836,8 @@ class CallEngine(
             val echo = words.isBlank() && (stretch.transcript.isNotBlank() || (event.transcript.isBlank() && duringCue))
             if (words.isNotBlank() && turnFrom == null) turnFrom = event.startedAt
             val actions = apply(event.at, handsFree.segment(stretch.copy(transcript = words), echo = echo, duringCue = duringCue)) +
-                if (barged) bargedIn(event.at, stretch.copy(transcript = words), cueWordsOnly = duringCue && cueWordsOnly(words, event.startedAt)) else emptyList()
+                if (barged) bargedIn(event.at, stretch.copy(transcript = words),
+                    cueWordsOnly = warning || (duringCue && cueWordsOnly(words, event.startedAt))) else emptyList()
             return if (markAt != null) actions + markFeltOff(markAt, spotted = spotted != null) else actions
         }
         val opened = windowOpenedAt ?: return emptyList()

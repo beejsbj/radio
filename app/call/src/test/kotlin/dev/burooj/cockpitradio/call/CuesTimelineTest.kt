@@ -474,17 +474,61 @@ class CuesTimelineTest {
         }
     }
 
+    private fun afterAdjacentClips(words: String, start: Long = 2_100) =
+        handsFreeCall().apply {
+            for ((clipAt, cue) in listOf(2_000L to Cue.NoSignal, 2_850L to Cue.DeliveryUncertain)) {
+                at(clipAt) { CallEvent.CueSounding(it, true, cue.phrase()) }
+                at(clipAt + 800) { CallEvent.CueSounding(it, false, cue.phrase()) }
+            }
+            burooj.says(words, start, 3_650)
+            run()
+        }
+
     @Test fun `a preceding multiword cue cannot leave the warning behind as caller speech`() {
-        val call = handsFreeCall().apply {
-            for ((start, cue) in listOf(2_000L to Cue.NoSignal, 2_850L to Cue.DeliveryUncertain)) {
+        for (heard in listOf("No signal. Unconfirmed.", "Unconfirmed.", "unconfirmed unconfirmed")) {
+            val call = afterAdjacentClips(heard)
+            assertEquals(heard, emptyList<String>(), call.backend.received.map { it.text })
+            assertTrue(heard, call.transcript.isEmpty())
+        }
+        val mixed = "Unconfirmed orders must wait"
+        assertEquals(listOf(mixed), afterAdjacentClips(mixed).backend.received.map { it.text })
+        // Speech begun before either clip cannot have been caused by the player.
+        assertEquals(listOf("Unconfirmed."), afterAdjacentClips("Unconfirmed.", 1_700).backend.received.map { it.text })
+    }
+
+    private fun warningOverReply(style: BargeInStyle, words: String) =
+        call(settings = CallSettings(handsFree = true, bargeIn = style)).apply {
+            judge = FallbackJudge(null)
+            burooj.handsFree = true
+            val answer = "Wednesday will start bright and clear with rain coming over the hills later in the afternoon."
+            backend.answers("otto", answer)
+            burooj.says("check Wednesday", 1_000, 2_500)
+            // Report two queued clips over the reply. The second starts after speech detection.
+            for ((start, cue) in listOf(5_800L to Cue.DeliveryUncertain, 6_650L to Cue.NoSignal)) {
                 at(start) { CallEvent.CueSounding(it, true, cue.phrase()) }
                 at(start + 800) { CallEvent.CueSounding(it, false, cue.phrase()) }
             }
-            burooj.says("No signal. Unconfirmed.", 2_100, 3_650)
-            run()
+            burooj.says(words, 6_000, 7_450)
+            run(untilMs = 17_000)
+            assertEquals(listOf(answer), speaker.spoken.map { it.text })
+            assertTrue(speaker.spoken.single().at < 5_800)
+            assertEquals(6_000L to true, speaker.volume.first())
         }
-        assertEquals(emptyList<String>(), call.backend.received.map { it.text })
-        assertTrue(call.transcript.isEmpty())
+
+    @Test fun `a joined warning and signal cue cannot cut a newer reply or go to the judge`() {
+        for (style in listOf(BargeInStyle.StopAtOnce, BargeInStyle.DuckThenJudge)) {
+            val call = warningOverReply(style, "Unconfirmed. No signal.")
+            assertTrue(call.speaker.stoppedAt.isEmpty())
+            assertEquals(listOf("check Wednesday"), call.backend.received.map { it.text })
+            assertEquals(listOf(true, false), call.speaker.volume.map { it.second })
+            assertTrue(call.actions.none { (it.value as? CallAction.AskJudge)?.question is JudgeQuestion.Interruption })
+        }
+    }
+
+    @Test fun `a real interruption is still heard across the same two cues`() {
+        val call = warningOverReply(BargeInStyle.StopAtOnce, "what about the weekend")
+        assertEquals(1, call.speaker.stoppedAt.size)
+        assertEquals(listOf("check Wednesday", "what about the weekend"), call.backend.received.map { it.text })
     }
 
     private fun unfinishedAroundWarning(hold: Boolean, delayedVerdict: Boolean) {
