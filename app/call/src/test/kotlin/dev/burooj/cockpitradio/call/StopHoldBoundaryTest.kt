@@ -14,17 +14,18 @@ class StopHoldBoundaryTest {
     private val forecast = "Monday is sunny and warm, Tuesday brings light rain in the afternoon, " +
         "and the rest of the week stays mild and dry."
 
-    private fun call(enrolled: Boolean = true, stop: String = "stop") = CallTimeline(CallEngine("hold")).apply {
-        judge = FallbackJudge(null)
-        burooj.handsFree = true
-        burooj.checksVoice = enrolled
-        val settings = CallSettings(handsFree = true, cues = false)
-        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, listOf(otto, rose),
-            ownVoice = enrolled, startedLocked = true, protectDirect = enrolled) }
-        backend.answers(otto.id, forecast, afterMs = 6_500)
-        burooj.says(monday, 1_000, 1_600)
-        burooj.says(stop, 10_500, 10_850)
-    }
+    private fun call(enrolled: Boolean = true, stop: String = "stop", cues: Boolean = false) =
+        CallTimeline(CallEngine("hold")).apply {
+            judge = FallbackJudge(null)
+            burooj.handsFree = true
+            burooj.checksVoice = enrolled
+            val settings = CallSettings(handsFree = true, cues = cues)
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, listOf(otto, rose),
+                ownVoice = enrolled, startedLocked = true, protectDirect = enrolled) }
+            backend.answers(otto.id, forecast, afterMs = 6_500)
+            burooj.says(monday, 1_000, 1_600)
+            burooj.says(stop, 10_500, 10_850)
+        }
 
     private fun CallTimeline.started(text: String): Long {
         val id = actions.mapNotNull { it.value as? CallAction.Speak }.single { it.text == text }.utteranceId
@@ -65,6 +66,119 @@ class StopHoldBoundaryTest {
                 assertEquals(cut + 10_000 + call.speaker.firstAudioMs, began)
             }
         }
+    }
+
+    @Test fun aRequestPlacedAfterTheCutSoundsItsRefusalOnceAfterQuiet() = refusedRequest()
+
+    @Test fun aRequestSentBeforeTheCutSoundsItsRefusalOnceAfterQuiet() = refusedRequest(sentBeforeCut = true)
+
+    @Test fun aHeldRefusalStaysSilentWithCuesOffOrAfterEnd() {
+        refusedRequest(cues = false)
+        refusedRequest(endAt = 16_000L)
+    }
+
+    private fun refusedRequest(sentBeforeCut: Boolean = false, cues: Boolean = true, endAt: Long? = null) {
+        val ask = "Rose, what about Tuesday"
+        val call = call(enrolled = false, cues = cues).apply {
+            judgeLatencyFor = { question ->
+                if ((question as? JudgeQuestion.Addressed)?.transcript != ask) null
+                else if (sentBeforeCut) 1_000L else 3_500L
+            }
+            burooj.says(ask, 7_000, 8_000)
+            if (sentBeforeCut) {
+                // Model the transport returning a definitive refusal after the cut, without a run id.
+                backend.ignores(rose.id)
+                at(13_500) { at ->
+                    val request = actions.mapNotNull { it.value as? CallAction.SendVoiceTurn }.single { it.bot == rose }
+                    CallEvent.Run(at, RunEvent.TurnCompleted(rose.id, null, request.clientTurnId, "failure"))
+                }
+            } else {
+                backend.refuses(rose.id)
+            }
+            endAt?.let { at(it) { now -> CallEvent.EndRequested(now) } }
+        }.run(untilMs = 26_000)
+        val cut = call.speaker.stoppedAt.single()
+        val quietUntil = cut + 10_000
+        val segment = call.events.filterIsInstance<CallEvent.SpeechSegment>().single { it.transcript == ask }
+        assertTrue(segment.endedAt < cut && call.started(forecast) < cut)
+        val sent = call.actions.mapNotNull { timed ->
+            (timed.value as? CallAction.SendVoiceTurn)?.let { Timed(timed.at, it) }
+        }
+        assertEquals(listOf(otto to monday, rose to ask), sent.map { it.value.bot to it.value.text })
+        val request = sent.last()
+        assertEquals(sentBeforeCut, request.at < cut)
+        val client = request.value.clientTurnId
+        val refusal = call.events.filterIsInstance<CallEvent.Run>().single {
+            it.event == RunEvent.TurnCompleted(rose.id, null, client, "failure")
+        }
+        assertTrue(refusal.at in (cut + 1) until quietUntil)
+        assertEquals(client, call.transcript.single { it.text == ask }.directRequestId)
+        assertEquals(listOf(CallAction.NoAnswer(rose, client)),
+            call.actions.mapNotNull { it.value as? CallAction.NoAnswer })
+        assertTrue(call.actions.none { it.value is CallAction.CheckBeforeRepeating })
+        assertEquals(listOf(forecast), call.speaker.spoken.map { it.text })
+
+        val requestedCues = call.actions.mapNotNull { it.value as? CallAction.PlayCue }.filter { it.cue == Cue.NoSignal }
+        val soundingCues = call.events.filterIsInstance<CallEvent.CueSounding>()
+            .filter { it.sounding && it.phrase == Cue.NoSignal.phrase() }
+        assertTrue("No signal sounded during the hold", soundingCues.none { it.at in cut until quietUntil })
+        endAt?.let {
+            assertTrue(it in (refusal.at + 1) until quietUntil)
+            assertTrue(call.actions.any { action -> action.at == it && action.value is CallAction.EndCall })
+        }
+        val shouldSound = cues && endAt == null
+        assertEquals("No signal must stay with Rose's request", if (shouldSound) listOf(client) else emptyList<String>(),
+            requestedCues.map { it.warningFor })
+        assertEquals(if (shouldSound) 1 else 0, soundingCues.size)
+        if (shouldSound) assertTrue(soundingCues.single().at in quietUntil..(quietUntil + 1_000))
+    }
+
+    private enum class AfterRefusal { Quiet, Complaint, Mute }
+
+    @Test fun ottoRefusalSoundsAfterAnOrdinaryStop() = deferredRefusal(AfterRefusal.Quiet)
+    @Test fun aComplaintCancelsOttosDeferredSoundButKeepsTheNotice() = deferredRefusal(AfterRefusal.Complaint)
+    @Test fun mutingAndRestoringCuesCannotReviveOttosDeferredSound() = deferredRefusal(AfterRefusal.Mute)
+
+    private fun deferredRefusal(after: AfterRefusal) {
+        val call = call(cues = true).apply {
+            backend.ignores(otto.id)
+            // A short request during Monday's "heard you" would already be silent as a possible echo.
+            burooj.says(tuesday, 5_500, 6_100)
+            at(13_500) { now ->
+                val request = actions.mapNotNull { it.value as? CallAction.SendVoiceTurn }.single { it.text == tuesday }
+                CallEvent.Run(now, RunEvent.TurnCompleted(otto.id, null, request.clientTurnId, "failure"))
+            }
+            when (after) {
+                AfterRefusal.Quiet -> Unit
+                AfterRefusal.Complaint -> burooj.says("Otto, you keep cutting me off", 15_000, 15_800)
+                AfterRefusal.Mute -> {
+                    val muted = CallSettings(handsFree = true, cues = false)
+                    at(15_000) { CallEvent.SettingsChanged(it, muted) }
+                    at(16_000) { CallEvent.SettingsChanged(it, muted.copy(cues = true)) }
+                }
+            }
+            at(29_000) { CallEvent.Tick(it) } // Past both the original and the complaint's quiet.
+        }.run(untilMs = 30_000)
+
+        val cut = call.speaker.stoppedAt.single()
+        val client = checkNotNull(call.transcript.single { it.text == tuesday }.directRequestId)
+        val notice = call.actions.single { it.value is CallAction.NoAnswer }
+        assertEquals(CallAction.NoAnswer(otto, client), notice.value)
+        assertTrue(notice.at in (cut + 1) until (cut + StopHold.HOLD_MS))
+        assertEquals(2, call.actions.count { (it.value as? CallAction.PlayCue)?.cue == Cue.HeardYou })
+        assertEquals(listOf(monday, tuesday), call.backend.received.map { it.text })
+        assertTrue(call.actions.none { it.value is CallAction.CheckBeforeRepeating })
+        if (after == AfterRefusal.Complaint) {
+            val mark = call.actions.mapNotNull { (it.value as? CallAction.MarkFeltOff)?.mark }.single()
+            assertTrue(mark.interruption && mark.at in (notice.at + 1) until (cut + StopHold.HOLD_MS))
+            assertEquals(mark.at, call.actions.single { it.value == CallAction.StopCues }.at)
+        }
+        val cues = call.actions.mapNotNull { it.value as? CallAction.PlayCue }.filter { it.cue == Cue.NoSignal }
+        val sounds = call.events.filterIsInstance<CallEvent.CueSounding>().filter { it.sounding && it.phrase == Cue.NoSignal.phrase() }
+        if (after == AfterRefusal.Quiet) {
+            assertEquals(client, cues.single().warningFor)
+            assertTrue(sounds.single().at in (cut + StopHold.HOLD_MS)..(cut + StopHold.HOLD_MS + 1_000))
+        } else assertTrue("stale No signal after $after", cues.isEmpty() && sounds.isEmpty())
     }
 
     @Test fun aRequestAfterTheStopInTheSameStretchCanPlayDuringQuiet() {

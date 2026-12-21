@@ -305,6 +305,7 @@ class CallEngine(
     private val replyHold = StopHold()
     // Include Direct requests already spoken but still waiting for the judge at the cut (T-367).
     private var quietThrough = Long.MIN_VALUE
+    private var quietAfterComplaint = false
 
     /** The current listening window: open from [windowOpenedAt] until [windowClosedAt]. While it
      *  is closed but [windowOpenedAt] is still set, the turn is being recognised. */
@@ -1940,8 +1941,7 @@ class CallEngine(
             } else actions += CallAction.StopPlayback()
             if (utterance != null) cards.stopped(event.at, utterance, event.startedAt)
         }
-        if (mode == CallMode.Direct) quietThrough = maxOf(quietThrough, event.startedAt)
-        replyHold.stopped(event.at)
+        holdReplies(event.at, event.startedAt, complaint = true)
         actions += markFeltOff(event.at, spotted = false, interruption = true)
         // A later bare name cannot claim an earlier aside. Give the judge time to
         // place a separate request, though: yielding the floor doesn't cancel it.
@@ -2474,8 +2474,7 @@ class CallEngine(
         if (playing != null && playing == decided.utterance) {
             playing = null
             actions += CallAction.StopPlayback()
-            replyHold.stopped(at)
-            if (mode == CallMode.Direct) quietThrough = maxOf(quietThrough, decided.stretch.startedAt)
+            holdReplies(at, decided.stretch.startedAt, complaint = false)
             // A card's reading he stopped is left on the phone, not read again (round 3).
             decided.utterance?.let { cards.stopped(at, it, decided.stretch.startedAt) }
         }
@@ -3603,11 +3602,12 @@ class CallEngine(
         }
         // Talk can already be recording when the deadline fires. Keep the notice on its row
         // without playing into that microphone, over another reply or over a locked card.
-        if (settings.cues && !offline && !quiet && !talking() && !cards.activePrompt && !holdCue) {
+        val silent = holdCue && quietAfterComplaint
+        if (settings.cues && !offline && !quiet && !talking() && !cards.activePrompt && !silent) {
             val notice = if (result == MissingResult.Unconfirmed)
                 CallAction.PlayCue(Cue.DeliveryUncertain, warningFor = client)
             else CallAction.PlayCue(Cue.NoSignal, warningFor = client)
-            if (speaking || waitingForSpeech(at)) deferredNotices.addLast(notice)
+            if (holdCue || speaking || waitingForSpeech(at)) deferredNotices.addLast(notice)
             else actions += notice
         }
         return actions + nextHandOff(at, to)
@@ -3703,6 +3703,16 @@ class CallEngine(
             }
         }
         return actions
+    }
+
+    private fun holdReplies(at: Long, startedAt: Long, complaint: Boolean) {
+        replyHold.stopped(at)
+        quietAfterComplaint = complaint
+        if (mode == CallMode.Direct) {
+            quietThrough = maxOf(quietThrough, startedAt)
+            // StopCues cancels sounds on the player. A complaint also cancels any still here.
+            if (complaint) deferredNotices.clear()
+        }
     }
 
     /**
