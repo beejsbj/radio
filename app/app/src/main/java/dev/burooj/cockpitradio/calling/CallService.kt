@@ -371,9 +371,7 @@ class CallService : Service() {
         // A switch moves the call to another bot (the call screen follows); the notification does too.
         // Posted again under the same id, so the foreground service and its types are left alone.
         // Built outside the follower's lock (it reads the face); only the post is under it.
-        follower = NotificationFollow(scope, runtime.state.map { it.botName }, ::notification) { built ->
-            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, built)
-        }
+        follower = NotificationFollow(scope, runtime.state.map { it.botName }, ::notification, ::postNotification)
         follow = follower
         clearStarting()
         startingName = null
@@ -391,8 +389,9 @@ class CallService : Service() {
         val callAudio = CallAudio(callAudioDevices(this)) { phoneCall ->
             held = phoneCall
             Log.i(TAG, if (phoneCall) "held for a phone call" else "back from the phone call")
-            repost()
+            // Close capture before doing any notification work, even if Android refuses the update.
             if (phoneCall) Calls.current.value?.holdBegan() else afterPhoneCall()
+            repost()
         }
         audio = callAudio
         try {
@@ -411,7 +410,16 @@ class CallService : Service() {
      */
     private fun repost() {
         val name = Calls.current.value?.state?.value?.botName ?: startingName ?: return
-        follow?.repost(name) ?: getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(name))
+        follow?.repost(name) ?: postNotification(notification(name))
+    }
+
+    private fun postNotification(built: Notification) {
+        try {
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, built)
+        } catch (e: RuntimeException) {
+            if (e !is SecurityException && e !is IllegalArgumentException && e !is IllegalStateException) throw e
+            Log.w(TAG, "Android refused the ongoing call notification update")
+        }
     }
 
     /**
