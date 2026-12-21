@@ -589,6 +589,7 @@ class CallRuntime(
     /** Whether a phone call holds this call now: set at once, ahead of the serial queue, so a test can see it. */
     @Volatile var phoneHeld = false
         private set
+    @Volatile private var captureEpoch = Any()
 
     /** A phone call that held this one has ended (T-273): pick up where it was ([afterHold]). */
     fun resumeAfterHold() {
@@ -611,6 +612,7 @@ class CallRuntime(
     /** A phone call took this call's audio: the idle end stops counting until [resumeAfterHold]. */
     fun holdBegan() {
         phoneHeld = true
+        captureEpoch = Any()
         live?.phoneHold(true) // stop buffered audio without waiting for the serial queue
         voice.cues.hold()
         voice.stopPlayback()
@@ -666,7 +668,7 @@ class CallRuntime(
                     settings.handsFree && !voiceReady -> Unit
                     settings.handsFree -> openVoiceGate()
                     // The front couldn't open (no mic, still flushing, not ready): shut the window again.
-                    phoneHeld || !voice.openGate() -> post { CallEvent.TalkReleased(now()) }
+                    !openVoiceGate() -> post { CallEvent.TalkReleased(now()) }
                 }
             }
             CallAction.CloseGate -> {
@@ -868,10 +870,11 @@ class CallRuntime(
         }
     }
 
-    /** Hands-free: start the microphone. If it can't (no permission yet), the talk control retries. */
-    private fun openVoiceGate() {
-        if (phoneHeld || ended || endWanted) return
-        if (!voice.openGate()) Log.w(TAG, "hands-free: the microphone didn't start")
+    /** A new hold invalidates a recorder being built, even if it ends before setup finishes. */
+    private fun openVoiceGate(): Boolean {
+        val epoch = captureEpoch
+        if (phoneHeld || ended || endWanted) return false
+        return voice.openGate { !phoneHeld && captureEpoch === epoch }
     }
 
     private fun trackDirect(client: String?) {

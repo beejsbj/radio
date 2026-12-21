@@ -35,6 +35,7 @@ class PhoneHoldDuringStartupTest {
     private val ended = AtomicBoolean()
     private val lockChecks = AtomicInteger()
     private val attempts = CopyOnWriteArrayList<Int>()
+    private var beforeRecorderStart: (() -> Unit)? = null
     private lateinit var runtime: CallRuntime
     private lateinit var voice: FakeCallVoice
     private var startedAt = 0L
@@ -66,12 +67,14 @@ class PhoneHoldDuringStartupTest {
                         voice.prepare()
                     }
 
-                    override fun openGate(): Boolean {
+                    override fun openGate(allowed: () -> Boolean): Boolean {
+                        beforeRecorderStart?.invoke()
+                        if (!allowed()) return false
                         val mode = devices.mode
                         attempts += mode
                         // The phone already owns the microphone. No capture started, so the front
                         // never reports an interruption that could close the engine's gate.
-                        return mode != AudioManager.MODE_IN_CALL && mode != AudioManager.MODE_RINGTONE && voice.openGate()
+                        return mode != AudioManager.MODE_IN_CALL && mode != AudioManager.MODE_RINGTONE && voice.openGate(allowed)
                     }
                 }
             },
@@ -165,6 +168,21 @@ class PhoneHoldDuringStartupTest {
         devices.phone(AudioManager.MODE_NORMAL)
         finishLoading()
         call.waitFor("the first opening after the early return") { voice.isListening }
+        assertEquals(listOf(AudioManager.MODE_IN_COMMUNICATION), attempts)
+    }
+
+    @Test fun `another phone call during recorder setup invalidates the pending start`() {
+        start()
+        audio.start()
+        devices.phone(AudioManager.MODE_RINGTONE)
+        readyWhileHeld()
+        beforeRecorderStart = {
+            beforeRecorderStart = null
+            devices.phone(AudioManager.MODE_IN_CALL)
+        }
+        devices.phone(AudioManager.MODE_NORMAL)
+        call.waitFor("a new hold while preparing the recorder") { runtime.state.value.held }
+        resumeAndAsk()
         assertEquals(listOf(AudioManager.MODE_IN_COMMUNICATION), attempts)
     }
 

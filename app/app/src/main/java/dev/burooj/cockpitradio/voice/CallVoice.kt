@@ -18,7 +18,8 @@ interface CallVoice {
 
     /** Fetch and load the models; the listener hears `onReady` or `onModelsFailed`. */
     suspend fun prepare()
-    fun openGate(): Boolean
+    /** Check again at recorder startup and after each blocking read. A hold invalidates this opening. */
+    fun openGate(allowed: () -> Boolean = { true }): Boolean
     fun closeGate(dropTurn: Boolean = false)
     /**
      * Speak [text]. With [cutIfDucked], another app ducking it stops it so it can be read again.

@@ -576,8 +576,8 @@ class VoiceFront(
      * when it can't; the runtime then shuts the gate again.
      */
     @SuppressLint("MissingPermission") // CallScreen asks for RECORD_AUDIO before the call starts.
-    override fun openGate(): Boolean {
-        if (closing) return false
+    override fun openGate(allowed: () -> Boolean): Boolean {
+        if (closing || !allowed()) return false
         if (gateOpen && isListening) return true
         // A cue still playing would be heard by the microphone. Opening the gate also ends an
         // interruption: the call has the audio again.
@@ -595,8 +595,9 @@ class VoiceFront(
         stretch.shut()
         withPipeline { spotter?.let { s -> runCatching { s.reset() } } }
         if (input != null) {
+            if (!allowed()) return false
             gateOpen = true
-            val problem = input.start(scope) { buf, read -> onFrame(buf, read) }
+            val problem = input.start(scope) { buf, read -> if (allowed()) onFrame(buf, read) }
             if (problem != null) {
                 gateOpen = false
                 return false.also { listener.onProblem(problem) }
@@ -628,31 +629,32 @@ class VoiceFront(
             if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(r.audioSessionId)?.also { it.enabled = true; add(it) }
         }
         try {
-            r.startRecording()
+            // A new hold may have arrived while Android was preparing the recorder or its effects.
+            if (allowed()) r.startRecording()
         } catch (e: IllegalStateException) {
             fx.forEach { it.release() }
             r.release()
             return false.also { listener.onProblem("Microphone unavailable: ${e.message}") }
         }
-        if (r.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+        if (!allowed() || r.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
             // Another app (a phone call) holds the microphone.
             fx.forEach { it.release() }
             r.release()
-            return false.also { listener.onProblem("The microphone is in use elsewhere") }
+            return false.also { if (allowed()) listener.onProblem("The microphone is in use elsewhere") }
         }
         record = r
         effects = fx
         gateOpen = true
         micJob = scope.launch(Dispatchers.IO) {
             val buf = FloatArray(FRAME)
-            while (isActive && gateOpen && record === r) {
+            while (isActive && gateOpen && record === r && allowed()) {
                 val read = try {
                     r.read(buf, 0, buf.size, AudioRecord.READ_BLOCKING)
                 } catch (_: IllegalStateException) {
                     break
                 }
                 // A phone hold can retire this recorder and open another during the read.
-                if (record !== r || !gateOpen || closing) break
+                if (record !== r || !gateOpen || closing || !allowed()) break
                 if (read < 0) {
                     // ERROR_DEAD_OBJECT and friends: the microphone is gone (a call took it, a
                     // headset dropped). Stop instead of spinning, and let the runtime shut the gate.

@@ -167,7 +167,7 @@ class FakeCallVoice(
     override val isListening: Boolean get() = gateOpen
 
     override suspend fun prepare() = heard.onReady()
-    override fun openGate(): Boolean = true.also { gateOpen = true }
+    override fun openGate(allowed: () -> Boolean): Boolean = allowed().also { gateOpen = it }
     override fun closeGate(dropTurn: Boolean) { gateOpen = false }
     override fun turnEnded(at: Long, text: String) {}
 
