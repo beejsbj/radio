@@ -51,12 +51,21 @@ print(f"Verified Hermes Agent imports and loopback on Python {sys.version.split(
 PY
 
 reports="$test_dir/hermes-results.xml"
-run_python -m pytest -q -p no:cacheprovider -rfEs --junitxml="$reports" cockpit/tests/test_*_hermes.py
-run_python - "$reports" <<'PY'
+# Card and toolset tests also use the marker, despite their filenames.
+members=$(grep -lw requires_hermes cockpit/tests/test_*.py)
+mapfile -t modules <<<"$members"
+run_python -m pytest -q -p no:cacheprovider -rfEs --junitxml="$reports" "${modules[@]}"
+run_python - "$reports" "${modules[@]}" <<'PY'
 import sys
 import xml.etree.ElementTree as ET
 
 cases = list(ET.parse(sys.argv[1]).iter("testcase"))
+for path in sys.argv[2:]:
+    module = path.removesuffix(".py").replace("/", ".")
+    count = sum((case.get("classname", "") + ".").startswith(module + ".") for case in cases)
+    if not count:
+        sys.exit(f"No tests reported for {module}")
+    print(f"{module}: {count} cases")
 skips = [
     (case.get("classname"), case.get("name"), skipped.get("type"))
     for case in cases
