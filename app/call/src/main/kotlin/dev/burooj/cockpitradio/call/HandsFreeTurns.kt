@@ -133,7 +133,7 @@ internal class HandsFreeTurns(
     private var holdingBefore = false
 
     /** A command the spotter heard in the stretch being said, before that stretch's transcript. */
-    private data class Hit(val keyword: Keyword, val tailAt: Long? = null)
+    private data class Hit(val keyword: Keyword, val tail: LongRange? = null)
     private var spotted: Hit? = null
 
     /** A command phrase that a transcript ends with, waiting for the spotter: which, in which of
@@ -309,7 +309,7 @@ internal class HandsFreeTurns(
         // A hit left by playback cannot confirm a label or quotation spoken later.
         // Compare with the end of speech, not the arrival time of the transcript.
         val spottedHere = spotted?.takeIf { hit ->
-            hit.tailAt == null || (hit.keyword == trailing && hit.tailAt >= event.endedAt)
+            hit.tail == null || (hit.keyword == trailing && event.endedAt in hit.tail)
         }?.keyword?.takeUnless { uncertainSend && it == Keyword.SendNow }
         spotted = null
         // A stretch with speech has ended since the last one's phrase began waiting for the
@@ -387,14 +387,16 @@ internal class HandsFreeTurns(
             if (!saidBefore) return Step()
         }
         if (keyword != Keyword.SendNow && keyword != Keyword.HoldOn) return Step()
-        // A late hit could be from the reply. Only a matching phrase in new caller
-        // speech can confirm it, whether the spotter or the transcript arrives first.
+        // A late hit could be from the reply. Match only a caller's trailing phrase
+        // that ended between the cut and this hit. A continuation may have started
+        // over playback. Use the same interval whichever observation arrives first.
         if (replyEndedAt != null) {
-            if (speaking && stretchStartedAt >= replyEndedAt) {
-                if (spotted == null || spotted?.tailAt != null) spotted = Hit(keyword, tailAt = at)
+            val tail = replyEndedAt..at
+            if (speaking) {
+                if (spotted == null || spotted?.tail != null) spotted = Hit(keyword, tail)
                 return Step()
             }
-            if (unconfirmed != keyword || unconfirmedStretchStartedAt < replyEndedAt || at < (heardEndedAt ?: at) ||
+            if (unconfirmed != keyword || heardEndedAt?.let { it in tail } != true ||
                 at - unconfirmedSince >= KEYWORD_WAIT_MS) return Step()
         }
         // A phrase that has waited out its time is expired first, as a tick at this very moment would:

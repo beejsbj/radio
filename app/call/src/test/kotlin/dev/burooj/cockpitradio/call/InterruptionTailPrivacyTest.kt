@@ -175,6 +175,44 @@ class InterruptionTailPrivacyTest {
         }
     }
 
+    private fun acrossCut(command: Keyword, transcriptAt: Long, to: Long = 9_000) =
+        call(words = room, next = null, delay = 1_200, cues = false).apply {
+            val words = "only for Sunday, " + if (command == Keyword.HoldOn) "hold on" else "send now"
+            at(7_800) { CallEvent.SpeechStarted(it) }
+            at(to + 400) { CallEvent.TurnModelVerdict(it, pausedAt = to, complete = true) }
+            at(transcriptAt) { CallEvent.SpeechSegment(it, 7_800, to, words, OwnVoice.Burooj) }
+            at(9_500) { CallEvent.KeywordHit(it, command) }
+            at(14_000) { CallEvent.TalkPressed(it) }
+        }
+
+    @Test fun holdOnAcrossTheCutKeepsTheWholeLookupBackInEitherOrder() {
+        for (transcriptAt in listOf(9_450L, 9_550L)) {
+            val call = acrossCut(Keyword.HoldOn, transcriptAt).run(untilMs = 13_900)
+            assertEquals(listOf(8_950L), call.speaker.stoppedAt)
+            assertEquals(listOf(first), call.backend.received.map { it.text })
+            assertTrue(call.backend.toolCalls.isEmpty())
+            call.run(untilMs = 17_000)
+            assertEquals(listOf(first, "$room only for Sunday"), call.backend.received.map { it.text })
+            assertEquals(listOf("$room only for Sunday"), call.backend.toolCalls.map { it.third })
+        }
+    }
+
+    @Test fun sendNowAcrossTheCutSendsTheCompleteLookupOnceInEitherOrder() {
+        for (transcriptAt in listOf(9_450L, 9_550L)) {
+            val call = acrossCut(Keyword.SendNow, transcriptAt).run(untilMs = 10_400)
+            assertEquals(listOf(8_950L), call.speaker.stoppedAt)
+            assertEquals(listOf(first, "$room only for Sunday"), call.backend.received.map { it.text })
+            assertEquals(listOf("$room only for Sunday"), call.backend.toolCalls.map { it.third })
+        }
+    }
+
+    @Test fun anEarlierStretchEndingBeforeTheCutCannotAcquireTheReplysHit() {
+        for (transcriptAt in listOf(9_450L, 9_550L)) {
+            val call = acrossCut(Keyword.SendNow, transcriptAt, to = 8_800).run(untilMs = 13_900)
+            assertEquals(listOf(first, "$room only for Sunday, send now"), call.backend.received.map { it.text })
+        }
+    }
+
     @Test fun pressingDuringAQualifierSendsTheCompleteRequestOnceForEitherVerdictOrder() {
         for (at in listOf(7_825L, 7_875L)) {
             val call = pressed(at, room, "only for Saturday").run(untilMs = 9_900)
