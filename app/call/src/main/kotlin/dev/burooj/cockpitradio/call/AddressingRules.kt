@@ -58,7 +58,7 @@ object AddressingRules {
     // Recognizers can omit every pause and comma. A free-text tail can
     // include a second listener, so admit only a complete day restriction.
     private val DAY_RESTRICTION = Regex(
-        """only (?:for|on) (?:today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)[.!?]?""",
+        """(?:only for|only on|and) (?:today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)[.!?]?""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -88,18 +88,12 @@ object AddressingRules {
         }
         val opening = sentences(right).singleOrNull() ?: return PressBoundary.Unclear
         val words = opening.map { it.word }
-        val name = aliases.firstOrNull { (id, name) -> id == changed && startsWith(words, 0, name) }
-            ?.second ?: return PressBoundary.Unclear
+        if (aliases.none { (id, name) -> id == changed && startsWith(words, 0, name) }) return PressBoundary.Unclear
         if (changed == first) return PressBoundary.Continuation
         val whole = recipient("$left $right")
-        if (left.last() !in ".?!;") {
-            // A sentence-opening name in isolation can be "my sister Rose" in context.
-            val before = sentences(left).last()
-            if (whole == first && isAboutSomeone(before + opening, before.size, name.size)) {
-                return PressBoundary.Continuation
-            }
-            return PressBoundary.Unclear
-        }
+        // A roster name after a relationship can be a description or a
+        // fresh request. Never pick one recipient on conflicting evidence.
+        if (left.last() !in ".?!;") return PressBoundary.Unclear
         return if (whole == changed && vocative(opening, aliases) == changed) PressBoundary.Separate
         else PressBoundary.Unclear
     }

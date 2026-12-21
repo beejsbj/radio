@@ -109,7 +109,7 @@ class InterruptionTailPrivacyTest {
         for (draft in listOf("Otto, read the sample draft.", "Otto, read the sample draft")) {
             val asides = listOf("Sam, $room.", "Sam $room", room, "Sam, $room. Otto, keep reading.",
                 "Only for Saturday. Sam, $room.", "Only for Saturday, Sam, $room.",
-                "only for Saturday and Sam $room", "only for tomorrow Sam $room",
+                "only for Saturday and Sam $room", "only for tomorrow Sam $room", "and Saturday Sam $room",
                 "only for Saturday hey Sam $room", "only for Saturday - hey Sam $room",
                 "unless Sam $room", "only for Sam", "only for Sunday “Sam $room”")
             for (aside in asides) {
@@ -127,7 +127,14 @@ class InterruptionTailPrivacyTest {
         }
     }
 
-    @Test fun aNameAfterARelationshipStaysInTheRequestAcrossThePress() {
+    @Test fun aSingleDescriptionStillGoesToTheNamedBot() {
+        val request = "Otto, check when my sister Rose, who works nights, can collect the draft."
+        val call = call(words = request, next = null, opening = "", delay = 100, twoBots = true,
+            pause = TurnModelSays.Complete).run(untilMs = 15_000)
+        assertEquals(listOf("otto" to first, "otto" to request), call.backend.received.map { it.botId to it.text })
+    }
+
+    @Test fun aNameAfterARelationshipRequiresARepeatWhenTheTwoReadingsDisagree() {
         for ((left, right) in listOf(
             "Otto, check when my sister" to "Rose, who works nights, can collect the draft.",
             "Otto, review the message from a friend of mine," to "Rose, before noon.",
@@ -137,13 +144,19 @@ class InterruptionTailPrivacyTest {
                 burooj.says(right, 7_800, 10_000)
                 at(press) { CallEvent.TalkPressed(it) }
             }.run(untilMs = 15_000)
-            assertEquals(listOf("otto" to first, "otto" to "$left $right"),
-                call.backend.received.map { it.botId to it.text })
+            assertEquals(listOf("otto" to first), call.backend.received.map { it.botId to it.text })
+            assertTrue(call.backend.toolCalls.isEmpty())
+            assertEquals(1, call.actions.count { it.value == CallAction.PlayCue(Cue.RepeatRequest) })
         }
     }
 
     @Test fun aSecondAddressWithoutAClearBoundaryCannotClaimEitherPart() {
         for ((left, right) in listOf(
+            "Otto, show me the sample draft my sister wrote yesterday" to "Rose, $room.",
+            "Otto, find my sister" to "Rose, $room.",
+            "Otto, check the address from a friend of mine" to "Rose, $room.",
+            "Otto, read the note for my sister" to "Rose, phone me.",
+            "Otto, tell me which number was called" to "Rose, read my letter.",
             "Otto, read the sample draft" to "Rose, $room.",
             "Otto, read the sample draft," to "Rose, $room.",
             "Otto, read the sample draft." to "Only for tomorrow. Rose, $room.",
