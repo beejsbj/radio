@@ -105,6 +105,25 @@ class InterruptionTailPrivacyTest {
         }
     }
 
+    @Test fun pressingDuringAnAsideCannotLendTheOriginalAddressToTheRoom() {
+        for (draft in listOf("Otto, read the sample draft.", "Otto, read the sample draft")) {
+            val asides = listOf("Sam, $room.", "Sam $room", room, "Sam, $room. Otto, keep reading.",
+                "Only for Saturday. Sam, $room.", "Only for Saturday, Sam, $room.")
+            for (aside in asides) {
+                for (press in listOf(7_825L, 7_875L)) {
+                    val call = call(words = draft, next = null, opening = "", delay = 100, cues = false).apply {
+                        burooj.says(aside, 7_800, 10_000)
+                        at(press) { CallEvent.TalkPressed(it) }
+                        burooj.says("Otto", 13_800, 14_300)
+                    }.run(untilMs = 18_000)
+                    assertEquals(listOf(first), call.backend.received.map { it.text })
+                    assertTrue(call.backend.toolCalls.isEmpty())
+                    assertTrue(call.actions.none { room in it.value.toString() })
+                }
+            }
+        }
+    }
+
     @Test fun aNameAfterARelationshipStaysInTheRequestAcrossThePress() {
         for ((left, right) in listOf(
             "Otto, check when my sister" to "Rose, who works nights, can collect the draft.",

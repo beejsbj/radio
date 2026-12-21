@@ -55,6 +55,11 @@ object AddressingRules {
     /** Omit reported speech, including nested quotes. An unmatched opener hides the rest. */
     internal fun unquoted(transcript: String): String = unquoted(transcript, ArrayDeque())
 
+    private val CONDITION = Regex(
+        """(?:only (?:if|for|when|until|after|before|on|from|in)|unless|except|provided that) [\p{L}\p{N}'’ -]+[.!?]?""",
+        RegexOption.IGNORE_CASE,
+    )
+
     internal enum class PressBoundary { Continuation, Separate, Unclear }
 
     /** A pause is not a sentence boundary. A new request must start at the
@@ -65,16 +70,25 @@ object AddressingRules {
         val aliases = names(bots)
         fun recipient(text: String) = sentences(text).mapNotNull { vocative(it, aliases) }.lastOrNull()
         val first = recipient(visible.first())
-        val changed = visible.drop(1).mapNotNull { recipient(it) }.firstOrNull { it != first }
-            ?: return PressBoundary.Continuation
-        if (first == null || parts.size != 2 || visible.last() != unquoted(parts.last())) return PressBoundary.Unclear
-
+        // A press spanning a second stretch cannot donate an address to an aside.
+        // Treat quoted dictation and a single explicit condition as continuations.
+        if (parts.size != 2) return PressBoundary.Unclear
         val left = visible.first().trimEnd()
         val right = visible.last()
-        val opening = sentences(right).firstOrNull() ?: return PressBoundary.Unclear
+        if (right != unquoted(parts.last())) {
+            return if (right.isBlank()) PressBoundary.Continuation else PressBoundary.Unclear
+        }
+        if (first == null) return PressBoundary.Unclear
+        val changed = recipient(right)
+        if (changed == null) {
+            return if (left.last() !in ".?!;" && CONDITION.matches(right.trim())) PressBoundary.Continuation
+            else PressBoundary.Unclear
+        }
+        val opening = sentences(right).singleOrNull() ?: return PressBoundary.Unclear
         val words = opening.map { it.word }
         val name = aliases.firstOrNull { (id, name) -> id == changed && startsWith(words, 0, name) }
             ?.second ?: return PressBoundary.Unclear
+        if (changed == first) return PressBoundary.Continuation
         val whole = recipient("$left $right")
         if (left.last() !in ".?!;") {
             // A sentence-opening name in isolation can be "my sister Rose" in context.
