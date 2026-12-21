@@ -136,12 +136,13 @@ case "$*" in
   *"am stopservice"*)
     [ -z "${FAKE_OFFLINE_END:-}" ] || exit 1 # the service already ended while disconnected
     if [ -n "${FAKE_STOP_RACE:-}" ]; then
-      # A different stop landed after our status read. A transport exit of zero isn't stop confirmation.
+      # A different stop landed after our status read. Transport success isn't stop confirmation.
       printf '12345 stopped\n' >"$bench/status.txt"; : >"$bench/ended"
-      echo 'Service not stopped: was not running.'; exit 0
     fi
     [ -n "${FAKE_WORKER_LINGERS:-}" ] || { [ -d "$bench" ] && : >"$bench/ended"; }
-    echo 'Service stopped' ;;
+    # Run the remote shell command with our stand-in am. The transport has its own exit status.
+    bash -c "${*:2}" || exit $?
+    exit "${FAKE_STOP_TRANSPORT:-0}" ;;
   # The benchmark's service is listed until it is stopped.
   *"dumpsys activity services"*) grep -q 'am stopservice' "$FAKE_DIR/calls" || echo "  * ServiceRecord{1 u0 dev.burooj.cockpitradio/.voice.VoiceBenchmarkService}" ;;
   *) : ;;
@@ -155,7 +156,13 @@ case $1 in
 esac
 exec /bin/sleep "$@"
 SH
-chmod +x "$work/bin/adb" "$work/clock-bin/sleep"
+cat >"$work/bin/am" <<'SH'
+#!/usr/bin/env bash
+if [ -n "${FAKE_STOP_RACE:-}" ]; then echo 'Service not stopped: was not running.' >&2
+else echo 'Service stopped' >&2; fi
+exit "${FAKE_AM_EXIT:-0}"
+SH
+chmod +x "$work/bin/adb" "$work/bin/am" "$work/clock-bin/sleep"
 # A cap on every run, so a broken stop can't hang the test.
 export PATH="$work/bin:$PATH" ANDROID_SERIAL=fake BAKEOFF_POLL_S=1 BAKEOFF_MAX_WAIT_S=20 BAKEOFF_STOP_WAIT_S=2
 # A run that ends as it should takes about 5 to 15 s here; one that hangs is killed at 60 s. A check that a run ended
@@ -250,13 +257,14 @@ keeps_on_next_run() {
 
 reconnect_cases() {
   local state dir name fixture
-  for state in stopped lost missing raced "done" failed; do
+  for state in stopped lost missing raced transport "done" failed; do
     fresh
     name="offline $state"; dir="$work/reconnect-$state"
     fixture=(FAKE_OFFLINE_END="$state")
     case $state in
       lost|missing) fixture=(FAKE_RECONNECT_READ="$state") ;;
-      raced) fixture=(FAKE_STOP_RACE=1) ;;
+      raced) fixture=(FAKE_STOP_RACE=1 FAKE_AM_EXIT=255) ;;
+      transport) fixture=(FAKE_AM_EXIT=255 FAKE_STOP_TRANSPORT=255) ;;
     esac
     hung_run 60 "$dir" "${caps[@]}" "${clock[@]}" FAKE_LINK=cleanup "${fixture[@]}"
     check "$name: exit 9" 9 "$hung_status"
@@ -266,7 +274,7 @@ reconnect_cases() {
     check "$name: no incomplete transfer marker" no "$([ -e "$dir/PULL-CUT-OFF" ] && echo yes || echo no)"
     nothing_left "$name"
     case $state in
-      stopped|lost|missing|raced)
+      stopped|lost|missing|raced|transport)
         check "$name: leaves the interrupted folder unmarked" no "$([ -e "$FAKE_DIR/app/files/bench/.pulled" ] && echo yes || echo no)"
         check "$name: reports the folder will be kept" yes "$(grep -q 'the next run .*keeps' "$dir/bakeoff-proof.log" && echo yes || echo no)"
         keeps_on_next_run "$name" "$dir"
@@ -349,7 +357,7 @@ polling_cases() {
 
   fresh
   name="reconnect during cleanup"; dir="$work/out28"
-  hung_run 60 "$dir" "${caps[@]}" "${clock[@]}" FAKE_LINK=cleanup
+  hung_run 60 "$dir" "${caps[@]}" "${clock[@]}" FAKE_LINK=cleanup FAKE_AM_EXIT=255
   check "$name: exit 9, the benchmark was interrupted" 9 "$hung_status"
   left_quiet "$name"
   brought_back "$name" "$dir"

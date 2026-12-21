@@ -246,7 +246,9 @@ finish_phone() {
   fi
   if (( bench_started )); then
     # Another stop may have won since the status read. Keep the folder unless our stop is confirmed.
-    if now=$("${adb[@]}" shell am stopservice -n "$service" 2>&1 | tr -d '\r') &&
+    # Android 12's am can return -1 (255) even on success. Handle that on the phone so a
+    # failed adb transport still fails the check. The last line must confirm this stop.
+    if now=$("${adb[@]}" shell "am stopservice -n $service 2>&1 || [ \$? -eq 255 ]" 2>/dev/null | tr -d '\r') &&
         [[ ${now##*$'\n'} == "Service stopped" ]]; then
       say "benchmark service stopped"
       if (( active )); then can_mark_fetched=1; fi
