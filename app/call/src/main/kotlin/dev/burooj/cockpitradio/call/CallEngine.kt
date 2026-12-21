@@ -293,6 +293,8 @@ class CallEngine(
 
     /** After a stop, replies to turns sent before it wait for a gap (T-355): he stopped one, and likely wants quiet. */
     private val replyHold = StopHold()
+    // Quiet after a complaint includes replies to earlier requests still waiting for the judge.
+    private var lastComplaintStartedAt = Long.MIN_VALUE
 
     /** The current listening window: open from [windowOpenedAt] until [windowClosedAt]. While it
      *  is closed but [windowOpenedAt] is still set, the turn is being recognised. */
@@ -1831,6 +1833,7 @@ class CallEngine(
             } else actions += CallAction.StopPlayback()
             if (utterance != null) actions += cards.stopped(event.at, utterance, event.startedAt)
         }
+        if (mode == CallMode.Direct) lastComplaintStartedAt = event.startedAt
         replyHold.stopped(event.at)
         actions += CallAction.ScheduleTick(replyHold.until)
         actions += markFeltOff(event.at, spotted = false, interruption = true)
@@ -3503,15 +3506,18 @@ class CallEngine(
     }
 
     /**
-     * Whether [client]'s reply waits out a stop's hold: its turn was sent before the stop (T-355). It waits, too, while
-     * a turn of his that began inside the hold is still being said, as a card does, but never past the hold's minute
-     * (PR #56 round 1): once that turn is sent, it renews the hold.
+     * A reply waits if its request was sent before a stop or spoken before a complaint but admitted later (T-367).
+     * Keep the send time for ordinary stops so “stop, what about Friday?” gets its answer immediately.
+     * A turn begun inside the hold keeps a waiting reply back until it renews the hold, up to the minute cap.
      */
-    private fun heldBack(at: Long, client: String): Boolean =
-        heldBack(at, sentTurns[client]?.sentAt ?: Long.MAX_VALUE)
+    private fun heldBack(at: Long, client: String): Boolean {
+        val turn = sentTurns[client] ?: return false
+        val spokenAt = turn.timing?.let { it.speechEndedAt ?: it.turnEndedAt }
+        return heldBack(at, turn.sentAt, spokenAt)
+    }
 
-    private fun heldBack(at: Long, sentAt: Long): Boolean =
-        sentAt < replyHold.stoppedAt &&
+    private fun heldBack(at: Long, sentAt: Long, spokenAt: Long? = null): Boolean =
+        (sentAt < replyHold.stoppedAt || (spokenAt != null && spokenAt <= lastComplaintStartedAt)) &&
             (replyHold.holds(at) || replyHold.during(at, turnUnderWaySince()))
 
     /** When the hands-free turn Burooj is saying now began, or null when he isn't mid-turn. */
