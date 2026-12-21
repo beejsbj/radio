@@ -1067,16 +1067,37 @@ class CallEngine(
      * says as a cue plays is his (T-213: losing his words is worse than anything a cue could cost).
      */
     private fun withoutCueWords(event: CallEvent.SpeechSegment): String =
-        soundedCues.filter { it.phrase.isNotBlank() && it.covers(event.startedAt) &&
+        // Keep the full playback sequence until the whole-turn check. Stripping the first
+        // clip could make the remaining warning look like speech that predated that warning.
+        if (possibleWarning(event)) event.transcript else soundedCues.filter { it.phrase.isNotBlank() && it.covers(event.startedAt) &&
             it.phrase != Cue.DeliveryUncertain.phrase() }
             .fold(event.transcript) { text, cue -> CueEcho.strip(text, cue.phrase) }
 
     // An isolated “unconfirmed” can qualify the next stretch. Mark it while the cue window
     // is known, then suppress only a whole turn consisting of possible warning echoes.
     private fun possibleWarning(event: CallEvent.SpeechSegment): Boolean {
-        val phrase = Cue.DeliveryUncertain.phrase()
-        return soundedCues.any { it.phrase == phrase && it.covers(event.startedAt) } &&
-            CueEcho.strip(event.transcript, phrase).isBlank()
+        val warning = Cue.DeliveryUncertain.phrase()
+        if (soundedCues.none { it.phrase == warning && it.startedAt <= event.endedAt && it.windowEnd() >= event.startedAt }) return false
+        // The player can run several clips together without the microphone hearing a pause.
+        // Match whole clips in playback order, never a prefix or a bag of familiar words.
+        fun words(text: String) = CUE_WORD.findAll(text.lowercase()).map { it.value }.toList()
+        val heard = words(event.transcript)
+        var offset = 0
+        var matchedWarning = false
+        for (cue in soundedCues) {
+            if (cue.windowEnd() < event.startedAt || cue.startedAt > event.endedAt) continue
+            if (offset == 0 && !cue.covers(event.startedAt)) continue
+            val clip = words(cue.phrase)
+            if (clip.isEmpty()) continue
+            // Recognition can repeat the one status word even when the player said it once.
+            do {
+                val end = offset + clip.size
+                if (end > heard.size || heard.subList(offset, end) != clip) break
+                offset = end
+                if (cue.phrase == warning) matchedWarning = true
+            } while (cue.phrase == warning)
+        }
+        return matchedWarning && offset == heard.size
     }
 
     /** A hands-free call whose microphone is on: its turns are [handsFree]'s to end. */
@@ -3624,7 +3645,9 @@ class CallEngine(
 
         /** How long after a cue the recogniser may still be hearing it (the speech detector's start, the spotter's lag). */
         const val ECHO_TAIL_MS = 600L
-        const val RECENT_CUES = 4
+        // Include a full player queue and its current clip through recognition of a single stretch.
+        const val RECENT_CUES = 12
+        private val CUE_WORD = Regex("""[\p{L}\p{N}]+""")
 
         /**
          * A stretch longer than this is not a cue's echo. The longest cue, "Needs a yes or no.", has five

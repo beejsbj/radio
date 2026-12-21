@@ -428,6 +428,65 @@ class CuesTimelineTest {
         for (handsFree in listOf(false, true)) splitWarning(handsFree, TurnModelSays.Incomplete, "Unconfirmed")
     }
 
+    @Test fun `two queued warnings recognised in one stretch cannot become another request`() {
+        val call = handsFreeCall().apply {
+            repeat(2) { backend.ignores("otto") }
+            burooj.says("check Tuesday", 1_000, 2_000)
+            burooj.says("check Wednesday", 4_000, 5_000)
+            // One late tick releases both warnings. Model a serial player and one recognition.
+            at(30_000) { CallEvent.Tick(it) }
+            skipCuesBeforeMs = 32_000
+            val phrase = Cue.DeliveryUncertain.phrase()
+            for (start in listOf(30_040L, 30_720L)) {
+                at(start) { CallEvent.CueSounding(it, true, phrase) }
+                at(start + 650) { CallEvent.CueSounding(it, false, phrase) }
+            }
+            burooj.says("Unconfirmed unconfirmed", 30_100, 31_400)
+            run()
+        }
+        assertEquals(listOf(30_000L, 30_000L), call.cues().filter { it.value.cue == Cue.DeliveryUncertain }.map { it.at })
+        assertEquals(2, call.actions.count { it.value is CallAction.CheckBeforeRepeating })
+        val expected = listOf("check Tuesday", "check Wednesday")
+        assertEquals(expected, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
+        assertEquals(expected, call.backend.received.map { it.text })
+        assertEquals(expected, call.transcript.filter { it.speaker == Speaker.Burooj }.map { it.text })
+    }
+
+    @Test fun `a recogniser repeating the status alone is different from a repeated qualifier`() {
+        duringWarning("Unconfirmed, unconfirmed.", echo = true)
+        duringWarning("Unconfirmed. Unconfirmed. Unconfirmed!", echo = true)
+        duringWarning("Unconfirmed, unconfirmed orders must wait")
+        duringWarning("Unconfirmed, don't act")
+        duringWarning("Unconfirmed, done")
+    }
+
+    @Test fun `a warning and an adjacent clip are an echo only in playback order`() {
+        for (words in listOf("Unconfirmed. Done.", "Done. Unconfirmed.", "Unconfirmed. Done by Tuesday.")) {
+            val call = noReceipt()
+            val due = call.cues().single { it.value.cue == Cue.DeliveryUncertain }.at
+            call.at(due + 1_000) { CallEvent.CueSounding(it, true, Cue.Done.phrase()) }
+            call.at(due + 1_400) { CallEvent.CueSounding(it, false, Cue.Done.phrase()) }
+            call.burooj.stretch(words, due + 150, due + 1_500).forEach { (at, make) -> call.at(at, make) }
+            call.run()
+            val expected = if (words == "Unconfirmed. Done.") listOf("set a timer") else listOf("set a timer", words)
+            assertEquals(expected, call.backend.received.map { it.text })
+            assertEquals(expected, call.transcript.filter { it.speaker == Speaker.Burooj }.map { it.text })
+        }
+    }
+
+    @Test fun `a preceding multiword cue cannot leave the warning behind as caller speech`() {
+        val call = handsFreeCall().apply {
+            for ((start, cue) in listOf(2_000L to Cue.NoSignal, 2_850L to Cue.DeliveryUncertain)) {
+                at(start) { CallEvent.CueSounding(it, true, cue.phrase()) }
+                at(start + 800) { CallEvent.CueSounding(it, false, cue.phrase()) }
+            }
+            burooj.says("No signal. Unconfirmed.", 2_100, 3_650)
+            run()
+        }
+        assertEquals(emptyList<String>(), call.backend.received.map { it.text })
+        assertTrue(call.transcript.isEmpty())
+    }
+
     private fun unfinishedAroundWarning(hold: Boolean, delayedVerdict: Boolean) {
         // A queued warning can surface after the caller has begun the next request.
         val call = noReceipt(cueDelay = if (hold) 2_000 else 900)
