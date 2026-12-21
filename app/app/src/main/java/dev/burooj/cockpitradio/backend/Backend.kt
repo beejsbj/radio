@@ -50,6 +50,7 @@ interface Backend {
      * Hand one of Burooj's call turns to [botId] as a voice turn: the [transcript] recognised on
      * the phone, never audio. The bot treats it as spoken (on Hermes Agent, a voice message), so
      * its reply is phrased to be heard. Replies arrive on [events] like any other.
+     * Send the request only once. A lost receipt or a 503 can follow delivery (T-382).
      */
     suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt
 
@@ -296,7 +297,8 @@ sealed class BackendException(message: String) : Exception(message) {
     /**
      * An answer that arrived but can't be read: something between the app and the backend rewrote it
      * (a captive portal, a proxy's error page), or it was cut short. The request may or may not have
-     * been handled, so like a lost answer it is retried: a send is safe to repeat (idempotent).
+     * been handled. The outbox can retry with the same ID. In a call we keep listening
+     * for a matching reply without posting the turn again.
      */
     class BadAnswer(cause: Throwable) : BackendException("The backend's answer could not be read: ${cause.message}") { override val retryable = true }
 }

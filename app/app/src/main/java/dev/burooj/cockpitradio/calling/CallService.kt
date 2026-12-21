@@ -325,6 +325,8 @@ class CallService : Service() {
             ownVoice = proof.ownVoice(ownVoice),
             // Live or direct (T-225): the Feel page's choice, direct by default.
             modeChoice = FeelStore.get(this).current.mode,
+            // With call audio set up, its one listener owns both edges of a phone hold.
+            hasCallAudio = audio != null,
             startedLocked = proof.startedLocked,
         )
         Calls.started(runtime)
@@ -337,9 +339,9 @@ class CallService : Service() {
         follow = follower
         setStarting(false)
         startingName = null
-        startRuntime(runtime)
-        // A phone call that came while the voice was being looked up was reported before this call existed.
+        // Close the startup race with prepare(). The runtime replays the hold after CallStarted.
         if (held) runtime.holdBegan()
+        startRuntime(runtime)
     }
 
     /**

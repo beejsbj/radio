@@ -18,6 +18,8 @@ package dev.burooj.cockpitradio.call
  *  - A turn that fails, is cancelled, ends with nothing to say, can't be sent, is lost to a backend
  *    restart, or isn't started within [TURN_START_TIMEOUT_MS] (or goes [TURN_QUIET_TIMEOUT_MS]
  *    without a word once started) ends in [CallAction.NoAnswer]. The call carries on.
+ *    A restart loses a running turn. A send still in flight can start on the new backend
+ *    within the original start window, without a second send (T-276).
  *  - Both sides land in the call transcript. Nothing else is kept.
  *
  * Cues (T-219): the engine says what Burooj should hear by ear, as [CallAction.PlayCue], at the
@@ -123,6 +125,8 @@ package dev.burooj.cockpitradio.call
  */
 class CallEngine(
     private val callId: String,
+    /** On the call queue, withdraw an ordinary turn only while it still awaits its first stream. */
+    private val withdrawUnsentDirect: (String) -> Boolean = { false },
     private val correctionPermit: (String) -> CorrectionPermit? = { CorrectionPermit() },
 ) {
     private var active = false
@@ -345,6 +349,9 @@ class CallEngine(
     private var playingLine: TranscriptLine? = null
 
     private var turnCount = 0
+    // The judge can release an original and its correction together. Neither has
+    // reached the runtime while this event's actions are still being assembled.
+    private val outgoing = mutableSetOf<String>()
     private var utteranceCount = 0
 
     private enum class MissingResult { Failed, Unconfirmed }
@@ -378,6 +385,8 @@ class CallEngine(
         var completion: Corrections.End? = null,
         /** A completed Direct reply checked just before its backend epoch ended. */
         var settledBeforeRestart: Boolean = false,
+        /** A Direct send crossed a restart. A finish alone can no longer identify its run. */
+        var needsDirectStart: Boolean = false,
         /** Several runs claim the Direct request. Keep resolving them across the judge's verdict. */
         var awaitingOwner: Boolean = false,
         /** A terminal outcome held during Talk, even if a bot message arrived first (T-226). */
@@ -385,11 +394,13 @@ class CallEngine(
         var evidence: Evidence = Evidence.Intact,
     ) {
         val handOff get() = job != null
+        fun startExpired(at: Long) = at - sentAt >= TURN_START_TIMEOUT_MS
     }
 
     // Direct corrections can still receive the first run id after a stream delay. Keep their
     // running-turn limit so a stop can still be addressed to the original job.
     private fun SentTurn.silentAt(at: Long, client: String): Boolean {
+        if (needsDirectStart && corrections.of(client) == null) return startExpired(at)
         val limit = if (backendId != null || awaitingOwner || corrections.of(client) != null)
             TURN_QUIET_TIMEOUT_MS else TURN_START_TIMEOUT_MS
         return at - lastHeardAt >= limit
@@ -831,7 +842,13 @@ class CallEngine(
         val input = if (attributed && prefix != null && event is CallEvent.SpeechSegment)
             event.copy(transcript = "${prefix.transcript} ${event.transcript}") else event
         val words = settleWords(event)
-        val actions = words + waits.saw(event, rules(input))
+        val before = turnCount
+        val batch = rules(input)
+        val ready = if (turnCount == before) batch else batch.filterNot {
+            it is CallAction.SendVoiceTurn && it.clientTurnId !in outgoing
+        }
+        outgoing.clear()
+        val actions = words + waits.saw(event, ready)
         if (readDuringTurn.isNotEmpty() && !bargeIn.active && !handsFree.inProgress && !talking() &&
             !placementPending && question == null) readDuringTurn.clear()
         if (flush) return listOfNotNull(prior.takeUnless { ambiguous || waiting && event is CallEvent.EndRequested }) + deferMark(event, actions)
@@ -929,7 +946,11 @@ class CallEngine(
                 // call ("bye"), nothing more is due: no turn goes unanswered after the end (CodeRabbit, PR #8).
                 val due = tick(event.at).let {
                     if (ended) return@let it
-                    val actions = it + judgeTimedOut(event.at) + liveTimedOut(event.at) + cards.tick(event.at) + duckWatchdog(event.at)
+                    // A delayed tick can expire both a farewell and a spoken approval.
+                    // Once the farewell ends the call, no card may use that same tick.
+                    val judged = it + judgeTimedOut(event.at)
+                    if (ended) return@let judged
+                    val actions = judged + liveTimedOut(event.at) + cards.tick(event.at) + duckWatchdog(event.at)
                     val settled = corrections.expiredFinishes(event.at).flatMap { finishCorrection(it, Corrections.finished(null)) }
                     stopsUnanswered(event.at)
                     actions + settled + nextReply(event.at)
@@ -2184,8 +2205,13 @@ class CallEngine(
     }
 
     /** The judge took too long: the phone's own rules decide, still in order. */
-    private fun judgeTimedOut(at: Long): List<CallAction> =
-        drain(at) + bargeIn.timedOut(at)?.let { interrupted(at, it, InterruptionRules.interruption(it.stretch.transcript, botNames(), verified(it.stretch))) }.orEmpty()
+    private fun judgeTimedOut(at: Long): List<CallAction> {
+        val actions = drain(at)
+        if (ended) return actions
+        val due = bargeIn.timedOut(at) ?: return actions
+        val stretch = due.stretch
+        return actions + interrupted(at, due, InterruptionRules.interruption(stretch.transcript, botNames(), verified(stretch)))
+    }
 
     /**
      * Burooj began speaking at [at] while a reply plays, in a hands-free call (T-217). By [CallSettings.bargeIn]: the
@@ -2399,6 +2425,12 @@ class CallEngine(
         }
         actions += cards.replaced(at, to.id, target, runId)
         val correction = corrections.start(target, to, !CorrectionRules.cancelOnly(turn.correctionText, botNames()), at)
+        // The recipient may still be connecting. In that case there is nothing to stop
+        // and no completed run that could authorize use of a saved change.
+        if (runId == null && (outgoing.remove(target) || withdrawUnsentDirect(target))) {
+            proposal = null
+            return actions + finishCorrection(correction, "I didn't send the original request.")
+        }
         correction.canQuote = pending?.evidence == Evidence.Intact
         proposal = if (!disputed && !competing && protectDirect && guarded && correction.change && !offline && !cards.activePrompt &&
             to == bot && !turn.quiet && !verdicts.holding && !asides.holding) {
@@ -2720,6 +2752,7 @@ class CallEngine(
         // A watched line must not count its own run as earlier work on a no_judge verdict.
         val neededName = watch && needsName(to)
         val clientTurnId = "$callId-turn-${++turnCount}"
+        outgoing += clientTurnId
         lastActiveAt = at
         val timing = TurnTiming(clientTurnId, to.id, turn.speechEndedAt, turn.endedAt, sentAt = at,
             firstAudioAt = null, outcome = TimingOutcome.Spoken)
@@ -2855,6 +2888,13 @@ class CallEngine(
                     turn.retireDisputedStart(client)
                     if (!turn.handOff && turn.backendId != null && turn.backendId != run.turnId) turn.awaitingOwner = true
                     if (turn.backendId != null || clientFor(run.botId, run.turnId) != null) return emptyList()
+                    if (turn.needsDirectStart) {
+                        // A start can race the next tick. A pending stop still needs its target.
+                        if (turn.startExpired(event.at) && !awaitingCorrection(client, event.at) &&
+                            corrections.of(client) == null) return noAnswer(event.at, client)
+                        earlyMessages.remove(key)
+                        turn.needsDirectStart = false
+                    }
                     turn.backendId = run.turnId
                     // A clientless finish may have arrived before this start.
                     // Resolve its saved reply even if the rival has already gone.
@@ -2914,6 +2954,11 @@ class CallEngine(
             is RunEvent.CardClosed -> cards.closed(event.at, run.botId, run.requestId, run.answer)
             is RunEvent.AnswerNotTaken -> cards.notTaken(event.at, run.botId, run.requestId, run.locked)
             is RunEvent.TurnCompleted -> {
+                val turn = run.clientTurnId?.let { sentTurns[it] }
+                if (run.turnId != null && turn?.needsDirectStart == true && turn.bot.id == run.botId) {
+                    // Don't claim an unstarted run. A rival claim can still dispute an existing owner.
+                    return if (run.botId to run.turnId in runOwners) checkFinish(run) else emptyList()
+                }
                 val revoked = checkFinish(run)
                 revoked + turnCompleted(event.at, run)
             }
@@ -2923,7 +2968,12 @@ class CallEngine(
                 // speaker. Check it before clearing the old ownership records.
                 // Detach its run ID so reuse cannot claim a new job or its words.
                 for ((client, turn) in sentTurns) {
-                    if (turn.bot.id != run.botId || turn.handOff || !turn.parked) continue
+                    if (turn.bot.id != run.botId || turn.handOff) continue
+                    if (!turn.parked) {
+                        turn.needsDirectStart = turn.backendId == null && !turn.awaitingOwner &&
+                            corrections.of(client) == null && client !in queuedChanges && !turn.startExpired(event.at)
+                        continue
+                    }
                     if (!turn.settledBeforeRestart) {
                         turn.settledBeforeRestart = !run.replayGap && turn.evidence == Evidence.Intact &&
                             replyForRelease(client) != null
@@ -2940,7 +2990,9 @@ class CallEngine(
                 addressedEnds.removeAll { it.first == run.botId }
                 for (turn in sentTurns.values) if (turn.bot.id == run.botId) turn.awaitingOwner = false
                 val revoked = lostEvidence(run.botId, completeNewEpoch = !run.replayGap)
-                revoked + cards.restarted(event.at, run.botId) + sentTurns.filter { (client, turn) -> turn.bot.id == run.botId && !turn.parked && !awaitingCorrection(client, event.at) }
+                revoked + cards.restarted(event.at, run.botId) + sentTurns.filter { (client, turn) ->
+                    turn.bot.id == run.botId && !turn.parked && !turn.needsDirectStart && !awaitingCorrection(client, event.at)
+                }
                     .flatMap { (client, turn) ->
                         // A known run ended with that backend. A request still in flight might reach the new one.
                         if (turn.handOff && turn.backendId != null) return@flatMap noAnswer(event.at, client, MissingResult.Unconfirmed)
@@ -3292,7 +3344,7 @@ class CallEngine(
             // quiet timeout. On rejection the unchanged deadline applies at the next tick.
             if (turn.parked || awaitingCorrection(client, at)) continue
             // A run waiting on Burooj's answer to a card is waiting on him, not lost (T-218).
-            if (cards.holds(turn.bot.id, at)) {
+            if (!turn.needsDirectStart && cards.holds(turn.bot.id, at)) {
                 turn.lastHeardAt = at
                 continue
             }

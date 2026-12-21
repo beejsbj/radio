@@ -1,5 +1,11 @@
 package dev.burooj.cockpitradio.backend
 
+import dev.burooj.cockpitradio.call.CallAction
+import dev.burooj.cockpitradio.call.CallBot
+import dev.burooj.cockpitradio.call.CallEngine
+import dev.burooj.cockpitradio.call.CallEvent
+import dev.burooj.cockpitradio.call.CallMode
+import dev.burooj.cockpitradio.calling.toRunEvent
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
@@ -93,6 +99,29 @@ class HermesBackendTest {
         )
     }
 
+    @Test fun `a Direct turn is never posted twice even when a drain requests an immediate retry`() = runTest {
+        server.enqueue(MockResponse.Builder().code(503).addHeader("Retry-After", "0")
+            .body(Fixtures.read("not-accepted.json")).build())
+        respond(503, Fixtures.read("not-accepted.json"))
+
+        val failure = expect<BackendException.Http> { backend.sendVoiceTurn("otto", "test", "v1") }
+
+        assertEquals(503, failure.status)
+        assertEquals("the first request may already have reached the bot", 1, server.requestCount)
+        assertEquals("POST", server.takeRequest().method)
+    }
+
+    @Test fun `a lost Direct receipt never repeats the request`() = runTest {
+        server.enqueue(MockResponse.Builder().code(202).body(Fixtures.read("voice-turn-accepted.json"))
+            .onResponseBody(SocketEffect.ShutdownConnection).build())
+        respond(202, Fixtures.read("voice-turn-accepted.json"))
+
+        expect<BackendException.Unreachable> { backend.sendVoiceTurn("otto", "test", "v1") }
+
+        assertEquals(1, server.requestCount)
+        assertEquals("POST", server.takeRequest().method)
+    }
+
     @Test fun `reads the recorded stream into conversation events`() = runTest {
         respond(200, Fixtures.read("stream-otto-reply.sse"), "text/event-stream")
 
@@ -137,6 +166,37 @@ class HermesBackendTest {
         )
         assertEquals(ConversationEvent.StreamOpened(0, "otto", "e2", restarted = true, replayGap = true), otto.first())
         assertEquals(listOf(1L, 2L), otto.drop(1).map { it.seq })
+    }
+
+    @Test fun aQuietRestartCannotBindADirectReplyWithoutItsStart() = quietRestart(freshStart = false)
+    @Test fun aQuietRestartCanDeliverADirectReplyWithItsStart() = quietRestart(freshStart = true)
+
+    private fun quietRestart(freshStart: Boolean) = runTest {
+        val engine = CallEngine("quiet")
+        engine.handle(CallEvent.CallStarted(0, CallBot("otto", "Otto"), CallMode.Direct))
+        engine.handle(CallEvent.TalkPressed(100))
+        engine.handle(CallEvent.TalkReleased(900))
+        engine.handle(CallEvent.SpeechSegment(950, 100, 900, "what time is it"))
+        val send = engine.handle(CallEvent.EndOfTurn(1_000)).filterIsInstance<CallAction.SendVoiceTurn>().single()
+        val ids = """"turn_id":"run","client_message_id":"${send.clientTurnId}""""
+        val start = if (freshStart) frame(1, "turn.started", "{$ids}")
+            else "id: 1\nevent: turn.started\ndata: {broken\n\n"
+        val text = frame(2, "message.completed", """{"turn_id":"run","message_id":"m","text":"Noon.","role":"assistant"}""")
+        val end = frame(3, "turn.completed", """{$ids,"outcome":"success","outcome_confirmed":true,"verified_result_seq":2}""")
+        fun replay(body: String) = server.enqueue(MockResponse.Builder().addHeader("X-Cockpit-Epoch", "new")
+            .addHeader("X-Cockpit-Replay", "complete").body(body).build())
+        replay(start + text + end)
+        val events = backend.events("otto", StreamCursor("old", 0)).toList()
+        val actions = events.flatMapIndexed { i, event ->
+            event.toRunEvent()?.let { engine.handle(CallEvent.Run(2_000L + i, it)) }.orEmpty()
+        }
+        assertEquals(if (freshStart) listOf("Noon.") else emptyList(), actions.filterIsInstance<CallAction.Speak>().map { it.text })
+        assertEquals(ConversationEvent.StreamOpened(0, "otto", "new", restarted = true), events.first())
+        assertEquals(1, server.requestCount)
+        assertTrue(server.takeRequest().target.endsWith("?after=0"))
+        replay("")
+        assertEquals(ConversationEvent.StreamOpened(0, "otto", "new", restarted = false),
+            backend.events("otto", StreamCursor("new", 0)).toList().single())
     }
 
     @Test fun `a malformed frame leaves the cursor at its last trusted position`() = runTest {

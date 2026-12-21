@@ -11,9 +11,12 @@ import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.FallbackJudge
 import dev.burooj.cockpitradio.call.Judge
+import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.cues.CuePlayer
 import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.voice.CallVoice
+import dev.burooj.cockpitradio.voice.CapturePermit
+import dev.burooj.cockpitradio.voice.OwnVoiceProfile
 import dev.burooj.cockpitradio.voice.SpeechTuning
 import dev.burooj.cockpitradio.voice.SpokenTiming
 import dev.burooj.cockpitradio.voice.VoiceFront
@@ -58,6 +61,7 @@ class CallRuntimeHarness(
         startedLocked: Boolean = locked.get(),
         judge: Judge = FallbackJudge(chain = null),
         gateway: Backend = backend,
+        ownVoice: OwnVoiceProfile? = null,
         live: ((LiveCredential, LiveSession.Listener) -> LiveSession)? = null,
     ): CallRuntime {
         runtime = CallRuntime(
@@ -66,6 +70,7 @@ class CallRuntimeHarness(
             liveSessions = { credential, listener -> checkNotNull(live)(credential, listener) },
             settings = settings,
             judge = judge,
+            ownVoice = ownVoice,
             startedLocked = startedLocked,
             lockedNow = { lockChecks.incrementAndGet(); locked.get() },
             voiceFront = { listener -> FakeCallVoice(listener, app.getSystemService(AudioManager::class.java)).also { voice = it } },
@@ -91,12 +96,13 @@ class CallRuntimeHarness(
     }
 
     /** Burooj says [text] after a second's pause, as the microphone and the turn model report it. */
-    fun says(text: String) {
+    fun says(text: String, ownVoice: OwnVoice = OwnVoice.Unchecked) {
         advance(1_000)
         val from = elapsed()
         voice.heard.onSpeechStarted(from)
         advance(600)
-        voice.heard.onSegment(from, from + 500, text)
+        if (ownVoice == OwnVoice.Unchecked) voice.heard.onSegment(from, from + 500, text)
+        else voice.heard.onSegment(from, from + 500, text, ownVoice)
         voice.heard.onTurnModel(from + 500, 0.99f)
     }
 
@@ -162,7 +168,7 @@ class FakeCallVoice(
     override val isListening: Boolean get() = gateOpen
 
     override suspend fun prepare() = heard.onReady()
-    override fun openGate(): Boolean = true.also { gateOpen = true }
+    override fun openGate(permit: CapturePermit): Boolean = permit.start { gateOpen = true }
     override fun closeGate(dropTurn: Boolean) { gateOpen = false }
     override fun turnEnded(at: Long, text: String) {}
 

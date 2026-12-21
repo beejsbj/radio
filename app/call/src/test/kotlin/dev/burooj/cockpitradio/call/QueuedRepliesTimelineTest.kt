@@ -107,12 +107,13 @@ class QueuedRepliesTimelineTest {
     }
 
     @Test
-    fun `a restart still turns a turn whose reply is not in into no answer`() {
+    fun `a restart still turns a started turn whose reply is not in into no answer`() {
         val call = CallTimeline(CallEngine("call-1")).apply { at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct) } }
         call.backend.ignores("otto")
         call.burooj.says("first question", fromMs = 1_100, toMs = 1_800)
         call.at(1_000) { CallEvent.TalkPressed(it) }
         call.at(1_900) { CallEvent.TalkReleased(it) }
+        call.at(3_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "old", "call-1-turn-1")) }
         call.at(6_000) { CallEvent.Run(it, RunEvent.BackendRestarted("otto")) }
 
         call.run()
