@@ -325,6 +325,8 @@ class CallService : Service() {
             ownVoice = proof.ownVoice(ownVoice),
             // Live or direct (T-225): the Feel page's choice, direct by default.
             modeChoice = FeelStore.get(this).current.mode,
+            // With call audio set up, its one listener owns both edges of a phone hold.
+            hasCallAudio = audio != null,
             startedLocked = proof.startedLocked,
         )
         Calls.started(runtime)

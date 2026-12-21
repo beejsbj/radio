@@ -105,6 +105,8 @@ class VoiceFront(
     private val ownVoice: OwnVoiceProfile? = null,
     /** Loads the voice printer; tests pass a stand-in. */
     private val loadPrinter: () -> VoicePrinter = { SpeakerPrint.load(context) },
+    /** CallAudio already watches both edges for a call. Keep this fallback for other users. */
+    private val watchPhoneCalls: Boolean = true,
     /** What plays silence before a reply's first audio ([OutputPrimer]); tests pass a stand-in. */
     private val openPrimer: () -> AutoCloseable = { OutputPrimer(playback) },
 ) : CallVoice {
@@ -129,6 +131,10 @@ class VoiceFront(
             onPlayback(utteranceId, started, finished)
         /** Something outside the call took the audio (a phone call, another app). */
         fun onInterrupted(reason: String)
+        /** A stopped microphone may report its error after capture has already been replaced. */
+        fun onInterrupted(reason: String, current: () -> Boolean) {
+            if (current()) onInterrupted(reason)
+        }
         fun onProblem(message: String)
 
         /** The speech models couldn't be fetched or loaded: the voice won't come up in this call. */
@@ -156,7 +162,7 @@ class VoiceFront(
     // Which voices of [engine] are on disk, known once the models are (see [speak]).
     @Volatile private var voices: VoiceChoice? = null
 
-    private var record: AudioRecord? = null
+    @Volatile private var record: AudioRecord? = null
     private var effects: List<AudioEffect> = emptyList()
     private var micJob: Job? = null
     private var closeJob: Job? = null
@@ -375,8 +381,10 @@ class VoiceFront(
         // there; and when close() came first, it is never registered.
         synchronized(modeLock) {
             if (closing) return false
-            audio.addOnModeChangedListener(context.mainExecutor, modeListener)
-            modeListening = true
+            if (watchPhoneCalls) {
+                audio.addOnModeChangedListener(context.mainExecutor, modeListener)
+                modeListening = true
+            }
         }
         listener.onReady()
         return true
@@ -637,16 +645,18 @@ class VoiceFront(
         gateOpen = true
         micJob = scope.launch(Dispatchers.IO) {
             val buf = FloatArray(FRAME)
-            while (isActive && gateOpen) {
+            while (isActive && gateOpen && record === r) {
                 val read = try {
                     r.read(buf, 0, buf.size, AudioRecord.READ_BLOCKING)
                 } catch (_: IllegalStateException) {
                     break
                 }
+                // A phone hold can retire this recorder and open another during the read.
+                if (record !== r || !gateOpen || closing) break
                 if (read < 0) {
                     // ERROR_DEAD_OBJECT and friends: the microphone is gone (a call took it, a
                     // headset dropped). Stop instead of spinning, and let the runtime shut the gate.
-                    if (gateOpen && !closing) listener.onInterrupted("The microphone stopped (error $read)")
+                    listener.onInterrupted("The microphone stopped (error $read)") { record === r && gateOpen && !closing }
                     break
                 }
                 if (read > 0 && !onFrame(buf, read)) break
@@ -1160,6 +1170,7 @@ class VoiceFront(
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(playback)
             .setOnAudioFocusChangeListener { change ->
+                if (playingId.get() != utteranceId) return@setOnAudioFocusChangeListener
                 if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
                     interrupt("Another app took the audio")
                 } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK && cutIfDucked && playingId.get() == utteranceId) {

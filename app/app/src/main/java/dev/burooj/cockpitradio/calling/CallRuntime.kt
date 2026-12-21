@@ -176,6 +176,7 @@ class CallRuntime(
     voiceFront: ((VoiceFront.Listener) -> CallVoice)? = null,
     private val feedback: FeedbackDelivery? = null,
     private val feedbackPairing: String? = null,
+    hasCallAudio: Boolean = false,
 ) {
     private val radio = RadioSettings.of(context)
 
@@ -282,9 +283,13 @@ class CallRuntime(
             }
             post { CallEvent.Playback(at, utteranceId, playback, stalls) }
         }
-        override fun onInterrupted(reason: String) {
-            _state.update { it.copy(problem = reason) }
-            post { interruption(settings.handsFree, engine.status, now()) }
+        override fun onInterrupted(reason: String) = onInterrupted(reason) { true }
+        override fun onInterrupted(reason: String, current: () -> Boolean) {
+            post {
+                if (!current()) return@post null
+                _state.update { it.copy(problem = reason) }
+                interruption(settings.handsFree, engine.status, now())
+            }
         }
         override fun onProblem(message: String) = _state.update { it.copy(problem = message) }
         override fun onModelsFailed(message: String) {
@@ -308,7 +313,7 @@ class CallRuntime(
 
     private val voice: CallVoice = voiceFront?.invoke(voiceListener) ?: VoiceFront(context.applicationContext, scope, ::now, voiceListener,
         engine = voiceEngine, handsFree = settings.handsFree, input = audioInput, playback = CallAudio.PLAYBACK,
-        ownVoice = ownVoice.takeIf { checksVoice })
+        ownVoice = ownVoice.takeIf { checksVoice }, watchPhoneCalls = !hasCallAudio)
 
     fun start() {
         scope.launch { voice.prepare() }
@@ -584,6 +589,7 @@ class CallRuntime(
     /** A phone call that held this one has ended (T-273): pick up where it was ([afterHold]). */
     fun resumeAfterHold() {
         phoneHeld = false
+        voice.cues.release()
         _state.update { it.copy(held = false) }
         // The idle end stops counting while a phone call holds the call (PR #8, round 3).
         post { CallEvent.PhoneHold(now(), held = false) }
@@ -602,9 +608,14 @@ class CallRuntime(
     fun holdBegan() {
         phoneHeld = true
         live?.phoneHold(true) // stop buffered audio without waiting for the serial queue
+        voice.cues.hold()
+        voice.stopPlayback()
         _state.update { it.copy(held = true) }
         // begin() supplies the initial hold after CallStarted if it came before startup.
         post { if (begun) CallEvent.PhoneHold(now(), held = true) else null }
+        // Retire an active microphone before the queued return, even if its blocking read
+        // hasn't failed yet. A late error belongs only to that recorder.
+        post { if (begun && voiceReady) interruption(settings.handsFree, engine.status, now()) else null }
     }
 
     /** Waits for Burooj's answer to "download about this much?" ([paused]: one already under way stopped, T-258). */

@@ -95,7 +95,7 @@ class PhoneHoldDuringStartupTest {
         assertFalse(voice.isListening)
     }
 
-    private fun resumeAndAsk() {
+    private fun resumeAndAsk(openings: Int = 1) {
         devices.phone(AudioManager.MODE_NORMAL)
         call.waitFor("hands-free capture after the phone call") { voice.isListening }
         assertFalse(runtime.state.value.held)
@@ -107,7 +107,7 @@ class PhoneHoldDuringStartupTest {
         voice.heard.onTurnModel(from + 500, 0.99f)
         call.waitFor("Otto receives the first turn after the hold") { call.backend.voiceTurns.isNotEmpty() }
         assertEquals(listOf("Otto, what time is it"), call.backend.voiceTurns.map { it.second })
-        assertEquals(1, attempts.count { it == AudioManager.MODE_IN_COMMUNICATION })
+        assertEquals(openings, attempts.count { it == AudioManager.MODE_IN_COMMUNICATION })
     }
 
     private fun endCall() {
@@ -166,6 +166,25 @@ class PhoneHoldDuringStartupTest {
         finishLoading()
         call.waitFor("the first opening after the early return") { voice.isListening }
         assertEquals(listOf(AudioManager.MODE_IN_COMMUNICATION), attempts)
+    }
+
+    @Test fun `a short phone call retires the old microphone even before it reports its interruption`() {
+        start()
+        audio.start()
+        finishLoading()
+        assertTrue(voice.isListening)
+        devices.phone(AudioManager.MODE_IN_CALL)
+        devices.phone(AudioManager.MODE_NORMAL)
+        // The old read completes after the return. Even if it was still current on the reader
+        // thread, the queued return precedes its error on the call's serial queue.
+        voice.heard.onInterrupted("old microphone stopped") { attempts.size == 1 }
+        resumeAndAsk(openings = 2)
+        assertTrue(voice.isListening)
+        assertFalse(runtime.state.value.problem == "old microphone stopped")
+
+        voice.heard.onInterrupted("current microphone stopped") { attempts.size == 2 }
+        call.waitFor("a real failure still closes the current microphone") { !voice.isListening }
+        assertEquals("current microphone stopped", runtime.state.value.problem)
     }
 
     @Test fun `a late ready callback and return cannot reopen an ended call`() {
