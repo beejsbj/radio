@@ -73,6 +73,11 @@ internal class WaitClock {
         when (event) {
             is CallEvent.CallStarted -> switched(event.at, event.mode)
             is CallEvent.Run -> run(event.at, event.event)
+            // Local Direct reports use the utterance id itself. A normal Direct
+            // reply has a caller turn id and gets its timing from recorded().
+            is CallEvent.Playback -> span(event.utteranceId)?.let {
+                if (event.state == PlaybackState.Started) it.firstAudioAt = event.at else it.endedAt = event.at
+            }
             is CallEvent.CueSounding -> if (event.sounding) sounded(event.at, event.phrase)
             // The live voice stopped speaking: the reply it was giving has ended.
             is CallEvent.LiveVoice -> if ((event.event as? LiveVoiceEvent.Speaking)?.started == false) {
@@ -223,6 +228,19 @@ internal class WaitClock {
         }
         playing.clear()
         return ended
+    }
+
+    /** An app warning or recovered report has no caller exchange to attach to feedback. */
+    fun directReading(id: String, botId: String, at: Long) {
+        spans += Span(id, at, botId = botId)
+        while (spans.size > MAX_SPANS) spans.removeFirst()
+    }
+
+    /** A local reading has no caller exchange or response latency. Track only its audible
+     *  interval, so marks and delayed complaints cannot select a neighbouring conversation. */
+    fun readingStarted(turnId: String, at: Long) {
+        spans += Span(turnId, at, live = true).apply { firstAudioAt = at }
+        while (spans.size > MAX_SPANS) spans.removeFirst()
     }
 
     private fun span(turnId: String): Span? = spans.lastOrNull { it.turnId == turnId }

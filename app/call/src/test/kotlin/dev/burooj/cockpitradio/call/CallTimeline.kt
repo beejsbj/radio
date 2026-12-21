@@ -28,6 +28,9 @@ class CallTimeline(val engine: CallEngine) {
     /** How long a cue sounds, from the cue player's first frame. */
     var cueMs = 900L
 
+    /** Time a saved change spends on the worker queue before the POST. */
+    var correctionDelayMs = 0L
+
     /** Cues asked for before this time are not played (the player skipped them: held, or not rendered). */
     var skipCuesBeforeMs = 0L
 
@@ -112,12 +115,25 @@ class CallTimeline(val engine: CallEngine) {
         when (action) {
             CallAction.OpenGate -> burooj.gateOpened(now).forEach { (time, make) -> at(time, make) }
             CallAction.CloseGate -> burooj.gateClosed(now).forEach { (time, make) -> at(time, make) }
-            is CallAction.SendVoiceTurn -> runs(backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.Voice))
+            is CallAction.SendVoiceTurn -> {
+                val permit = action.correction
+                fun send(at: Long) = runs(backend.receive(at, action.bot.id, action.text, action.clientTurnId, TurnKind.Voice))
+                if (permit == null) send(now) else maybeAt(now + correctionDelayMs) { at ->
+                    if (permit.admit()) {
+                        send(at)
+                        null
+                    } else CallEvent.Run(at, RunEvent.TurnCompleted(action.bot.id, null, action.clientTurnId, "failure"))
+                }
+            }
             is CallAction.StopBotTurn -> backend.stop(now, action.turnId)
             is CallAction.StartHandOff -> runs(backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.HandOff))
+            is CallAction.PassContextToLiveVoice -> liveVoice.context(now, action.text, action.spoken, action.pendingResult).forEach { (time, make) -> maybeAt(time, make) }
             is CallAction.Speak -> speaker.speak(now, action).forEach { (time, make) -> maybeAt(time, make) }
-            is CallAction.SendToLiveVoice -> liveVoice.receive(now, action.text).forEach { (time, make) -> at(time, make) }
-            is CallAction.StopPlayback -> speaker.stop(now)?.let { make -> at(now, make) }
+            is CallAction.SendToLiveVoice -> liveVoice.receive(now, action.text, action.note, action.route).forEach { (time, make) -> at(time, make) }
+            is CallAction.StopPlayback -> {
+                speaker.stop(now)?.let { make -> at(now, make) }
+                liveVoice.stop(now)?.let { event -> at(now) { event } }
+            }
             CallAction.DuckPlayback -> speaker.duck(now)
             CallAction.ResumePlayback -> speaker.resume(now)
             is CallAction.AskJudge -> {
@@ -287,8 +303,9 @@ data class ReceivedTurn(val at: Long, val botId: String, val text: String, val k
 /** How each bot answers, and what each bot received. */
 class ScriptedBackend {
     private sealed interface Answer {
-        /** The turn ends with [text]; with [messageFirst] its message arrives before TurnStarted. */
-        data class Reply(val text: String, val afterMs: Long, val messageFirst: Boolean) : Answer
+        /** The turn ends with [text]; with [messageFirst] its message arrives before TurnStarted. [tools]: the
+         *  turn runs that many tools on the way (T-226). */
+        data class Reply(val text: String, val afterMs: Long, val messageFirst: Boolean, val tools: List<String> = emptyList()) : Answer
         /** The turn ends with [outcome] and no message. */
         data class Fails(val outcome: String, val afterMs: Long) : Answer
         /** The backend never answers. */
@@ -299,11 +316,12 @@ class ScriptedBackend {
         data class Job(
             val name: String, val asks: String?, val effectAfterMs: Long, val reply: String, val replyAfterMs: Long,
             val streamLagMs: Long, val finishesAnyway: Boolean, val startAfterMs: Long,
+            val cardAfterMs: Long, val legacyCard: Boolean,
         ) : Answer
     }
 
     /** A job's run, as the backend sees it (T-313). */
-    private class Running(val botId: String, val turnId: String, val job: Answer.Job) {
+    private class Running(val botId: String, val turnId: String, val job: Answer.Job, val resultSeq: Long?) {
         /** Stopped before it ended: nothing more of it happens, but its end. */
         var stopped = false
         /** When the run itself ended; the stream may say so later ([Answer.Job.streamLagMs]). */
@@ -330,7 +348,7 @@ class ScriptedBackend {
     internal var report: (Long, (Long) -> CallEvent) -> Unit = { _, _ -> }
 
     /**
-     * [botId]'s next turn runs job [name] (T-313). It asks for approval of [asks] first, if given, half a second in;
+     * [botId]'s next turn runs job [name] (T-313). It asks for approval of [asks] first, if given, after [cardAfterMs];
      * its effect happens [effectAfterMs] after the turn was sent (or [CARD_ANSWER_MS] after an approval), unless it was
      * stopped first. [replyAfterMs] after the effect the run ends with [reply], which the stream carries [streamLagMs]
      * later. A denied approval ends it with no effect. With [finishesAnyway], a stop answered "stopping" comes too late:
@@ -339,8 +357,10 @@ class ScriptedBackend {
     fun works(
         botId: String, name: String, reply: String = "Done.", effectAfterMs: Long = 6_000, replyAfterMs: Long = 1_000,
         asks: String? = null, streamLagMs: Long = 0, finishesAnyway: Boolean = false, startAfterMs: Long = 80,
+        cardAfterMs: Long = 500, legacyCard: Boolean = false,
     ) {
-        queue(botId) += Answer.Job(name, asks, effectAfterMs, reply, replyAfterMs, streamLagMs, finishesAnyway, startAfterMs)
+        queue(botId) += Answer.Job(name, asks, effectAfterMs, reply, replyAfterMs, streamLagMs, finishesAnyway,
+            startAfterMs, cardAfterMs, legacyCard)
     }
 
     private val answers = mutableMapOf<String, ArrayDeque<Answer>>()
@@ -419,8 +439,8 @@ class ScriptedBackend {
         job.endedAt = at
         val on = at + job.job.streamLagMs
         schedule(listOf(
-            on to RunEvent.BotMessage(job.botId, job.turnId, "m_${job.turnId}", reply, complete = true),
-            on + 20 to RunEvent.TurnCompleted(job.botId, job.turnId, null, "success"),
+            on to RunEvent.BotMessage(job.botId, job.turnId, "m_${job.turnId}", reply, complete = true, seq = job.resultSeq),
+            on + 20 to RunEvent.TurnCompleted(job.botId, job.turnId, null, "success", verifiedResultSeq = job.resultSeq),
         ))
     }
 
@@ -454,8 +474,8 @@ class ScriptedBackend {
     }
 
     /** [botId]'s next turn ends with [text], [afterMs] after the turn was sent. */
-    fun answers(botId: String, text: String, afterMs: Long = 1_200, messageFirst: Boolean = false) {
-        queue(botId) += Answer.Reply(text, afterMs, messageFirst)
+    fun answers(botId: String, text: String, afterMs: Long = 1_200, messageFirst: Boolean = false, tools: List<String> = emptyList()) {
+        queue(botId) += Answer.Reply(text, afterMs, messageFirst, tools)
     }
 
     /** [botId]'s next turn ends with [outcome] (`failure` or `cancelled`) and says nothing. */
@@ -486,24 +506,32 @@ class ScriptedBackend {
         botOf[turnId] = botId
         val messageId = "m_$turns"
         val started = now + ((answer as? Answer.Job)?.startAfterMs ?: 80L) to RunEvent.TurnStarted(botId, turnId, clientTurnId)
-        return when (answer) {
+        val receipt = if (kind == TurnKind.HandOff) listOf(now to RunEvent.HandOffAccepted(botId, clientTurnId)) else emptyList()
+        return receipt + when (answer) {
             is Answer.Reply -> {
                 val half = RunEvent.BotMessage(botId, turnId, messageId, answer.text.take(answer.text.length / 2), complete = false)
-                val whole = RunEvent.BotMessage(botId, turnId, messageId, answer.text, complete = true)
+                // A scripted reply models a destination-backed result. Bare hooks are tested separately.
+                val whole = RunEvent.BotMessage(botId, turnId, messageId, answer.text, complete = true, seq = turns.toLong())
                 val ordered = if (answer.messageFirst) {
                     // The stream delivered the message ahead of TurnStarted.
                     listOf(now + 40 to half, now + 60 to whole, now + answer.afterMs to started.second)
                 } else {
                     listOf(started, now + answer.afterMs / 2 to half, now + answer.afterMs to whole)
                 }
-                ordered + (now + answer.afterMs + 20 to RunEvent.TurnCompleted(botId, turnId, null, "success"))
+                // Each tool starts and finishes inside the turn, before its message.
+                val tools = answer.tools.flatMapIndexed { i, name ->
+                    val t = now + 100 + i * 200L
+                    listOf(t to RunEvent.Tool(botId, turnId, name, finished = false), t + 100 to RunEvent.Tool(botId, turnId, name, finished = true))
+                }
+                (ordered + tools).sortedBy { it.first } + (now + answer.afterMs + 20 to RunEvent.TurnCompleted(botId, turnId, null, "success", verifiedResultSeq = whole.seq))
             }
             is Answer.Fails -> listOf(started, now + answer.afterMs to RunEvent.TurnCompleted(botId, turnId, null, answer.outcome))
             is Answer.Job -> {
-                val job = Running(botId, turnId, answer).also { running[turnId] = it }
+                val job = Running(botId, turnId, answer, turns.toLong().takeIf { kind == TurnKind.HandOff }).also { running[turnId] = it }
                 listOf(started) + if (answer.asks != null) {
                     job.cardId = "a_$turnId"
-                    listOf(now + 500 to RunEvent.ApprovalRequested(botId, "a_$turnId", answer.asks, turnId = turnId))
+                    listOf(now + answer.cardAfterMs to RunEvent.ApprovalRequested(botId, "a_$turnId", answer.asks,
+                        turnId = turnId, clientTurnId = clientTurnId.takeUnless { answer.legacyCard }))
                 } else {
                     listOf(now + answer.effectAfterMs to RunEvent.Tool(botId, turnId, EFFECT, finished = true))
                 }

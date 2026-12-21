@@ -53,6 +53,14 @@ interface Backend {
      */
     suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt
 
+    /** A saved correction can lose its evidence on the worker queue. Null means no POST. */
+    suspend fun sendCorrection(botId: String, transcript: String, clientMessageId: String, admit: suspend () -> Boolean): SendReceipt? =
+        if (admit()) sendVoiceTurn(botId, transcript, clientMessageId) else null
+
+    /** A Live hand-off is a voice turn whose POST must not be replayed on an ambiguous failure. */
+    suspend fun sendHandOff(botId: String, transcript: String, clientMessageId: String): SendReceipt =
+        sendVoiceTurn(botId, transcript, clientMessageId)
+
     /**
      * Hand [transcript], a message Burooj recorded outside a call, to [botId] (T-224): the words the phone
      * recognised, never audio, with the same [clientMessageId] and idempotency rules as [sendText]. The bot
@@ -156,6 +164,19 @@ interface Backend {
      * live mode keeps nothing.
      */
     suspend fun keepLiveExchange(exchangeId: String, lines: List<LiveLine>) {}
+
+    /**
+     * Live mode (T-226): run the live voice's read tool [name] with [arguments] (JSON text, as the live voice gave
+     * them) on the backend, and return its output as JSON text for the live voice. Read only: no tool changes
+     * anything, and none starts a bot's run. A backend without live mode has no tools.
+     */
+    suspend fun liveTool(name: String, arguments: String): String = throw LiveUnavailable(LiveUnavailableReason.Off)
+
+    /**
+     * Live mode (T-226): what [botId]'s memory holds, read only and capped (`GET /bots/{bot}/summary`), for the live
+     * voice when the call moves to that bot. Null when this backend keeps none. A backend without live mode has none.
+     */
+    suspend fun memorySummary(botId: String): String? = null
 
     /**
      * One page of [botId]'s Bot Chat (T-268), read from its Hermes Agent session: the newest [limit] messages

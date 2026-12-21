@@ -198,8 +198,37 @@ class CarryCorrectionTest {
         assertTrue(backend.cardAnswers.isEmpty() && backend.effects.isEmpty())
     }
 
-    private fun stopped(locked: Boolean = false, askAgain: Boolean = true, cutReport: Boolean = false): Pair<CallTimeline, Long> {
-        val call = CallTimeline(CallEngine("carry")).apply {
+    @Test fun aSecondRunBeforeFirstAudioRevokesTheStopAndReuseOffer() {
+        for (claim in listOf(RunEvent.TurnStarted("otto", "rival", "carry-turn-1"),
+            RunEvent.TurnCompleted("otto", "rival", "carry-turn-1", "success"),
+            RunEvent.TurnStarted("otto", "t_1", "other"),
+            RunEvent.TurnCompleted("otto", "t_1", "other", "success"))) {
+            val call = changing(locked = false, askAgain = false, cutReport = false)
+            call.backend.stopAnswerLost = true
+            call.run(untilMs = 13_000)
+            call.speaker.firstAudioMs = 4_000
+            call.run(untilMs = 16_500)
+            val notice = call.actions.mapNotNull { it.value as? CallAction.Speak }.single {
+                it.text.startsWith(Corrections.STOPPED)
+            }
+            assertTrue("use my correction" in notice.text)
+            call.at(17_000) { CallEvent.Run(it, claim) }
+            call.run(untilMs = 17_100)
+            assertTrue(!notice.beginPlayback())
+            val warning = Corrections.UNKNOWN + " " + Corrections.askAgain(otto)
+            call.run(untilMs = 33_000)
+            assertEquals(1, call.transcript.count { it.text == warning })
+            assertTrue(call.transcript.none { it.text == notice.text })
+            assertTrue(call.events.filterIsInstance<CallEvent.Playback>().none {
+                it.utteranceId == notice.utteranceId && it.state == PlaybackState.Started
+            })
+            call.say(use, 34_000)
+            call.checkNoReuse(34_000)
+        }
+    }
+
+    private fun changing(locked: Boolean, askAgain: Boolean, cutReport: Boolean) =
+        CallTimeline(CallEngine("carry")).apply {
             judge = FallbackJudge(chain = null)
             judgeLatencyMs = 100
             judgeLatencyFor = { if (it is JudgeQuestion.Addressed && it.transcript == change) 3_700L else null }
@@ -216,7 +245,10 @@ class CarryCorrectionTest {
             burooj.says(change, 9_000, 9_800)
             burooj.says("yes", 11_000, 11_600) // Old prompt, with the change awaiting admission.
             at(16_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "late", "send the report to Sam", turnId = "t_1")) }
-        }.run(untilMs = 19_000)
+        }
+
+    private fun stopped(locked: Boolean = false, askAgain: Boolean = true, cutReport: Boolean = false): Pair<CallTimeline, Long> {
+        val call = changing(locked, askAgain, cutReport).run(untilMs = 19_000)
         assertEquals(listOf("carry-turn-1"), call.backend.stopped.map { it.second })
         val terminal = call.events.filterIsInstance<CallEvent.Run>().single {
             it.event == RunEvent.TurnCompleted("otto", "t_1", null, "interrupted")

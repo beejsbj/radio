@@ -30,11 +30,15 @@ sealed interface CallEvent {
         val startedLocked: Boolean = true,
         /** Enforce the app's enrolled hands-free policy in Direct, including after a Live refusal. */
         val protectDirect: Boolean = false,
+        val liveReadTools: Set<String> = emptySet(),
     ) : CallEvent
 
     /** The backend's bot list arrived: [bots] are the bots the call can move to from now on, each
-     *  with its voice (T-215). It replaces the roster the call had. */
-    data class Roster(override val at: Long, val bots: List<CallBot>) : CallEvent
+     *  with its voice (T-215). [unsentHandOffIds] names only attempts the runtime
+     *  revoked before admission while waiting for a missing bot's stream. */
+    data class Roster(
+        override val at: Long, val bots: List<CallBot>, val unsentHandOffIds: Set<String> = emptySet(),
+    ) : CallEvent
 
     /** Burooj tapped the talk control on (pressed) or off (released). The runtime also reports an
      *  interruption (a phone call, another app's audio, a dead microphone) as a release. In a
@@ -172,6 +176,9 @@ enum class PlaybackState { Started, Finished, Stopped }
 sealed interface RunEvent {
     val botId: String
 
+    /** The hand-off's send returned a matching receipt. It may arrive after the run events. */
+    data class HandOffAccepted(override val botId: String, val clientTurnId: String) : RunEvent
+
     /** The backend started a turn for the message the call sent as [clientTurnId]. */
     data class TurnStarted(override val botId: String, val turnId: String, val clientTurnId: String?) : RunEvent
 
@@ -182,7 +189,11 @@ sealed interface RunEvent {
         val messageId: String,
         val text: String,
         val complete: Boolean,
+        val seq: Long? = null,
     ) : RunEvent
+
+    /** The bot withdrew a message, including any copy still waiting for playback. */
+    data class MessageDeleted(override val botId: String, val messageId: String) : RunEvent
 
     /** The bot started or finished a tool (T-222). */
     data class Tool(override val botId: String, val turnId: String?, val name: String, val finished: Boolean) : RunEvent
@@ -198,6 +209,7 @@ sealed interface RunEvent {
         val text: String,
         val choices: List<String> = listOf(SpokenApprovals.ONCE, SpokenApprovals.DENY),
         val turnId: String? = null,
+        val clientTurnId: String? = null,
     ) : RunEvent
 
     /** The bot asks Burooj something (T-218). [choices] are the answers it takes; empty means any words.
@@ -209,6 +221,7 @@ sealed interface RunEvent {
         val choices: List<String> = emptyList(),
         val multiSelect: Boolean = false,
         val turnId: String? = null,
+        val clientTurnId: String? = null,
     ) : RunEvent
 
     /** An approval or question stopped waiting, however it ended (T-218): answered with [answer] (the approval's
@@ -221,15 +234,22 @@ sealed interface RunEvent {
      *  runtime sent nothing, because the phone was locked or its screen dark at the moment of the answer. */
     data class AnswerNotTaken(override val botId: String, val requestId: String, val locked: Boolean = false) : RunEvent
 
-    /** The backend restarted, so any turn it was running is lost. */
-    data class BackendRestarted(override val botId: String) : RunEvent
+    /** The stream lost or could not decode evidence for a hand-off. The run itself can still be active. */
+    data class ReplayGap(override val botId: String) : RunEvent
 
-    /** The turn ended: `success`, `failure` or `cancelled`. */
+    /** The backend restarted, so any turn it was running is lost. */
+    data class BackendRestarted(override val botId: String, val replayGap: Boolean = false) : RunEvent
+
+    /** The turn ended. Only `success` confirms a result. A `provisional` reply may play in ordinary Direct. */
     data class TurnCompleted(
         override val botId: String,
         val turnId: String?,
         val clientTurnId: String?,
         val outcome: String,
+        /** Sequence of the exact final reply corroborated by the destination, if any. */
+        val verifiedResultSeq: Long? = null,
+        /** Stream position of this finish, distinct from the reply it verifies. Local failures have none. */
+        val seq: Long? = null,
     ) : RunEvent
 }
 
@@ -238,8 +258,14 @@ sealed interface LiveVoiceEvent {
     /** Its reply's audio began to play ([started]), or the last of it finished or was cut. */
     data class Speaking(val started: Boolean) : LiveVoiceEvent
 
-    /** What it said in its reply, in full (the provider's transcript of its own audio). */
-    data class Said(val text: String, val readyAt: Long? = null, val turnId: String? = null) : LiveVoiceEvent
+    /** Talk cut the first audio write before any playback could be confirmed. */
+    data object InterruptedBeforeStart : LiveVoiceEvent
+
+    /** Only the local player can return the question or result it finished playing. */
+    data class Said(
+        val text: String, val readyAt: Long? = null, val turnId: String? = null,
+        val localQuestion: LiveTurnRoute? = null, val localResult: PendingLiveResult? = null,
+    ) : LiveVoiceEvent
 
     /** The provider refused, or the session failed: live mode is lost for this call. */
     data class Refused(val reason: LiveRefusal) : LiveVoiceEvent

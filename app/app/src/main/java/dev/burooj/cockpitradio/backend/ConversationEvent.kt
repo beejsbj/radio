@@ -66,6 +66,7 @@ sealed interface ConversationEvent {
         override val at: String = "",
         /** The message the turn was for, as the phone named it, when the backend says (contract v0). */
         val clientMessageId: String? = null,
+        val verifiedResultSeq: Long? = null,
     ) : ConversationEvent
 
     /** The bot started a tool; [label] says what it is doing, written to follow its name ("is running ls…"). */
@@ -98,6 +99,7 @@ sealed interface ConversationEvent {
         val description: String,
         val choices: List<CardChoice>,
         override val at: String = "",
+        val clientMessageId: String? = null,
     ) : ConversationEvent
 
     /** The approval closed: answered with [choice] (null when answered elsewhere), expired or withdrawn ([outcome]). */
@@ -120,6 +122,7 @@ sealed interface ConversationEvent {
         val choices: List<String>,
         val multiSelect: Boolean,
         override val at: String = "",
+        val clientMessageId: String? = null,
     ) : ConversationEvent
 
     /**
@@ -140,7 +143,9 @@ sealed interface ConversationEvent {
      * Not a contract event: the backend accepted the stream. It comes first on every connection, so
      * a healthy stream with nothing to say still shows as connected. [restarted] means the backend
      * restarted since the cursor's epoch: its numbering began again, the stream replays from the
-     * start ([seq] is 0), and a turn that was running then was lost. Otherwise [seq] is the cursor's.
+     * start ([seq] is 0), and a turn that was running then was lost. Otherwise [seq] is the
+     * requested cursor or the live subscription's starting point. A live-only stream on an
+     * older backend supplies neither, so [resumable] is false and the zero is a placeholder.
      */
     data class StreamOpened(
         override val seq: Long,
@@ -148,9 +153,12 @@ sealed interface ConversationEvent {
         val epoch: String?,
         val restarted: Boolean,
         override val at: String = "",
+        val resumable: Boolean = true,
+        /** Events between the saved cursor and the retained suffix may be missing. */
+        val replayGap: Boolean = false,
     ) : ConversationEvent
 
-    /** A type this version of the app doesn't know. Ignored, as the contract asks. */
+    /** An unknown type or unreadable frame. Zero signals damage without a usable cursor. */
     data class Unknown(
         override val seq: Long,
         override val botId: String,

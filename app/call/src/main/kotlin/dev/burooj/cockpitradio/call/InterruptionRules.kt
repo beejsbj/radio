@@ -25,7 +25,9 @@ object InterruptionRules {
     private val STOP_PHRASE = PHRASES.joinToString("|", prefix = "(?:", postfix = ")$END")
 
     /** A stop phrase said again at once, in any of its spellings: "wait wait", "hold on hold-on" (PR #56 rounds 1 and 2). */
-    private val REPEATED_STOP = PHRASES.joinToString("|", prefix = "(?:", postfix = ")") { "$it$END(?:$SEP+$it$END)*" }
+    private fun repeatedStop(opening: String) = PHRASES.joinToString("|", prefix = "(?:", postfix = ")") {
+        "$it$END(?:$SEP+$opening$it$END)*"
+    }
 
     /** Said before the stop: "okay, stop", "um, wait", "please stop", "Otto, stop". Bot names come from the call. */
     private val LEAD_INS = listOf("okay", "ok", "no", "oh", "um", "uh", "er", "hey", "please", "sorry", "actually", "radio")
@@ -39,8 +41,17 @@ object InterruptionRules {
     private const val TAIL =
         """(?:(?:(?:just\s+)?(?:a|one)|for\s+a)\s+(?:sec|second|moment|minute)|a\s+bit|talking|please|right\s+now|it|that|there|now|up)$END"""
 
+    private val possibleStop = Regex(STOP_PHRASE, RegexOption.IGNORE_CASE)
+
+    /** Also used on a pause-normalized copy when comparing jobs. Keep offsets into the original words. */
+    internal fun stopPrefixLength(transcript: String, names: List<String>, openers: Set<String> = emptySet()): Int {
+        if (!possibleStop.containsMatchIn(transcript)) return 0
+        val leads = if (openers.isEmpty()) names else names + openers
+        return stop(leads, comparingJobs = openers.isNotEmpty()).find(transcript)?.value?.length ?: 0
+    }
+
     /** Words that ask for nothing: what is left after the stop, if only these, is not a turn. */
-    private val FILLER = setOf("um", "uh", "er", "erm", "hmm", "mm", "so", "well", "okay", "ok", "oh", "like", "yeah", "and")
+    internal val FILLER = setOf("um", "uh", "er", "erm", "hmm", "mm", "so", "well", "okay", "ok", "oh", "like", "yeah", "and")
 
     /** A stretch of at least this many words is the reply's echo when most of its words are the reply's, in order;
      *  a shorter one only when it is a run of the reply's words exactly. */
@@ -49,16 +60,20 @@ object InterruptionRules {
     private fun leads(names: List<String>): String =
         (LEAD_INS + names.map { it.lowercase() }).distinct().joinToString("|") { Regex.escape(it) }
 
-    private fun stop(names: List<String>): Regex {
+    private fun stop(names: List<String>, comparingJobs: Boolean = false): Regex {
         val filler = FILLER.joinToString("|")
         // A tail, or another stop phrase, counts when, after any more of them, a clause ends (a comma, a full stop…) or
         // the stretch does, with only filler left: "wait, stop" is all stop, "wait, stop the timer" asks to stop the
         // timer (T-355). The same stop phrase said again at once is always the stop: "wait wait what about Friday"
         // (PR #56 round 1).
         val ends = """(?=(?:$SEP+(?:$STOP_PHRASE|$TAIL))*(?:\s*[,.;:!?]|(?:$SEP+(?:$filler)$END)*$SEP*$))"""
+        val opening = """(?:(?:${leads(names)})$END$SEP+){0,5}"""
+        // A repeated "wait" can straddle a name even without a transcribed pause.
+        // A different verb still needs a clause end: "wait, Otto, stop the timer".
+        val between = if (comparingJobs) opening else ""
+        val repeated = repeatedStop(between)
         return Regex(
-            """^$SEP*(?:(?:${leads(names)})$END$SEP+){0,5}$REPEATED_STOP""" +
-                """(?:$SEP+(?:$STOP_PHRASE|$TAIL)$ends)*$SEP*""",
+            """^$SEP*$opening$repeated(?:$SEP+(?:$between$STOP_PHRASE|$TAIL)$ends)*$SEP*""",
             RegexOption.IGNORE_CASE,
         )
     }
@@ -105,7 +120,7 @@ object InterruptionRules {
      * filler. A stretch with no stop phrase is all his words.
      */
     fun withoutStop(transcript: String, names: List<String> = emptyList()): String {
-        val rest = transcript.replaceFirst(stop(names), "").trim()
+        val rest = transcript.drop(stopPrefixLength(transcript, names)).trim()
         return if (words(rest).all { it in FILLER }) "" else rest
     }
 

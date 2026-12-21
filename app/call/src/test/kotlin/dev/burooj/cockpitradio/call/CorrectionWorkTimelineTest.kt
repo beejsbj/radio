@@ -179,7 +179,7 @@ class CorrectionWorkTimelineTest {
         assertTrue(call.spoken().none { it == signalled || it.startsWith(stopped) || it == "Sent the report to Sam." })
     }
 
-    @Test fun resultStaysWithItsBotAcrossRestart() {
+    @Test fun restartBetweenReplyAndFinishPreservesOnlyTheConfirmedEnd() {
         for (restart in listOf(false, true)) {
             val call = call()
             call.emailSam(effectAfterMs = 2_050, finishesAnyway = true)
@@ -187,10 +187,102 @@ class CorrectionWorkTimelineTest {
             if (restart) call.at(5_305) { CallEvent.Run(it, RunEvent.BackendRestarted("otto")) }
             call.at(5_310) { CallEvent.Run(it, RunEvent.BotMessage("rose", "t_1", "m", "Other bot.", true)) }
             call.run(untilMs = 30_000)
-            assertEquals(listOf(reported), call.spoken())
+            assertEquals(listOf(if (restart) uncertain else reported), call.spoken())
             assertEquals(mapOf("email Sam" to 1), call.backend.effects)
             assertEquals(listOf("email Sam the report"), call.sent())
         }
+    }
+
+    @Test fun aGapBeforeTheCorrectionStillPrecludesAQuote() {
+        val call = call()
+        call.emailSam(effectAfterMs = 2_050, finishesAnyway = true)
+        call.at(3_500) { CallEvent.Run(it, RunEvent.ReplayGap("otto")) }
+        call.says("scratch that", 4_000)
+        call.run(untilMs = 30_000)
+        assertEquals(listOf(uncertain), call.spoken())
+        assertEquals(mapOf("email Sam" to 1), call.backend.effects)
+        assertEquals(listOf(originalEmail), call.sent())
+    }
+
+    @Test fun queuedCorrectionKeepsItsGuidanceButDropsDisputedWords() {
+        val updates = listOf(
+            RunEvent.ReplayGap("rose"), RunEvent.ReplayGap("otto"),
+            RunEvent.BackendRestarted("otto", replayGap = true),
+            RunEvent.BackendRestarted("otto"), RunEvent.BackendRestarted("rose"),
+            RunEvent.TurnStarted("otto", "t_1", "other"),
+            RunEvent.TurnCompleted("otto", "t_1", "other", "success", seq = 81),
+            RunEvent.TurnCompleted("otto", "t_1", "call-1-turn-1", "success", seq = 81),
+            RunEvent.TurnCompleted("otto", "t_1", "call-1-turn-1", "failure", seq = 81),
+            RunEvent.MessageDeleted("otto", "m_t_1"),
+            RunEvent.BotMessage("otto", "t_1", "older", "I didn't send it.", true),
+            RunEvent.BotMessage("otto", "t_1", "m_t_1", "I didn't send it.", true),
+            RunEvent.BotMessage("otto", "t_2", "m_t_1", "Unrelated.", true),
+        )
+        for (update in updates) for (change in listOf(false, true)) {
+            val call = call()
+            call.emailSam(effectAfterMs = 2_050, finishesAnyway = true)
+            call.says(if (change) "actually, email Alex instead" else "scratch that", 4_000)
+            // The success at 5.32 s settles the correction while speech is held.
+            call.at(5_290) { CallEvent.PhoneHold(it, true) }
+            call.at(5_500) { CallEvent.Run(it, update) }
+            call.at(6_000) { CallEvent.PhoneHold(it, false) }
+            call.run(untilMs = 30_000)
+            val intact = update.botId == "rose" ||
+                (update is RunEvent.TurnCompleted && update.clientTurnId == "call-1-turn-1" && update.outcome == "success")
+            val expected = when {
+                intact -> reported
+                update is RunEvent.TurnStarted || (update is RunEvent.TurnCompleted && update.clientTurnId == "other") -> unknown
+                else -> uncertain
+            }
+            if (change) call.changeReport(expected, 6_000) else assertEquals(listOf(expected), call.spoken())
+            assertTrue(call.speaker.spoken.all { it.at >= 6_000 })
+            call.onlySent(originalEmail)
+            assertEquals(mapOf("email Sam" to 1), call.backend.effects)
+        }
+    }
+
+    @Test fun aCorrectionCanLoseItsQuoteBetweenSynthesisAndFirstAudio() {
+        val deletion = RunEvent.MessageDeleted("otto", "m_t_1")
+        val updates = listOf(deletion, RunEvent.ReplayGap("otto"),
+            RunEvent.TurnCompleted("otto", "t_1", "call-1-turn-1", "failure"),
+            RunEvent.BotMessage("otto", "other", "m_t_1", "Different job.", true),
+            RunEvent.MessageDeleted("rose", "m_t_1"))
+        for (update in updates) for (change in listOf(false, true)) {
+            val call = call()
+            call.emailSam(effectAfterMs = 2_050, finishesAnyway = true)
+            call.says(if (change) "actually, email Alex instead" else "scratch that", 4_000)
+            // Synthesis starts at 5.32 s. The scripted track starts 300 ms later.
+            call.run(untilMs = 5_450)
+            val original = call.actions.mapNotNull { it.value as? CallAction.Speak }.single()
+            assertTrue(original.text.startsWith(reported))
+            assertTrue(call.transcript.none { it.text == original.text })
+            call.at(5_500) { CallEvent.Run(it, update) }
+            call.run(untilMs = 5_510)
+            val revoked = update.botId == "otto"
+            assertEquals(!revoked, original.beginPlayback())
+            if (revoked) call.at(5_550) { CallEvent.Playback(it, original.utteranceId, PlaybackState.Finished) }
+            call.run(untilMs = 20_000)
+            val started = call.events.filterIsInstance<CallEvent.Playback>().single { it.state == PlaybackState.Started }
+            val reading = call.actions.mapNotNull { it.value as? CallAction.Speak }.single { it.utteranceId == started.utteranceId }
+            assertEquals(revoked, reading.utteranceId != original.utteranceId)
+            val prefix = if (revoked) uncertain else reported
+            assertEquals(prefix + if (change) " " + Corrections.askAgain(otto) else "", reading.text)
+            assertEquals(listOf(reading.text), call.transcript.filter { it.speaker is Speaker.Bot }.map { it.text })
+            call.onlySent(originalEmail)
+        }
+    }
+
+    @Test fun aCorrectionWhoseTrackAlreadyStartedCannotBeReplacedByALateWithdrawal() {
+        val call = call()
+        call.emailSam(effectAfterMs = 2_050, finishesAnyway = true)
+        call.says("scratch that", 4_000)
+        call.run(untilMs = 5_450)
+        // The audio thread wins the reservation before the engine gets Started.
+        assertTrue(call.actions.mapNotNull { it.value as? CallAction.Speak }.single().beginPlayback())
+        call.at(5_500) { CallEvent.Run(it, RunEvent.MessageDeleted("otto", "m_t_1")) }
+        call.run(untilMs = 20_000)
+        assertEquals(listOf(reported), call.spoken())
+        assertEquals(listOf(reported), call.transcript.filter { it.speaker is Speaker.Bot }.map { it.text })
     }
 
     @Test fun resultBeforeAlreadyFinished() {
@@ -265,8 +357,8 @@ class CorrectionWorkTimelineTest {
         call.emailSam(finishesAnyway = true)
         call.backend.works("otto", "email Alex", reply = "Sending it to Alex instead.", effectAfterMs = 100)
         call.says("actually, send it to Alex instead", pressAt = 4_000)
-        call.at(5_500) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "retired", "call-1-turn-1", "cancelled")) }
-        call.at(5_600) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", "another", "failure")) }
+        call.at(5_500) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "retired", "another", "cancelled")) }
+        call.at(5_600) { CallEvent.Run(it, RunEvent.TurnCompleted("rose", "t_1", "another", "failure")) }
         call.at(9_500) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", null, "success")) }
         call.says(freshEmail, 30_000)
         call.run(untilMs = 29_999)
@@ -282,6 +374,29 @@ class CorrectionWorkTimelineTest {
         assertTrue(said.toString(), said.indexOf(signalled) in 0 until said.indexOf(report))
         assertTrue(said.toString(), said.indexOf(report) < said.indexOf("Sending it to Alex instead."))
         assertFalse(said.any { it.startsWith(stopped) })
+    }
+
+    @Test fun aDisputeAfterTheStopSignalCannotReleaseTheChange() {
+        for (event in listOf(RunEvent.TurnStarted("otto", "t_1", "another"),
+            RunEvent.TurnCompleted("otto", "t_1", "another", "failure"),
+            RunEvent.TurnCompleted("otto", "retired", "call-1-turn-1", "cancelled"))) {
+            val call = call()
+            call.emailSam(finishesAnyway = true)
+            call.says("actually, send it to Alex instead", pressAt = 4_000)
+            call.at(5_600) { CallEvent.Run(it, event) }
+            // The job still acts. Its unaddressed success at 9.27 s cannot
+            // settle the disputed stop, even if the stream replays it.
+            call.at(9_500) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", null, "success")) }
+            call.says(freshEmail, 30_000)
+            call.run(untilMs = 50_000)
+            assertEquals(listOf(5_250L to "call-1-turn-1"), call.backend.stopped)
+            call.onlySent(originalEmail)
+            assertEquals(mapOf("email Sam" to 1), call.backend.effects)
+            assertTrue(signalled in call.spoken())
+            assertEquals(1, call.spoken().count { it.startsWith(Corrections.RECOVERY) })
+            assertTrue(call.spoken().none { it.startsWith(stopped) || it.startsWith("The original run finished.") ||
+                "Sent the report to Sam." in it })
+        }
     }
 
     @Test fun signalWithoutCompletionCannotReleaseWork() {
@@ -499,11 +614,18 @@ class CorrectionWorkTimelineTest {
     }
 
     @Test fun `a replayed stop and completion cannot start a second replacement`() {
+        // The scripted stop emits interrupted at 5.40 s. Exercise both a
+        // matching replay and a different terminal outcome for the same job.
+        replayStop("interrupted", stopped)
+        replayStop("cancelled", uncertain)
+    }
+
+    private fun replayStop(outcome: String, expected: String) {
         val call = call()
         call.emailSam()
         call.says("actually, send it to Alex instead", pressAt = 4_000)
         call.at(5_500) { CallEvent.TurnStopped(it, "otto", "t_1", TurnStopOutcome.Stopping) }
-        call.at(5_600) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", "call-1-turn-1", "cancelled")) }
+        call.at(5_600) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", "call-1-turn-1", outcome)) }
         call.says(freshEmail, 25_000)
         call.run(untilMs = 24_999)
         call.onlySent(originalEmail)
@@ -512,7 +634,8 @@ class CorrectionWorkTimelineTest {
         call.onlySent(originalEmail, freshEmail)
         assertEquals(listOf("call-1-turn-1"), call.stoppedTurns())
         assertEquals(1, call.spoken().count { it == signalled })
-        call.changeReport(stopped, 5_400)
+        call.changeReport(expected, 5_400)
+        assertEquals(1, call.spoken().count { it.endsWith(Corrections.askAgain(otto)) })
     }
 
     @Test fun `correcting one job keeps the other job's pending approval with the same bot`() {

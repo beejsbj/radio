@@ -1,5 +1,66 @@
 package dev.burooj.cockpitradio.call
 
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+/** Saved words only. The original stream must still be continuous when
+ * the worker takes the request, even if the engine already queued it. */
+class CorrectionPermit(
+    private val whenCurrent: suspend (() -> Boolean) -> Boolean = { claim -> claim() },
+    private val connected: () -> Boolean = { true },
+) {
+    private val pending = AtomicBoolean(true)
+    internal val valid get() = pending.get() && connected()
+    internal fun revoke() = pending.set(false)
+    internal fun admit(): Boolean = pending.getAndSet(false) && connected()
+    suspend fun awaitAdmission(): Boolean = whenCurrent(::admit).also { if (!it) revoke() }
+}
+
+/** Shared by the engine and the socket for one unanswered turn. A read can race
+ *  fallback. More reads may follow the first, but the turn cannot take both routes. */
+class LiveTurnRoute internal constructor() {
+    /** A question to read on the phone instead of sending this turn to the provider. */
+    var question: String? = null
+        internal set
+
+    /** A local notice cannot arm an answer to a question. */
+    var notice: String? = null
+        internal set
+    val reading: String? get() = question ?: notice
+
+    /** Set when the socket admits this local reading, never by a provider frame.
+     *  Only changes the wait for first audio. It cannot establish playback or consent. */
+    @Volatile var rendering = false
+        private set
+    fun beginRendering() { rendering = true }
+
+    private val owner = AtomicReference<CallMode?>()
+    fun beginRead() = owner.compareAndSet(null, CallMode.Live) || owner.get() == CallMode.Live
+    internal fun beginTransfer() = owner.compareAndSet(null, CallMode.Direct)
+}
+
+/** A queued withdrawal skips the whole reading. Once claimed, keep its callback
+ *  slot but let the player see revocation through admission of each audio write. */
+class PendingLiveResult internal constructor(val reading: String, val verifiedResult: Boolean) {
+    private enum class State { Queued, Rendering, Withdrawn }
+    private val state = AtomicReference(State.Queued)
+    internal fun withdraw() = state.getAndSet(State.Withdrawn) == State.Queued
+    fun beginReading() = state.compareAndSet(State.Queued, State.Rendering)
+    internal val claimed get() = state.get() != State.Queued
+    val withdrawn get() = state.get() == State.Withdrawn
+
+    // Feedback can target the reading before the device accepts the first frame.
+    // Race only that write against the deadline, never the rest of playback.
+    private val writingFirstFrame = AtomicBoolean()
+    fun beginFirstWrite() { writingFirstFrame.set(true) }
+    fun endFirstWrite() { writingFirstFrame.set(false) }
+    internal fun expireFirstWrite(): Boolean {
+        if (!writingFirstFrame.compareAndSet(true, false)) return false
+        withdraw()
+        return true
+    }
+}
+
 /**
  * Everything the call engine asks the rest of the app to do (spec: Call engine). The engine only
  * decides; adapters act: the audio front, the speaker, the backend client, the live-voice client,
@@ -24,7 +85,9 @@ sealed interface CallAction {
      * Direct mode: send Burooj's turn to [bot] as a voice turn. It reaches Hermes Agent as a voice
      * message holding only the transcript. [clientTurnId] comes back on the bot's run events.
      */
-    data class SendVoiceTurn(val bot: CallBot, val text: String, val clientTurnId: String) : CallAction
+    data class SendVoiceTurn(
+        val bot: CallBot, val text: String, val clientTurnId: String, val correction: CorrectionPermit? = null,
+    ) : CallAction
 
     /**
      * A turn sent at once while the judge was still deciding about it, which the judge then heard as meant
@@ -38,12 +101,15 @@ sealed interface CallAction {
     data class StopBotTurn(val bot: CallBot, val turnId: String) : CallAction
 
     /** Live mode: the app passes a job to [bot], because the judge heard an ask or a change
-     *  (ADR 0002; T-226). */
+     *  (ADR 0002; T-226). Its run reports back under [clientTurnId], as a voice turn's does. */
     data class StartHandOff(val bot: CallBot, val text: String, val clientTurnId: String) : CallAction
 
-    /** Live mode: give the live voice Burooj's turn, or context it may speak or must keep silent
-     *  (T-225, T-226). [clientTurnId] is the live turn's own id, as its timing names it (T-351). */
-    data class SendToLiveVoice(val text: String, val clientTurnId: String) : CallAction
+    /** Live mode: give the live voice Burooj's turn (T-225), with [note], the call's silent word on it: whether the app
+     *  passed it to a bot (T-226). The note goes in just before the turn, for the voice alone. [clientTurnId] is the
+     *  live turn's own id, as its timing names it (T-351). */
+    data class SendToLiveVoice(
+        val text: String, val clientTurnId: String, val note: String? = null, val route: LiveTurnRoute = LiveTurnRoute(),
+    ) : CallAction
 
     /**
      * Live mode (T-225): an exchange with the live voice, [lines] (Burooj's turn, then what the live voice said),
@@ -51,14 +117,28 @@ sealed interface CallAction {
      * retry the same append.
      */
     data class KeepLiveExchange(val exchangeId: String, val lines: List<TranscriptLine>) : CallAction
-    data class PassContextToLiveVoice(val text: String, val spoken: Boolean) : CallAction
+    data class PassContextToLiveVoice(
+        val text: String, val spoken: Boolean, val relayTurnId: String? = null, val pendingResult: PendingLiveResult? = null,
+    ) : CallAction
 
     /**
      * Say [text] aloud in [voice]. Playback reports back with [utteranceId]. [cutIfDucked]: a card's reading, which
      * must be heard whole: if another app asks to play over it (a navigation prompt), it is stopped and reported
      * stopped, not played on quietly underneath (T-345). Every other line ducks as before.
      */
-    data class Speak(val utteranceId: String, val text: String, val voice: String, val cutIfDucked: Boolean = false) : CallAction
+    data class Speak(
+        val utteranceId: String, val text: String, val voice: String, val cutIfDucked: Boolean = false,
+        /** Only a verified Live hand-off carried over to Direct gets the same two notes. */
+        val verifiedResult: Boolean = false,
+    ) : CallAction {
+        // Speech can start while the track is being made, or Started can still
+        // be on its way to the engine. Only one side can take the first frame.
+        // The reservation is independent of the chime. Direct correction notices
+        // can lose their quotation before the track starts, too.
+        private val pending = AtomicBoolean(true)
+        fun beginPlayback() = pending.getAndSet(false)
+        internal fun deferReport() = pending.getAndSet(false)
+    }
 
     /**
      * The bot did not answer [clientTurnId]: its turn failed or was cancelled, ended with nothing
@@ -105,7 +185,7 @@ sealed interface CallAction {
     /** A turn's timings are complete (T-214): its reply began to play, or never will. */
     data class RecordTiming(val timing: TurnTiming) : CallAction
 
-    data class EndCall(val reason: EndReason) : CallAction
+    data class EndCall(val reason: EndReason, val unsentHandOffs: Int = 0) : CallAction
 
     /** Feed the engine a [CallEvent.Tick] at [at] (call time), so a timed rule can fire then
      *  (T-213: the end of a pause). An earlier event may make it moot; the engine ignores those. */

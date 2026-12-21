@@ -18,6 +18,9 @@ import audio.soniqo.speech.PipelineState
 import audio.soniqo.speech.SpeechConfig
 import audio.soniqo.speech.SpeechEvent
 import audio.soniqo.speech.SpeechPipeline
+import audio.soniqo.speech.SpeechSynthesisResult
+import audio.soniqo.speech.SpeechSynthesizerConfig
+import java.io.ByteArrayOutputStream
 import dev.burooj.cockpitradio.cues.CuePlayer
 import dev.burooj.cockpitradio.BuildConfig
 import dev.burooj.cockpitradio.call.Keyword
@@ -776,23 +779,63 @@ class VoiceFront(
         }
     }
 
+    // The bundled non-streaming synthesizer discards the final flag. Use the prepared
+    // pipeline for both a buffered Live reading and each streamed sentence in Direct.
+    override fun synthesizeReading(config: SpeechSynthesizerConfig, text: String, voice: String): SpeechSynthesisResult? =
+        withPipeline { p ->
+            if (closing || config.ttsModel != engine.model) return@withPipeline null
+            val pcm = ByteArrayOutputStream()
+            var rate = 0
+            val complete = p.renderPiece(text, voice, required = true) {
+                rate = it.sampleRate
+                pcm.write(it.pcm16)
+            }
+            if (complete && !closing) SpeechSynthesisResult(rate, pcm.toByteArray()) else null
+        }
+
+    private fun SpeechPipeline.renderPiece(
+        text: String, voice: String, required: Boolean, write: (SpeechSynthesisResult) -> Unit,
+    ): Boolean {
+        var finished = false
+        var damaged = false
+        var rate: Int? = null
+        synthesizeStreaming(text, "en", voice) { chunk, isFinal ->
+            if (required) {
+                // Kokoro and Supertonic mark the last speech chunk itself, never a pause.
+                if (finished || chunk.pcm16.size % 2 != 0 || (rate != null && rate != chunk.sampleRate) ||
+                    (isFinal && chunk.pcm16.all { it.toInt() == 0 })) damaged = true
+                if (damaged) return@synthesizeStreaming
+                finished = isFinal
+                rate = chunk.sampleRate
+            }
+            write(chunk)
+        }
+        return !required || (finished && !damaged)
+    }
+
     /**
      * Speak [text] in [voice] (a voice id of [engine]; empty for the engine's default). A voice that
      * isn't available on this phone is spoken in the engine's default voice instead. [cutIfDucked]: a card's
      * reading, which must be heard whole; if another app asks to play over it (a navigation prompt), it is
      * stopped and reported stopped rather than ducked under it (T-345). Everything else ducks.
      */
-    override fun speak(utteranceId: String, text: String, voice: String, cutIfDucked: Boolean) {
+    override fun speak(
+        utteranceId: String, text: String, voice: String, cutIfDucked: Boolean, verifiedResult: Boolean,
+        beginPlayback: () -> Boolean,
+    ) {
         val handedAt = clock()
         stopPlayback()
         if (closing) return
         ducked = false
+        // A card can take an answer only after the whole reading. Only a verified result gets the chime.
+        val requireFullPlayback = cutIfDucked || verifiedResult
         playingId.set(utteranceId)
         speakJob = scope.launch(Dispatchers.IO) {
             var t: AudioTrack? = null
             var frames = 0L
             var sampleRate = 0
             var failed: String? = null
+            var cancelledBeforeStart = false
             var firstAudioAt: Long? = null
             var renderedAt = handedAt
             var chunks = 0
@@ -822,24 +865,35 @@ class VoiceFront(
                     threads.boost(tuning).use { boost ->
                         for (piece in tuning.pieces(text)) {
                             if (playingId.get() != utteranceId || failed != null) break
-                            p.synthesizeStreaming(piece, "en", speakIn) { chunk, _ ->
-                                if (playingId.get() != utteranceId || failed != null) return@synthesizeStreaming
+                            val complete = p.renderPiece(piece, speakIn, requireFullPlayback) { chunk ->
+                                if (playingId.get() != utteranceId || failed != null || cancelledBeforeStart) return@renderPiece
+                                // An empty callback is neither the start of speech nor a reason to play the chime.
+                                if (requireFullPlayback && chunk.pcm16.isEmpty()) return@renderPiece
+                                // Do not count silence or the chime itself as speech. Once speech
+                                // begins, keep the pauses in the reading and drain them normally.
+                                if (requireFullPlayback && firstAudioAt == null && chunk.pcm16.all { it.toInt() == 0 })
+                                    return@renderPiece
                                 boost.chunk()
                                 val arrivedAt = clock()
                                 chunks++
                                 // A cue that is playing ("done") ends first; synthesis ran meanwhile.
                                 if (t == null) {
                                     cues.awaitIdle(CUE_WAIT_MS)
-                                    if (playingId.get() != utteranceId) return@synthesizeStreaming
+                                    if (playingId.get() != utteranceId) return@renderPiece
                                 }
-                                if (firstAudioAt == null) stopPrimer(utteranceId)
+                                val first = firstAudioAt == null
+                                // One track and one write for the chime and first speech, even across sentence splits.
+                                val pcm16 = if (first && verifiedResult && !cutIfDucked) {
+                                    ResultChime.prepend(chunk.pcm16, chunk.sampleRate)
+                                } else chunk.pcm16
+                                if (first) stopPrimer(utteranceId)
                                 val tr = t ?: (trackFactory ?: ::newTrack)(chunk.sampleRate).let { made ->
                                     // Starting and stopping are reported one after the other, and the front's
                                     // track is only ever the current reply's. A reply replaced or stopped while
                                     // its track was being made reports no start, plays nothing, doesn't touch
                                     // the track field (it may hold the next reply's) and frees what it made.
                                     val current = synchronized(playbackLock) {
-                                        (playingId.get() == utteranceId).also { current ->
+                                        (playingId.get() == utteranceId && beginPlayback()).also { current ->
                                             if (current) {
                                                 t = made
                                                 track = made
@@ -851,8 +905,9 @@ class VoiceFront(
                                         }
                                     }
                                     if (!current) {
+                                        cancelledBeforeStart = true
                                         runCatching { made.release() }
-                                        return@synthesizeStreaming
+                                        return@renderPiece
                                     }
                                     sampleRate = chunk.sampleRate
                                     made
@@ -865,29 +920,31 @@ class VoiceFront(
                                 // Playback starts when the track has its first chunk, not when the renderer made
                                 // it: making the track is not a gap in the reply (PR #36). A write that fails ends
                                 // the reply, so what it counted is never reported as heard.
-                                val playsForMs = chunk.pcm16.size / 2 * 1_000L / maxOf(chunk.sampleRate, 1)
-                                val first = firstAudioAt == null
+                                val playsForMs = pcm16.size / 2 * 1_000L / maxOf(chunk.sampleRate, 1)
                                 // Counted under the lock a stop reads the counter under, and only while this reply
                                 // still plays: a stop's stalls are the count as it stood when it stopped (T-351).
                                 // The write stays outside, so a stop can still report while it blocks.
                                 val counted = synchronized(playbackLock) {
                                     (playingId.get() == utteranceId).also { if (it) gapCounter.chunk(if (first) handedToTrackAt else arrivedAt, playsForMs) }
                                 }
-                                if (!counted) return@synthesizeStreaming
-                                val written = tr.write(chunk.pcm16, 0, chunk.pcm16.size)
+                                if (!counted) return@renderPiece
+                                val written = tr.write(pcm16, 0, pcm16.size)
                                 // First audio is when the track was handed its first chunk, at the moment its write
                                 // began (a write that failed took none). It leaves out the device's output latency.
                                 // Tables before T-237 stamped it when the chunk arrived from the engine.
-                                if (written >= 0 && first) firstAudioAt = handedToTrackAt
-                                if (written < 0) {
+                                if (first && (written > 0 || !requireFullPlayback && written == 0)) firstAudioAt = handedToTrackAt
+                                if (written < 0 || (requireFullPlayback && written != pcm16.size)) {
+                                    if (playingId.get() != utteranceId) return@renderPiece
                                     // The output went away (dead object, a call took it): stop
                                     // synthesising rather than wait for audio that will never play.
-                                    failed = "Audio output failed (error $written)"
+                                    failed = if (written < 0) "Audio output failed (error $written)" else "Incomplete audio write"
                                     runCatching { p.cancelSynthesis() }
                                 } else {
                                     frames += written / 2
                                 }
                             }
+                            if (cancelledBeforeStart) break
+                            if (!complete && failed == null && playingId.get() == utteranceId) failed = "Incomplete synthesis"
                         }
                     }
                     renderedAt = clock()
@@ -899,13 +956,17 @@ class VoiceFront(
                 if (ran == null) return@launch
                 // Let the buffered tail play out, but never wait longer than it could take.
                 val tr = t ?: return@launch
-                played = firstAudioAt != null
                 val deadline = clock() + frames * 1_000 / maxOf(sampleRate, 1) + DRAIN_MARGIN_MS
                 while (isActive && playingId.get() == utteranceId && failed == null &&
                     tr.playState == AudioTrack.PLAYSTATE_PLAYING && tr.playbackHeadPosition < frames && clock() < deadline
                 ) {
                     delay(40)
                 }
+                if (!isActive || playingId.get() != utteranceId) return@launch
+                if (requireFullPlayback && failed == null && tr.playbackHeadPosition < frames) {
+                    failed = "Playback stopped early"
+                }
+                played = firstAudioAt != null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

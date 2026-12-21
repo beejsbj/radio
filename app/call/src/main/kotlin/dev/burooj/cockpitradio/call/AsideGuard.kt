@@ -117,6 +117,8 @@ internal class AsideGuard {
          * none, so a name alone said as a question ("Otto?") claims (#48 round 2).
          */
         fun bareName(transcript: String, bots: List<CallBot>): CallBot? {
+            // Removing punctuation must not turn a quotation into permission to release an aside.
+            if (AddressingRules.unquoted(transcript) != transcript) return null
             var words = transcript.lowercase().split(Regex("\\s+")).map { w -> w.filter { it.isLetterOrDigit() } }.filter { it.isNotEmpty() }
             words = words.dropWhile { it in OPENERS }.dropLastWhile { it in CLOSERS }
             for (bot in bots) {

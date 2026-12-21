@@ -11,7 +11,8 @@ import org.junit.Test
  * only means something where the line goes to the bot: a run can be stopped, a live voice's words can't. So the
  * send-at-once and the take-back apply in direct mode, a call that fell back to it included. In a live call every
  * line with the own-voice gate waits for the judge before it reaches the live voice, as T-225 has it, and the bot is
- * sent nothing.
+ * sent nothing but the engine's hand-off of an ask (T-226), decided after the judge's verdict. Live turns so never
+ * take the take-back path: there is never a run sent at once to stop.
  *
  * Same call in each test: hands-free, Burooj's voice enrolled, the judge's chain answering [JUDGE_MS] after it is
  * asked, and [Admission.Fast], T-298's path: under the default, [Admission.Isolated] (T-312), a direct call's unnamed
@@ -48,25 +49,91 @@ class LiveDirectSplitTimelineTest {
 
     private val endsAt = 3_050L
 
+    @Test fun aCueEchoCannotBecomeWorkWhileWaitingForAnAddress() =
+        checkFallback("Rose, add milk", echo = true)
+
+    @Test fun aWithdrawalCannotBecomeWorkWhileWaitingForAnAddress() =
+        checkFallback("Rose, add milk. Never mind.", echo = false)
+
+    @Test fun aLateLiveAskStillWaitsForAdmissionBeforeItsOnlySend() {
+        val words = "Otto, add milk"
+        for (placed in listOf(false, true)) {
+            val judge = LineJudge(mapOf(words to if (placed) JudgeAnswer.Addressed("otto") else toTheRoom))
+            val call = call(CallMode.Live, judge)
+            call.burooj.says(words, 1_000, 2_500)
+            call.at(endsAt - 300) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+            call.run(14_000)
+            assertEquals(listOf(words), judge.asked)
+            assertEquals(if (placed) listOf(endsAt + JUDGE_MS) else emptyList(),
+                call.actions.filter { it.value is CallAction.StartHandOff }.map { it.at })
+            assertEquals(if (placed) listOf(words) else emptyList(), call.backend.received.map { it.text })
+            assertTrue(call.botSends().isEmpty() && call.takeBacks().isEmpty() && call.liveVoice.received.isEmpty())
+        }
+    }
+
+    private fun checkFallback(words: String, echo: Boolean) {
+        // Lose Live during judgment, after judgment and during recognition respectively.
+        for (loss in listOf(endsAt + 200, endsAt + JUDGE_MS + 200, endsAt - 300)) {
+            val judge = LineJudge(mapOf(words to JudgeAnswer.Addressed("rose")))
+            val call = call(CallMode.Live, judge)
+            call.liveVoice.ignores()
+            if (echo) {
+                call.at(900) { CallEvent.CueSounding(it, true, "Working.") }
+                call.at(2_600) { CallEvent.CueSounding(it, false, "Working.") }
+            }
+            call.burooj.says(words, 1_000, 2_500)
+            call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+            call.run(14_000)
+            assertTrue("no fallback at $loss", call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+            if (loss > endsAt) assertEquals(listOf(words), judge.asked)
+            assertTrue("loss=$loss: ${call.backend.received}", call.backend.received.isEmpty())
+            assertTrue(call.actions.none { it.value is CallAction.StartHandOff || it.value is CallAction.SendVoiceTurn })
+        }
+    }
+
     private fun CallTimeline.botSends(): List<Long> = actions.filter { it.value is CallAction.SendVoiceTurn }.map { it.at }
     private fun CallTimeline.takeBacks(): List<CallAction> =
         actions.map { it.value }.filter { it is CallAction.TakeBackTurn || it is CallAction.StopBotTurn }
 
+    // Where T-298's split meets T-226's decision (PR #45, merge of #34): the judge's verdict on whom a line is for comes
+    // first, then the engine decides whether it is a job, before the live voice hears it. An ask is passed on as the
+    // engine's one hand-off, never as a turn sent at once, so there is nothing for a take-back to stop.
     @Test
-    fun `live - an unnamed line goes to the live voice after the judge, and starts no bot run and no take-back`() {
+    fun `live - an unnamed ask goes to the live voice after the judge, to be asked about, and nothing is sent or taken back`() {
         val judge = LineJudge()
         val call = call(CallMode.Live, judge)
-        call.liveVoice.answers("Ten minutes. Starting now.")
+        call.liveVoice.answers("Want me to pass that to Otto?")
         call.burooj.says("set a timer for ten minutes", fromMs = 1_000, toMs = 2_500)
 
         call.run(untilMs = 20_000)
 
         assertEquals("the live voice has it once the judge says it's for a bot",
             listOf(endsAt + JUDGE_MS to "set a timer for ten minutes"), call.liveVoice.received)
-        assertEquals(listOf("set a timer for ten minutes"), judge.asked)
-        assertTrue("no bot run", call.botSends().isEmpty() && call.backend.received.isEmpty())
+        assertEquals("the judge is asked whom it is for, once; whether it is a job is the phone's rules'",
+            listOf("set a timer for ten minutes"), judge.asked)
+        // PR #45 round 4: a line that names no bot is asked about first; his yes would start its run.
+        assertTrue("nothing reaches the bot", call.backend.received.isEmpty())
+        assertTrue("never a turn sent at once", call.botSends().isEmpty())
+        assertEquals("no provider note for the offer", null, call.liveVoice.notes.single())
+        val offered = call.actions.map { it.value }.filterIsInstance<CallAction.SendToLiveVoice>().single()
+        assertEquals("Want me to pass that to Otto?", offered.route.question)
         assertTrue("no take-back", call.takeBacks().isEmpty() && call.backend.stopped.isEmpty())
         assertEquals("the line stays in the transcript", 1, call.transcript.count { it.text == "set a timer for ten minutes" })
+    }
+
+    @Test
+    fun `live - a line for the room that sounds like an ask is dropped before the engine decides, so starts no run`() {
+        val roomAsk = "honey, can you add milk to the list"
+        val call = call(CallMode.Live, LineJudge(mapOf(roomAsk to toTheRoom)))
+        call.liveVoice.answers("Sure.")
+        call.burooj.says(roomAsk, fromMs = 1_000, toMs = 2_500)
+
+        call.run(untilMs = 20_000)
+
+        assertEquals("the rules alone would ask about it (names no bot, round 4)", AskVerdict.Unsure, AskOrChangeRules.decide(roomAsk, listOf("Otto", "Rose")))
+        assertTrue("the live voice never heard it", call.liveVoice.received.isEmpty())
+        assertTrue("no hand-off", call.backend.received.isEmpty() && call.actions.none { it.value is CallAction.StartHandOff })
+        assertTrue("nothing to take back", call.takeBacks().isEmpty())
     }
 
     @Test

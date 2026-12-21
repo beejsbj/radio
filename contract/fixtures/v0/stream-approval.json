@@ -37,6 +37,7 @@
           "style": "danger"
         }
       ],
+      "client_message_id": "c1",
       "command": "rm -r /tmp/cockpit-t222",
       "description": "recursive delete",
       "text": "\u26a0\ufe0f Hermes wants to run a command that needs your OK\n\n```\nrm -r /tmp/cockpit-t222\n```\nWhy it was flagged: recursive delete\n\nIf you don't answer within 5 minutes it will NOT run.",

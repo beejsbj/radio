@@ -344,6 +344,19 @@ object CorrectionRules {
     private fun replaces(words: List<String>) =
         words.firstOrNull() in listOf("email", "send") && "instead" in words
 
+    // While a recovered report is still synthesizing, playback has not stripped a
+    // repeated “wait, Otto, wait”. Match the remaining words, including any “instead”.
+    internal fun afterRepeatedWait(text: String, names: List<String>): String {
+        var words = said(text, names)
+        var count = 0
+        while (words.firstOrNull() == "wait" && words.getOrNull(1) != "no") {
+            count++
+            words = said(words.drop(1).joinToString(" "), names)
+        }
+        if (count < 2 || words.isEmpty()) return text
+        return text.substring(WORD.findAll(text).toList().takeLast(words.size).first().range.first)
+    }
+
     /** No change means ordinary speech. A change without a unique target needs clarification. */
     internal data class Change<T : Any>(val target: T?, val mentioned: T? = null)
 

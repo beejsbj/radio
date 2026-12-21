@@ -3,7 +3,10 @@ package dev.burooj.cockpitradio.calling
 import android.app.Application
 import android.media.AudioManager
 import android.os.SystemClock
+import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.FakeBackend
+import dev.burooj.cockpitradio.backend.LiveCredential
+import dev.burooj.cockpitradio.feel.ModeChoice
 import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.FallbackJudge
@@ -54,9 +57,13 @@ class CallRuntimeHarness(
         settings: CallSettings = CallSettings(handsFree = true),
         startedLocked: Boolean = locked.get(),
         judge: Judge = FallbackJudge(chain = null),
+        gateway: Backend = backend,
+        live: ((LiveCredential, LiveSession.Listener) -> LiveSession)? = null,
     ): CallRuntime {
         runtime = CallRuntime(
-            app, backend, bot, onEnded = {},
+            app, gateway, bot, onEnded = {},
+            modeChoice = if (live == null) ModeChoice.Direct else ModeChoice.Live,
+            liveSessions = { credential, listener -> checkNotNull(live)(credential, listener) },
             settings = settings,
             judge = judge,
             startedLocked = startedLocked,
@@ -138,7 +145,9 @@ class FakeCallVoice(
     val heard: VoiceFront.Listener,
     audio: AudioManager,
 ) : CallVoice {
-    data class Said(val utteranceId: String, val text: String, val voice: String, val cutIfDucked: Boolean)
+    data class Said(
+        val utteranceId: String, val text: String, val voice: String, val cutIfDucked: Boolean, val verifiedResult: Boolean,
+    )
 
     val said = CopyOnWriteArrayList<Said>()
     @Volatile var holdPlayback = false
@@ -157,9 +166,13 @@ class FakeCallVoice(
     override fun closeGate(dropTurn: Boolean) { gateOpen = false }
     override fun turnEnded(at: Long, text: String) {}
 
-    override fun speak(utteranceId: String, text: String, voice: String, cutIfDucked: Boolean) {
-        said += Said(utteranceId, text, voice, cutIfDucked)
+    override fun speak(
+        utteranceId: String, text: String, voice: String, cutIfDucked: Boolean, verifiedResult: Boolean,
+        beginPlayback: () -> Boolean,
+    ) {
+        said += Said(utteranceId, text, voice, cutIfDucked, verifiedResult)
         player.execute {
+            if (!beginPlayback()) return@execute
             playing = utteranceId
             heard.onPlayback(utteranceId, started = true, finished = false)
             if (!holdPlayback) finish(utteranceId)

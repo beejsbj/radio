@@ -140,6 +140,30 @@ class WaitTimelineTest {
         assertEquals("only the turn reached the live voice", listOf("how's it going"), call.liveVoice.received.map { it.second })
     }
 
+    // Merge of main into #45 (Opus on #57): a live turn the call hands off, or asks about handing off (T-226), is still
+    // the live turn a mark is about, as a plain one is.
+    @Test
+    fun `a mark while waiting on a live turn that starts or asks about a hand-off names that live turn`() {
+        for (said in listOf("Otto, add milk to the list", "add milk to the list")) {
+            val call = CallTimeline(CallEngine("call-1")).apply {
+                judge = rulesJudge
+                burooj.handsFree = true
+                burooj.checksVoice = true
+                at(0) { CallEvent.CallStarted(it, otto, CallMode.Live, handsFree, roster = listOf(otto), ownVoice = true) }
+            }
+            call.liveVoice.ignores()
+            call.burooj.says(said, fromMs = 1_000, toMs = 2_000)
+            call.burooj.says("Radio, that felt off", fromMs = 3_500, toMs = 4_300)
+            call.at(3_900) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+
+            call.run(untilMs = 8_000)
+
+            assertEquals(said, listOf(said), call.liveVoice.received.map { it.second })
+            assertEquals(said, listOf("call-1-live-1"), call.marks.map { it.turnId })
+            assertEquals(said, listOf(MarkMoment.Waiting), call.marks.map { it.during })
+        }
+    }
+
     // T-351 (CodeRabbit on #43): the mode is the one the call was in when the marker was said, not when its
     // transcript arrived. Here the live voice is refused between the two, and the call goes direct.
     @Test

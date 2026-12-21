@@ -1,5 +1,7 @@
 package dev.burooj.cockpitradio.voice
 
+import audio.soniqo.speech.SpeechSynthesisResult
+import audio.soniqo.speech.SpeechSynthesizerConfig
 import dev.burooj.cockpitradio.cues.CuePlayer
 import kotlinx.coroutines.flow.SharedFlow
 
@@ -18,8 +20,17 @@ interface CallVoice {
     suspend fun prepare()
     fun openGate(): Boolean
     fun closeGate(dropTurn: Boolean = false)
-    /** Speak [text]; with [cutIfDucked], another app ducking it stops it (reported stopped, so it can be read again). */
-    fun speak(utteranceId: String, text: String, voice: String, cutIfDucked: Boolean = false)
+    /**
+     * Speak [text]. With [cutIfDucked], another app ducking it stops it so it can be read again.
+     * Only a Live hand-off marked [verifiedResult] by the call engine gets Radio's result chime in Direct.
+     * Call [beginPlayback] once as the track starts. False means the caller spoke first, so play nothing.
+     */
+    fun speak(
+        utteranceId: String, text: String, voice: String,
+        cutIfDucked: Boolean = false, verifiedResult: Boolean = false, beginPlayback: () -> Boolean = { true },
+    )
+    /** Buffer a mandatory Live reading off the audio thread. A prefix cannot authorize an answer. */
+    fun synthesizeReading(config: SpeechSynthesizerConfig, text: String, voice: String): SpeechSynthesisResult? = null
     fun stopPlayback()
 
     /** Barge-in (T-217): turn the reply down while the call decides what Burooj said over it, or back up. */

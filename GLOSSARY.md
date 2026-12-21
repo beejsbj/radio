@@ -108,6 +108,9 @@ _Avoid_: fallback mode, turn-by-turn mode, cascade
 The app passing a job to the bot during a call, when the judge hears an ask or a change, and waiting for the result. The live voice never starts one itself.
 _Avoid_: delegation, escalation
 
+**Verified result**:
+A hand-off report that matches both the finished bot run and independent evidence of the outcome at the destination. The phone plays two rising notes before reading it, even after a switch to Direct. The answer can describe a failed action. Live conversation never establishes a result.
+
 **Judge**:
 The small, fast calls that run a conversation, made on the phone where possible and by a chain of decision models otherwise: whether Burooj has finished talking, whom he is addressing, whether he is asking for a change, and how long a reply should be.
 _Avoid_: router, classifier, decide

@@ -19,10 +19,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
-import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okio.BufferedSink
@@ -119,6 +119,31 @@ class HermesBackend(
 
     override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt =
         sendMessage(botId, transcript, clientMessageId, ContractCodec.VOICE_TURN)
+
+    override suspend fun sendHandOff(botId: String, transcript: String, clientMessageId: String): SendReceipt =
+        checkNotNull(sendOnce(botId, transcript, clientMessageId) { true })
+
+    override suspend fun sendCorrection(
+        botId: String, transcript: String, clientMessageId: String, admit: suspend () -> Boolean,
+    ): SendReceipt? = sendOnce(botId, transcript, clientMessageId, admit)
+
+    private suspend fun sendOnce(
+        botId: String, transcript: String, clientMessageId: String, admit: suspend () -> Boolean,
+    ): SendReceipt? =
+        withContext(Dispatchers.IO) {
+            // A gateway can return 503 with Retry-After: 0 after delivery (T-382). Prevent even
+            // an automatic OkHttp follow-up, without changing ordinary messages or Direct turns.
+            val bytes = ContractCodec.encodeSend(transcript, clientMessageId, ContractCodec.VOICE_TURN).toByteArray()
+            val body = object : RequestBody() {
+                override fun contentType() = JSON
+                override fun contentLength() = bytes.size.toLong()
+                override fun isOneShot() = true
+                override fun writeTo(sink: okio.BufferedSink) { sink.write(bytes) }
+            }
+            val call = http.newCall(request("bots", botId, "messages").post(body).build())
+            if (!admit()) return@withContext null
+            exchange(call, botId) { ContractCodec.decodeReceipt(it) }
+        }
 
     override suspend fun sendVoiceMessage(botId: String, transcript: String, clientMessageId: String): SendReceipt =
         sendMessage(botId, transcript, clientMessageId, ContractCodec.VOICE_MESSAGE)
@@ -345,6 +370,22 @@ class HermesBackend(
         checked(http.newCall(request("live", "transcript").post(body).build()), null).close()
     }
 
+    override suspend fun liveTool(name: String, arguments: String): String = withContext(Dispatchers.IO) {
+        val body = LiveCodec.encodeToolCall(arguments).toRequestBody(JSON)
+        // The live voice's reply waits on this, so it gives up well before the call counts the reply as lost.
+        val call = http.newCall(request("live", "tools", name).post(body).build())
+            .apply { timeout().timeout(LIVE_TOOL_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
+        exchange(call, null) { it }
+    }
+
+    override suspend fun memorySummary(botId: String): String? = withContext(Dispatchers.IO) {
+        try {
+            exchange(request("bots", botId, "summary").get().build(), botId) { LiveCodec.decodeSummary(it) }
+        } catch (e: BackendException.Http) {
+            if (e.status == 404) null else throw e // this backend keeps no summary for it
+        }
+    }
+
     override suspend fun face(botId: String): ByteArray? = withContext(Dispatchers.IO) {
         val response = try {
             checked(http.newCall(request("bots", botId, "face").get().build()), botId)
@@ -362,9 +403,23 @@ class HermesBackend(
     }
 
     override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> =
+        eventsForCall(botId, after, beforeEvent = {}, readerClosed = {})
+
+    // The reader can be ahead of the collector by a channel buffer. Reserve each
+    // complete frame before decoding it, including unreadable evidence.
+    internal fun eventsForCall(
+        botId: String, after: StreamCursor?, beforeEvent: () -> Unit, readerClosed: () -> Unit,
+    ): Flow<ConversationEvent> =
         stream(botId, arrayOf("bots", botId, "events"), after,
-            opened = { seq, epoch, restarted -> ConversationEvent.StreamOpened(seq, botId, epoch, restarted) },
-            decode = { frame -> decode(botId, frame) })
+            opened = { seq, epoch, restarted, gap ->
+                beforeEvent()
+                ConversationEvent.StreamOpened(seq ?: 0, botId, epoch, restarted, resumable = seq != null, replayGap = gap)
+            },
+            decode = { frame ->
+                beforeEvent()
+                decode(botId, frame)
+            },
+            readerClosed = readerClosed)
 
     // Bot Chat (T-268) ---------------------------------------------------------------------------
 
@@ -379,7 +434,7 @@ class HermesBackend(
 
     override fun botChatEvents(botId: String, after: StreamCursor?): Flow<BotChatEvent> =
         stream(botId, arrayOf("bots", botId, "bot-chat", "events"), after,
-            opened = { seq, epoch, restarted -> BotChatEvent.Opened(seq, epoch, restarted) },
+            opened = { seq, epoch, restarted, _ -> BotChatEvent.Opened(seq ?: 0, epoch, restarted) },
             decode = { frame ->
                 try {
                     BotChatCodec.decodeEvent(frame.data)
@@ -401,8 +456,9 @@ class HermesBackend(
         botId: String,
         segments: Array<String>,
         after: StreamCursor?,
-        opened: (Long, String?, Boolean) -> E,
+        opened: (Long?, String?, Boolean, Boolean) -> E,
         decode: (SseParser.Frame) -> E?,
+        readerClosed: () -> Unit = {},
     ): Flow<E> = channelFlow {
         // The call in flight, so cancelling the collector can cancel it: a read blocked waiting for
         // the next line (up to a heartbeat) or a connect to an unreachable backend ends at once.
@@ -414,6 +470,9 @@ class HermesBackend(
                 // Cancelling the call to stop the stream fails its read; that is not an error.
                 ensureActive()
                 throw e
+            } finally {
+                // EOF can also be waiting behind buffered events.
+                readerClosed()
             }
         }
         reader.invokeOnCompletion { cause -> if (cause == null) close() }
@@ -426,7 +485,7 @@ class HermesBackend(
         segments: Array<String>,
         after: StreamCursor?,
         inFlight: AtomicReference<Call?>,
-        opened: (Long, String?, Boolean) -> E,
+        opened: (Long?, String?, Boolean, Boolean) -> E,
         decode: (SseParser.Frame) -> E?,
         emit: suspend (E) -> Unit,
     ) {
@@ -442,7 +501,18 @@ class HermesBackend(
             from = 0
             response = openStream(botId, segments, 0, inFlight)
         }
-        emit(opened(from ?: 0, epoch, restarted))
+        // A live-only subscription needs the backend's position at registration. Guessing
+        // zero here would replay earlier messages and approvals into a new call.
+        val baseline = from ?: response.header("X-Cockpit-After")?.toLongOrNull()?.takeIf { it >= 0 }
+        // A retained suffix can omit a competing answer. A saved zero is a cursor too.
+        // Older servers make no promise, so do not certify a hand-off across that gap.
+        // After a restart only the second GET supplies events. It must still be in the
+        // epoch that triggered the rewind and prove its own replay from zero.
+        val replayEpoch = response.headers.values(EPOCH_HEADER).singleOrNull()
+        val expectedEpoch = if (restarted) epoch else after?.epoch
+        val gap = after != null && (replayEpoch.isNullOrBlank() || replayEpoch != expectedEpoch ||
+            response.headers.values("X-Cockpit-Replay") != listOf("complete"))
+        emit(opened(baseline, replayEpoch, restarted, gap))
         response.use {
             val source = it.body.source()
             val parser = SseParser()
@@ -459,22 +529,30 @@ class HermesBackend(
     }
 
     /**
-     * One frame as an event. A frame the app can't read is skipped rather than ending the stream,
-     * because reconnecting would replay the same frame forever; when its id is a seq it still
-     * counts, as an [ConversationEvent.Unknown], so the next reconnect starts after it.
+     * Keep reading after a damaged frame, but never advance the replay cursor or admit a
+     * hand-off on the frame ID alone. A later intact event can establish a new position.
      */
-    private fun decode(botId: String, frame: SseParser.Frame): ConversationEvent? =
+    private fun decode(botId: String, frame: SseParser.Frame): ConversationEvent =
         try {
-            ContractCodec.decodeEvent(frame.data)
+            val event = ContractCodec.decodeEvent(frame.data, frame.event)
+            // Do not let a draft borrow a later edit's sequence or skip it on
+            // reconnect. Zero leaves the follower at its last trusted position.
+            when {
+                event.seq <= 0 || frame.id?.toLongOrNull() != event.seq || event.botId != botId ->
+                    ConversationEvent.Unknown(0, botId, "unreadable")
+                else -> event
+            }
         } catch (e: IllegalArgumentException) {
             skipped(botId, frame, e)
         } catch (e: IllegalStateException) {
             skipped(botId, frame, e)
         }
 
-    private fun skipped(botId: String, frame: SseParser.Frame, e: Exception): ConversationEvent? {
-        log("skipped an unreadable ${frame.event ?: "event"} frame (id ${frame.id}) on $botId's stream: ${e.message}")
-        return frame.id?.toLongOrNull()?.let { ConversationEvent.Unknown(it, botId, frame.event ?: "unreadable") }
+    private fun skipped(botId: String, frame: SseParser.Frame, e: Exception): ConversationEvent {
+        // A damaged envelope can conceal a withdrawal regardless of its event label.
+        val seq = frame.id?.toLongOrNull()?.takeIf { it > 0 } ?: 0L
+        log("skipped an unreadable frame (seq $seq) on $botId's stream: ${e.javaClass.simpleName}")
+        return ConversationEvent.Unknown(0, botId, "unreadable")
     }
 
     private fun openStream(botId: String, segments: Array<String>, after: Long?, inFlight: AtomicReference<Call?>): Response {
@@ -553,5 +631,9 @@ class HermesBackend(
 
         /** How long the judge may take, end to end, before the phone's rules decide (T-215). */
         const val JUDGE_TIMEOUT_MS = 3_000L
+
+        /** How long a live read tool may take, end to end (T-226): its reply waits on it, and the call counts a reply
+         *  not begun in 8 s as lost. */
+        const val LIVE_TOOL_TIMEOUT_MS = 5_000L
     }
 }

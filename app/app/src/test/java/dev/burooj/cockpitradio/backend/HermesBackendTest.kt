@@ -119,7 +119,7 @@ class HermesBackendTest {
 
         val events = backend.events("otto", StreamCursor(null, 0)).toList()
 
-        assertEquals(listOf(ConversationEvent.StreamOpened(0, "otto", "e1", restarted = false)), events)
+        assertEquals(listOf(ConversationEvent.StreamOpened(0, "otto", "e1", restarted = false, replayGap = true)), events)
     }
 
     @Test fun `each bot keeps its own epoch, so a restart can't make one skip events`() = runTest {
@@ -135,16 +135,16 @@ class HermesBackendTest {
             listOf("/cockpit/v0/bots/rose/events?after=0", "/cockpit/v0/bots/otto/events?after=7", "/cockpit/v0/bots/otto/events?after=0"),
             List(3) { server.takeRequest(2, TimeUnit.SECONDS)?.target },
         )
-        assertEquals(ConversationEvent.StreamOpened(0, "otto", "e2", restarted = true), otto.first())
+        assertEquals(ConversationEvent.StreamOpened(0, "otto", "e2", restarted = true, replayGap = true), otto.first())
         assertEquals(listOf(1L, 2L), otto.drop(1).map { it.seq })
     }
 
-    @Test fun `a malformed frame is skipped and its seq still counts`() = runTest {
+    @Test fun `a malformed frame leaves the cursor at its last trusted position`() = runTest {
         stream("id: 5\nevent: message.delta\ndata: {not json\n\n" + frame(6, "status", """{"state":"idle"}"""))
 
         val events = backend.events("otto", StreamCursor("e1", 4)).toList()
 
-        assertEquals(listOf(4L, 5L, 6L), events.map { it.seq })
+        assertEquals(listOf(4L, 0L, 6L), events.map { it.seq })
         assertTrue(events[1] is ConversationEvent.Unknown)
         assertEquals(ConversationEvent.Working(6, "otto", working = false, at = "x"), events[2])
     }
