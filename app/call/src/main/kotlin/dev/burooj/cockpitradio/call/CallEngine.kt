@@ -392,6 +392,8 @@ class CallEngine(
         var needsDirectStart: Boolean = false,
         /** Several runs claim the Direct request. Keep resolving them across the judge's verdict. */
         var awaitingOwner: Boolean = false,
+        /** Retain a local refusal for the notice only. It cannot settle a correction or a disputed run. */
+        var refusedBeforeStart: Boolean = false,
         /** A terminal outcome held during Talk, even if a bot message arrived first (T-226). */
         var missingResult: MissingResult? = null,
         var evidence: Evidence = Evidence.Intact,
@@ -1305,7 +1307,7 @@ class CallEngine(
                     val timing = turn.timing ?: continue
                     val again = JudgeQueue.Line(turn.text, endedAt = timing.turnEndedAt, speechEndedAt = timing.speechEndedAt,
                         spokenFrom = turn.spokenFrom)
-                    actions += dispatch(at, turn.bot, again, inTranscript = true)
+                    actions += dispatch(at, turn.bot, again, transferredLine = turn.line)
                 }
             }
         }
@@ -2662,12 +2664,13 @@ class CallEngine(
         beganInLive(turn) && (turn.quiet || AskOrChangeRules.withdrawn(turn.text))
 
     /** Send [turn] to [to] as one voice turn, or in live mode to the live voice (T-225). With [watch], the judge is
-     *  asked about it as it goes (T-298); never in live mode, where nothing goes to the bot to take back. [inTranscript]:
-     *  its line is already in the call's transcript (a live turn that fell back to direct mode). */
+     *  asked about it as it goes (T-298); never in live mode, where nothing goes to the bot to take back.
+     *  [transferredLine] is the existing transcript entry when an unanswered Live turn falls back to Direct. */
     private fun dispatch(
-        at: Long, to: CallBot, turn: JudgeQueue.Line, watch: Boolean = false, inTranscript: Boolean = false,
+        at: Long, to: CallBot, turn: JudgeQueue.Line, watch: Boolean = false, transferredLine: TranscriptLine? = null,
         correcting: Boolean = true, claimed: Boolean = false,
     ): List<CallAction> {
+        val inTranscript = transferredLine != null
         if (mode == CallMode.Live) return liveDispatch(at, to, turn)
         if (excludedAtFallback(turn)) return emptyList()
         if (beganInLive(turn) && !availableForLive(to)) return cue(Cue.RepeatRequest)
@@ -2775,7 +2778,7 @@ class CallEngine(
         // A watched line's "heard you" waits for its verdict ([watchDecided]).
         val actions = (if (turn.quiet || watch) emptyList() else cue(Cue.HeardYou)) + listOfNotNull(
             if (inTranscript) null else append(line),
-            CallAction.SendVoiceTurn(to, payload, clientTurnId, permit),
+            CallAction.SendVoiceTurn(to, payload, clientTurnId, permit, transferredLine),
         )
         if (!watch) return actions
         turn.sent = JudgeQueue.Sent(clientTurnId, to, line, neededName)
@@ -2901,6 +2904,7 @@ class CallEngine(
                         turn.needsDirectStart = false
                     }
                     turn.backendId = run.turnId
+                    turn.refusedBeforeStart = false
                     // A clientless finish may have arrived before this start.
                     // Resolve its saved reply even if the rival has already gone.
                     if (!turn.handOff && key in runEnds) turn.awaitingOwner = true
@@ -3109,8 +3113,12 @@ class CallEngine(
         if ((correction?.bot ?: turn?.bot)?.id != run.botId || turn?.parked == true) return emptyList()
         if (run.turnId == null) {
             // A local failure cannot stop a correction or undo the evidence of a Live start.
-            if (correction != null || awaitingCorrection(client, at) ||
-                (turn?.handOff == true && turn.backendId != null)) return emptyList()
+            if (correction != null || (turn?.handOff == true && turn.backendId != null)) return emptyList()
+            if (awaitingCorrection(client, at)) {
+                if (turn != null && !turn.handOff && turn.backendId == null && !turn.awaitingOwner)
+                    turn.refusedBeforeStart = true
+                return emptyList()
+            }
         } else {
             val key = run.botId to run.turnId
             val owned = runOwners[key] == client
@@ -3363,7 +3371,7 @@ class CallEngine(
         if (!turn.handOff) {
             // The POST can outlast the start window. Only a request still waiting for the
             // first stream can be withdrawn here. Corrections have their own delivery reports.
-            val uncertain = corrections.of(client) == null && client !in queuedChanges &&
+            val uncertain = !turn.refusedBeforeStart && corrections.of(client) == null && client !in queuedChanges &&
                 (turn.backendId != null || !withdrawUnsentDirect(client))
             return noAnswer(at, client, if (uncertain) MissingResult.Unconfirmed else MissingResult.Failed)
         }
@@ -3422,8 +3430,11 @@ class CallEngine(
             val noAnswer = it.copy(outcome = TimingOutcome.NoAnswer)
             if (verdicts.watching(client)) heldTimings[client] = noAnswer else actions += CallAction.RecordTiming(noAnswer)
         }
-        // No second cue for a lost connection. A warning is never the first audio of a reply.
-        if (!offline && !quiet) actions += cue(if (result == MissingResult.Unconfirmed) Cue.DeliveryUncertain else Cue.NoSignal)
+        // Never talk over another reply or a locked card. The original request keeps its notice.
+        if (!offline && !quiet) {
+            if (result != MissingResult.Unconfirmed) actions += cue(Cue.NoSignal)
+            else if (!speaking && !cards.activePrompt) actions += cue(Cue.DeliveryUncertain)
+        }
         return actions + nextHandOff(at, to)
     }
 

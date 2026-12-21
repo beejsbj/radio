@@ -359,6 +359,44 @@ class DirectDeliveryTest {
         assertNull(state.problem)
     }
 
+    @Test fun `a failed run after a lost receipt keeps the warning`() {
+        call.backend.dropNextResponse = true
+        ask()
+        val sent = call.backend.delivered.single()
+        call.backend.turnStarted("otto", "job", sent.clientMessageId)
+        call.backend.turnCompleted("otto", "job", "failure")
+        call.waitFor("the run failed") { state.phase == CallPhase.NoAnswer }
+        assertEquals(DirectNotice.ReceiptMissing.label, state.noticeFor(state.lines.single()))
+        assertEquals(DirectNotice.ReceiptMissing.label, state.problem)
+        assertEquals(1, call.backend.delivered.size)
+    }
+
+    @Test fun `a silent completion before the lost receipt still warrants a warning`() {
+        val release = CompletableDeferred<Unit>()
+        val slow = object : Backend by call.backend {
+            override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt {
+                call.backend.sendVoiceTurn(botId, transcript, clientMessageId)
+                release.await()
+                throw BackendException.Http(503, "lost response")
+            }
+        }
+        call.start(settings = CallSettings(handsFree = true, cues = false), gateway = slow)
+        try {
+            call.says("what is the forecast")
+            call.waitFor("the POST") { call.backend.voiceTurns.isNotEmpty() }
+            call.backend.turnStarted("otto", "job", call.backend.voiceTurns.single().third)
+            call.backend.turnCompleted("otto", "job")
+            call.waitFor("no reply text") { state.phase == CallPhase.NoAnswer }
+            assertEquals(DirectNotice.NoAnswer.label, state.noticeFor(state.lines.single()))
+        } finally {
+            release.complete(Unit)
+        }
+        call.waitFor("the lost receipt reaches the screen") { state.problem != null }
+        assertEquals(DirectNotice.ReceiptMissing.label, state.noticeFor(state.lines.single()))
+        assertEquals(DirectNotice.ReceiptMissing.label, state.problem)
+        assertEquals(1, call.backend.delivered.size)
+    }
+
     @Test fun `a definite refusal ends the wait without a retry`() {
         call.backend.failNextSend = BackendException.Http(413, "request too large")
         ask()

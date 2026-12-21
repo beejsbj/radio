@@ -87,6 +87,8 @@ sealed interface CallAction {
      */
     data class SendVoiceTurn(
         val bot: CallBot, val text: String, val clientTurnId: String, val correction: CorrectionPermit? = null,
+        /** A Live request already displayed before the switch. Keep its original feedback permissions. */
+        val transferredLine: TranscriptLine? = null,
     ) : CallAction
 
     /**
@@ -229,7 +231,7 @@ fun Cue.phrase(botName: String? = null): String = when (this) {
     Cue.NeedsYesOrNo -> "Needs a yes or no."
     Cue.SwitchedToDirect -> "Switching to direct mode."
     Cue.NoSignal -> "No signal."
-    Cue.DeliveryUncertain -> "Your request may have gone through."
+    Cue.DeliveryUncertain -> "Check before repeating."
     // T-312: a line held back because nothing said it was for a bot. A bot's name sends it.
     Cue.WhoFor -> "Who was that for?"
     Cue.RepeatRequest -> "Please repeat the request with the bot’s name."

@@ -754,13 +754,9 @@ class CallRuntime(
             is CallAction.NoAnswer -> {
                 val id = action.clientTurnId
                 waitingDirect.remove(id)
-                when (_state.value.directNotices[id]) {
-                    null, DirectNotice.ReceiptMissing -> {
-                        showDirectNotice(id, DirectNotice.NoAnswer)
-                        if (id == directTurn && _state.value.directNotices[id] == DirectNotice.NoAnswer) trackDirect(null)
-                    }
-                    else -> Unit
-                }
+                // A run can fail after an effect. Silence never resolves a missing receipt,
+                // and the HTTP result may still arrive after this event.
+                if (id !in _state.value.directNotices) showDirectNotice(id, DirectNotice.NoAnswer)
                 Log.i(TAG, "no answer from ${action.bot.id} for ${action.clientTurnId}")
             }
             is CallAction.AppendTranscript -> {
@@ -927,6 +923,14 @@ class CallRuntime(
             return
         }
         trackDirect(action.clientTurnId)
+        action.transferredLine?.let { original ->
+            // Two requests can have identical words. Relabel only the exact line appended in Live.
+            _state.update { state ->
+                state.copy(lines = state.lines.map { line ->
+                    if (line === original) line.copy(directRequestId = action.clientTurnId) else line
+                })
+            }
+        }
         // Saved changes already have their own subscription-bound admission. For ordinary
         // turns an established stream permits immediate dispatch, even when settling End.
         val stream = follow(action.bot.id)
@@ -957,7 +961,7 @@ class CallRuntime(
     private fun reportDirectProblem(action: CallAction.SendVoiceTurn, message: String, refused: Boolean) = post {
         val id = action.clientTurnId
         val prior = _state.value.directNotices[id]
-        if (prior == null || (refused && prior == DirectNotice.Unconfirmed)) {
+        if (prior == null || prior == DirectNotice.NoAnswer || (refused && prior == DirectNotice.Unconfirmed)) {
             showDirectNotice(id, if (refused) DirectNotice.NotSent else DirectNotice.ReceiptMissing)
             if (directTurn == id) {
                 val previous = directProblem

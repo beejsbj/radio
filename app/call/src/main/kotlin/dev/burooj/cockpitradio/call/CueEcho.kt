@@ -22,11 +22,14 @@ internal object CueEcho {
         val want = phrase.split(Regex("\\s+")).map(::norm).filter { it.isNotEmpty() }
         if (tokens.isEmpty() || want.isEmpty()) return tokens.joinToString(" ")
         val n = want.size
-        val target = want.joinToString(" ")
         fun words(from: Int, to: Int) = tokens.subList(from, to).map(::norm).filter { it.isNotEmpty() }
         val whole = words(0, tokens.size)
         if (n == 1) return if (whole == want) "" else tokens.joinToString(" ")
         if (whole.size == n && whole.indices.all { near(whole[it], want[it]) }) return ""
+        // A clipped delivery warning must not trigger another delivery. Only discard a
+        // whole fragment during the cue, never a partial match in "check before noon".
+        if (phrase == Cue.DeliveryUncertain.phrase() && whole.size in 1 until n &&
+            whole in want.windowed(whole.size)) return ""
         var from = 0
         var to = tokens.size
         if (to - from > n && words(from, from + n) == want) from += n

@@ -347,6 +347,66 @@ class CuesTimelineTest {
         }
     }
 
+    @Test
+    fun `a refusal during speech stays definite on either side of the start deadline`() {
+        for (refusedAt in listOf(21_400L, 23_300L)) {
+            val call = handsFreeCall().apply {
+                backend.ignores("otto")
+                burooj.says("set a timer", 1_000, 2_000)
+                burooj.says("", 21_100, 23_900) // The next stretch yields no request.
+                at(refusedAt) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", null, "call-1-turn-1", "failure")) }
+                ticks(untilMs = 40_000)
+                run()
+            }
+            assertEquals(1, call.actions.count { it.value is CallAction.NoAnswer })
+            assertEquals(1, call.backend.received.size)
+            assertTrue(call.actions.none { it.value is CallAction.CheckBeforeRepeating })
+            assertEquals(listOf(Cue.HeardYou, Cue.NoSignal), call.cueNames())
+        }
+    }
+
+    @Test
+    fun `a timeout cannot talk over a locked approval from a different bot`() {
+        val call = CallTimeline(CallEngine("call-1")).apply {
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, roster = listOf(otto, rose), startedLocked = true) }
+            judge = FallbackJudge(null)
+            backend.ignores("otto")
+            backend.ignores("rose")
+            askOtto("Otto, what time is it")
+            askOtto("Rose, how are you", 8_000, 9_000)
+            at(22_750) { CallEvent.Run(it, RunEvent.ApprovalRequested("rose", "card", "add an item")) }
+            ticks(untilMs = 26_000)
+            run(untilMs = 26_000)
+        }
+        assertEquals(listOf("otto", "rose"), call.backend.received.map { it.botId })
+        assertTrue(call.speaker.spoken.single().text.endsWith("Approve it on the phone."))
+        assertTrue(call.backend.cardAnswers.isEmpty())
+        assertEquals(1, call.actions.count { it.value is CallAction.CheckBeforeRepeating })
+        assertTrue(Cue.DeliveryUncertain !in call.cueNames())
+    }
+
+    @Test
+    fun `a clipped delivery warning starts no work and a real interruption still gets through`() {
+        fun heardDuringWarning(heard: String, vararg followUps: String) {
+            val call = noReceipt()
+            call.burooj.stretch(heard, 23_160, 23_800).forEach { (at, make) -> call.at(at, make) }
+            call.backend.answers("otto", "Three.")
+            call.run()
+
+            val expected = listOf("set a timer") + followUps
+            assertEquals(heard, expected, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
+            assertEquals(heard, expected, call.backend.received.map { it.text })
+            assertEquals(heard, expected, call.transcript.filter { it.speaker == Speaker.Burooj }.map { it.text })
+            assertEquals(heard, 1, call.cueNames().count { it == Cue.DeliveryUncertain })
+        }
+
+        val warning = Cue.DeliveryUncertain.phrase().trimEnd('.')
+        heardDuringWarning(warning.substringBeforeLast(' '))
+        heardDuringWarning(warning.substringAfter(' '))
+        for (word in warning.split(' ')) heardDuringWarning(word)
+        heardDuringWarning("check before noon", "check before noon")
+    }
+
     // -- the cues switch -----------------------------------------------------------------------
 
     @Test
