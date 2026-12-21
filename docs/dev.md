@@ -16,6 +16,11 @@ plugin/test.sh
 - Without Hermes Agent, it runs only the contract, key-store and event-hub tests.
 - `COCKPIT_RECORD_FIXTURES=1 plugin/test.sh` rewrites `contract/fixtures/v0/` from the tests. Without it, a test fails when its output differs from the recording. Commit changed recordings with the change that caused them, then run the app tests.
 
+GitHub Actions runs the Hermes-free suite and **Plugin tests (with Hermes Agent)** in parallel.
+The second job uses pinned public Hermes Agent source, CPython, uv and wheels. It runs the
+synthetic Hermes Agent-backed tests with a clean home and loopback-only networking.
+The job allows one skip for the test that requires the private spoken-style plugin.
+
 On bjslab:
 
 ```sh
@@ -146,7 +151,7 @@ Hermes Agent's `/voice` mode makes the gateway speak replies through its own pai
 
 What it is and how it travels: `docs/contract/v0.md`, "Attachments". The pieces:
 
-- **Plugin:** `plugin/cockpit/attachments.py` (types, limits, the store), the multipart branch in `server.py`'s `post_message`, and `adapter.py`'s `_attach`, which hands the files to Hermes Agent's own media cache and sets the message event's `media_*` fields. Uploads are in `~/.hermes/plugin-data/cockpit/uploads/` (`extra.upload_store`, `extra.attachment_days`). A new install needs no setup: the folder is made on first use, and the purge starts with the gateway. The plugin's Hermes-backed tests (`test_attachments_hermes.py`) run only where Hermes Agent is importable, so run them on bjslab, as under "Plugin tests".
+- **Plugin:** `plugin/cockpit/attachments.py` (types, limits, the store), the multipart branch in `server.py`'s `post_message`, and `adapter.py`'s `_attach`, which hands the files to Hermes Agent's own media cache and sets the message event's `media_*` fields. Uploads are in `~/.hermes/plugin-data/cockpit/uploads/` (`extra.upload_store`, `extra.attachment_days`). A new install needs no setup: the folder is made on first use, and the purge starts with the gateway. The attachment tests (`test_attachments_hermes.py`) run in **Plugin tests (with Hermes Agent)** in CI and under the queued plugin test command on bjslab.
 - **App:** `attachments/` (the policy, the stager that copies the file and has `ImageScrubber` rewrite every still image, the share-intent parser), `store/ConversationStore.kt`'s `attachment` table, and the outbox, which sends the files with the message and deletes the phone's copy once the backend has the message. `RadioGraph` sweeps `files/outgoing` at startup for any file no queued message holds (older than an hour).
 - **Share target:** a share of text, a link, images or a PDF to Radio opens a bot picker (`SharePickerScreen`); `file://` addresses and addresses of Radio's own providers in a share are dropped (`ShareIntents`), because another app could use them to make Radio read its own files; the chosen bot's composer gets the text and files, and nothing is sent until Burooj taps send.
 - **Camera:** the "Camera" item uses `ACTION_IMAGE_CAPTURE` through a `FileProvider` into `cache/camera/`, so Radio asks for no camera permission.
@@ -406,7 +411,7 @@ Mid-call, "Rose, what's for dinner" moves the call to Rose: that turn and the on
 
   Leave the free key (`gemini-free`) out: Google trains on what it is sent, so in the chain it would get Burooj's real lines whenever the billed providers fail (the paid key had no credit on 2026-12-02). It is for measuring on synthetic lines only, and the plugin refuses it in the chain unless `judge_allow_training_provider: true` is also set.
 
-  Each provider gets 1 s (`judge_timeout`, in seconds, changes it), and the whole chain 2.5 s, half a second under the 3 s the phone waits for it, so a late provider's answer still reaches the phone; a provider left with no time is not asked. The chain moves to the next provider only when one fails, never because an answer is unsure. The keys come from the gateway's environment: `GEMINI_API_KEY` (paid) and, only if the free key is allowed, `DECIDE_GEMINI_API_KEY`; Jev runs `~/.local/bin/jev`, whose launcher finds the OpenRouter key itself. The gateway logs which provider answered and how long it took, never the line.
+  The bot-list read and the provider chain share 2.5 s, half a second under the phone's 3 s wait. Each provider gets up to 1 s by default (`judge_timeout`, in seconds, changes it). The chain skips a provider with less than 250 ms left, or less than its configured timeout if that is shorter, and records `NO_TIME`. A bot-list timeout returns `judge_failed`, so the phone can try again on a later line. The chain moves to the next provider only when one fails, never because an answer is unsure. The keys come from the gateway's environment: `GEMINI_API_KEY` (paid) and, only if the free key is allowed, `DECIDE_GEMINI_API_KEY`; Jev runs `~/.local/bin/jev`, whose launcher finds the OpenRouter key itself. The gateway logs provider outcomes and timings without the line.
 - **Measuring a judge.** `contract/judge/` holds the labelled set (synthetic lines only). `:call:test` measures the phone's rules on it; `plugin/judge-eval.py gemini-free` measures a provider and refuses the billed ones without `--allow-billing`. Results: `docs/proof/T-215/quality/`.
 
 ## The own-voice gate (T-216)

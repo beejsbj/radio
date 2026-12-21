@@ -8,10 +8,13 @@ Nothing here can reach Google or OpenRouter, so nothing here can bill.
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import json
 import logging
 import sys
+import time
 
+import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
@@ -157,9 +160,8 @@ def test_when_every_provider_fails_there_is_no_judge():
 def test_the_whole_chain_answers_inside_its_budget_so_the_phone_still_hears_it():
     # Haiku 7: three slow providers must not add up past the phone's wait. The chain's budget caps
     # the whole walk, and a provider with no time left is not asked.
-    import time
     slow = [FakeProvider(name, answers=says("rose"), delay=5.0) for name in ("gemini-paid", "jev", "gemini-free")]
-    chain = judge.JudgeChain(slow, timeout=0.2, budget=0.3)
+    chain = judge.JudgeChain(slow, timeout=0.5, budget=0.85)
 
     started = time.monotonic()
     try:
@@ -168,10 +170,24 @@ def test_the_whole_chain_answers_inside_its_budget_so_the_phone_still_hears_it()
         attempts = no.attempts
     elapsed = time.monotonic() - started
 
-    assert elapsed < 0.45, elapsed
+    assert elapsed < 1.1, elapsed
     assert attempts == [{"provider": "gemini-paid", "error": "TIMEOUT"}, {"provider": "jev", "error": "TIMEOUT"},
                         {"provider": "gemini-free", "error": "NO_TIME"}]
     assert slow[2].calls == []
+
+
+def test_a_provider_with_only_a_sliver_left_is_skipped():
+    first = FakeProvider("first", fails="UNREACHABLE", delay=0.1)
+    unused = FakeProvider("unused", answers=says("rose"))
+    chain = judge.JudgeChain([first, unused], budget=0.3)
+
+    with pytest.raises(judge.NoJudge) as stopped:
+        ask(chain)
+
+    assert stopped.value.reason == "failed"
+    assert stopped.value.attempts == [{"provider": "first", "error": "UNREACHABLE"},
+                                      {"provider": "unused", "error": "NO_TIME"}]
+    assert unused.calls == []
 
 
 def test_the_chains_budget_is_under_the_phones_wait_for_it():
@@ -257,10 +273,11 @@ class Bridge:
         raise AssertionError("the judge sends nothing to a bot")
 
 
-def call_judge(tmp_path, chain, body, *, key: str | None = "valid") -> tuple[int, dict]:
+def call_judge(tmp_path, chain, body, *, key: str | None = "valid", bridge=None) -> tuple[int, dict]:
     keys = DeviceKeyStore(tmp_path / "devices.json")
     issued = keys.issue("radio-test")
-    app = create_app(Bridge(), keys, EventHub(clock=fixed_clock, epoch=FIXED_EPOCH), judge=chain)
+    app = create_app(bridge if bridge is not None else Bridge(), keys,
+                     EventHub(clock=fixed_clock, epoch=FIXED_EPOCH), judge=chain)
 
     async def go():
         client = TestClient(TestServer(app))
@@ -306,6 +323,42 @@ def test_the_endpoint_when_every_provider_fails_says_judge_failed(tmp_path):
     status, body = call_judge(tmp_path, chain, {"transcript": "Rose, what's for dinner", "current_bot": "otto"})
     assert (status, body["error"]["code"]) == (503, "judge_failed")
     check_fixture("judge-failed.json", body)
+
+
+def test_the_bot_list_and_slow_providers_share_the_response_budget(tmp_path):
+    class SlowBridge(Bridge):
+        async def list_bots(self):
+            await asyncio.sleep(1)
+            return BOTS
+
+    first = FakeProvider("first", delay=5)
+    second = FakeProvider("second", delay=5)
+    chain = judge.JudgeChain([first, second], timeout=1.4)
+
+    started = time.monotonic()
+    status, body = call_judge(tmp_path, chain, {"transcript": SECRET_LINE, "current_bot": "otto"}, bridge=SlowBridge())
+    elapsed = time.monotonic() - started
+
+    assert (status, body["error"]["code"]) == (503, "judge_failed")
+    assert elapsed < 2.9, elapsed
+    assert len(first.calls) == 1
+    assert second.calls == []
+
+
+def test_bot_list_timeout_is_transient_and_asks_no_provider(tmp_path, caplog):
+    class StalledBridge(Bridge):
+        async def list_bots(self):
+            await asyncio.sleep(0.5)
+            return BOTS
+
+    unused = FakeProvider("unused", answers=says("rose"))
+    chain = judge.JudgeChain([unused], budget=0.1)
+
+    status, body = call_judge(tmp_path, chain, {"transcript": SECRET_LINE, "current_bot": "otto"}, bridge=StalledBridge())
+
+    assert (status, body["error"]["code"]) == (503, "judge_failed")
+    assert unused.calls == []
+    assert SECRET_LINE not in json.dumps(body) + caplog.text
 
 
 def test_with_the_chain_off_the_endpoint_does_not_ask_hermes_for_its_bots(tmp_path):
@@ -510,3 +563,67 @@ def test_a_jev_whose_request_is_cancelled_is_killed(tmp_path):
     run(go())
     pid = int(pid_file.read_text())
     assert not _alive(pid), f"jev (pid {pid}) is still running after its request was cancelled"
+
+
+@pytest.mark.parametrize("outcome", ["timeout", "cancel"])
+def test_jev_cleans_up_its_child_after_the_launcher_exits(tmp_path, outcome):
+    # A live child holds a temporary lock and inherits the launcher's stdout. A dead child
+    # releases the lock even if the OS has not yet reaped it. Both test processes self-expire.
+    worker = """\
+import fcntl, pathlib, sys, time
+
+lock, stop = map(pathlib.Path, sys.argv[1:])
+with lock.open('a') as handle:
+    fcntl.flock(handle, fcntl.LOCK_EX)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and not stop.exists():
+        time.sleep(0.02)
+"""
+    child_lock = tmp_path / "child.lock"
+    other_lock = tmp_path / "other.lock"
+    stop = tmp_path / "stop"
+    launcher = (
+        "import subprocess, sys\n"
+        f"subprocess.Popen([sys.executable, '-c', {worker!r}, {str(child_lock)!r}, {str(stop)!r}])\n"
+    )
+
+    def locked(path):
+        with path.open("a") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+        return False
+
+    async def wait_for_lock(path, held):
+        for _ in range(50):
+            if locked(path) == held:
+                return True
+            await asyncio.sleep(0.02)
+        return False
+
+    async def go():
+        other = await asyncio.create_subprocess_exec(
+            sys.executable, "-c", worker, str(other_lock), str(stop), start_new_session=True)
+        try:
+            assert await wait_for_lock(other_lock, True)
+            provider = judge.JevCli(command=[sys.executable, "-c", launcher])
+            task = asyncio.create_task(provider.decide("synthetic", {}, timeout=1.5))
+            assert await wait_for_lock(child_lock, True)
+
+            if outcome == "cancel":
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            else:
+                with pytest.raises(judge.ProviderFailed, match="^TIMEOUT$"):
+                    await task
+
+            assert await wait_for_lock(child_lock, False), "the launcher's child still holds its lock"
+            assert locked(other_lock), "an unrelated process group was interrupted"
+        finally:
+            stop.touch()
+            await other.wait()
+            await wait_for_lock(child_lock, False)
+
+    run(go())

@@ -40,8 +40,8 @@ import asyncio
 import json
 import logging
 import os
+import signal
 import tempfile
-import time
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional, Protocol, Sequence
 
@@ -54,11 +54,14 @@ JEV_MODEL = "typesafe/jev-1.13"
 # Seconds one provider may take before it counts as failed. The phone waits a little longer for the
 # whole chain, then uses its rules.
 DEFAULT_TIMEOUT = 1.0
+# Don't start a provider with only a sliver left. A shorter configured provider timeout can still
+# be used when the full configured slice is available.
+MIN_PROVIDER_SLICE = 0.25
 # How long the phone waits for this endpoint (HermesBackend.JUDGE_TIMEOUT_MS); its call engine
 # waits 4 s (CallEngine.JUDGE_TIMEOUT_MS) before the phone's own rules decide.
 PHONE_WAITS = 3.0
-# The whole chain's deadline, derived from the phone's wait: half a second under it, so the last
-# provider's answer still reaches the phone (Haiku review 7, PR #25). chain < phone < engine.
+# Bot lookup and all providers share this budget. The phone's wait leaves half a second for the
+# response to reach it (Haiku review 7, PR #25). plugin < phone < engine.
 DEFAULT_BUDGET = PHONE_WAITS - 0.5
 
 # The longest line the judge takes: a call turn, not a document.
@@ -187,29 +190,35 @@ class JudgeChain:
     def names(self) -> list[str]:
         return [p.name for p in self.providers]
 
-    async def addressed(self, transcript: str, current_bot: str, bots: Sequence[Mapping[str, Any]]) -> Verdict:
+    async def addressed(self, transcript: str, current_bot: str, bots: Sequence[Mapping[str, Any]],
+                        *, deadline: float | None = None) -> Verdict:
         """Was ``transcript``, said on a call with ``current_bot``, meant for a bot, and which one?
-        Raises NoJudge when the chain is off or every provider failed."""
+        The endpoint supplies its event-loop deadline so bot lookup counts against the same budget.
+        Raises NoJudge when the chain is off or cannot answer within the budget."""
         if not self.on:
             raise NoJudge("off")
+        loop = asyncio.get_running_loop()
+        if deadline is None:
+            deadline = loop.time() + self.budget
+        minimum = min(MIN_PROVIDER_SLICE, self.timeout)
         names = {str(b["id"]): str(b.get("name") or b["id"]) for b in bots}
         current_name = names.get(current_bot, current_bot)
         evidence = addressing_evidence(transcript, current_name)
         questions = addressing_questions(current_name, bots)
         options = list(questions["which_bot"]["criteria"])
         attempts: list[dict[str, str]] = []
-        deadline = time.monotonic() + self.budget
         for provider in self.providers:
-            started = time.monotonic()
+            started = loop.time()
             # Each provider gets its own timeout, but never past the chain's deadline.
             timeout = min(self.timeout, deadline - started)
-            if timeout <= 0:
-                logger.warning("cockpit: judge provider %s not asked: the chain's %.1f s are spent", provider.name, self.budget)
+            if timeout <= 0 or timeout < minimum:
+                logger.warning("cockpit: judge provider %s skipped (NO_TIME)", provider.name)
                 attempts.append({"provider": provider.name, "error": "NO_TIME"})
                 continue
             try:
-                answers = await asyncio.wait_for(provider.decide(evidence, questions, timeout), timeout)
-                to_bot, bot, confidence = read_answers(answers, options)
+                async with asyncio.timeout_at(min(deadline, started + timeout)):
+                    answers = await provider.decide(evidence, questions, timeout)
+                    to_bot, bot, confidence = read_answers(answers, options)
             except ProviderFailed as failed:
                 code = failed.code
             except asyncio.TimeoutError:
@@ -220,10 +229,10 @@ class JudgeChain:
                 logger.warning("cockpit: judge provider %s raised %s", provider.name, type(exc).__name__)
                 code = "ERROR"
             else:
-                ms = round((time.monotonic() - started) * 1000)
+                ms = round((loop.time() - started) * 1000)
                 logger.info("cockpit: judge answered by %s in %d ms", provider.name, ms)
                 return Verdict(to_bot, bot, confidence, provider.name, ms, attempts)
-            ms = round((time.monotonic() - started) * 1000)
+            ms = round((loop.time() - started) * 1000)
             logger.warning("cockpit: judge provider %s failed (%s) after %d ms", provider.name, code, ms)
             attempts.append({"provider": provider.name, "error": code})
         raise NoJudge("failed", attempts)
@@ -285,26 +294,27 @@ class JevCli:
         with tempfile.NamedTemporaryFile("w", suffix=".json", encoding="utf-8") as handle:
             json.dump(questions, handle)
             handle.flush()
+            # Own a new group before the launcher can fork. Shield creation so cancellation cannot
+            # discard the handle between spawning Jev and getting its process back from asyncio.
+            launch = asyncio.create_task(asyncio.create_subprocess_exec(
+                *self.command, "ask", "-", "--format", "json", "--full-output",
+                "--questions-file", handle.name, "--model", self.model,
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL, start_new_session=True))
+            finished = False
             try:
-                proc = await asyncio.create_subprocess_exec(
-                    *self.command, "ask", "-", "--format", "json", "--full-output",
-                    "--questions-file", handle.name, "--model", self.model,
-                    stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-            except OSError as exc:
-                raise ProviderFailed("UNAVAILABLE") from exc
-            try:
-                out, _ = await asyncio.wait_for(proc.communicate(evidence.encode("utf-8")), timeout)
+                async with asyncio.timeout(timeout):
+                    try:
+                        proc = await asyncio.shield(launch)
+                    except OSError as exc:
+                        raise ProviderFailed("UNAVAILABLE") from exc
+                    out, _ = await proc.communicate(evidence.encode("utf-8"))
+                finished = True
             except asyncio.TimeoutError as exc:
                 raise ProviderFailed("TIMEOUT") from exc
             finally:
-                # However the wait ended (its own timeout, the chain's, or the request cancelled when
-                # the phone hangs up), jev must not outlive it: a hung one would keep running, and billing.
-                if proc.returncode is None:
-                    try:
-                        proc.kill()
-                    except ProcessLookupError:
-                        pass
-                    await asyncio.shield(proc.wait())
+                if not finished:
+                    await asyncio.shield(_stop_jev(launch))
         try:
             envelope = json.loads(out)
         except ValueError as exc:
@@ -317,6 +327,20 @@ class JevCli:
         if not isinstance(answers, dict):
             raise ProviderFailed("MALFORMED")
         return answers
+
+
+async def _stop_jev(launch: asyncio.Task[asyncio.subprocess.Process]) -> None:
+    try:
+        proc = await launch
+    except OSError:
+        return  # The launcher never started.
+    # The new group's ID is the launcher's PID. The group can still have children even after
+    # the launcher exits, so proc.returncode does not tell us whether there is work to stop.
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass  # The whole group already exited.
+    await proc.wait()
 
 
 def _known() -> dict[str, Provider]:
