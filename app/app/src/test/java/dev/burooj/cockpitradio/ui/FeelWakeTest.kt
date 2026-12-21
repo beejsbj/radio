@@ -96,15 +96,13 @@ class FeelWakeTest {
             FeelScreen(settings = FeelSettings(), onChange = {}, onBack = {})
         }
 
-        compose.onNodeWithText(
-            "With a headset or the car connected, Radio listens while the phone is locked, and anyone near the microphone can start a call by saying \"Hey Otto\". A call started on a locked phone never answers an approval or a question by voice.",
-            substring = true,
-        ).performScrollTo().assertExists()
-        compose.onNodeWithText("If the phone locks or the screen goes dark mid-call, you can still say no to an approval. Other card answers need the phone.", substring = true).assertExists()
-        compose.onNodeWithText("After the reading, even “stop”, “cancel” or “don’t” can deny it and close the card.", substring = true).assertExists()
-        compose.onNodeWithText("If the screen is off or locked as Radio prepares or reads an approval, approve on the phone even after unlocking.", substring = true).assertExists()
-        compose.onNodeWithText("If a call starts locked, a spoken “yes” or “no” can still reach the bot as a message.", substring = true).assertExists()
-        compose.onNodeWithText("Without a headset, under the default setting, it does not touch the microphone.", substring = true)
+        compose.onNodeWithText("Radio checks wake phrases on this phone. It never saves or sends that audio.", substring = true)
+            .performScrollTo().assertExists()
+        compose.onNodeWithText("By default the mic stays off without a headset or car. With either connected, Radio listens even while locked. Anyone near the mic can start a call with “Hey Otto” or “Hey Radio”.", substring = true).assertExists()
+        compose.onNodeWithText("On a call started locked, speech can reach the bot as a message but can’t answer an approval or question.", substring = true).assertExists()
+        compose.onNodeWithText("If you start unlocked and the phone locks or goes dark, you can still deny an approval. Other answers need the phone. After the reading, “no”, “stop”, “cancel” or “don’t” can deny it by mistake.", substring = true).assertExists()
+        compose.onNodeWithText("A lock or dark screen as Radio prepares or reads an approval means you need the phone to approve, even after unlocking.", substring = true).assertExists()
+        compose.onNodeWithText("Always on uses the mic all day, shows Android’s mic indicator and costs battery. Changes apply now.", substring = true)
             .performScrollTo().assertExists()
     }
 
