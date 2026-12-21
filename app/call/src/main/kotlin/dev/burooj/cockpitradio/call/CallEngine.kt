@@ -383,8 +383,6 @@ class CallEngine(
         var warned: Boolean = false,
         /** Its outcome is in and waits for the judge, Talk, a stop or another reply. */
         var parked: Boolean = false,
-        /** A real completion without speech, retained only until a correction is decided. */
-        var silentOutcome: String? = null,
         var completion: Corrections.End? = null,
         /** A completed Direct reply checked just before its backend epoch ended. */
         var settledBeforeRestart: Boolean = false,
@@ -394,7 +392,7 @@ class CallEngine(
         var awaitingOwner: Boolean = false,
         /** Retain a local refusal for the notice only. It cannot settle a correction or a disputed run. */
         var refusedBeforeStart: Boolean = false,
-        /** A terminal outcome held during Talk, even if a bot message arrived first (T-226). */
+        /** Why no reply can play. Keep the distinction through speech, a pending correction or a restart. */
         var missingResult: MissingResult? = null,
         var evidence: Evidence = Evidence.Intact,
     ) {
@@ -554,7 +552,7 @@ class CallEngine(
         readyReplies.remove(client)
         parked = false
         completion = null
-        silentOutcome = null
+        missingResult = null
     }
 
     // A valid successor can arrive before the judge admits a correction. Only
@@ -3186,11 +3184,14 @@ class CallEngine(
         val reply = replies[client]?.latest?.text
         // Ordinary Direct still plays v0 replies. Keep the actual outcome for any pending correction.
         if ((outcome != "success" && outcome != "provisional") || reply.isNullOrBlank()) {
-            if (!awaitingAdmission(client) && !decidingSpeech(at)) return noAnswer(at, client)
+            // Only a local refusal has no run. Once the bot started it could already have acted,
+            // even if it then failed or finished with no words.
+            val missing = if (turn.backendId == null) MissingResult.Failed else MissingResult.Unconfirmed
+            if (!awaitingAdmission(client) && !decidingSpeech(at)) return noAnswer(at, client, missing)
             // As for a parked reply, admission needs the actual result. On rejection the
             // original gets its usual NoAnswer instead, once, through nextReply.
             turn.parked = true
-            turn.silentOutcome = outcome
+            turn.missingResult = missing
             if (client !in readyReplies) readyReplies.addLast(client)
             return emptyList()
         }
@@ -3213,7 +3214,7 @@ class CallEngine(
     private fun replyForRelease(client: String): RunEvent.BotMessage? {
         val turn = sentTurns[client] ?: return null
         val message = replies[client]?.latest ?: return null
-        if (turn.silentOutcome != null || turn.completion?.disputed == true) return null
+        if (turn.missingResult != null || turn.completion?.disputed == true) return null
         if (turn.parked && !turn.handOff && !turn.settledBeforeRestart) {
             val id = message.turnId ?: return null
             if (turn.completion == null) return null
@@ -3225,8 +3226,7 @@ class CallEngine(
     /** Speak [client]'s turn's reply, which is in; after the reply playing now, if one is (N1: never cut it). */
     private fun speakReply(at: Long, client: String): List<CallAction> {
         // A deletion between completion and the next pause leaves no answer to read.
-        val message = replyForRelease(client) ?: return noAnswer(at, client,
-            if (sentTurns[client]?.handOff == true) MissingResult.Unconfirmed else MissingResult.Failed)
+        val message = replyForRelease(client) ?: return noAnswer(at, client, MissingResult.Unconfirmed)
         val reply = message.text
         val turn = sentTurns[client] ?: return emptyList()
         if (playing != null || talking() || heldBack(at, client) ||
@@ -3387,7 +3387,7 @@ class CallEngine(
         if (mode == CallMode.Live) relay(at, to, reply = null, warning = job)
         else readResult(at, LostResult(to, checkFirst(to), at, warning = job))
 
-    private fun noAnswer(at: Long, client: String, result: MissingResult = MissingResult.Failed): List<CallAction> {
+    private fun noAnswer(at: Long, client: String, result: MissingResult): List<CallAction> {
         lastActiveAt = at
         // A turn the judge still watches may yet be taken back, and forgetting it forgets its run's id: keep the id (B1).
         if (verdicts.watching(client)) sentTurns[client]?.backendId?.let { untrackedStarts[client] = it }
@@ -3430,11 +3430,10 @@ class CallEngine(
             val noAnswer = it.copy(outcome = TimingOutcome.NoAnswer)
             if (verdicts.watching(client)) heldTimings[client] = noAnswer else actions += CallAction.RecordTiming(noAnswer)
         }
-        // Never talk over another reply or a locked card. The original request keeps its notice.
-        if (!offline && !quiet) {
-            if (result != MissingResult.Unconfirmed) actions += cue(Cue.NoSignal)
-            else if (!speaking && !cards.activePrompt) actions += cue(Cue.DeliveryUncertain)
-        }
+        // Talk can already be recording when the deadline fires. Keep the notice on its row
+        // without playing into that microphone, over another reply or over a locked card.
+        if (!offline && !quiet && !speaking && !talking() && !cards.activePrompt)
+            actions += cue(if (result == MissingResult.Unconfirmed) Cue.DeliveryUncertain else Cue.NoSignal)
         return actions + nextHandOff(at, to)
     }
 
@@ -3505,15 +3504,13 @@ class CallEngine(
             val client = readyReplies.firstOrNull { id ->
                 val turn = sentTurns[id] ?: return@firstOrNull true
                 !heldBack(at, id) && !awaitingAdmission(id) && !reportPending(id) &&
-                    (!turn.handOff || !holdHandOff()) &&
-                    (turn.silentOutcome == null || !decidingSpeech(at))
+                    (if (turn.handOff) !holdHandOff() else turn.missingResult == null || !decidingSpeech(at))
             } ?: break
             readyReplies.remove(client)
             val turn = sentTurns[client] ?: continue
             // An unfinished run has only a warning here. Its message alone cannot establish success.
             val missing = turn.missingResult
             actions += when {
-                turn.silentOutcome != null -> noAnswer(at, client)
                 !turn.parked && turn.job != null -> {
                     turn.warned = true
                     lastActiveAt = at

@@ -750,7 +750,10 @@ class CallRuntime(
                 session.context(action.text, action.spoken, action.relayTurnId, action.pendingResult)
             }
             is CallAction.PlayCue -> playCue(action, eventNs)
-            is CallAction.CheckBeforeRepeating -> showDirectNotice(action.clientTurnId, DirectNotice.Unconfirmed)
+            is CallAction.CheckBeforeRepeating -> {
+                if (action.clientTurnId !in _state.value.directNotices)
+                    showDirectNotice(action.clientTurnId, DirectNotice.Unconfirmed)
+            }
             is CallAction.NoAnswer -> {
                 val id = action.clientTurnId
                 waitingDirect.remove(id)
@@ -961,7 +964,7 @@ class CallRuntime(
     private fun reportDirectProblem(action: CallAction.SendVoiceTurn, message: String, refused: Boolean) = post {
         val id = action.clientTurnId
         val prior = _state.value.directNotices[id]
-        if (prior == null || prior == DirectNotice.NoAnswer || (refused && prior == DirectNotice.Unconfirmed)) {
+        if (prior == null || prior == DirectNotice.NoAnswer || prior == DirectNotice.Unconfirmed) {
             showDirectNotice(id, if (refused) DirectNotice.NotSent else DirectNotice.ReceiptMissing)
             if (directTurn == id) {
                 val previous = directProblem

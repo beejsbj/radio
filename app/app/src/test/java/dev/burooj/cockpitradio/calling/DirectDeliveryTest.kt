@@ -13,6 +13,7 @@ import dev.burooj.cockpitradio.call.FallbackJudge
 import dev.burooj.cockpitradio.call.Judge
 import dev.burooj.cockpitradio.call.JudgeQuestion
 import dev.burooj.cockpitradio.call.OwnVoice
+import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.voice.TaggedPrinter
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
@@ -28,6 +29,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.shadows.ShadowToast
 import java.time.Duration
@@ -348,20 +350,30 @@ class DirectDeliveryTest {
         assertTrue(call.voice.said.isEmpty())
     }
 
-    @Test fun `a failed run is not a lost reply or a refused send`() {
+    @Test fun `a failed run with a receipt can still have acted`() {
         call.start(settings = CallSettings(handsFree = true, cues = false))
         call.says("what is the forecast")
         call.waitFor("the POST") { call.backend.voiceTurns.isNotEmpty() }
         call.backend.turnStarted("otto", "job", call.backend.voiceTurns.single().third)
         call.backend.turnCompleted("otto", "job", "failure")
         call.waitFor("the run failed") { state.phase == CallPhase.NoAnswer }
-        assertEquals("No answer", state.noticeFor(state.lines.single()))
+        assertEquals(DirectNotice.Unconfirmed.label, state.noticeFor(state.lines.single()))
         assertNull(state.problem)
+        assertEquals(1, call.backend.delivered.size)
+    }
+
+    // Hold the player so it records the exact cue request without rendering any sound.
+    private fun assertWarningRequestedOnce() {
+        val cues = ShadowLog.getLogsForTag("RadioCue").map { it.msg }
+        assertEquals(1, cues.count { "cue_skipped label=delivery-uncertain " in it })
+        assertTrue(cues.none { "label=no-signal " in it })
     }
 
     @Test fun `a failed run after a lost receipt keeps the warning`() {
+        RadioSettings.of(call.app).setCuesEnabled(true)
         call.backend.dropNextResponse = true
         ask()
+        call.voice.cues.hold()
         val sent = call.backend.delivered.single()
         call.backend.turnStarted("otto", "job", sent.clientMessageId)
         call.backend.turnCompleted("otto", "job", "failure")
@@ -369,9 +381,11 @@ class DirectDeliveryTest {
         assertEquals(DirectNotice.ReceiptMissing.label, state.noticeFor(state.lines.single()))
         assertEquals(DirectNotice.ReceiptMissing.label, state.problem)
         assertEquals(1, call.backend.delivered.size)
+        assertWarningRequestedOnce()
     }
 
     @Test fun `a silent completion before the lost receipt still warrants a warning`() {
+        RadioSettings.of(call.app).setCuesEnabled(true)
         val release = CompletableDeferred<Unit>()
         val slow = object : Backend by call.backend {
             override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt {
@@ -380,14 +394,15 @@ class DirectDeliveryTest {
                 throw BackendException.Http(503, "lost response")
             }
         }
-        call.start(settings = CallSettings(handsFree = true, cues = false), gateway = slow)
+        call.start(gateway = slow)
+        call.voice.cues.hold()
         try {
             call.says("what is the forecast")
             call.waitFor("the POST") { call.backend.voiceTurns.isNotEmpty() }
             call.backend.turnStarted("otto", "job", call.backend.voiceTurns.single().third)
             call.backend.turnCompleted("otto", "job")
             call.waitFor("no reply text") { state.phase == CallPhase.NoAnswer }
-            assertEquals(DirectNotice.NoAnswer.label, state.noticeFor(state.lines.single()))
+            assertEquals(DirectNotice.Unconfirmed.label, state.noticeFor(state.lines.single()))
         } finally {
             release.complete(Unit)
         }
@@ -395,6 +410,7 @@ class DirectDeliveryTest {
         assertEquals(DirectNotice.ReceiptMissing.label, state.noticeFor(state.lines.single()))
         assertEquals(DirectNotice.ReceiptMissing.label, state.problem)
         assertEquals(1, call.backend.delivered.size)
+        assertWarningRequestedOnce()
     }
 
     @Test fun `a definite refusal ends the wait without a retry`() {

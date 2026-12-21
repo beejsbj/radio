@@ -348,6 +348,57 @@ class CuesTimelineTest {
     }
 
     @Test
+    fun `an unanswered request cannot play a warning into the open Talk microphone`() {
+        for (next in listOf("", "check before noon")) {
+            val call = call().apply {
+                backend.ignores("otto")
+                backend.answers("otto", "OK")
+                askOtto("set a timer")
+                at(22_750) { CallEvent.TalkPressed(it) }
+                if (next.isNotEmpty()) burooj.says(next, 24_250, 24_900)
+                at(25_000) { CallEvent.TalkReleased(it) }
+                ticks(untilMs = 40_000)
+                run(untilMs = 20_000)
+                leak = Cue.DeliveryUncertain.phrase()
+                run()
+            }
+            assertEquals(1, call.actions.count { it.value == CallAction.CheckBeforeRepeating("call-1-turn-1") })
+            assertEquals(listOf("set a timer", next).filter { it.isNotEmpty() }, call.backend.received.map { it.text })
+            assertTrue(Cue.DeliveryUncertain !in call.cueNames())
+        }
+    }
+
+    @Test
+    fun `a started job can have an effect before failing or finishing without words`() {
+        for (failed in listOf(false, true)) for (duringSpeech in listOf(false, true)) for (cues in listOf(false, true)) {
+            val call = call(settings = CallSettings(handsFree = true, cues = cues)).apply {
+                burooj.handsFree = true
+                backend.tools["timer"] = "timer"
+                if (failed) backend.fails("otto", afterMs = 2_000)
+                else backend.answers("otto", "", afterMs = 2_000)
+                burooj.says("set a timer", 1_000, 2_000)
+                if (duringSpeech) {
+                    burooj.says("", 4_000, 6_000)
+                    // Even a restart while the outcome waits cannot turn it into a refusal.
+                    at(5_000) { CallEvent.Run(it, RunEvent.BackendRestarted("otto")) }
+                }
+                ticks(untilMs = 40_000)
+                run()
+            }
+            assertEquals(1, call.backend.received.size)
+            val finish = call.events.filterIsInstance<CallEvent.Run>().single { it.event is RunEvent.TurnCompleted }
+            assertTrue(call.backend.toolCalls.single().first < finish.at)
+            val warnings = call.actions.filter { it.value == CallAction.CheckBeforeRepeating("call-1-turn-1") }
+            assertEquals("failed=$failed duringSpeech=$duringSpeech cues=$cues", 1, warnings.size)
+            val warning = warnings.single()
+            assertTrue(!duringSpeech || warning.at >= 6_000)
+            assertEquals(1, call.actions.count { it.value is CallAction.NoAnswer })
+            assertEquals(if (cues) listOf(Cue.HeardYou, Cue.DeliveryUncertain) else emptyList(), call.cueNames())
+            assertTrue(call.speaker.spoken.isEmpty())
+        }
+    }
+
+    @Test
     fun `a refusal during speech stays definite on either side of the start deadline`() {
         for (refusedAt in listOf(21_400L, 23_300L)) {
             val call = handsFreeCall().apply {
