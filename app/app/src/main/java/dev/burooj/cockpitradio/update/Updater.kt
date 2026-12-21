@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -241,7 +243,16 @@ class Updater(
         else -> false
     }
 
-    private suspend fun run(build: AppBuild, mine: Int) {
+    // A cancelled attempt can still be leaving the installer or deleting its files. The next
+    // attempt waits for that cleanup without blocking Cancel or the screen.
+    private val installLock = Mutex()
+
+    private suspend fun run(build: AppBuild, mine: Int) = installLock.withLock {
+        currentCoroutineContext().ensureActive()
+        if (generation.get() == mine) installUpdate(build, mine)
+    }
+
+    private suspend fun installUpdate(build: AppBuild, mine: Int) {
         // Only the job the screen belongs to may change it.
         fun show(s: UpdateState): Boolean = synchronized(stateLock) {
             if (generation.get() != mine) return@synchronized false
@@ -281,15 +292,13 @@ class Updater(
                 }
                 // Cancel may have come in as the call ended: then nothing more is done.
                 currentCoroutineContext().ensureActive()
-                // Serialize with a fast retry, but never hold Cancel's state lock over preference I/O.
+                // Cancel can still win during the read. Never hold the screen lock across preference I/O.
                 val banner = withContext(io) {
-                    synchronized(playProtectHint) {
-                        val next = installing ?: UpdateState.Installing(build, playProtectHint = playProtectHint.available())
-                        if (!show(next)) return@withContext null
-                        if (installing == null && next.playProtectHint) playProtectHint.take()
-                        installing = next
-                        next
-                    }
+                    val next = installing ?: UpdateState.Installing(build, playProtectHint = playProtectHint.available())
+                    if (!show(next)) return@withContext null
+                    if (installing == null && next.playProtectHint) playProtectHint.take()
+                    installing = next
+                    next
                 } ?: return
                 // Cancel can also arrive while the preference is being saved.
                 currentCoroutineContext().ensureActive()

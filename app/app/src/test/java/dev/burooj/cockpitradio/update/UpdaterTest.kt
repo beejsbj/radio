@@ -2,7 +2,9 @@ package dev.burooj.cockpitradio.update
 
 import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.calling.Calls
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -11,6 +13,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -690,6 +693,45 @@ class UpdaterTest {
         advanceUntilIdle()
         assertEquals(3, installer.installed.size)
         assertEquals(UpdateState.Updated(build().versionName), r.updater.state.value)
+    }
+
+    @Test fun aCancelledUpdateCannotDeleteTheNextAttemptsVerifiedDownload() = runTest {
+        val releaseOld = CompletableDeferred<Unit>()
+        val waiting = MutableStateFlow(false)
+        val installer = FakeInstaller()
+        val r = rig(installer = installer)
+        var attempts = 0
+        val source = object : UpdateSource {
+            override suspend fun latestBuild() = build()
+            override suspend fun downloadApk(build: AppBuild, into: File, onProgress: (Long) -> Unit) {
+                into.writeBytes(apkBytes)
+                // Model file I/O returning after Cancel. Its finally still has to clear the cache.
+                if (++attempts == 1) withContext(NonCancellable) { releaseOld.await() }
+            }
+        }
+        val updater = Updater(source, installer, { 10 }, { "0.1.10" }, r.cache, this, r.pending,
+            StandardTestDispatcher(testScheduler), waiting, FirstTimeOnly())
+        fun begin() {
+            updater.check(manual = true)
+            advanceUntilIdle()
+            updater.install()
+            advanceUntilIdle()
+        }
+
+        begin()
+        updater.cancel()
+        waiting.value = true // Keep the retry from opening its file until the older cleanup has run.
+        begin()
+        releaseOld.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(2, attempts)
+        assertTrue(updater.state.value is UpdateState.WaitingForCall)
+        assertTrue(installer.installed.isEmpty())
+        waiting.value = false
+        advanceUntilIdle()
+        assertEquals(UpdateState.Updated(build().versionName), updater.state.value)
+        assertTrue(installer.installed.single().contentEquals(apkBytes))
+        assertTrue(r.leftovers().isEmpty())
     }
 
     @Test fun cancelDuringHintReadLeavesTheExplanationForTheNextInstall() = runTest {
