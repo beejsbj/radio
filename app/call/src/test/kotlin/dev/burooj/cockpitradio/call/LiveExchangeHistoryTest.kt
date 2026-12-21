@@ -389,6 +389,81 @@ class LiveExchangeHistoryTest {
         assertTrue(call.kept.isEmpty())
     }
 
+    @Test fun lossKeepsOnlyThePendingLinesDirectDidNotTakeInOrder() {
+        val words = listOf("Hello there.", "Hello.", "How are you?", "Hello there.", "Good afternoon.")
+        for (deferred in listOf(false, true)) {
+            val call = Call()
+            words.forEachIndexed { index, text -> call.press(text, 1_000L + index * 2_000) }
+            assertEquals(words, call.sent.map { it.text })
+            // The socket already took the third line for a read. Direct can take only the second and fifth.
+            assertTrue(call.sent[2].route.beginRead())
+            if (deferred) call.live(10_100, LiveVoiceEvent.Speaking(true))
+            call.live(10_200, LiveVoiceEvent.Refused(LiveRefusal.Network))
+            if (deferred) {
+                assertTrue(call.kept.isEmpty())
+                call.noWork()
+                call.live(10_300, LiveVoiceEvent.Speaking(false))
+            }
+            for (turn in call.sent) {
+                assertTrue(call.live(10_400, LiveVoiceEvent.Said("Late.", 10_100, turn.clientTurnId)).isEmpty())
+            }
+            call.live(10_500, LiveVoiceEvent.InterruptedBeforeStart)
+            call.live(10_600, LiveVoiceEvent.Refused(LiveRefusal.Network))
+            assertTrue(call.end(11_000).isEmpty())
+            val direct = call.actions.filterIsInstance<CallAction.SendVoiceTurn>()
+            assertEquals(listOf(words[1], words[4]), direct.map { it.text })
+            assertEquals(listOf(0, 2, 3).map { index ->
+                CallAction.KeepLiveExchange(call.sent[index].clientTurnId,
+                    listOf(TranscriptLine(2_000L + index * 2_000, Speaker.Burooj, words[index])), retryEligible = true)
+            }, call.kept)
+            assertTrue(call.actions.none { it is CallAction.StartHandOff })
+        }
+    }
+
+    @Test fun selectingATransferDoesNotMeanDirectSentItPastABusyHandOff() {
+        val call = Call()
+        call.press("Hello.")
+        call.press("Otto, add a pear.", 3_000)
+        call.press("Hello there.", 5_000)
+        call.live(6_100, LiveVoiceEvent.Refused(LiveRefusal.Network))
+        call.event(CallEvent.EndRequested(7_000))
+        assertEquals("Otto, add a pear.", call.actions.filterIsInstance<CallAction.StartHandOff>().single().text)
+        assertTrue(call.actions.none { it is CallAction.SendVoiceTurn })
+        assertEquals(listOf("Hello.", "Hello there."), call.kept.map { it.lines.single().text })
+        assertTrue(call.kept.all { it.retryEligible })
+    }
+
+    @Test fun aReplyDuringDeferredLossConsumesOnlyItsOwnLine() {
+        for (endFirst in listOf(false, true)) {
+            val call = Call()
+            call.press("Hello there.")
+            call.press("Hello there.", 3_000)
+            val first = call.sent.first().clientTurnId
+            call.live(4_100, LiveVoiceEvent.Speaking(true))
+            call.live(4_200, LiveVoiceEvent.Refused(LiveRefusal.Network))
+            call.live(4_300, LiveVoiceEvent.Said("Hi.", 4_100, first))
+            assertTrue(call.live(4_400, LiveVoiceEvent.Said("Late.", 4_100, first)).isEmpty())
+            if (endFirst) call.end(4_500)
+            call.live(4_600, LiveVoiceEvent.Speaking(false))
+            if (!endFirst) assertTrue(call.end().isEmpty())
+            assertEquals(call.sent.map { it.clientTurnId }, call.kept.map { it.exchangeId })
+            assertEquals(listOf(listOf("Hello there.", "Hi."), listOf("Hello there.")),
+                call.kept.map { row -> row.lines.map { it.text } })
+            call.noWork()
+        }
+    }
+
+    @Test fun fallbackDoesNotSaveAnUnconfirmedOfferItsAnswerOrRejectedSpeech() {
+        val call = Call()
+        call.press("Add a pear.")
+        call.press("Yes.", 3_000)
+        call.press("Hello there.", 5_000, OwnVoice.SomeoneElse)
+        call.live(6_100, LiveVoiceEvent.Refused(LiveRefusal.Network))
+        call.end()
+        assertTrue(call.kept.isEmpty())
+        call.noWork()
+    }
+
     @Test fun neitherAHandOffNorItsQueuedLocalReadingGetsAnEndAppend() {
         val call = Call()
         call.press("Otto, add a pear.")

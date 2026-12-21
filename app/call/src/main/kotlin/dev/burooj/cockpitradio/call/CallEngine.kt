@@ -1359,8 +1359,8 @@ class CallEngine(
 
     private fun LiveTurn.callerLine() = TranscriptLine(timing?.turnEndedAt ?: sentAt, Speaker.Burooj, text)
 
-    // Refusal can wait for playback. Only the switch to Direct transfers ownership and clears liveTurns.
-    private fun LiveTurn.eligibleForHistory() = mode == CallMode.Live && admitted && decision == AskVerdict.Talk &&
+    // The original Live admission still governs a pending line while the switch drains the queue.
+    private fun LiveTurn.eligibleForHistory() = admitted && decision == AskVerdict.Talk &&
         !retired && !handedOff && relay == null && route.reading == null
 
     private fun LiveTurn.keepCaller() = CallAction.KeepLiveExchange(id, listOf(callerLine()), retryEligible = eligibleForHistory())
@@ -1398,7 +1398,8 @@ class CallEngine(
             }
         }
         // A result already earned is a reading, not another request to a departed bot.
-        val (unanswered, skipped) = liveTurns.filterNot { it.retired }.partition { turn ->
+        val unanswered = liveTurns.filterNot { it.retired }
+        val selected = unanswered.filterTo(mutableSetOf()) { turn ->
             turn.mayTransfer && (turn.relay != null || availableForLive(turn.bot)) &&
                 (turn.handedOff || turn.relay != null || turn.route.beginTransfer())
         }
@@ -1407,12 +1408,13 @@ class CallEngine(
         question = null
         val actions = mutableListOf<CallAction>(CallAction.SwitchMode(CallMode.Direct))
         actions += cue(Cue.SwitchedToDirect)
-        if (skipped.isNotEmpty()) {
+        if (selected.size < unanswered.size) {
             actions += cue(Cue.RepeatRequest)
         }
         for (turn in unanswered) {
             val relay = turn.relay
             when {
+                turn !in selected -> if (turn.eligibleForHistory() && availableForLive(turn.bot)) actions += turn.keepCaller()
                 // A refusal needs the same pause as a result. A cue during a phone hold is dropped.
                 relay?.warning != null -> lostResults.addLast(LostResult(turn.bot, checkFirst(turn.bot), turn.sentAt, warning = relay.warning))
                 relay?.reply != null -> lostResults.addLast(LostResult(turn.bot, relay.reply.text, turn.sentAt, relay.reply, readingId = turn.id))
@@ -1426,7 +1428,12 @@ class CallEngine(
                     val timing = turn.timing ?: continue
                     val again = JudgeQueue.Line(turn.text, endedAt = timing.turnEndedAt, speechEndedAt = timing.speechEndedAt,
                         spokenFrom = turn.spokenFrom)
-                    actions += dispatch(at, turn.bot, again, transferredLine = turn.line)
+                    val direct = dispatch(at, turn.bot, again, transferredLine = turn.line)
+                    actions += direct
+                    // Winning the race with a Live read only permits dispatch. A busy hand-off, for
+                    // example, can still leave this exact line without a Direct request.
+                    val sent = direct.any { it is CallAction.SendVoiceTurn && it.transferredLine === turn.line }
+                    if (!sent && turn.eligibleForHistory()) actions += turn.keepCaller()
                 }
             }
         }
