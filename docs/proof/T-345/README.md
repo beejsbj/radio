@@ -14,7 +14,7 @@ Each test was red before its fix. Each switch-off removed the fix or the line ag
 | Item | What changed | Test | Switch-off |
 |---|---|---|---|
 | 1. The lock check at answer time | `CardAnswers` takes the answer path out of `CallRuntime`, so it can be tested | `CardAnswersTest` "a yes while the phone is locked is not sent…" | Removing the check made it red |
-| 2. A dark screen is said up front | `LockChanges` samples on periodic and scheduled ticks. The player checks before starting the invitation. `CallEvent.PhoneLocked` can withdraw it before audio starts. A lock observed during playback also limits the answer after unlock. At #46 a locked reading asked nothing. See the current approval rule above | `SpokenApprovalsFollowUpsTimelineTest` "with the screen dark as the card is read…" and "once the screen is on again…"; `CardAnswersTest` "the engine is told of a lock change once…" | Three separate removals all made it red: the check in `SpokenApprovals.quiet` (redone with stderr captured; the first run was inconclusive), the engine ignoring the event, and `LockChanges` |
+| 2. A dark screen is said up front | At #46, `LockChanges` sent `CallEvent.PhoneLocked` on a change at the one-second tick. A locked reading directed the caller to the phone and asked nothing. | `SpokenApprovalsFollowUpsTimelineTest` "with the screen dark as the card is read…" and "once the screen is on again…"; `CardAnswersTest` "the engine is told of a lock change once…" | Three separate removals all made it red: the check in `SpokenApprovals.quiet` (redone with stderr captured; the first run was inconclusive), the engine ignoring the event, and `LockChanges` |
 | 4. A ducked reading counts as unheard | A card's reading is stopped when another app takes the audio with ducking allowed (`Speak.cutIfDucked`). A reply ducks and plays on | `VoiceFrontPrimerTest` "a card's reading ducked under another app is stopped…" and "a reply ducked under another app plays on" | Removing the CAN_DUCK branch made it red |
 | 4. Its bound | A cut reading is read again only after `REREAD_PAUSE_MS` = 4 s, and at most `MAX_REASKS` = 2 times. Then the call says "I'll leave that one on the phone." | "a reading cut short is read again only after a pause"; "a reading cut every time is left on the phone after its re-asks" | Setting the pause to 0 made it red |
 | 6. Text | At #46 the help said a dark screen stopped all spoken answers. #61 added the exception above. The KDoc order in `CallRuntime` was fixed | The diff | — |
@@ -33,6 +33,11 @@ cut. After that the call says "I'll leave that one on the phone." and moves on.
 
 ## Current checks
 
+#89 added a lock check at a scheduled wake and another before the first audio frame.
+If Radio detects a lock before playback, it can replace the invitation. A lock detected during
+playback can rule out approval even if the caller heard “Yes or no?” and has since unlocked.
+These checks came after the #46 switch-offs above.
+
 Use these Gradle task arguments in a managed job. The timeline and runtime check the spoken refusal
 after unlocking. The Feel page explains who can start a call and the cost of a denial.
 
@@ -41,7 +46,9 @@ after unlocking. The Feel page explains who can start a call and the cost of a d
 :app:testDebugUnitTest --tests '*CallRuntimeWiringTest' --tests '*CardAnswersTest' --tests '*FeelWakeTest'
 ```
 
-## Device recipe for #61 (unrun)
+## Device recipe for #61
+
+This is a procedure. Record the exact revision and any unobserved transitions with each run.
 
 This checks Android's lock state and the resulting card actions. It requires an isolated debug harness.
 It does not establish microphone recognition, who spoke, or whether the caller heard the reading.
@@ -68,9 +75,13 @@ It does not establish microphone recognition, who spoke, or whether the caller h
 | Unlocked, then lock before the reading | Approval, no | Invites only no, one `deny` on a1 and "Denied." |
 | Same, one fresh case per word | Approval, stop / cancel / don't | Each can deny and close a1. Zero work stops |
 | Same, with a cut during playback | Stop during the reading | No card answer from the cut |
-| Same, stay locked or unlock after the reading | Approval, yes | "I didn't approve it. The screen was off or locked when I asked. It's on the phone." Zero answers and zero bot turns |
+| Same, stay locked or unlock after the reading | Approval, yes | "I didn't approve it. The screen was off or locked. It's on the phone." Zero answers and zero bot turns |
 | Same lock before reading | Question, No | "Answer it on the phone." Zero card answers |
 | Unlocked, then lock after a full reading | Approval, yes | Refusal at answer time, zero card answers |
+
+Count ordinary bot turns separately. On a call started locked, or after a phone-only question,
+a spoken “no” can reach the bot as a message without answering the card. An approval that invites
+only a denial is different. Radio handles a “yes” to that invitation locally.
 
 A denial closes the card. It cannot be approved again from that card. Check the fake's `answers`,
 `voiceTurns` and `turnStops` and the scripted playback, including the unlocked positive control.

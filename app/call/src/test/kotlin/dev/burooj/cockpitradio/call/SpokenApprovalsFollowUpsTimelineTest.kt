@@ -76,7 +76,7 @@ class SpokenApprovalsFollowUpsTimelineTest {
             assertEquals("unlocked at $unlockAt", emptyList<CallAction>(), call.backend.cardAnswers)
             assertEquals(
                 "unlocked at $unlockAt",
-                listOf(lockedReading, "I didn't approve it. The screen was off or locked when I asked. It's on the phone."),
+                listOf(lockedReading, "I didn't approve it. The screen was off or locked. It's on the phone."),
                 call.spoken(),
             )
             assertTrue("unlocked at $unlockAt: kept from the bot", call.backend.received.isEmpty())

@@ -217,7 +217,8 @@ object FeelPage {
                         "A call started on a locked phone never answers an approval or a question by voice. " +
                         "If the phone locks or the screen goes dark mid-call, you can still say no to an approval. Other card answers need the phone. " +
                         "After the reading, even “stop”, “cancel” or “don’t” can deny it and close the card. " +
-                        "If Radio asked only for a no, use the phone to approve even after unlocking. " +
+                        "If the screen is off or locked as Radio prepares or reads an approval, approve on the phone even after unlocking. " +
+                        "If a call starts locked, a spoken “yes” or “no” can still reach the bot as a message. " +
                         "Without a headset, under the default setting, it does not touch the microphone. " +
                         "Always on does the same all day, with Android's microphone indicator on and a cost in battery. Applies at once.",
                     options = listOf(

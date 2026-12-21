@@ -78,7 +78,7 @@ class CallRuntimeWiringTest {
 
         call.waitFor("Radio explains the refusal") { call.voice.said.size >= 2 }
         assertEquals(
-            "I didn't approve it. The screen was off or locked when I asked. It's on the phone.",
+            "I didn't approve it. The screen was off or locked. It's on the phone.",
             call.voice.said[1].text,
         )
         assertTrue(call.backend.answers.isEmpty() && call.backend.voiceTurns.isEmpty())

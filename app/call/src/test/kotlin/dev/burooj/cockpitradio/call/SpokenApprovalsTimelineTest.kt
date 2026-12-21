@@ -206,6 +206,18 @@ class SpokenApprovalsTimelineTest {
     }
 
     @Test
+    fun `a no after a phone-only approval on a locked start can reach the bot as a turn`() {
+        val call = call(locked = true).apply {
+            ottoAsksApproval()
+            buroojSays("no", pressAt = 10_000)
+            run()
+        }
+
+        assertTrue(call.backend.cardAnswers.isEmpty())
+        assertEquals(listOf("no"), call.backend.received.map { it.text })
+    }
+
+    @Test
     fun `a yes for an approval that closed while the judge decided is not sent`() {
         val call = call().apply {
             ottoAsksApproval()

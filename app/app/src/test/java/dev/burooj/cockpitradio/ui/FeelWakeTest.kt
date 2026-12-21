@@ -102,7 +102,8 @@ class FeelWakeTest {
         ).performScrollTo().assertExists()
         compose.onNodeWithText("If the phone locks or the screen goes dark mid-call, you can still say no to an approval. Other card answers need the phone.", substring = true).assertExists()
         compose.onNodeWithText("After the reading, even “stop”, “cancel” or “don’t” can deny it and close the card.", substring = true).assertExists()
-        compose.onNodeWithText("If Radio asked only for a no, use the phone to approve even after unlocking.", substring = true).assertExists()
+        compose.onNodeWithText("If the screen is off or locked as Radio prepares or reads an approval, approve on the phone even after unlocking.", substring = true).assertExists()
+        compose.onNodeWithText("If a call starts locked, a spoken “yes” or “no” can still reach the bot as a message.", substring = true).assertExists()
         compose.onNodeWithText("Without a headset, under the default setting, it does not touch the microphone.", substring = true)
             .performScrollTo().assertExists()
     }

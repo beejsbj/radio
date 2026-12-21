@@ -364,7 +364,7 @@ class SpokenApprovals internal constructor(
         if (startedLocked) return emptyList()
         return when (val card = a.card) {
             is Approval -> when (answer) {
-                // Read while locked, it asked only for a no: a yes is refused, even if the phone was unlocked since.
+                // A lock before or during this reading rules out a yes, even after unlock.
                 JudgeAnswer.YesOrNo.Yes -> if (a.readLocked) refusedYes(at, a) else send(at, card, CallAction.AnswerApproval(card.bot.id, card.id, approved = true))
                 JudgeAnswer.YesOrNo.No -> send(at, card, CallAction.AnswerApproval(card.bot.id, card.id, approved = false))
                 JudgeAnswer.YesOrNo.Unclear -> askAgain(at, a, "Sorry, was that a yes or a no? ${card.bot.name} wants to ${card.words}.")
@@ -380,10 +380,10 @@ class SpokenApprovals internal constructor(
         }
     }
 
-    /** A yes to an approval read while the phone was locked: nothing is sent, and the card stays on the phone. */
+    /** A lock restricted this reading. A yes sends nothing and the card stays on the phone. */
     private fun refusedYes(at: Long, a: Asking): List<CallAction> {
         asking = null
-        lines.addLast(Line(a.card.bot, "I didn't approve it. The screen was off or locked when I asked. It's on the phone."))
+        lines.addLast(Line(a.card.bot, "I didn't approve it. The screen was off or locked. It's on the phone."))
         return next(at)
     }
 
