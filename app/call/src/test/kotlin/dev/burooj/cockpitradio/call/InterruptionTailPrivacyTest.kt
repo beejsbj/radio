@@ -1,0 +1,125 @@
+package dev.burooj.cockpitradio.call
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** T-367 #13. An interruption can end with a command or with those very words as dictation. */
+class InterruptionTailPrivacyTest {
+    private val first = "Otto, read the weekly forecast"
+    private val tail = "what about Friday, send now"
+    private val room = "check the blue timetable"
+    private val fresh = "Otto, $room"
+
+    private fun call(
+        words: String = tail,
+        next: String? = room,
+        hit: Long? = null,
+        delay: Long = 1_500,
+        pause: TurnModelSays = TurnModelSays.Incomplete,
+        other: Boolean = false,
+        echo: Boolean = false,
+        cues: Boolean = true,
+        opening: String = "Otto, stop, ",
+    ) = CallTimeline(CallEngine("stop-tail")).apply {
+        val otto = CallBot("otto", "Otto", voice = "synthetic")
+        judge = FallbackJudge(null)
+        judgeLatencyMs = 100
+        judgeLatencyFor = { if (it is JudgeQuestion.Interruption) delay else null }
+        burooj.handsFree = true
+        burooj.checksVoice = true
+        val settings = CallSettings(handsFree = true, cues = cues, withoutJudge = WithoutJudge.NameOnly)
+        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings,
+            roster = listOf(otto), ownVoice = true, startedLocked = true, protectDirect = true) }
+        ticks(untilMs = 25_000)
+        val reply = "Monday should be calm with a few light showers. Tuesday and Wednesday will be warmer, " +
+            "with a light breeze in the evening and clear skies overnight."
+        backend.answers("otto", if (echo) "The button says Send now. $reply" else reply)
+        backend.tools["blue timetable"] = "lookup"
+        burooj.says(first, 1_000, 2_000)
+        burooj.says("$opening$words", 6_000, 7_200, pause)
+        if (hit != null) at(hit) { CallEvent.KeywordHit(it, Keyword.SendNow) }
+        if (next != null) {
+            if (other) burooj.someoneElseSays(next, 8_200, 10_000)
+            else burooj.says(next, 8_200, 10_000)
+        }
+    }
+
+    private fun CallTimeline.checkPrivate(cues: Boolean = true) {
+        burooj.says("Otto", 14_500, 15_100)
+        at(16_500) { CallEvent.Connectivity(it, online = false) }
+        at(17_000) { CallEvent.Connectivity(it, online = true) }
+        burooj.says(fresh, 19_000, 20_000)
+        at(23_000) { CallEvent.EndRequested(it) }
+        run(untilMs = 18_000)
+        assertEquals(6_000L to true, speaker.volume.first())
+        assertEquals(1, speaker.stoppedAt.size)
+        assertTrue("An aside ran the lookup", backend.toolCalls.isEmpty())
+        assertEquals(listOf(first), backend.received.map { it.text })
+        assertEquals(listOf(first), actions.mapNotNull { (it.value as? CallAction.AppendTranscript)?.line }
+            .filter { it.speaker == Speaker.Burooj }.map { it.text })
+        assertTrue(actions.none { room in it.value.toString() })
+        assertEquals(if (cues) 1 else 0, actions.count { it.value == CallAction.PlayCue(Cue.RepeatRequest) })
+        run(untilMs = 25_000)
+        assertEquals(listOf(first, fresh), backend.received.map { it.text })
+        assertEquals(listOf("lookup" to fresh), backend.toolCalls.map { it.second to it.third })
+        assertTrue(backend.stopped.isEmpty() && backend.cardAnswers.isEmpty())
+    }
+
+    @Test fun missingHitCannotExtendTheNameToAnAside() = call().checkPrivate()
+
+    @Test fun namedInterruptionWithoutStopCannotLendItsNameToAnAside() =
+        call(opening = "Otto, ").checkPrivate()
+
+    @Test fun namedInterruptionKeepsQuotedWordsAndTheirBoundary() {
+        val literal = "read the label “send now”."
+        call(opening = "Otto, ", words = literal, hit = 7_650, delay = 3_500).checkPrivate()
+        val single = call(opening = "Otto, ", words = literal, next = null, hit = 7_950, delay = 100)
+            .run(untilMs = 15_000)
+        assertEquals(listOf(first, "Otto, $literal"), single.backend.received.map { it.text })
+        assertTrue(single.backend.received.last().at >= 10_200)
+    }
+
+    @Test fun namedInterruptionStillAcceptsAContinuationButNotAQuotedAddress() {
+        val request = call(opening = "Otto, ", words = "what about Friday", next = "and Saturday")
+            .run(untilMs = 15_000)
+        assertEquals(listOf(first, "Otto, what about Friday and Saturday"), request.backend.received.map { it.text })
+        val quote = call(opening = "", words = "He said “Otto, send now”.", next = null).run(untilMs = 15_000)
+        assertEquals(listOf(first), quote.backend.received.map { it.text })
+    }
+
+    @Test fun aHitOverPlaybackDoesNotResolveWhoSaidTheCommand() = call(hit = 7_950).checkPrivate()
+
+    @Test fun botEchoAndALateVerdictCannotReleaseEitherFragment() =
+        call(hit = 7_650, delay = 3_500, echo = true).checkPrivate()
+
+    @Test fun aHitJustAfterTheCutWhileNewSpeechIsStartingCannotEraseTheBoundary() =
+        call(hit = 8_300, delay = 100, cues = false).checkPrivate(cues = false)
+
+    @Test fun aSingleLiteralInstructionKeepsItsLastWordsAndItsNormalPause() {
+        val literal = "tell Otto not to send now"
+        for (delay in listOf(100L, 1_500L)) {
+            val call = call(words = literal, next = null, hit = 7_950, delay = delay).run(untilMs = 15_000)
+            assertEquals(listOf(first, literal), call.backend.received.map { it.text })
+            assertTrue(call.backend.received.last().at >= 10_200)
+        }
+    }
+
+    @Test fun aCompletedBoundaryOrAnotherSpeakerLeavesTheOlderWordsAlone() {
+        for (call in listOf(call(pause = TurnModelSays.Complete), call(other = true))) {
+            call.run(untilMs = 15_000)
+            assertEquals(listOf(first, tail), call.backend.received.map { it.text })
+            assertTrue(call.backend.toolCalls.isEmpty() && call.transcript.none { room in it.text })
+            assertTrue(call.actions.none { it.value == CallAction.PlayCue(Cue.RepeatRequest) })
+        }
+    }
+
+    @Test fun ordinaryContinuationsAndStandaloneCommandsStillWork() {
+        val question = "what about Friday"
+        for (next in listOf("and Saturday", "send now")) {
+            val call = call(words = question, next = next).run(untilMs = 15_000)
+            val request = if (next == "send now") question else "$question $next"
+            assertEquals(listOf(first, request), call.backend.received.map { it.text })
+        }
+    }
+}

@@ -270,6 +270,8 @@ class CallEngine(
     private val takenBack = mutableMapOf<String, CallBot>()
     /** Lines held back with no authority, waiting for a bot's name (T-312). */
     private val asides = AsideGuard()
+    // After an ambiguous interruption, keep only the normal claim deadline, never the words.
+    private var repeatStopUntil = Long.MIN_VALUE
     /** Why a line has no verdict, when none came in time: the judge is off if the call knows it, else it failed
      *  (#48 round 3, Codex P2), so a known [WithoutJudge] policy holds at the end of the call as well. */
     private val noVerdict: Fallback get() = if (judgeOff) Fallback.NoJudge else Fallback.Failed
@@ -1198,6 +1200,12 @@ class CallEngine(
 
     private fun apply(at: Long, step: HandsFreeTurns.Step, interrupted: CallEvent.SpeechSegment? = null): List<CallAction> {
         val actions = mutableListOf<CallAction>()
+        if (step.repeatRequest) {
+            turnFrom = null
+            if (lastStretch?.endedAt == step.speechEndedAt) lastStretch = null
+            repeatStopUntil = at + AsideGuard.CLAIM_MS
+            return repeatRecipient()
+        }
         step.tickAt?.let { actions += CallAction.ScheduleTick(it) }
         step.turn?.let { actions += sendTurn(at, it, step.speechEndedAt, quiet = step.quiet, spokenFrom = turnFrom ?: interrupted?.startedAt,
             addressingText = step.addressingText ?: CorrectionRules.afterMarker(step.correctionMarker, it), correctionMarker = step.correctionMarker, joinedNegation = step.joinedNegation,
@@ -1961,6 +1969,10 @@ class CallEngine(
         turnFrom = null
         val to = bot ?: return emptyList()
         if (text.isEmpty()) return emptyList()
+        if (at <= repeatStopUntil && mode == CallMode.Direct && guarded) {
+            if (AsideGuard.bareName(text, botsFor(to)) != null) return emptyList()
+            repeatStopUntil = Long.MIN_VALUE
+        }
         // Only a finished turn reaches here. An unfinished hands-free stretch can still acquire words.
         if (correctionMarker != null && CorrectionRules.stopsPlaybackOnly(text, botNames())) return emptyList()
         if (mode == CallMode.Direct && CorrectionRules.incompleteChange(text, botNames())) return emptyList()
@@ -2459,8 +2471,11 @@ class CallEngine(
         // Keep the owner even without a voice print. Removing the stop phrase must not
         // turn a correction for another bot into a stop of the bot reading this reply.
         val name = InterruptionRules.namedBeforeStop(stretch.transcript, names)
+        // A verified address cuts a reply even without a stop phrase. Its name belongs to this request only.
+        val protectTail = protectDirect && verified(stretch) &&
+            (saidStop || bot?.let { callsByName(stretch.transcript, it) } == true)
         // The marker selects a job. It must not hide a following address ("no wait, Otto, ...").
-        val prefix = HandsFreeTurns.StopPrefix(name, marker.takeUnless { nameOnly })
+        val prefix = HandsFreeTurns.StopPrefix(name, marker.takeUnless { nameOnly }, protectedStop = protectTail)
         return actions + apply(at, handsFree.interruptionDecided(at, stretch, words, prefix), stretch)
     }
 

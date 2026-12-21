@@ -60,11 +60,15 @@ internal class HandsFreeTurns(
         val addressingText: String? = null,
         val correctionMarker: String? = null,
         val joinedNegation: Boolean = false,
+        val repeatRequest: Boolean = false,
     )
 
     /** Parts of an interruption used for addressing and job selection, never local commands. */
-    data class StopPrefix(val botName: String?, val correctionMarker: String?)
-    private data class Words(val text: String, val prefix: StopPrefix?, val end: Long)
+    data class StopPrefix(val botName: String?, val correctionMarker: String?, val protectedStop: Boolean = false)
+    private data class Words(
+        val text: String, val prefix: StopPrefix?, val end: Long,
+        val uncertainSend: Boolean = false,
+    )
 
     // A bare “no wait” has no words to send. Only the very next verified stretch can complete it.
     private var split: Pair<Long, StopPrefix>? = null
@@ -289,7 +293,12 @@ internal class HandsFreeTurns(
         val text = event.transcript.trim()
         val alone = phraseAlone(text)
         val trailing = trailingPhrase(text)
-        val spottedHere = spotted
+        // A hit during or just after playback cannot distinguish a command from the caller's
+        // literal words. Keep the entire stop tail and its boundary through a delayed verdict.
+        // Closing quotes can appear in dictation. Ignore them for this boundary only, never for acting on a command.
+        val uncertainSend = prefix?.protectedStop == true && alone == null &&
+            TRAILING_SEND_NOW.containsMatchIn(text.trimEnd { it.isWhitespace() || it in ",.;:!?\"'”’»›」』＂＇" })
+        val spottedHere = spotted.takeUnless { uncertainSend && it == Keyword.SendNow }
         spotted = null
         // A stretch with speech has ended since the last one's phrase began waiting for the
         // spotter: that phrase stays Burooj's words, and a hit from now on is for this stretch.
@@ -309,7 +318,7 @@ internal class HandsFreeTurns(
                 act(trailing)
             }
             trailing != null -> {
-                heard += Words(text, prefix, event.endedAt)
+                heard += Words(text, prefix, event.endedAt, uncertainSend = uncertainSend)
                 heardEndedAt = event.endedAt
                 unconfirmed = trailing
                 unconfirmedIndex = heard.lastIndex
@@ -317,7 +326,7 @@ internal class HandsFreeTurns(
                 unconfirmedStretchStartedAt = event.startedAt
             }
             text.isNotEmpty() -> {
-                heard += Words(text, prefix, event.endedAt)
+                heard += Words(text, prefix, event.endedAt, uncertainSend = uncertainSend)
                 heardEndedAt = event.endedAt
             }
         }
@@ -368,12 +377,14 @@ internal class HandsFreeTurns(
         if (keyword != Keyword.SendNow && keyword != Keyword.HoldOn) return Step()
         // A phrase that has waited out its time is expired first, as a tick at this very moment would:
         // the hit and the tick can arrive in either order, and the turn must come out the same.
-        if (unconfirmed != null && at - unconfirmedSince >= KEYWORD_WAIT_MS) decide(at).takeIf { it.turn != null }?.let { return it }
+        if (unconfirmed != null && at - unconfirmedSince >= KEYWORD_WAIT_MS) decide(at).takeIf { it.turn != null || it.repeatRequest }?.let { return it }
         // First, which stretch the hit belongs to, by when it came; only then what it matches.
         when {
             // Said in the stretch Burooj is saying: it counts once that stretch's transcript is in,
             // whether that comes before or after this hit.
             speaking && at - stretchStartedAt >= MIN_PHRASE_MS -> spotted = keyword
+            // A late hit cannot clip a quoted instruction or erase the boundary before a possible aside.
+            keyword == Keyword.SendNow && heard.lastOrNull()?.uncertainSend == true -> return Step()
             // The phrase the last stretch's transcript ended with: confirmed.
             // (Up to the same limit as [decide]'s, so a hit at the very end of the wait is not confirmed
             // or missed according to whether it or the tick is handled first.)
@@ -532,6 +543,13 @@ internal class HandsFreeTurns(
     }
 
     private fun finish(): Step {
+        // A completed pause already split the turns. If later words actually joined this one,
+        // neither stretch can lend the other its address. Retain no claimable text.
+        if (heard.dropLast(1).any { it.uncertainSend }) {
+            val end = heardEndedAt
+            clearTurn()
+            return Step(speechEndedAt = end, repeatRequest = true)
+        }
         val text = pending()
         val marker = heard.firstOrNull()?.prefix?.correctionMarker
         val joinedNegation = heard.size > 1 && heard.first().end in completePauses &&
