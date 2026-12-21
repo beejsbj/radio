@@ -461,11 +461,7 @@ class SpokenApprovals internal constructor(
         // A held card cannot bury a correction report. Keep earlier notices in order.
         val reportDue = lines.any { it.report != null }
         val line = lines.firstOrNull { it.cardId == null || (!reportDue && identified(it.bot.id, it.cardId)) } ?: return again
-        if (line.cardId != null && hold.holds(at)) {
-            if (holdTickFor == hold.until) return again
-            holdTickFor = hold.until
-            return again + CallAction.ScheduleTick(hold.until)
-        }
+        if (line.cardId != null && hold.holds(at)) return again
         lines.remove(line)
         val reading = line.reading?.takeIf { it === asking }
         val noOnly = reading?.noOnly?.takeIf { lockedNow }
@@ -567,17 +563,16 @@ class SpokenApprovals internal constructor(
      * Burooj stopped [utteranceId] by speaking over it (T-217, PR #42 round 3). If it was the card's reading, the card
      * is left on the phone: not read again, and nothing he says next answers it. Its run still waits on it there.
      */
-    internal fun stopped(at: Long, utteranceId: String, stretchFrom: Long): List<CallAction> {
+    internal fun stopped(at: Long, utteranceId: String, stretchFrom: Long) {
         val a = asking?.takeIf { it.readId == utteranceId }
         if (a != null) {
             stopAsking(a, at)
             stoppedCard = Stopped(a.card, stretchFrom)
         } else if (utteranceId != cardLine) {
             // A reply was cut. A card behind it may still be waiting or already queued as a line (T-361).
-            if (waiting.isEmpty() && lines.none { it.cardId != null }) return emptyList()
+            if (waiting.isEmpty() && lines.none { it.cardId != null }) return
         }
         hold.stopped(at)
-        return listOf(CallAction.ScheduleTick(hold.until))
     }
 
     /**
@@ -591,9 +586,7 @@ class SpokenApprovals internal constructor(
     /** Cards waiting aren't read while it holds: [STOP_HOLD_MS] after a stop, and after each turn of his since, at most
      *  [StopHold.CAP_MS] from the stop. A reading already queued waits too (T-355). */
     private val hold = StopHold()
-
-    /** The hold's end the call has been asked to wake for. */
-    private var holdTickFor: Long? = null
+    internal fun nextStopWake(at: Long) = hold.nextWake(at)
 
     // These fixed stop notices invite no yes/no. A result quoted by a correction report
     // can contain a question, so it must still invalidate an older card.

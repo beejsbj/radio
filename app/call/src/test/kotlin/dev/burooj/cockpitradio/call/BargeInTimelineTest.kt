@@ -773,4 +773,65 @@ class BargeInTimelineTest {
         val next = call.heldReplyAt()
         assertTrue("began at $next; Talk was down until 75000", next in 75_000L..78_000L)
     }
+
+    // Same minute cap as B1, with only the wakes the engine asks for. The last
+    // completed turn renews the hold to 63.75 s, short of the 67.25 s cap.
+    private fun noPollCapCall(card: Boolean = false, protectDirect: Boolean = true) =
+        CallTimeline(CallEngine("cap-wake")).apply {
+            judge = FallbackJudge(chain = null)
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            val settings = CallSettings(handsFree = true, gateQuietMs = 10_000, cues = false)
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster,
+                ownVoice = true, startedLocked = true, protectDirect = protectDirect) }
+            backend.answers("otto", long)
+            burooj.says("Otto, what's the weather this week", 1_000, 2_500)
+            if (card) {
+                at(5_500) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "a_1", "start a timer")) }
+            } else {
+                backend.answers("otto", "And tomorrow stays mild and dry.")
+                burooj.says("Otto, what about tomorrow", 3_100, 3_600)
+            }
+            burooj.says("stop", 6_000, 6_300)
+            for (from in 12_000L..52_000L step 8_000L)
+                burooj.says("Otto, what's on my list", from, from + 1_200)
+        }
+
+    @Test fun capWakeReleasesHeldReplyOnceDuringAnUnfinishedTurn() {
+        val call = noPollCapCall()
+        call.burooj.says("Otto, what about the rest of the week", 60_000, 80_000)
+        call.run(untilMs = 65_000)
+        val cap = call.speaker.stoppedAt.single() + StopHold.CAP_MS
+        assertTrue(call.events.any { it is CallEvent.Tick && it.at == 63_750L })
+        assertEquals(listOf(long), call.speaker.spoken.map { it.text })
+
+        call.run(untilMs = 85_000)
+        assertEquals("the held reply starts once at the cap, before the caller finishes",
+            listOf(cap + call.speaker.firstAudioMs),
+            call.speaker.spoken.filter { it.text.startsWith("And tomorrow") }.map { it.at })
+        assertTrue(call.events.any { it is CallEvent.Tick && it.at == cap })
+    }
+
+    @Test fun capWakeLeavesCardUntilQuiet() {
+        val call = noPollCapCall(card = true)
+        // Move the deadline all the way to the cap so the card faces a real wake.
+        call.burooj.says("Otto, what about Friday", 58_000, 59_200)
+        call.burooj.says("Otto, what about the rest of the week", 60_000, 80_000)
+        call.run(untilMs = 85_000)
+        val cap = call.speaker.stoppedAt.single() + StopHold.CAP_MS
+        assertTrue(call.events.any { it is CallEvent.Tick && it.at == cap })
+        assertTrue(call.cardSpeechAt("Approve it on the phone.") >= 80_000L)
+        assertTrue(call.backend.cardAnswers.isEmpty())
+    }
+
+    @Test fun capWakeRespectsHeldTalk() {
+        // Protected Direct keeps hands-free on. Use a call that can switch to Talk.
+        val call = noPollCapCall(protectDirect = false)
+        call.burooj.says("Otto, what about Friday", 58_000, 59_200)
+        call.talkDown(atMs = 61_000, pressMs = 62_000, releaseMs = 75_000)
+        call.run(untilMs = 80_000)
+        val cap = call.speaker.stoppedAt.single() + StopHold.CAP_MS
+        assertTrue(call.events.any { it is CallEvent.Tick && it.at == cap })
+        assertEquals(75_000L + call.burooj.sttMs + call.speaker.firstAudioMs, call.heldReplyAt())
+    }
 }

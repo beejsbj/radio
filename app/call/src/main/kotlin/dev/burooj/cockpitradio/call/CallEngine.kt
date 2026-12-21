@@ -1068,7 +1068,14 @@ class CallEngine(
         // Drain after processing the event so a deletion or new run evidence takes effect first.
         val waiting = handOffCount > 0 && (readyReplies.isNotEmpty() || lostResults.isNotEmpty())
         val released = if (!ended && waiting && !holdHandOff()) nextReply(event.at) else emptyList()
-        return actions + withdrawn + released + whenQuiet(event.at)
+        val result = actions + withdrawn + released + whenQuiet(event.at)
+        if (ended) return result
+        // A finished turn can renew either hold, even before a waiting card
+        // has a line to read. One tick wakes both if their deadlines match.
+        val reply = replyHold.nextWake(event.at, turnUnderWaySince())
+        val card = cards.nextStopWake(event.at)
+        if (reply == null && card == null) return result
+        return result + listOfNotNull(reply, card).distinct().map { CallAction.ScheduleTick(it) }
     }
 
     /**
@@ -1930,11 +1937,10 @@ class CallEngine(
                 // untargeted Live stop when the reply at this moment cannot be identified.
                 waits.replyAt(event.at, "otto")?.let { actions += CallAction.StopPlayback(it) }
             } else actions += CallAction.StopPlayback()
-            if (utterance != null) actions += cards.stopped(event.at, utterance, event.startedAt)
+            if (utterance != null) cards.stopped(event.at, utterance, event.startedAt)
         }
         if (mode == CallMode.Direct) lastComplaintStartedAt = event.startedAt
         replyHold.stopped(event.at)
-        actions += CallAction.ScheduleTick(replyHold.until)
         actions += markFeltOff(event.at, spotted = false, interruption = true)
         // A later bare name cannot claim an earlier aside. Give the judge time to
         // place a separate request, though: yielding the floor doesn't cancel it.
@@ -2468,9 +2474,8 @@ class CallEngine(
             playing = null
             actions += CallAction.StopPlayback()
             replyHold.stopped(at)
-            actions += CallAction.ScheduleTick(replyHold.until)
             // A card's reading he stopped is left on the phone, not read again (round 3).
-            actions += decided.utterance?.let { cards.stopped(at, it, decided.stretch.startedAt) }.orEmpty()
+            decided.utterance?.let { cards.stopped(at, it, decided.stretch.startedAt) }
         }
         // A verified name alone can interrupt playback and claim a hold. Only an actual stop
         // phrase retires the holds, including ones whose verdict is still outstanding.
@@ -3362,9 +3367,9 @@ class CallEngine(
     }
 
     /** A new hand-off outcome always joins the queue, even if it can play in this same event. */
-    private fun queueReply(at: Long, client: String): List<CallAction> {
+    private fun queueReply(client: String): List<CallAction> {
         if (client !in readyReplies) readyReplies.addLast(client)
-        return if (heldBack(at, client)) listOf(CallAction.ScheduleTick(replyHold.releaseAt(at))) else emptyList()
+        return emptyList()
     }
 
     // Another start or finish can dispute the binding while the words
@@ -3390,7 +3395,7 @@ class CallEngine(
         if (playing != null || talking() || heldBack(at, client) ||
             awaitingAdmission(client) || reportPending(client) || (turn.handOff && !turn.parked)) {
             turn.parked = true
-            return queueReply(at, client)
+            return queueReply(client)
         }
         // The phone reads a hand-off's result only once its run has finished (T-226).
         if (turn.handOff && mode == CallMode.Live) {
@@ -3538,7 +3543,7 @@ class CallEngine(
         }
         if (turn.warned) return emptyList()
         // Leave the run open to evidence while its warning waits behind the card or Talk.
-        return queueReply(at, client)
+        return queueReply(client)
     }
 
     private fun checkFirst(to: CallBot) =
@@ -3562,7 +3567,7 @@ class CallEngine(
         if (held != null) {
             held.missingResult = result
             held.parked = true
-            return queueReply(at, client)
+            return queueReply(client)
         }
         val warned = sentTurns[client]?.warned == true
         val holdCue = heldBack(at, client)
