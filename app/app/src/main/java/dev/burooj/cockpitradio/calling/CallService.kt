@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
+import android.widget.Toast
 import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.CancellationException
 import androidx.core.content.ContextCompat
@@ -177,15 +178,19 @@ class CallService : Service() {
     override fun onDestroy() {
         callOver()
         scope.cancel()
-        setStarting(false)
+        clearStarting()
         Calls.current.value?.end()
         super.onDestroy()
     }
 
-    /** A start that is still looking up its voice is a call to everything that waits for calls (the update hold, T-247). */
-    private fun setStarting(on: Boolean) {
-        starting = on
-        if (on) Calls.startAccepted() else Calls.startAbandoned()
+    private fun clearStarting() {
+        starting = false
+        Calls.startAbandoned()
+    }
+
+    private fun refuseDuringUpdate(message: String = "Radio is updating. Try calling again when it finishes.") {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        stopNow()
     }
 
     private fun stopNow() {
@@ -195,7 +200,7 @@ class CallService : Service() {
         callOver()
         follow?.end { }
         follow = null
-        setStarting(false)
+        clearStarting()
         startingName = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -223,7 +228,8 @@ class CallService : Service() {
         }
         goForeground(botName)
         if (starting) return
-        setStarting(true)
+        if (!Calls.startAccepted()) return refuseDuringUpdate()
+        starting = true
         startingName = botName
         // A call to Android from the moment it starts, before the voice lookup (T-273).
         callAsACall()
@@ -238,6 +244,19 @@ class CallService : Service() {
         val backend = HermesBackend(BuildConfig.BACKEND_URL, deviceKey = vault::key)
         startJob = scope.launch {
             try {
+                // A cancelled wait or a process restart can outlive the in-memory hold. Check Android
+                // off the main thread before beginning a call. An uncommitted copy can still yield to us.
+                val replacing = withContext(Dispatchers.IO) {
+                    try {
+                        packageManager.packageInstaller.mySessions.any { it.isSealed && it.appPackageName == packageName }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null // Android couldn't tell us whether it is safe to start a call.
+                    }
+                }
+                if (replacing == null) return@launch refuseDuringUpdate("Radio couldn't check whether it's updating. Try calling again.")
+                if (replacing) return@launch refuseDuringUpdate()
                 // Burooj's voice print is a file: read off the main thread (PR #45 round 2, Hydrogen 7).
                 val (pairing, print) = withContext(Dispatchers.IO) {
                     vault.pairingId() to OwnVoiceStore.of(applicationContext).usable()
@@ -337,7 +356,7 @@ class CallService : Service() {
             getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, built)
         }
         follow = follower
-        setStarting(false)
+        clearStarting()
         startingName = null
         // Close the startup race with prepare(). The runtime replays the hold after CallStarted.
         if (held) runtime.holdBegan()
@@ -587,8 +606,26 @@ object Calls {
     /** [active], read now. */
     val isActive: Boolean get() = _current.value != null || _starting.value
 
-    internal fun startAccepted() {
+    // The updater and every call entry point make their final decision under the same lock.
+    // Only the decision is locked, never Android's install or a call. Count each attempt so an
+    // old installer unwinding after Cancel cannot clear the hold belonging to a retry.
+    private var installs = 0
+
+    @Synchronized internal fun reserveInstall(): Boolean {
+        if (isActive) return false
+        installs++
+        return true
+    }
+
+    @Synchronized internal fun releaseInstall() {
+        check(installs > 0) { "No install to release" }
+        installs--
+    }
+
+    @Synchronized internal fun startAccepted(): Boolean {
+        if (installs > 0) return false
         _starting.value = true
+        return true
     }
 
     internal fun startAbandoned() {
@@ -598,7 +635,7 @@ object Calls {
     private val _lastEnded = MutableStateFlow<EndedCall?>(null)
     val lastEnded: StateFlow<EndedCall?> = _lastEnded.asStateFlow()
 
-    internal fun started(runtime: CallRuntime) {
+    @Synchronized internal fun started(runtime: CallRuntime) {
         _lastEnded.value = null
         _current.value = runtime
         _starting.value = false

@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.update
 
 import dev.burooj.cockpitradio.backend.BackendException
+import dev.burooj.cockpitradio.calling.Calls
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -274,11 +275,21 @@ class Updater(
                 currentCoroutineContext().ensureActive()
                 show(UpdateState.Installing(build, playProtectHint = hint))
                 pending.remember(build.versionCode, build.versionName)
-                val refused = installer.install(
-                    apk, build.sha256,
-                    onNeedsConfirmation = { show(UpdateState.Installing(build, needsConfirmation = true, playProtectHint = hint)) },
-                    mayCommit = { !callActive.first() },
-                )
+                var reserved = false
+                val refused = try {
+                    installer.install(
+                        apk, build.sha256,
+                        onNeedsConfirmation = { show(UpdateState.Installing(build, needsConfirmation = true, playProtectHint = hint)) },
+                        mayCommit = {
+                            // A call can still start while we copy. At commit, either it has already
+                            // won or new starts must wait until Android finishes with this session.
+                            if (!reserved && !callActive.first()) reserved = Calls.reserveInstall()
+                            reserved
+                        },
+                    )
+                } finally {
+                    if (reserved) Calls.releaseInstall()
+                }
                 if (refused is UpdateFailure.CallStarted) {
                     pending.forget()
                     continue
