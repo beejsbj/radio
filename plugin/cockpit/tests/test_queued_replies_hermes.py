@@ -44,8 +44,11 @@ def test_direct_queued_final_uses_the_terminal_ledger_owner_only_for_the_outer_s
                allow_gateway_control=False)
         turn.release.set()
         await _wait(lambda: live.turns_by_bot["otto"] is not turn, "the follow-up did not start")
+        # Wait on the owner itself. The first delivery can still be importing gateway modules.
+        owner, = live._session_tasks.values()
         live.turns_by_bot["otto"].release.set()
-        await _wait(lambda: _completed(events) == 2, "the outer hook did not finish")
+        await asyncio.wait_for(owner, timeout=30)
+        assert _completed(events) == 2 and not live._active_sessions
 
     run(go())
     assert anchors == [redirect or "a1"]
@@ -130,8 +133,10 @@ def test_queued_final_cannot_lend_its_attribution_or_verify_a_hand_off(live, cas
 
 
 @pytest.mark.parametrize("count, interrupted, stream",
-                         [(2, False, False), (2, True, False), (3, False, False), (2, False, True), (2, True, True)],
-                         ids=["two", "interrupted-opener", "three", "stream-finished", "stream-interrupted"])
+                         [(2, False, False), (2, True, False), (3, False, False), (2, False, True), (2, True, True),
+                          (2, False, "fresh"), (2, False, "unchanged")],
+                         ids=["two", "interrupted-opener", "three", "stream-finished", "stream-interrupted",
+                              "late-stop-fresh", "late-stop-unchanged"])
 def test_queued_final_gateway_selects_the_last_direct_turn(live, monkeypatch, count, interrupted, stream):
     """Use the installed gateway's recursive hand-off and outer handler without constructing an agent."""
     import socket
@@ -170,7 +175,10 @@ def test_queued_final_gateway_selects_the_last_direct_turn(live, monkeypatch, co
     async def inbound(*, event, **kwargs):
         return event.text
 
+    delivered = []
+
     async def earlier(text, *, event_message_id, text_already_delivered, **kwargs):
+        delivered.append(text_already_delivered)
         if text_already_delivered:
             return True
         return (await live.send("otto", text, reply_to=event_message_id)).success
@@ -192,9 +200,20 @@ def test_queued_final_gateway_selects_the_last_direct_turn(live, monkeypatch, co
 
         live.hub.add_listener(on_delta)
         try:
-            consumer.on_delta(prefix)
-            await visible.wait()
-            assert not any(e["type"] == "message.completed" for e in events)
+            if stream in ("fresh", "unchanged"):
+                # The worker already finished. The stream's final can be the first frame
+                # or exactly match the last preview. No fallback send will replace it.
+                consumer.on_delta(answers[0])
+                if stream == "unchanged":
+                    await visible.wait()
+                    assert not any(e["type"] == "message.completed" for e in events)
+                consumer.finish()
+                await task
+                assert consumer.final_response_sent and consumer.delivered_final_matches(answers[0])
+            else:
+                consumer.on_delta(prefix)
+                await visible.wait()
+                assert not any(e["type"] == "message.completed" for e in events)
             return await queue(turn, 0, consumer, task)
         finally:
             if not task.done():
@@ -227,7 +246,11 @@ def test_queued_final_gateway_selects_the_last_direct_turn(live, monkeypatch, co
                 log_context="fixture", log=lambda: None)
             assert signals == [words] and seen.is_set()
             result.update(interrupted=seen.is_set(), final_response="")
-        if consumer:
+        if stream in ("fresh", "unchanged"):
+            assert not result["interrupted"]
+            assert (await live.stop_turn("otto", live._turn_ids["otto"]))["result"] == "stopping"
+            assert live.has_pending_interrupt(turn["session_key"])
+        elif consumer:
             if not interrupted:
                 consumer.on_delta(" Friday.")
             consumer.finish()
@@ -331,7 +354,8 @@ def test_queued_final_gateway_selects_the_last_direct_turn(live, monkeypatch, co
             # Even unconfirmed v0 success can play a non-empty completed Direct reply.
             assert not (ends[0]["outcome"] == "success" and first and first[-1].strip()), "playable interrupted preview"
         else:
-            assert ends[0]["outcome"] == "success" and first and first[-1] == answers[0]
+            assert delivered == [True]
+            assert ends[0]["outcome"] == "success" and first == [answers[0]]
         return
     expected = []
     for i, turn in enumerate(ids):
@@ -344,6 +368,30 @@ def test_queued_final_gateway_selects_the_last_direct_turn(live, monkeypatch, co
     ends = [e["data"] for e in events if e["type"] == "turn.completed"]
     assert [r["outcome_confirmed"] for r in ends] == [False] * (count - 1) + [True]
     assert all(r["outcome"] == "success" and "verified_result_seq" not in r for r in ends)
+
+
+def test_identical_final_edit_is_idempotent_but_a_changed_or_reopened_answer_still_closes(live):
+    from gateway.platforms.event import ProcessingOutcome
+
+    events = _record(live)
+
+    async def go():
+        incoming = []
+
+        async def capture(event):
+            event._gateway_accepted = True
+            incoming.append(event)
+
+        live.handle_message = capture
+        await live.send_text("otto", "Check the route", "a", kind="voice_turn")
+        await live.on_processing_start(incoming[0])
+        mid = (await live.send("otto", "Checking", reply_to="a")).message_id
+        for text, final in [("One", True), ("One", True), ("Two", True), ("More", False), ("Two", True)]:
+            assert (await live.edit_message("otto", mid, text, finalize=final)).success
+        await live.on_processing_complete(incoming[0], ProcessingOutcome.SUCCESS)
+
+    run(go())
+    assert [e["data"]["text"] for e in events if e["type"] == "message.completed"] == ["One", "Two", "Two"]
 
 
 @pytest.mark.parametrize("case,expected", [
@@ -420,5 +468,16 @@ def test_only_the_interrupted_open_direct_preview_stays_incomplete(live, case, e
     rows = [e for e in events if e["type"] == "message.completed" and e["data"]["turn_id"] is not None]
     assert [(r["data"]["turn_id"], r["data"]["text"]) for r in rows] == (
         [(first, text) for text in expected] + ([(second, "Added milk.")] if second else []) + [(other, "List checked.")])
+    if case == "interrupted":
+        # A stopped preview is still a chat row. It must not spin or become a Direct answer.
+        from cockpit.history import MessageLog
+        log = MessageLog()
+        try:
+            for event in events:
+                log.record(event)
+            messages = run(log.page("otto"))["messages"]
+            assert [row["complete"] for row in messages if row["text"] == "Draft"] == [True]
+        finally:
+            log.close()
     if second:
         assert ends[1]["outcome_confirmed"] and ends[1]["verified_result_seq"] == rows[-2]["seq"]

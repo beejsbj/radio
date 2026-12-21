@@ -215,6 +215,9 @@ class _QueuedFinal:
 
 class CockpitAdapter(BasePlatformAdapter):
     supports_code_blocks = True
+    # Even a first and only send can be a complete answer. Ask for the final edit
+    # when the bytes have not changed, so an interrupt signal can't turn it into a draft.
+    REQUIRES_EDIT_FINALIZE = True
     # The gateway tells an adapter whose typing indicator can show text what tool is running
     # (``set_status_text``: a phrase when a tool starts, None when it finishes). Radio turns that into
     # its "working" line. Plugin hooks can't do it: they are scoped to a profile, and this plugin is
@@ -299,6 +302,7 @@ class CockpitAdapter(BasePlatformAdapter):
         # Keep ownership through final edits. Only an explicit matching reply
         # anchor can identify an answer for a verified result.
         self._anchored: dict[str, dict[str, bool]] = {}
+        self._last_final_edit: dict[str, tuple[str, str]] = {}
         # No destination observer is installed. A trusted integration must supply
         # a local lookup keyed by the Radio turn. No model, metadata or HTTP setter.
         self.result_for_turn: Optional[Callable[[str], Optional[DestinationResult]]] = None
@@ -721,6 +725,14 @@ class CockpitAdapter(BasePlatformAdapter):
         open_messages = self._open_messages.get(bot_id, {})
         bound = message_id in self._anchored.get(bot_id, {})
         text = content or ""
+        # Hermes can close the final frame twice when explicit final edits are requested.
+        # Keep a changed final or an intervening revision, even for the same message.
+        if bound and finalize and self._last_final_edit.get(bot_id) == (message_id, text):
+            return SendResult(success=True, message_id=message_id)
+        if bound and finalize:
+            self._last_final_edit[bot_id] = (message_id, text)
+        else:
+            self._last_final_edit.pop(bot_id, None)
         self._publish_text(bot_id, message_id, text, open_messages.get(message_id, ""), bound=bound)
         if finalize or not bound:
             open_messages.pop(message_id, None)
@@ -831,10 +843,11 @@ class CockpitAdapter(BasePlatformAdapter):
         interrupted = self._interrupted_previews.pop(bot_id, None)
         for message_id, text in list(self._open_messages.get(bot_id, {}).items()):
             # An interrupted stream can still be winding down when its follow-up starts.
-            # Leave a preview incomplete. A final edit already closed its id, and a new
+            # Close only its chat row. A final edit already closed its id, and a new
             # answer sent after dequeue has its own id. A dequeue alone cannot end a reply.
             if (interrupted and interrupted[0] == self._turn_id(bot_id)
                     and interrupted[1] is follow_up and message_id in interrupted[2]):
+                self._publish_text(bot_id, message_id, text, None, bound=False)
                 continue
             self._publish_text(bot_id, message_id, text, None)
         self._open_messages[bot_id] = {}
@@ -856,6 +869,7 @@ class CockpitAdapter(BasePlatformAdapter):
             **(self._verified_result(bot_id, turn_id, event) if confirmed and outcome == "success" else {}),
         })
         self._anchored.pop(bot_id, None)
+        self._last_final_edit.pop(bot_id, None)
         self._turn_ids.pop(bot_id, None)
         self._turn_events.pop(bot_id, None)
         self._turn_ledger.finish(bot_id)
