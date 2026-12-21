@@ -3,6 +3,7 @@ package dev.burooj.cockpitradio.calling
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.ConversationEvent
+import dev.burooj.cockpitradio.backend.HermesBackend
 import dev.burooj.cockpitradio.backend.StreamCursor
 import dev.burooj.cockpitradio.call.CallAction
 import dev.burooj.cockpitradio.call.CorrectionPermit
@@ -11,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -43,31 +45,41 @@ internal class BotStreamFollower(
 
     private val subscribed = MutableStateFlow(false)
 
-    // A cursor can survive a drop. Permission to reuse saved words cannot.
-    // The send worker checks the original connection even during backoff
-    // and before the engine processes a damaged boundary on its serial queue.
-    @Volatile private var connection: Any? = null
+    // Each subscription owns its backlog. A cancelled reader may leave buffered
+    // events behind, but neither those events nor its permits survive reconnect.
+    private class Subscription {
+        @Volatile private var closed = false
+        fun close() = synchronized(pending) { closed = true }
+        @Volatile var generation = Any()
+        private val pending = MutableStateFlow(0)
 
-    // Receiving an event and claiming a saved change share one ordering point.
-    // Never hold the lock across engine work, suspension or the HTTP exchange.
-    private val pendingEvents = MutableStateFlow(0)
+        fun received() = synchronized(pending) { pending.value += 1 }
+        fun applied() = synchronized(pending) { pending.value -= 1 }
 
-    private suspend fun claimWhenCurrent(claim: () -> Boolean): Boolean {
-        while (true) {
-            synchronized(pendingEvents) {
-                if (pendingEvents.value == 0) return claim()
+        private suspend fun claimWhenCurrent(claim: () -> Boolean): Boolean {
+            while (true) {
+                synchronized(pending) {
+                    if (closed) return false
+                    if (pending.value == 0) return claim()
+                }
+                pending.first { it == 0 }
             }
-            pendingEvents.first { it == 0 }
+        }
+
+        fun permit(): CorrectionPermit? {
+            val original = generation
+            if (closed) return null
+            return CorrectionPermit(
+                // The send scope can outlive the serial queue at End.
+                whenCurrent = { claim -> withTimeoutOrNull(5_000L) { claimWhenCurrent(claim) } ?: false },
+                connected = { !closed && generation === original },
+            )
         }
     }
 
-    fun correctionPermit(): CorrectionPermit? = connection?.let { original ->
-        CorrectionPermit(
-            // The send scope can outlive the serial queue at End.
-            whenCurrent = { claim -> withTimeoutOrNull(5_000L) { claimWhenCurrent(claim) } ?: false },
-            connected = { connection === original },
-        )
-    }
+    @Volatile private var connection: Subscription? = null
+
+    fun correctionPermit(): CorrectionPermit? = connection?.permit()
 
     /** Subscribe before the one-shot POST. A timeout here is a definite non-send.
      * Never time out the POST itself as a refusal: the bot may already have acted. */
@@ -85,12 +97,15 @@ internal class BotStreamFollower(
         var sawEvent = false
         var backoffMs = FIRST_BACKOFF_MS
         while (!isDone()) {
+            val reader = Subscription()
             try {
-                backend.events(botId, cursor).collect { event ->
-                    synchronized(pendingEvents) { pendingEvents.value++ }
+                val events = if (backend is HermesBackend)
+                    backend.eventsForCall(botId, cursor, reader::received, reader::close)
+                else backend.events(botId, cursor).onEach { reader.received() }
+                events.collect { event ->
                     backoffMs = FIRST_BACKOFF_MS
                     if (event is ConversationEvent.StreamOpened) {
-                        connection = Any()
+                        connection = reader
                         epoch = event.epoch
                         // Save the live baseline before admitting a POST. It can finish during
                         // a disconnect before even its echo arrives. On restart this is seq 0.
@@ -104,22 +119,23 @@ internal class BotStreamFollower(
                     }
                     if ((event is ConversationEvent.Unknown || event is ConversationEvent.TurnStarted ||
                             event is ConversationEvent.TurnCompleted) && event.toRunEvent() is RunEvent.ReplayGap)
-                        connection = Any()
+                        reader.generation = Any()
                     dispatch {
                         onEvent(event)
-                        synchronized(pendingEvents) { pendingEvents.value-- }
+                        reader.applied()
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: BackendException.Unauthorized) {
-                connection = null
+                reader.close()
                 onUnauthorized(e.message)
                 return
             } catch (e: Exception) {
-                connection = null
+                reader.close()
                 log("bot stream dropped: ${e.message}")
             } finally {
+                reader.close()
                 connection = null
                 // Preserve the initial wait for a fresh connection if we know it dropped
                 // before any event. Keep the cursor for a POST already admitted.

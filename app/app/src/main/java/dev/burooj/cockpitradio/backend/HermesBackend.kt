@@ -403,11 +403,23 @@ class HermesBackend(
     }
 
     override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> =
+        eventsForCall(botId, after, beforeEvent = {}, readerClosed = {})
+
+    // The reader can be ahead of the collector by a channel buffer. Reserve each
+    // complete frame before decoding it, including unreadable evidence.
+    internal fun eventsForCall(
+        botId: String, after: StreamCursor?, beforeEvent: () -> Unit, readerClosed: () -> Unit,
+    ): Flow<ConversationEvent> =
         stream(botId, arrayOf("bots", botId, "events"), after,
             opened = { seq, epoch, restarted, gap ->
+                beforeEvent()
                 ConversationEvent.StreamOpened(seq ?: 0, botId, epoch, restarted, resumable = seq != null, replayGap = gap)
             },
-            decode = { frame -> decode(botId, frame) })
+            decode = { frame ->
+                beforeEvent()
+                decode(botId, frame)
+            },
+            readerClosed = readerClosed)
 
     // Bot Chat (T-268) ---------------------------------------------------------------------------
 
@@ -446,6 +458,7 @@ class HermesBackend(
         after: StreamCursor?,
         opened: (Long?, String?, Boolean, Boolean) -> E,
         decode: (SseParser.Frame) -> E?,
+        readerClosed: () -> Unit = {},
     ): Flow<E> = channelFlow {
         // The call in flight, so cancelling the collector can cancel it: a read blocked waiting for
         // the next line (up to a heartbeat) or a connect to an unreachable backend ends at once.
@@ -457,6 +470,9 @@ class HermesBackend(
                 // Cancelling the call to stop the stream fails its read; that is not an error.
                 ensureActive()
                 throw e
+            } finally {
+                // EOF can also be waiting behind buffered events.
+                readerClosed()
             }
         }
         reader.invokeOnCompletion { cause -> if (cause == null) close() }

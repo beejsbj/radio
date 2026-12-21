@@ -16,6 +16,7 @@ import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.FallbackJudge
 import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.call.PlaybackState
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
@@ -31,6 +32,14 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.asResponseBody
+import okio.Buffer
+import okio.Source
+import okio.Timeout
+import okio.buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -109,18 +118,67 @@ class BotStreamFollowerTest {
         assertFalse(permit.awaitAdmission())
     }
 
+    // Hold the SSE body open. Reaching the next read proves the real Hermes
+    // reader decoded and published the preceding frame into its channel.
+    private class StreamBody : Source {
+        val opened = CountDownLatch(1)
+        val frame = CompletableFuture<String>()
+        val published = CountDownLatch(1)
+        private val end = CountDownLatch(1)
+        private var first = true
+
+        override fun read(sink: Buffer, byteCount: Long): Long {
+            if (first) {
+                first = false
+                opened.countDown()
+                val bytes = frame.get(10, TimeUnit.SECONDS).toByteArray()
+                check(bytes.size <= byteCount)
+                sink.write(bytes)
+                return bytes.size.toLong()
+            }
+            published.countDown()
+            check(end.await(10, TimeUnit.SECONDS))
+            return -1L
+        }
+
+        override fun close() {
+            frame.complete("")
+            end.countDown()
+        }
+
+        override fun timeout() = Timeout.NONE
+
+        fun backend(): HermesBackend {
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                    .header("X-Cockpit-After", "100").header("X-Cockpit-Epoch", "e1")
+                    .body(buffer().asResponseBody()).build()
+            }.build()
+            return HermesBackend("https://fixture.invalid/cockpit/v0", deviceKey = { "fixture" }, client = client)
+        }
+    }
+
     @Test fun receivedOwnershipEvidenceMustReachTheEngineBeforeTheCorrectionPost() = runTest {
-        for (case in listOf("rival", "contradiction", "replay", "rose")) {
-            val stream = FakeBackend(bots, null, stayOpen = true, epoch = "e1")
+        for (case in listOf("rival", "contradiction", "replay", "rose")) StreamBody().use { body ->
+            val stream: Backend = if (case == "rose") FakeBackend(bots, null, stayOpen = true, epoch = "e1")
+                else body.backend()
             val queue = ArrayDeque<() -> Unit>()
             lateinit var engine: CallEngine
+            var reduced: ConversationEvent? = null
             val actions = mutableListOf<CallAction>()
             val follower = BotStreamFollower(stream, "otto", { false }, {}, { event ->
-                event.toRunEvent()?.let { actions += engine.handle(CallEvent.Run(15_000, it)) }
+                event.toRunEvent()?.let {
+                    reduced = event
+                    actions += engine.handle(CallEvent.Run(15_000, it))
+                }
             }, {}, { error(it) }, dispatch = { queue.addLast(it) })
             engine = CallEngine("call") { follower.correctionPermit() }
             val job = backgroundScope.launch { follower.run() }
             runCurrent()
+            if (stream is HermesBackend) {
+                assertTrue(body.opened.await(10, TimeUnit.SECONDS))
+                runCurrent()
+            }
             queue.removeFirst().invoke() // stream opened
             val otto = CallBot("otto", "Otto")
             val judge = FallbackJudge(null)
@@ -160,7 +218,7 @@ class BotStreamFollowerTest {
                 val http = HermesBackend(server.url("/cockpit/v0").toString(), deviceKey = { "fixture" })
                 val ready = CompletableDeferred<Unit>()
                 val release = CompletableDeferred<Unit>()
-                val waiting = CompletableDeferred<Boolean>()
+                val waiting = CompletableFuture<Boolean>()
                 val backend = object : Backend by http {
                     override suspend fun sendCorrection(botId: String, transcript: String, clientMessageId: String,
                         admit: suspend () -> Boolean): SendReceipt? =
@@ -176,27 +234,41 @@ class BotStreamFollowerTest {
                 }
                 val send = async { CallRuntime.sendDirect(backend, change) }
                 ready.await()
-                stream.publish(when (case) {
-                    "rival" -> start.copy(seq = 103, turnId = "other")
-                    "contradiction" -> finish.copy(seq = 103, outcome = "interrupted")
-                    "rose" -> start.copy(botId = "rose")
-                    else -> finish
-                })
-                runCurrent()
+                if (stream is FakeBackend) {
+                    stream.publish(start.copy(botId = "rose"))
+                    runCurrent()
+                } else {
+                    val seq = if (case == "replay") 102 else 103
+                    val type = if (case == "rival") "turn.started" else "turn.completed"
+                    val run = if (case == "rival") "other" else "email"
+                    val outcome = if (case == "contradiction") "interrupted" else "success"
+                    val data = """{"turn_id":"$run","client_message_id":"$client","outcome":"$outcome","outcome_confirmed":true}"""
+                    val json = """{"v":0,"seq":$seq,"bot":"otto","type":"$type","data":$data}"""
+                    body.frame.complete("id: $seq\nevent: $type\ndata: $json\n\n")
+                    assertTrue(body.published.await(10, TimeUnit.SECONDS))
+                }
                 val ordinary = CallAction.SendVoiceTurn(otto, "Set a timer", "timer")
                 if (case != "rose") receipt("timer")
                 receipt(change.clientTurnId)
                 release.complete(Unit)
-                assertEquals(case, case != "rose", waiting.await())
+                // Keep the test dispatcher (and therefore the collector) paused
+                // while the IO worker reaches its admission decision.
+                assertEquals(case, case != "rose", waiting.get(10, TimeUnit.SECONDS))
+                assertTrue(queue.isEmpty())
                 if (case != "rose") {
+                    runCurrent()
                     assertEquals(1, queue.size)
+                    assertFalse(send.isCompleted)
                     assertTrue(CallRuntime.sendDirect(backend, ordinary))
                     assertEquals(ContractCodec.encodeSend(ordinary.text, "timer", ContractCodec.VOICE_TURN),
                         server.takeRequest().body!!.utf8())
                     queue.removeFirst().invoke()
-                } else {
-                    assertTrue(queue.isEmpty())
-                    // No timer is sent in this control.
+                    val expected = when (case) {
+                        "rival" -> start.copy(seq = 103, turnId = "other")
+                        "contradiction" -> finish.copy(seq = 103, outcome = "interrupted")
+                        else -> finish
+                    }
+                    assertEquals(expected.toRunEvent(), reduced?.toRunEvent())
                 }
                 val allowed = case == "replay" || case == "rose"
                 assertEquals(case, allowed, send.await())
