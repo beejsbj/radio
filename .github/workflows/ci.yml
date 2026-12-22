@@ -212,6 +212,36 @@ jobs:
           if not counts:
               print("| (no test reports) | 0 | 0 | 0 |")
           PY
+      # Shared app and Gradle changes can affect Telecom too. Reuse this job and run only the two
+      # opt-in classes on every CI run, with no separate path filter or full suite.
+      - name: Opt-in Telecom unit tests
+        shell: bash
+        run: |
+          # The second run uses the same Gradle task. Preserve the normal XML and HTML reports.
+          for reports in app/app/build/{test-results,reports/tests}; do
+            if [ -d "$reports/testDebugUnitTest" ]; then
+              mv "$reports/testDebugUnitTest" "$reports/testStandaloneDebugUnitTest"
+            fi
+          done
+          app/build.sh -Pradio.experimentalTelecom=true :app:testDebugUnitTest \
+            --tests 'dev.burooj.cockpitradio.calling.TelecomCallTest' \
+            --tests 'dev.burooj.cockpitradio.calling.CallServiceTelecomTest'
+          python3 -I - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          reports = Path("app/app/build/test-results/testDebugUnitTest")
+          for name, minimum in (("TelecomCallTest", 11), ("CallServiceTelecomTest", 12)):
+              report = reports / f"TEST-dev.burooj.cockpitradio.calling.{name}.xml"
+              if not report.is_file():
+                  raise SystemExit(f"Missing Telecom test report for {name}")
+              suite = ET.parse(report).getroot()
+              tests = int(suite.attrib["tests"])
+              skipped = int(suite.attrib["skipped"])
+              if tests < minimum or skipped:
+                  raise SystemExit(f"{name}: expected at least {minimum} tests with none skipped, got {tests} ({skipped} skipped)")
+              print(f"{name}: {tests} Telecom tests passed")
+          PY
       # Each failing test's name and assertion, in the log and the run summary, so nobody has to download anything.
       - name: Say which tests failed
         if: failure()
