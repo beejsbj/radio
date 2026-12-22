@@ -161,7 +161,8 @@ object ContractCodec {
         val root = json.parseToJsonElement(body).jsonObject
         val provider = root.string("provider") ?: throw IllegalArgumentException("the judge's answer names no provider")
         return Addressing(
-            toABot = root.bool("addressed_to_bot") ?: true,
+            toABot = (root["addressed_to_bot"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+                ?: throw IllegalArgumentException("the judge's answer needs a Boolean addressed_to_bot"),
             botId = root.string("bot"),
             confidence = (root["confidence"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull(),
             provider = provider,
@@ -179,13 +180,33 @@ object ContractCodec {
     }.getOrNull()
 
     /** One server-sent event's `data:` envelope as a [ConversationEvent]. */
-    fun decodeEvent(data: String): ConversationEvent {
+    fun decodeEvent(data: String, eventName: String? = null): ConversationEvent {
         val envelope = json.parseToJsonElement(data).jsonObject
-        val seq = envelope["seq"]?.let { (it as? JsonPrimitive)?.longOrNull } ?: 0L
+        fun number(value: JsonElement?) = (value as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+        val seq = number(envelope["seq"]) ?: 0L
         val bot = envelope.string("bot") ?: ""
-        val type = envelope.string("type") ?: ""
+        val type = (envelope["type"] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+        // Missing SSE names are allowed. When both labels exist they must agree
+        // on evidence, especially a withdrawal disguised as an unrelated event.
+        if (!eventName.isNullOrEmpty() && eventName != type &&
+            (SseParser.isEvidence(eventName) || SseParser.isEvidence(type))) {
+            return ConversationEvent.Unknown(seq, bot, "unreadable", at = envelope.string("at") ?: "")
+        }
         val d = envelope["data"] as? JsonObject ?: JsonObject(emptyMap())
         val at = envelope.string("at") ?: ""
+        // A JSON number or Boolean cannot identify a run, even when its printed
+        // form matches a real string ID. Unbound messages may omit it or use null.
+        // Keep independent events such as withdrawal keyed by their own message ID.
+        fun id(key: String) = (d[key] as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content
+        val turnId = id("turn_id")
+        // A missing client can be recovered from a start. A damaged one cannot.
+        if ((type == "turn.started" || type == "turn.completed") &&
+            "client_message_id" in d && id("client_message_id") == null) {
+            return ConversationEvent.Unknown(seq, bot, "unreadable", at)
+        }
+        if (type == "message.completed" && turnId == null && d["turn_id"]?.let { it !is JsonNull } == true) {
+            return ConversationEvent.Unknown(seq, bot, type, at)
+        }
         return when (type) {
             "message.user" -> ConversationEvent.UserMessage(
                 seq, bot, d.string("message_id") ?: "", d.string("client_message_id"), d.string("text") ?: "", at,
@@ -193,42 +214,52 @@ object ContractCodec {
                 attachments = decodeAttachments(d["attachments"]),
             )
             "turn.started" -> ConversationEvent.TurnStarted(
-                seq, bot, d.string("turn_id") ?: "", d.string("client_message_id"), at,
+                seq, bot, turnId ?: "", id("client_message_id"), at,
             )
-            "message.delta" -> ConversationEvent.BotText(
-                seq, bot, d.string("message_id") ?: "", d.string("turn_id"), d.string("text") ?: "", complete = false, at = at,
-                kind = d.string("kind") ?: TEXT,
+            "message.delta", "message.completed" -> {
+                // A malformed update must not replace an earlier answer in the call or chat.
+                val text = (d["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    ?: return ConversationEvent.Unknown(seq, bot, type, at)
+                ConversationEvent.BotText(
+                    seq, bot, id("message_id") ?: return ConversationEvent.Unknown(seq, bot, type, at),
+                    turnId, text, complete = type == "message.completed", at = at,
+                    kind = d.string("kind") ?: TEXT,
+                )
+            }
+            "message.deleted" -> ConversationEvent.MessageDeleted(
+                seq, bot, id("message_id") ?: return ConversationEvent.Unknown(seq, bot, type, at), at,
             )
-            "message.completed" -> ConversationEvent.BotText(
-                seq, bot, d.string("message_id") ?: "", d.string("turn_id"), d.string("text") ?: "", complete = true, at = at,
-                kind = d.string("kind") ?: TEXT,
-            )
-            "message.deleted" -> ConversationEvent.MessageDeleted(seq, bot, d.string("message_id") ?: "", at)
             "status" -> ConversationEvent.Working(seq, bot, d.string("state") == "working", at)
             "turn.completed" -> ConversationEvent.TurnCompleted(
-                seq, bot, d.string("turn_id"), d.string("outcome") ?: "success", at, d.string("client_message_id"),
+                seq, bot, turnId, when {
+                    d["outcome_confirmed"] == JsonPrimitive(true) -> d.string("outcome") ?: "unknown"
+                    // Older v0 plugins also use success to close a reply before the run's hook.
+                    d.string("outcome") == "success" -> "provisional"
+                    else -> "unknown"
+                }, at, id("client_message_id"),
+                verifiedResultSeq = number(d["verified_result_seq"])?.takeIf { it > 0 && it < seq },
             )
             "tool.started" -> ConversationEvent.ToolStarted(
-                seq, bot, d.string("tool_id") ?: "", d.string("turn_id"), d.string("label") ?: "", at,
+                seq, bot, d.string("tool_id") ?: "", turnId, d.string("label") ?: "", at,
             )
-            "tool.completed" -> ConversationEvent.ToolCompleted(seq, bot, d.string("tool_id") ?: "", d.string("turn_id"), at)
+            "tool.completed" -> ConversationEvent.ToolCompleted(seq, bot, d.string("tool_id") ?: "", turnId, at)
             "approval.requested" -> ConversationEvent.ApprovalRequested(
-                seq, bot, d.string("approval_id") ?: "", d.string("turn_id"), d.string("text") ?: "",
+                seq, bot, d.string("approval_id") ?: "", turnId, d.string("text") ?: "",
                 d.string("command") ?: "", d.string("description") ?: "",
                 (d["choices"] as? JsonArray).orEmpty().mapNotNull { c ->
                     val o = c as? JsonObject ?: return@mapNotNull null
                     val choice = o.string("choice") ?: return@mapNotNull null
                     CardChoice(choice, o.string("label") ?: choice, o.string("style") ?: "")
                 },
-                at,
+                at, id("client_message_id"),
             )
             "approval.resolved" -> ConversationEvent.ApprovalResolved(
                 seq, bot, d.string("approval_id") ?: "", d.string("choice"), d.string("outcome") ?: "answered", at,
             )
             "question.asked" -> ConversationEvent.QuestionAsked(
-                seq, bot, d.string("question_id") ?: "", d.string("turn_id"), d.string("text") ?: "",
+                seq, bot, d.string("question_id") ?: "", turnId, d.string("text") ?: "",
                 (d["choices"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
-                d.bool("multi_select") ?: false, at,
+                d.bool("multi_select") ?: false, at, id("client_message_id"),
             )
             "question.answered" -> ConversationEvent.QuestionAnswered(
                 seq, bot, d.string("question_id") ?: "", d.string("answer"), d.string("outcome") ?: "answered", at,

@@ -1,28 +1,38 @@
 package dev.burooj.cockpitradio.calling
 
 import dev.burooj.cockpitradio.backend.LiveCredential
+import dev.burooj.cockpitradio.call.CallEngine
 import dev.burooj.cockpitradio.call.LiveRefusal
+import dev.burooj.cockpitradio.call.LiveTurnRoute
+import dev.burooj.cockpitradio.call.PendingLiveResult
+import dev.burooj.cockpitradio.voice.ResultChime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /** Where the live voice's reply is played. Called from one thread at a time. */
 interface LivePlayer {
-    /** Play [pcm16] after what was written before; may block while the buffer is full. */
-    fun write(pcm16: ByteArray)
+    /** Call [beforeWrite] after any phone hold and before samples can sound, even if the write blocks. */
+    fun write(pcm16: ByteArray, beforeWrite: () -> Unit = {}, current: () -> Boolean = { true })
 
-    /** Return once everything written has played (or the time it could take has passed). */
+    /** Return only once everything written has played. An incomplete drain must throw. */
     fun drain()
+
+    /** Pause or resume any audio already buffered in the output device. */
+    fun phoneHold(held: Boolean) {}
 
     /** Stop at once and drop what hasn't played. May be called from any thread. */
     fun stop()
@@ -43,6 +53,10 @@ interface LivePlayer {
  * before the audio; the call engine pairs each reply with its turn by this order (PR #36 round 2). A reply cut short
  * reports no words. A player that fails ends live mode, not the call.
  *
+ * Hand-offs (T-226): the call's context goes in with [context], silently at once, or as a reply of its own in
+ * turn. When the live voice calls a read tool, [listener] hears it ([Listener.onToolCall]); the reply waits until
+ * every call of it has its output back ([toolResult]), then carries on. The live voice has no other tools.
+ *
  * Logs counts and timings only: never a word said, nor the credential.
  */
 class LiveSession(
@@ -53,17 +67,76 @@ class LiveSession(
     private val log: (String) -> Unit = {},
 ) {
     interface Listener {
-        fun onSpeaking(started: Boolean)
+        /** A stop for this audible reply only, or null when the voice falls quiet. */
+        fun onSpeaking(stop: (() -> Unit)?)
+        fun onInterruptedBeforeStart()
         fun onSaid(text: String)
+        fun onSaidAt(text: String, readyAt: Long, turnId: String?) = onSaid(text)
+        fun onResultPlayed(result: PendingLiveResult, readyAt: Long, turnId: String?) = onSaid(result.reading)
+        suspend fun renderLocalSpeech(text: String): ByteArray? = null
+        fun onQuestionPlayed(route: LiveTurnRoute) {}
         fun onRefused(reason: LiveRefusal)
+
+        /** Answer [name] with [toolResult] using the local [callId], even if the provider reuses its ID. */
+        fun onToolCall(callId: String, name: String, arguments: String) {}
     }
 
     private val lock = Any()
     private var socket: WebSocket? = null
     private var open = false
-    private var replying = false
+    // One response.create at a time on this ordered socket. Only response.done ends that response,
+    // even after a local cancel. A tool continuation is another response for the same spoken turn.
+    // After the provider finishes, Talk still addresses the audible reply until playback drains.
+    private enum class Reply { Idle, Receiving, WaitingForTools, Continuing, Draining, Cancelling }
+    private var reply = Reply.Idle
+    // A server cancellation can finish before the player has left a blocked write.
+    // The next response needs both the socket and this player to be free.
+    private var stoppingPlayer = false
+    private val playbackAllowed = MutableStateFlow(true)
+    private val phoneHeld = MutableStateFlow(false)
+    // One identity per queued answer, including all of its tool continuations.
+    private var playback = 0L
+    // From admission of the first write until drain or stop, even if the engine hasn't
+    // processed the speaking callback. A requested reply with no audio still waits.
+    private var playing: Long? = null
+    // Per response.create. A tool preamble cannot answer the continuation.
+    private var hasAudio = false
+    private var hasWords = false
+    private var progressNs: Long? = null
+
+    /** After first audio the engine's initial reply timer has stopped. Bound gaps in the
+     *  stream, including a read that never returns or a silent continuation on an open socket. */
+    internal fun checkProgress(nowNs: Long = System.nanoTime()) {
+        synchronized(lock) {
+            val last = progressNs ?: return
+            if (!finished && !phoneHeld.value && nowNs - last >= TimeUnit.MILLISECONDS.toNanos(CallEngine.LIVE_REPLY_TIMEOUT_MS)) {
+                refuse(LiveRefusal.Network)
+            }
+        }
+    }
+
     private var finished = false
-    private val waiting = ArrayDeque<String>()
+    // The socket can be finished while a completed reply is still playing.
+    private var closed = false
+    private val waiting = ArrayDeque<Queued>()
+    private sealed interface Queued
+    private class Switch(val context: String) : Queued
+    private var nextSwitch: String? = null
+    private class Pending(
+        val chars: Int, val frames: List<String>, val turnId: String? = null,
+        val result: PendingLiveResult? = null, val route: LiveTurnRoute? = null,
+    ) : Queued
+    private var currentRoute: LiveTurnRoute? = null
+    private var replyingTo: String? = null
+    // A cancelled response still owns its trailing frames until response.done.
+    private var replyGeneration = 0
+
+    /** Silent context given before the session opened: sent as it opens. */
+    private val early = mutableListOf<String>()
+
+    // A lookup can outlive cancellation or a session. Only use the provider ID on the wire.
+    private class Read(val providerId: String, var output: String? = null)
+    private val toolCalls = linkedMapOf<String, Read>()
 
     // The player's own thread: audio is written in the order it came, and a drain waits behind it.
     private val audio = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -72,7 +145,12 @@ class LiveSession(
     private var speaking = false // the player's thread only
 
     // The words of the reply under way, until its audio has played. The player's thread only.
-    private var said: String? = null
+    // The player already holds these words until drain. An explicit request may consult them
+    // during playback, never the queue of future replies.
+    internal data class Said(val text: String, val readyAt: Long, val generation: Int, val turnId: String?)
+    @Volatile private var said: Said? = null
+    internal fun currentWords(): Said? = said?.takeIf { it.generation == generation.get() }
+    internal var clock: () -> Long = { System.nanoTime() / 1_000_000 }
 
     // The session's one refusal, once it has stopped taking frames; and whether the engine has heard it (the player's
     // thread only). A refusal is reported once, and before the voice's stop, however the faults fall (T-343).
@@ -81,11 +159,17 @@ class LiveSession(
 
     private sealed interface Op {
         val generation: Int
-        class Play(override val generation: Int, val pcm16: ByteArray) : Op
-        class Said(override val generation: Int, val text: String) : Op
+        class Play(
+            override val generation: Int, val pcm16: ByteArray, val playback: Long, val result: PendingLiveResult? = null,
+        ) : Op
+        class Said(override val generation: Int, val text: String, val turnId: String?, val readyAt: Long) : Op
+        class Reading(
+            override val generation: Int, val text: String, val question: LiveTurnRoute?,
+            val playback: Long, val turnId: String?, val result: PendingLiveResult?,
+        ) : Op
         /** The reply is over: its audio plays out, then its words (unless it was cut short) and the voice's stop are reported. */
-        class End(override val generation: Int, val words: Boolean = true) : Op
-        class Stopped(override val generation: Int) : Op
+        class End(override val generation: Int, val words: Boolean = true, val local: Reading? = null) : Op
+        class Stopped(override val generation: Int, val interrupted: Boolean) : Op
         class Refused(override val generation: Int, val reason: LiveRefusal) : Op
     }
 
@@ -120,56 +204,197 @@ class LiveSession(
         synchronized(lock) { socket = ws }
     }
 
-    /** Give the live voice one of Burooj's turns. */
-    fun say(text: String) {
+    /** Keep the switch behind earlier replies. A later switch can replace it until
+     *  a turn actually goes to the provider. A local question sends nothing. */
+    fun switchedTo(context: String) = synchronized(lock) {
+        if (!finished) waiting.addLast(Switch(context))
+    }
+
+    /** Give the live voice one of Burooj's turns, with [note], the call's silent word on it, just before it (T-226):
+     *  both go when the voice is free, so a note never lands on the reply before. */
+    fun say(text: String, note: String? = null, turnId: String? = null, route: LiveTurnRoute? = null) {
         synchronized(lock) {
             if (finished) return
-            waiting.addLast(text)
+            val frames = if (route?.reading != null) emptyList()
+                else listOfNotNull(note?.let { LiveProtocol.context(it) }) + LiveProtocol.say(text)
+            waiting.addLast(Pending(text.length, frames, turnId, route = route))
         }
         next()
     }
 
+    /** The phone reads a spoken outcome in turn. Only silent progress goes to the provider. */
+    fun context(text: String, spoken: Boolean, turnId: String? = null, pendingResult: PendingLiveResult? = null) {
+        val ws = synchronized(lock) {
+            if (finished) return
+            when {
+                spoken -> {
+                    // If the adapter lost the result, let Direct recover it. Never
+                    // ask the provider to invent the missing reading.
+                    if (pendingResult == null) return refuse(LiveRefusal.Network)
+                    waiting.addLast(Pending(text.length, emptyList(), turnId, pendingResult))
+                    null
+                }
+                !open -> {
+                    early += LiveProtocol.context(text)
+                    null
+                }
+                else -> socket
+            }
+        }
+        if (ws != null) {
+            log("live: context chars=${text.length}")
+            ws.send(LiveProtocol.context(text))
+        }
+        if (spoken) next()
+    }
+
+    /** The output of the live voice's tool call [callId], as JSON text. Once each call of the reply has one, they
+     *  go back together and the reply carries on. */
+    fun toolResult(callId: String, output: String) {
+        synchronized(lock) {
+            val read = toolCalls[callId] ?: return
+            if (finished || read.output != null) return
+            read.output = output
+        }
+        continueAfterTools()
+    }
+
+    private fun continueAfterTools() {
+        // Sent under the lock, as a stop's cancel is: a stop comes wholly before them (the reply doesn't carry on) or
+        // after (it cancels the reply that does), never between, where its cancel would cancel nothing (Codex on #45).
+        // A send only queues the frame.
+        synchronized(lock) {
+            if (finished || reply != Reply.WaitingForTools || toolCalls.values.any { it.output == null }) return
+            val outputs = toolCalls.values.map { it.providerId to checkNotNull(it.output) }
+            toolCalls.clear()
+            val ws = socket ?: return
+            reply = Reply.Continuing
+            hasAudio = false
+            hasWords = false
+            progressNs = System.nanoTime()
+            log("live: tool outputs sent count=${outputs.size}")
+            outputs.forEach { (id, output) -> ws.send(LiveProtocol.toolOutput(id, output)) }
+            ws.send(LiveProtocol.reply())
+        }
+    }
+
+    /** Hold new replies through recognition. Only Talk cuts an admitted reply.
+     *  Hands-free interruptions use the normal duck and stop decisions. */
+    internal fun allowPlayback(allowed: Boolean, interrupt: Boolean) {
+        synchronized(lock) {
+            if (playbackAllowed.value == allowed) return
+            playbackAllowed.value = allowed
+            if (!allowed && interrupt) playing?.let { stop(expectedPlayback = it) }
+        }
+        if (allowed) next()
+    }
+
+    /** A phone call also suspends audio already playing. Only resume after the engine knows. */
+    internal fun phoneHold(held: Boolean) {
+        synchronized(lock) {
+            if (closed || phoneHeld.value == held) return
+            if (held) phoneHeld.value = true
+            player.phoneHold(held)
+            if (!held) {
+                if (progressNs != null) progressNs = System.nanoTime()
+                phoneHeld.value = false
+            }
+        }
+        if (!held) next()
+    }
+
     /** Stop the reply that is playing (none follows until the next turn). */
-    fun stop() {
-        val ws = synchronized(lock) { if (replying) socket else null }
-        ws?.send(LiveProtocol.cancel())
-        val gen = generation.incrementAndGet()
-        player.stop()
-        queue.trySend(Op.Stopped(gen))
+    fun stop(turnId: String? = null, expectedPlayback: Long? = null) {
+        synchronized(lock) {
+            if (turnId != null && replyingTo != turnId) return
+            if (expectedPlayback != null && expectedPlayback != playing) return
+            val interrupted = playing != null
+            playing = null
+            toolCalls.clear()
+            progressNs = null
+            when (reply) {
+                Reply.Receiving, Reply.Continuing -> {
+                    reply = Reply.Cancelling
+                    socket?.send(LiveProtocol.cancel())
+                }
+                // response.done already arrived. No further end will come to free the session.
+                Reply.WaitingForTools, Reply.Draining -> reply = Reply.Idle
+                Reply.Cancelling, Reply.Idle -> Unit
+            }
+            // Invalidate queued playback before a racing response.done can start the next turn.
+            val gen = generation.incrementAndGet()
+            stoppingPlayer = true
+            player.stop()
+            queue.trySend(Op.Stopped(gen, interrupted))
+        }
+        next()
     }
 
     /** End the session: the call ended, or moved to direct mode. */
     fun close() {
         val ws = synchronized(lock) {
+            closed = true
             finished = true
             waiting.clear()
+            toolCalls.clear()
             socket.also { socket = null }
         }
         ws?.close(1000, null)
         generation.incrementAndGet()
+        playbackAllowed.value = true // release suspended frames only after invalidating them
+        phoneHeld.value = false
         player.stop()
         queue.close()
     }
 
-    private fun next() {
-        val (ws, text) = synchronized(lock) {
-            if (finished || !open || replying || waiting.isEmpty()) return
-            replying = true
-            socket to waiting.removeFirst()
+    private fun nextPending(): Pending? {
+        while (true) {
+            when (val entry = waiting.removeFirstOrNull() ?: return null) {
+                is Switch -> nextSwitch = entry.context
+                // A message may have been deleted while a preceding reply was playing.
+                is Pending -> if (entry.result?.beginReading() != false) return entry
+            }
         }
-        ws ?: return
-        log("live: turn sent chars=${text.length}")
-        LiveProtocol.say(text).forEach { ws.send(it) }
     }
 
-    /** [words] false: the reply was cut short, so what it said so far is not its answer, and its turn goes to the bot. */
-    private fun refuse(reason: LiveRefusal, words: Boolean = true) {
+    private fun next() {
+        synchronized(lock) {
+            if (finished || !open || stoppingPlayer || !playbackAllowed.value || phoneHeld.value || reply != Reply.Idle || waiting.isEmpty()) return
+            val ws = socket ?: return
+            val pending = nextPending() ?: return
+            replyGeneration = generation.get()
+            replyingTo = pending.turnId
+            currentRoute = pending.route
+            playback++
+            // The phone owns offers and work reports. Ignore unrelated provider
+            // frames while reading and leave the next switch for a conversation.
+            val local = pending.result?.reading ?: pending.route?.reading
+            if (local != null) {
+                pending.route?.beginRendering()
+                reply = Reply.Draining
+                val question = pending.route?.takeIf { it.question != null }
+                queue.trySend(Op.Reading(generation.get(), local, question, playback, pending.turnId, pending.result))
+                return
+            }
+            reply = Reply.Receiving
+            hasAudio = false
+            hasWords = false
+            // Queue response.create before a racing stop can send its cancel.
+            nextSwitch?.let { ws.send(LiveProtocol.context(it)) }
+            nextSwitch = null
+            pending.frames.forEach { ws.send(it) }
+            log("live: turn sent chars=${pending.chars}")
+        }
+    }
+
+    /** Only a completed response queues an end that can report words. An unfinished
+     *  prefix or tool preamble must leave the original turn or result for Direct. */
+    private fun refuse(reason: LiveRefusal) {
         if (!stopTaking(reason)) return
-        // The refusal is reported first, then the reply's end: what was already said plays out, its words if they came,
-        // then the voice's stop. So the engine knows live mode is lost before the reply ends, and a turn whose reply
-        // was cut before its words goes to the bot instead of counting as answered (PR #36 round 3).
+        // A completed reply already draining has its own End ahead of these two events.
+        // Otherwise report loss before quiet, so the engine keeps the unfinished turn.
         queue.trySend(Op.Refused(generation.get(), reason))
-        queue.trySend(Op.End(generation.get(), words))
+        queue.trySend(Op.End(generation.get(), words = false))
     }
 
     /** Take nothing more from the provider. False if that was already so. */
@@ -178,6 +403,7 @@ class LiveSession(
             if (finished) return false
             finished = true
             waiting.clear()
+            toolCalls.clear()
             refusal.set(reason)
             socket.also { socket = null }
         }
@@ -198,7 +424,7 @@ class LiveSession(
         refusal.get()?.let { reportRefusal(it) }
         if (speaking) {
             speaking = false
-            listener.onSpeaking(false)
+            listener.onSpeaking(null)
         }
         runCatching { player.stop() }
     }
@@ -210,63 +436,213 @@ class LiveSession(
         listener.onRefused(reason)
     }
 
-    private fun play(op: Op) {
+    private fun startSpeaking(id: Long) {
+        if (speaking) return
+        speaking = true
+        listener.onSpeaking { stop(expectedPlayback = id) }
+    }
+
+    private suspend fun play(op: Op) {
         // A refusal is always reported: the engine must hear it even after a stop or a failure.
         if (op is Op.Refused) return reportRefusal(op.reason)
         if (op.generation != generation.get()) return
         when (op) {
-            is Op.Play -> {
-                player.write(op.pcm16)
-                if (!speaking) {
-                    speaking = true
-                    listener.onSpeaking(true)
+            is Op.Reading -> {
+                val speech = checkNotNull(listener.renderLocalSpeech(op.text))
+                check(speech.isNotEmpty() && speech.size % 2 == 0)
+                val audio = if (op.result?.verifiedResult == true) {
+                    ResultChime.prepend(speech, LiveProtocol.SAMPLE_RATE)
+                } else speech
+                // Reuse Talk interruption, phone hold and the same checked drain.
+                val chunk = LiveProtocol.SAMPLE_RATE / 5 // 100 ms of PCM16
+                for (i in audio.indices step chunk) {
+                    if (op.generation != generation.get()) return
+                    play(Op.Play(op.generation, audio.copyOfRange(i, minOf(i + chunk, audio.size)), op.playback, op.result))
                 }
+                play(Op.End(op.generation, local = op))
             }
-            is Op.Said -> said = op.text
+            is Op.Play -> {
+                // Either Talk holds this frame, or Talk can stop this exact write. Never
+                // hold the session lock while the output device is blocking.
+                while (true) {
+                    val ready = synchronized(lock) {
+                        if (op.generation != generation.get()) return
+                        if (phoneHeld.value || (!playbackAllowed.value && playing != op.playback)) false else {
+                            playing = op.playback
+                            true
+                        }
+                    }
+                    if (ready) break
+                    phoneHeld.first { !it }
+                    playbackAllowed.first { allowed -> allowed || synchronized(lock) { playing == op.playback } }
+                }
+                // Ownership can change during synthesis or while the phone holds an
+                // admitted frame. Stop this playback only, preserving the next reply.
+                fun current() = op.generation == generation.get() && op.result?.withdrawn != true
+                // A report can already be audible while the first write blocks. Give it
+                // the feedback and stop target now. Only a successful drain earns its words.
+                val first = op.result?.takeUnless { speaking }
+                try {
+                    if (current()) player.write(op.pcm16, beforeWrite = {
+                        if (first != null) {
+                            first.beginFirstWrite()
+                            startSpeaking(op.playback)
+                        }
+                    }, current = ::current)
+                } finally {
+                    first?.endFirstWrite()
+                }
+                if (op.result?.withdrawn == true) {
+                    stop(expectedPlayback = op.playback)
+                    return
+                }
+                // Stop can also race a blocking write. Flush any remainder before the
+                // player thread is allowed to start the following reply.
+                if (op.generation != generation.get()) {
+                    player.stop()
+                    return
+                }
+                if (op.result == null) startSpeaking(op.playback)
+            }
+            // A reply that called tools speaks in parts: its words are all of them.
+            is Op.Said -> {
+                val before = currentWords()?.takeIf { it.turnId == op.turnId }
+                val words = before?.let { "${it.text} ${op.text}" } ?: op.text
+                said = Said(words, op.readyAt, op.generation, op.turnId)
+            }
             is Op.End -> {
                 if (speaking) player.drain()
-                if (op.words) said?.let { listener.onSaid(it) }
+                // The hold can start while the last frame is draining.
+                if (phoneHeld.value) phoneHeld.first { !it }
+                synchronized(lock) {
+                    if (op.generation != generation.get()) return
+                    playing = null
+                }
+                val local = op.local
+                if (local?.question != null) listener.onQuestionPlayed(local.question)
+                else if (local?.result?.verifiedResult == true) listener.onResultPlayed(local.result, clock(), local.turnId)
+                else if (local != null) listener.onSaidAt(local.text, clock(), local.turnId)
+                else if (op.words) currentWords()?.let { listener.onSaidAt(it.text, it.readyAt, it.turnId) }
                 said = null
                 if (speaking) {
                     speaking = false
-                    listener.onSpeaking(false)
+                    listener.onSpeaking(null)
                 }
+                synchronized(lock) {
+                    if (op.generation == generation.get() && reply == Reply.Draining) reply = Reply.Idle
+                }
+                next()
             }
             is Op.Stopped -> {
                 // Cut short: its words, if any came, are not what was heard.
                 said = null
                 if (speaking) {
                     speaking = false
-                    listener.onSpeaking(false)
+                    listener.onSpeaking(null)
+                } else if (op.interrupted) listener.onInterruptedBeforeStart()
+                synchronized(lock) {
+                    if (op.generation == generation.get()) stoppingPlayer = false
                 }
+                next()
             }
             is Op.Refused -> Unit
         }
     }
 
+    /** Check and enqueue under the same lock as stop. Late frames must never take the new playback generation. */
+    private inline fun receiveOutput(deliver: () -> Unit) {
+        synchronized(lock) {
+            if (!finished && (reply == Reply.Receiving || reply == Reply.Continuing)) deliver()
+        }
+    }
+
     private inner class Events : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
-            synchronized(lock) { open = true }
+            val context = synchronized(lock) {
+                open = true
+                early.toList().also { early.clear() }
+            }
             log("live: session open")
+            context.forEach { webSocket.send(it) }
             next()
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            if (synchronized(lock) { finished }) return
+            val gen = synchronized(lock) {
+                if (finished) return
+                replyGeneration
+            }
             when (val event = LiveProtocol.read(text)) {
-                is LiveServerEvent.Audio -> queue.trySend(Op.Play(generation.get(), event.pcm16))
+                LiveServerEvent.Damaged -> receiveOutput {
+                    // Do not let a damaged reply consume a verified result.
+                    refuse(LiveRefusal.Network)
+                }
+                is LiveServerEvent.Audio -> receiveOutput {
+                    hasAudio = true
+                    progressNs = System.nanoTime()
+                    queue.trySend(Op.Play(gen, event.pcm16, playback))
+                }
                 // The reply's end (below) plays its audio out.
                 LiveServerEvent.AudioDone -> Unit
-                is LiveServerEvent.Said -> if (event.text.isNotBlank()) queue.trySend(Op.Said(generation.get(), event.text))
+                is LiveServerEvent.Said -> receiveOutput {
+                    hasWords = true
+                    queue.trySend(Op.Said(gen, event.text, replyingTo, clock()))
+                }
+                is LiveServerEvent.ToolCall -> receiveOutput {
+                    // Claim the actual turn before starting the lookup, even without audio.
+                    // A timeout may already have transferred it while the socket was closing.
+                    if (currentRoute?.beginRead() == false) return@receiveOutput
+                    if (event.callId.isBlank() || toolCalls.values.any { it.providerId == event.callId }) {
+                        refuse(LiveRefusal.Network)
+                        return@receiveOutput
+                    }
+                    val invocation = UUID.randomUUID().toString()
+                    toolCalls[invocation] = Read(event.callId)
+                    // At once, not behind the preamble's audio in the player's queue: the tool runs while it plays
+                    // (PR #45 round 3, N5).
+                    listener.onToolCall(invocation, event.name, event.arguments)
+                }
                 is LiveServerEvent.ReplyDone -> {
                     if (event.refused != null) {
                         // The refusal, then the reply's end (see [refuse]). A reply the provider cut short answered nothing.
                         event.cut?.let { log("live: reply cut by the provider reason=$it") }
-                        refuse(event.refused, words = event.cut == null)
+                        refuse(event.refused)
                     } else {
-                        queue.trySend(Op.End(generation.get()))
-                        synchronized(lock) { replying = false }
-                        next()
+                        // A reply that called tools carries on once their output is back, as the same reply: its audio
+                        // and words go on, and it ends (for the engine) only when the whole answer has. Otherwise it
+                        // ends after the last audible frame, when the player releases the next turn.
+                        val tools = synchronized(lock) {
+                            if (finished || reply == Reply.Idle || reply == Reply.WaitingForTools || reply == Reply.Draining) return
+                            if (reply == Reply.Cancelling) {
+                                // Stop already ended playback. Even a completed response can cross a cancel.
+                                reply = Reply.Idle
+                            } else if (event.clientCancelled) {
+                                // A provider cannot acknowledge a stop the app never requested.
+                                refuse(LiveRefusal.Network)
+                                return
+                            } else if (hasAudio != hasWords || (!hasAudio && toolCalls.isEmpty())) {
+                                // Each spoken response needs its own audio and words, in either
+                                // order. Otherwise a later response could borrow a preamble's
+                                // question or audio. Only a tool call can be wholly silent.
+                                log("live: incomplete response audio=$hasAudio words=$hasWords")
+                                refuse(LiveRefusal.Network)
+                                return
+                            } else if (toolCalls.isEmpty()) {
+                                progressNs = null
+                                reply = Reply.Draining
+                                queue.trySend(Op.End(generation.get()))
+                            } else {
+                                reply = Reply.WaitingForTools
+                                progressNs = System.nanoTime()
+                            }
+                            reply == Reply.WaitingForTools
+                        }
+                        if (tools) {
+                            log("live: the reply waits on its tools")
+                            continueAfterTools()
+                        } else {
+                            next()
+                        }
                     }
                 }
                 is LiveServerEvent.Failed -> refuse(event.reason)

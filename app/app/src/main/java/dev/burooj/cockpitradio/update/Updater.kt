@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.update
 
 import dev.burooj.cockpitradio.backend.BackendException
+import dev.burooj.cockpitradio.calling.Calls
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -16,6 +17,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -73,8 +76,14 @@ interface ApkInstaller {
  * line on the first install, which would be noise on every update after that.
  */
 interface OneTimeHint {
+    /** Reading alone never spends the hint. */
+    fun available(): Boolean
     fun take(): Boolean
-    object Never : OneTimeHint { override fun take() = false }
+
+    object Never : OneTimeHint {
+        override fun available() = false
+        override fun take() = false
+    }
 }
 
 /** What survives the process dying mid-update: the build we were installing. */
@@ -234,15 +243,26 @@ class Updater(
         else -> false
     }
 
-    private suspend fun run(build: AppBuild, mine: Int) {
+    // A cancelled attempt can still be leaving the installer or deleting its files. The next
+    // attempt waits for that cleanup without blocking Cancel or the screen.
+    private val installLock = Mutex()
+
+    private suspend fun run(build: AppBuild, mine: Int) = installLock.withLock {
+        currentCoroutineContext().ensureActive()
+        if (generation.get() == mine) installUpdate(build, mine)
+    }
+
+    private suspend fun installUpdate(build: AppBuild, mine: Int) {
         // Only the job the screen belongs to may change it.
-        fun show(s: UpdateState) {
-            synchronized(stateLock) { if (generation.get() == mine) _state.value = s }
+        fun show(s: UpdateState): Boolean = synchronized(stateLock) {
+            if (generation.get() != mine) return@synchronized false
+            _state.value = s
+            true
         }
         val dir = File(cacheDir, DIR)
         val apk = File(dir, "radio-${build.versionCode}.apk")
-        // Asked once per update, here, so a call's wait and a retry within it don't use the hint up.
-        val hint = playProtectHint.take()
+        // Keep the first banner through confirmation and a session restarted after a call.
+        var installing: UpdateState.Installing? = null
         try {
             val failure = withContext(io) {
                 dir.deleteRecursively()
@@ -272,13 +292,33 @@ class Updater(
                 }
                 // Cancel may have come in as the call ended: then nothing more is done.
                 currentCoroutineContext().ensureActive()
-                show(UpdateState.Installing(build, playProtectHint = hint))
+                // Cancel can still win during the read. Never hold the screen lock across preference I/O.
+                val banner = withContext(io) {
+                    val next = installing ?: UpdateState.Installing(build, playProtectHint = playProtectHint.available())
+                    if (!show(next)) return@withContext null
+                    if (installing == null && next.playProtectHint) playProtectHint.take()
+                    installing = next
+                    next
+                } ?: return
+                // Cancel can also arrive while the preference is being saved.
+                currentCoroutineContext().ensureActive()
+                if (generation.get() != mine) return
                 pending.remember(build.versionCode, build.versionName)
-                val refused = installer.install(
-                    apk, build.sha256,
-                    onNeedsConfirmation = { show(UpdateState.Installing(build, needsConfirmation = true, playProtectHint = hint)) },
-                    mayCommit = { !callActive.first() },
-                )
+                var reserved = false
+                val refused = try {
+                    installer.install(
+                        apk, build.sha256,
+                        onNeedsConfirmation = { show(banner.copy(needsConfirmation = true)) },
+                        mayCommit = {
+                            // A call can still start while we copy. At commit, either it has already
+                            // won or new starts must wait until Android finishes with this session.
+                            if (!reserved && !callActive.first()) reserved = Calls.reserveInstall()
+                            reserved
+                        },
+                    )
+                } finally {
+                    if (reserved) Calls.releaseInstall()
+                }
                 if (refused is UpdateFailure.CallStarted) {
                     pending.forget()
                     continue

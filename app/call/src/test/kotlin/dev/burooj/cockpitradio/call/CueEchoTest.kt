@@ -20,6 +20,14 @@ class CueEchoTest {
 
     @Test fun `the cue's words in the middle of his stay`() = assertEquals("I said heard you to Rose", CueEcho.strip("I said heard you to Rose", heardYou))
 
+    @Test fun `a network cue can be a condition on either end of the request`() {
+        val phrase = Cue.NoSignal.phrase()
+        assertEquals("", CueEcho.strip("No signal.", phrase))
+        for (text in listOf("No signal? Restart the router.", "Restart only if there is no signal.")) {
+            assertEquals(text, CueEcho.strip(text, phrase))
+        }
+    }
+
     @Test fun `a longer cue`() = assertEquals("", CueEcho.strip("switching to direct mode", "Switching to direct mode."))
 
     // A one-word cue ("Done.") is taken out only when it is the whole stretch: a word at the start or

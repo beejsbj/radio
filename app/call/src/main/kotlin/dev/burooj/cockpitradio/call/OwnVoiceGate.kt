@@ -32,6 +32,9 @@ internal class OwnVoiceGate(var quietMs: Long) {
     /** The spans of the latest stretches that weren't Burooj's, for spotter hits that come after them. */
     private val others = ArrayDeque<LongRange>()
 
+    /** A later bare name cannot safely identify speech before someone else spoke. */
+    fun interruptedSince(at: Long): Boolean = others.any { it.last >= at }
+
     /** Whether a stretch with this [voice] may count at all. */
     fun admitted(voice: OwnVoice): Boolean = voice == OwnVoice.Burooj
 
@@ -72,6 +75,11 @@ internal class OwnVoiceGate(var quietMs: Long) {
         open = goes
         if (goes) heard(at)
         return goes
+    }
+
+    /** A line with no authority was held back (T-312): only a name opens the gate again. */
+    fun close() {
+        open = false
     }
 
     /** Time has reached [at]; [busy] while a turn is held, sent or answered, or a reply plays.

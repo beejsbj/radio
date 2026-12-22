@@ -7,7 +7,7 @@ Cockpit's presence on Burooj's S23+: a native Android app for talking to his bot
 ### The app
 
 **Cockpit Radio**:
-The Android app that is how Cockpit operates on the phone. Short form: CP Radio. "Cockpit" alone still means the whole system: the CLI, handbook and tracker.
+The Android app through which Cockpit operates on the phone, called Radio or CP Radio for short. "Cockpit" alone means the whole system, including the CLI, handbook and tracker.
 _Avoid_: Cockpit app, familiar, earshot, phone app, companion app
 
 ### Who you talk to
@@ -17,7 +17,7 @@ A persistent assistant with its own memory, tools and approvals, such as Otto, R
 _Avoid_: agent, assistant, profile
 
 **Hermes**:
-The messenger bot and Cockpit's custodian. On Cockpit Radio, Hermes is the voice between Burooj and his other bots: he speaks every cue, and in live mode he also chats and relays.
+The messenger bot and Cockpit's custodian. Like any bot, Hermes can take a call or receive a hand-off.
 _Avoid_: the middle thing, operator, front desk
 
 **Default bot**:
@@ -69,8 +69,16 @@ A bot's answer to a voice message, marked as such by the plugin. It is text on t
 _Avoid_: voice message (that is Burooj's side)
 
 **Gate**:
-The check in front of every call that lets through only Burooj's own speech that is meant for a bot. Once he starts talking with a bot it stays open, with the judge only watching, until the conversation ends or he turns to someone else.
+On a hands-free call with a usable voice print, the gate checks whose voice it hears and whether a line is for a bot. It closes after quiet or a rejected aside. Naming a bot opens it again. Push-to-talk uses the press. Without a print, hands-free calls can pass along other voices and asides.
 _Avoid_: filter, wake check
+
+**Aside**:
+Something Burooj says to someone in the room during a call. A rejected aside in guarded Direct starts no bot work and stays out of bot history, the transcript and feedback. The judge can receive the words and can misclassify them.
+_Avoid_: side remark, interjection, room line (in prose; the code's tests say "a line to the room")
+
+**Admission**:
+On enrolled hands-free Direct calls the app always waits for authority before starting work. There is no switch. A clear address (“Otto, …”) or a positive judge verdict can admit a line. Mentioning Otto (“tell Otto I said hi”) does not call him. The engine waits up to four seconds per judge question, with earlier questions settled first. Without a verdict, even on the first line, it holds an unnamed turn and asks who it was for. Say the bot’s name within ten seconds of the hold to claim one turn. After overlapping holds, repeat the whole request with the name. The engine calls this Isolated with NameOnly. Its raw Open default allows unnamed lines when the judge is off. Its Fast path can start a tool before the judge intervenes. The app offers neither as a Direct alternative.
+_Avoid_: send mode, gating mode
 
 **Own-voice check**:
 The gate's first test: whether a stretch of speech in a hands-free call is Burooj's, by comparing it with his voice print. Speech that fails it, or that it cannot judge, never leaves the phone.
@@ -85,20 +93,23 @@ A short pre-recorded sound or phrase in Hermes's voice, such as "asking Otto" or
 _Avoid_: filler, earcon, clip
 
 **Live voice**:
-The fast speech-to-speech model Burooj hears in live mode, such as GPT-Live or Gemini Live. It speaks as Hermes and is never a bot itself.
+Radio's conversational voice in live mode. It speaks as Radio and has no Hermes Agent profile or memory of its own.
 _Avoid_: front model, voice agent, realtime bot
 
 **Live mode**:
-A call in which the live voice, speaking as Hermes, chats with Burooj and the app hands work to the bot.
+A call in which Radio chats with Burooj through the live voice and the call engine hands work to the bot.
 _Avoid_: duplex mode, realtime mode
 
 **Direct mode**:
-A call without a live voice: the phone turns speech into text, the bot answers, and the phone speaks the answer in that bot's own voice. Hermes only gives cues.
+A call without a live voice. The phone turns speech into text, the bot answers, and the phone speaks the answer in that bot's own voice.
 _Avoid_: fallback mode, turn-by-turn mode, cascade
 
 **Hand-off**:
 The app passing a job to the bot during a call, when the judge hears an ask or a change, and waiting for the result. The live voice never starts one itself.
 _Avoid_: delegation, escalation
+
+**Verified result**:
+A hand-off report that matches both the finished bot run and independent evidence of the outcome at the destination. The phone plays two rising notes before reading it, even after a switch to Direct. The answer can describe a failed action. Live conversation never establishes a result.
 
 **Judge**:
 The small, fast calls that run a conversation, made on the phone where possible and by a chain of decision models otherwise: whether Burooj has finished talking, whom he is addressing, whether he is asking for a change, and how long a reply should be.

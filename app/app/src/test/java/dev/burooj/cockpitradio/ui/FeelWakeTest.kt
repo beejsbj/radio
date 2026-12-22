@@ -88,20 +88,21 @@ class FeelWakeTest {
         assertTrue(compose.onNodeWithText("Make Radio the default assistant").let { runCatching { it.assertExists() }.isFailure })
     }
 
-    // PR #8, round 3 (Haiku): the default also listens while the phone is locked. The page says so, for the default
-    // and not only for Always on, and that approvals still need the phone. T-218: by voice too, from a call started
-    // on a locked phone (CallService.phoneLocked, SpokenApprovalsTimelineTest).
+    // The default also listens while locked. The help distinguishes a locked start from a later lock
+    // and warns what a denial can do even with the screen off (T-218, T-345).
     @Test
     fun `the wake help says that with a headset or the car Radio listens while the phone is locked, and who can start a call`() {
         compose.setContent {
             FeelScreen(settings = FeelSettings(), onChange = {}, onBack = {})
         }
 
-        compose.onNodeWithText(
-            "With a headset or the car connected, Radio listens while the phone is locked, and anyone near the microphone can start a call by saying \"Hey Otto\". A call started on a locked phone never answers an approval or a question: those still need the phone.",
-            substring = true,
-        ).performScrollTo().assertExists()
-        compose.onNodeWithText("Without a headset, under the default setting, it does not touch the microphone.", substring = true)
+        compose.onNodeWithText("Radio checks wake phrases on this phone. It never saves or sends that audio.", substring = true)
+            .performScrollTo().assertExists()
+        compose.onNodeWithText("By default the mic stays off without a headset or car. With either connected, Radio listens even while locked. Anyone near the mic can start a call with “Hey Otto” or “Hey Radio”.", substring = true).assertExists()
+        compose.onNodeWithText("On a call started locked, speech can reach the bot as a message but can’t answer an approval or question.", substring = true).assertExists()
+        compose.onNodeWithText("If you start unlocked and the phone locks or goes dark, you can still deny an approval. Other answers need the phone. After the reading, “no”, “stop”, “cancel” or “don’t” can deny it by mistake.", substring = true).assertExists()
+        compose.onNodeWithText("A lock or dark screen as Radio prepares or reads an approval means you need the phone to approve, even after unlocking.", substring = true).assertExists()
+        compose.onNodeWithText("Always on uses the mic all day, shows Android’s mic indicator and costs battery. Changes apply now.", substring = true)
             .performScrollTo().assertExists()
     }
 

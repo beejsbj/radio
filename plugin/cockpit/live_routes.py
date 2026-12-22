@@ -6,6 +6,9 @@
   live account (``docs/dev.md``, "Before going live").
 - ``GET /cockpit/v0/bots/{bot}/summary``: what the bot's memory holds, capped. Read-only: the path has no
   other method, and nothing behind it writes.
+- ``POST /cockpit/v0/live/tools/{name}`` (T-226): runs one of the live voice's read tools (``live_tools``) for the
+  phone, which relays the output to the live voice. Read only: it starts no run, writes nothing, and touches no
+  bot's session (ADR 0002). Logs the tool's name, outcome and time only.
 - ``POST /cockpit/v0/live/transcript``: a stretch of a live call (Burooj's lines and the live voice's) kept in
   the plugin's log as **Radio's own conversation** (ADR 0004's log, under the key ``radio``). It never goes into
   a bot's history or a Hermes Agent session, and it starts nothing (ADR 0002). No route reads it back yet: no
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 import time
 from collections import deque
 from typing import Any, Callable, Optional
@@ -29,6 +33,8 @@ from aiohttp import web
 
 from . import contract
 from . import live as livemode
+from . import live_tools
+from .history import TranscriptConflict
 
 MAX_LINES = 20
 MAX_LINE = 32_000
@@ -61,7 +67,6 @@ def add_routes(app: web.Application, base: str, bridge: Any, hub: Any, live: Opt
                unknown_bot: type[Exception], device_key: Any = None,
                clock: Optional[Callable[[], float]] = None) -> None:
     clock = clock or _now
-    in_flight: dict[str, asyncio.Lock] = {}
     mints: dict[str, deque[float]] = {}
 
     def may_mint(request: web.Request) -> bool:
@@ -124,6 +129,14 @@ def add_routes(app: web.Application, base: str, bridge: Any, hub: Any, live: Opt
             return _error("not_found", "This backend keeps no bot summaries.", 404)
         return _json({"contract": contract.CONTRACT_VERSION, "bot": bot_id, **found})
 
+    pending: set[asyncio.Task] = set()
+
+    async def drain_transcripts(_app: web.Application) -> None:
+        if pending:
+            await asyncio.gather(*pending)
+
+    app.on_cleanup.append(drain_transcripts)
+
     async def transcript(request: web.Request) -> web.Response:
         try:
             body = await request.json()
@@ -140,38 +153,73 @@ def add_routes(app: web.Application, base: str, bridge: Any, hub: Any, live: Opt
                            and l["text"].strip() and len(l["text"]) <= MAX_LINE for l in lines)):
             return _error("bad_request", f"lines must be 1-{MAX_LINES} lines, each a speaker "
                           f"({', '.join(SPEAKERS)}) and non-empty text.", 400)
-        lines = [{"speaker": l["speaker"], "text": l["text"].strip()} for l in lines]
         if await bot_named(contract.RADIO_CONVERSATION) is not None:
             return _error("radio_name_taken", "A bot is called radio, which is Radio's own conversation's key; "
                           "rename that profile.", 409)
-        lock = in_flight.setdefault(key, asyncio.Lock())
-        async with lock:
-            # Durable: the last line's row is written last, so it says the whole append was made.
-            if await hub.log.has_message(contract.RADIO_CONVERSATION, line_id(key, len(lines) - 1)):
-                return _json({"appended": True, "duplicate": True, "conversation": contract.RADIO_CONVERSATION,
-                              "client_message_id": key, "lines": len(lines)}, 202)
-            for index, line in enumerate(lines):
-                publish(key, index, line)
-            # Wait for the log's writes, so a retry after this answer is seen as the same append.
-            await hub.log.has_message(contract.RADIO_CONVERSATION, line_id(key, len(lines) - 1))
-        in_flight.pop(key, None)
-        return _json({"appended": True, "duplicate": False, "conversation": contract.RADIO_CONVERSATION,
-                      "client_message_id": key, "lines": len(lines)}, 202)
+        ids = [line_id(key, index) for index in range(MAX_LINES)]
+        rows = []
+        for index, line in enumerate(lines):
+            user = line["speaker"] == "burooj"
+            rows.append((ids[index], "user" if user else "assistant", line["text"].strip(),
+                         contract.VOICE_TURN if user else contract.LIVE_VOICE))
+        # The SQLite worker can finish after the request is cancelled. Keep its
+        # publication with it and drain both before the gateway closes the log.
+        write = asyncio.create_task(append_and_publish(key, ids, rows))
+        pending.add(write)
+        write.add_done_callback(pending.discard)
+        return await asyncio.shield(write)
 
-    def publish(key: str, index: int, line: dict[str, str]) -> None:
-        # Into the log under Radio's key, with no push: Burooj is on the call, and no bot follows this stream.
-        message_id = line_id(key, index)
+    async def append_and_publish(key: str, ids: list[str],
+                                 rows: list[tuple[str, str, str, str]]) -> web.Response:
+        try:
+            duplicate = await hub.log.append_transcript(ids, rows)
+        except TranscriptConflict:
+            return _error("idempotency_key_conflict", "This id already has different or unconfirmed lines.", 409)
+        except (sqlite3.Error, RuntimeError, UnicodeError):
+            return _error("history_unavailable", "Radio could not confirm the transcript was saved.", 503)
+        if not duplicate:
+            for row in rows:
+                publish(*row)
+        return _json({"appended": True, "duplicate": duplicate, "conversation": contract.RADIO_CONVERSATION,
+                      "client_message_id": key, "lines": len(rows)}, 202)
+
+    def publish(message_id: str, role: str, text: str, kind: str) -> None:
+        # Already committed. Keep Radio's stream in order without a second write or a push.
         radio = contract.RADIO_CONVERSATION
-        if line["speaker"] == "burooj":
-            hub.publish(radio, contract.MESSAGE_USER, {
-                "message_id": message_id, "client_message_id": message_id, "text": line["text"],
-                "kind": contract.VOICE_TURN}, notify=False)
+        data = {"message_id": message_id, "text": text, "kind": kind}
+        if role == "user":
+            hub.publish(radio, contract.MESSAGE_USER, {**data, "client_message_id": message_id},
+                        record=False, notify=False)
             return
-        data = {"message_id": message_id, "turn_id": None, "role": "assistant", "text": line["text"],
-                "kind": contract.LIVE_VOICE}
-        hub.publish(radio, contract.MESSAGE_DELTA, {**data, "delta": line["text"]}, notify=False)
-        hub.publish(radio, contract.MESSAGE_COMPLETED, data, notify=False)
+        data.update(turn_id=None, role=role)
+        hub.publish(radio, contract.MESSAGE_DELTA, {**data, "delta": text}, record=False, notify=False)
+        hub.publish(radio, contract.MESSAGE_COMPLETED, data, record=False, notify=False)
+
+    async def tool(request: web.Request) -> web.Response:
+        if live is None:
+            return _error("live_off", "Live mode isn't set up on this backend.", 503)
+        name = request.match_info["name"]
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return _error("bad_request", "Body must be JSON.", 400)
+        arguments = body.get("arguments", {}) if isinstance(body, dict) else None
+        started = clock()
+        try:
+            result = await live.tools.call(name, arguments)
+        except live_tools.ToolUnknown:
+            return _error("unknown_tool", f"No read tool {name!r} here.", 404)
+        except live_tools.ToolBadArguments as exc:
+            return _error("bad_request", str(exc), 400)
+        except live_tools.ToolUnavailable as exc:
+            livemode.logger.warning("cockpit: live tool %s unavailable (%s, %d ms)", name, exc,
+                                    int((clock() - started) * 1000))
+            return _error("tool_unavailable", f"{name} couldn't be read just now.", 503)
+        livemode.logger.info("cockpit: live tool %s ran (%d ms), no run started", name, int((clock() - started) * 1000))
+        return _json({"contract": contract.CONTRACT_VERSION, "tool": name, "result": result},
+                     **{"Cache-Control": "no-store"})
 
     app.router.add_post(f"{base}/live/credential", credential)
+    app.router.add_post(f"{base}/live/tools/{{name}}", tool)
     app.router.add_get(f"{base}/bots/{{bot}}/summary", summary)
     app.router.add_post(f"{base}/live/transcript", transcript)

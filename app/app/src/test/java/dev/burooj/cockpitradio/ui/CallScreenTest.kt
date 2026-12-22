@@ -29,13 +29,26 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
+import dev.burooj.cockpitradio.backend.Backend
+import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.Bot
+import dev.burooj.cockpitradio.backend.SendReceipt
+import dev.burooj.cockpitradio.call.CallAction
+import dev.burooj.cockpitradio.call.CallBot
+import dev.burooj.cockpitradio.call.CallEngine
+import dev.burooj.cockpitradio.call.CallEvent
+import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.CallMode
+import dev.burooj.cockpitradio.call.PlaybackState
+import dev.burooj.cockpitradio.call.RunEvent
 import dev.burooj.cockpitradio.call.Speaker
 import dev.burooj.cockpitradio.call.TranscriptLine
 import dev.burooj.cockpitradio.calling.CallPhase
+import dev.burooj.cockpitradio.calling.CallRuntimeHarness
 import dev.burooj.cockpitradio.calling.CallUiState
+import dev.burooj.cockpitradio.calling.DirectNotice
 import dev.burooj.cockpitradio.ui.face.isFold
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -45,6 +58,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 /**
  * T-289's criteria for the call screen, apart from its pictures (CallScreenScreenshotTest): the face shows the
@@ -92,20 +107,138 @@ class CallScreenTest {
         assertEquals(expected, accent)
     }
 
-    @Test fun `in live mode Hermes is the large face and the bot is beside him`() {
+    @Test fun `in live mode Radio is the large face beside the bot`() {
         compose.setContent { RadioTheme { CallContent(state(CallPhase.Speaking, mode = CallMode.Live), otto, onTalk = {}, onEnd = {}, onAllowDownload = {}) } }
         compose.waitForIdle()
-        val hermes = compose.onNodeWithTag(FACE_TAG).getUnclippedBoundsInRoot()
+        val radio = compose.onNodeWithTag(FACE_TAG).getUnclippedBoundsInRoot()
         val bot = compose.onNodeWithTag(SMALL_FACE_TAG).getUnclippedBoundsInRoot()
-        assertTrue("Hermes's face is the large one", hermes.width > bot.width * 2)
+        assertTrue("Radio's face is the large one", radio.width > bot.width * 2)
         assertEquals(BotPresence.Speaking, compose.onNodeWithTag(FACE_TAG).fetchSemanticsNode().config.getOrNull(FacePresenceKey))
     }
 
-    @Test fun `in live mode a bot's words are labelled as Hermes relaying it`() {
-        val lines = listOf(TranscriptLine(1, Speaker.Hermes, "Asking Otto now."), TranscriptLine(2, Speaker.Bot("otto"), "It came at eleven."))
+    @Test fun `in live mode a bot's words are labelled as Radio relaying it`() {
+        val lines = listOf(TranscriptLine(1, Speaker.Radio, "Asking Otto now."), TranscriptLine(2, Speaker.Bot("otto"), "It came at eleven."))
         compose.setContent { RadioTheme { CallContent(state(CallPhase.Speaking, lines, mode = CallMode.Live), otto, onTalk = {}, onEnd = {}, onAllowDownload = {}) } }
         compose.waitForIdle()
-        compose.onNodeWithText("Hermes · relaying Otto").assertIsDisplayed()
+        compose.onNodeWithText("Radio · relaying Otto").assertIsDisplayed()
+        compose.onNodeWithText("Radio is speaking").assertIsDisplayed()
+    }
+
+    @Test fun `only a Direct reply still waiting at End is marked not played`() {
+        // The same locked call and answer, once held by Talk, once cut short and once played through.
+        fun reply(playback: PlaybackState?): TranscriptLine {
+            val engine = CallEngine("synthetic")
+            val settings = CallSettings(handsFree = false, cues = false)
+            engine.handle(CallEvent.CallStarted(0, CallBot("otto", "Otto"), CallMode.Direct, settings, startedLocked = true))
+            engine.handle(CallEvent.TalkPressed(100))
+            engine.handle(CallEvent.SpeechSegment(500, 200, 400, "What is the forecast?"))
+            engine.handle(CallEvent.TalkReleased(600))
+            val send = engine.handle(CallEvent.EndOfTurn(700)).filterIsInstance<CallAction.SendVoiceTurn>().single()
+            engine.handle(CallEvent.Run(800, RunEvent.TurnStarted("otto", "run", send.clientTurnId)))
+            if (playback == null) engine.handle(CallEvent.TalkPressed(900))
+            engine.handle(CallEvent.Run(1_000, RunEvent.BotMessage("otto", "run", "answer", "Sunny all day.", true)))
+            val ready = engine.handle(CallEvent.Run(1_100, RunEvent.TurnCompleted("otto", "run", send.clientTurnId, "success")))
+            if (playback != null) {
+                val speech = ready.filterIsInstance<CallAction.Speak>().single()
+                engine.handle(CallEvent.Playback(1_200, speech.utteranceId, PlaybackState.Started))
+                engine.handle(CallEvent.Playback(2_000, speech.utteranceId, playback))
+            }
+            val actions = ready + engine.handle(CallEvent.EndRequested(2_100))
+            val line = actions.filterIsInstance<CallAction.AppendTranscript>().single().line
+            if (playback == null) {
+                assertTrue(actions.none { it is CallAction.Speak })
+                assertNull(line.turnId)
+            }
+            return line
+        }
+
+        var line by mutableStateOf(reply(PlaybackState.Finished))
+        compose.setContent {
+            RadioTheme { CallContent(state(CallPhase.Ended, listOf(line), handsFree = false, gateOpen = false),
+                otto, onTalk = {}, onEnd = {}, onAllowDownload = {}) }
+        }
+        compose.onNodeWithText("Otto · Not played").assertDoesNotExist()
+        line = reply(PlaybackState.Stopped)
+        compose.onNodeWithText("Otto · Not played").assertDoesNotExist()
+        line = reply(null)
+        compose.onNodeWithText("Otto · Not played").assertIsDisplayed()
+        compose.onNodeWithText("Sunny all day.").assertIsDisplayed()
+    }
+
+    @Test fun `a configured Live name leaves the Hermes bot distinct`() {
+        val bot = otto.copy(id = "hermes", name = "Hermes")
+        val lines = listOf(TranscriptLine(1, Speaker.Bot(bot.id), "Synthetic answer."))
+        val call = CallUiState(bot.id, bot.name, mode = CallMode.Live, phase = CallPhase.Speaking,
+            lines = lines, liveName = "Studio")
+        compose.setContent { RadioTheme { CallContent(call, bot, onTalk = {}, onEnd = {}, onAllowDownload = {}) } }
+        compose.onNodeWithText("Studio · relaying Hermes").assertIsDisplayed()
+        compose.onNodeWithText("Studio is speaking").assertIsDisplayed()
+    }
+
+    // T-457. The HTTP read can outlast both the start window and a second, answered request.
+    @Test fun `with cues off a lost answer warns on the original request before the HTTP error`() {
+        val call = CallRuntimeHarness()
+        val release = CompletableDeferred<Unit>()
+        val first = "what is the forecast"
+        val second = "what time is it"
+        val slow = object : Backend by call.backend {
+            override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt {
+                val receipt = call.backend.sendVoiceTurn(botId, transcript, clientMessageId)
+                if (transcript != first) return receipt
+                release.await()
+                throw BackendException.Http(503, "lost response")
+            }
+        }
+        try {
+            val runtime = call.start(settings = CallSettings(handsFree = true, cues = false), gateway = slow)
+            call.says(first)
+            call.waitFor("first POST") { call.backend.voiceTurns.size == 1 }
+            val firstId = call.backend.voiceTurns.first().third
+            call.says(second)
+            call.waitFor("second POST") { call.backend.voiceTurns.size == 2 }
+            call.backend.turnStarted("otto", "clock", call.backend.voiceTurns.last().third)
+            call.backend.botSays("otto", "reply", "Three.", turnId = "clock")
+            call.backend.turnCompleted("otto", "clock")
+            // Until the first request has a run of its own, the second answer is held.
+            call.justAfterALockTick()
+            ShadowSystemClock.advanceBy(Duration.ofMillis(CallEngine.TURN_START_TIMEOUT_MS + 1))
+            call.waitFor("the first request times out before the HTTP response") {
+                runtime.state.value.directNotices[firstId] == DirectNotice.Unconfirmed
+            }
+            assertEquals(CallPhase.Waiting, runtime.state.value.phase)
+            assertTrue(call.voice.said.isEmpty())
+
+            var shown by mutableStateOf(runtime.state.value)
+            compose.setContent { RadioTheme { CallContent(shown, otto, onTalk = {}, onEnd = {}, onAllowDownload = {}) } }
+            fun checkOriginal(expected: String = "It may have run. Check before repeating.") {
+                compose.waitForIdle()
+                assertNull(shown.problem)
+                assertEquals(setOf(firstId), shown.directNotices.keys)
+                val warning = compose.onNodeWithText(expected).assertIsDisplayed()
+                val top = warning.getUnclippedBoundsInRoot().top
+                assertTrue(top > compose.onNodeWithText(first).getUnclippedBoundsInRoot().top)
+                assertTrue(top < compose.onNodeWithText(second).getUnclippedBoundsInRoot().top)
+            }
+            checkOriginal()
+            // A late start identifies the two jobs. It cannot re-open the expired one.
+            call.backend.turnStarted("otto", "forecast", firstId)
+            call.saidLine("Three.")
+            call.waitFor("the second reply finished") { runtime.state.value.phase == CallPhase.Listening }
+            shown = runtime.state.value
+            checkOriginal()
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(40))
+            release.complete(Unit)
+            call.waitFor("the late HTTP failure updated the first request") {
+                runtime.state.value.directNotices[firstId] == DirectNotice.ReceiptMissing
+            }
+            shown = runtime.state.value
+            checkOriginal("No delivery receipt. Check before repeating the request.")
+            assertEquals(listOf(first, second), call.backend.voiceTurns.map { it.second })
+            assertEquals(listOf("Three."), call.voice.said.map { it.text })
+        } finally {
+            release.complete(Unit)
+            call.close()
+        }
     }
 
     // T-294 item 2 (evening review item E): waiting and no answer keep the bot's character on the call screen; the
@@ -140,7 +273,8 @@ class CallScreenTest {
     @Test fun `TalkBack hears the bot and its state once, from the status line`() {
         var shown by mutableStateOf(state(CallPhase.Listening))
         compose.setContent { RadioTheme { CallContent(shown, otto, onTalk = {}, onEnd = {}, onAllowDownload = {}) } }
-        for (call in listOf(state(CallPhase.Listening), state(CallPhase.Waiting, mode = CallMode.Live))) {
+        for (call in listOf(state(CallPhase.Listening), state(CallPhase.Waiting, mode = CallMode.Live),
+            state(CallPhase.Speaking, mode = CallMode.Live))) {
             shown = call
             compose.waitForIdle()
             for (tag in listOfNotNull(FACE_TAG, SMALL_FACE_TAG.takeIf { call.mode == CallMode.Live })) {
@@ -151,7 +285,7 @@ class CallScreenTest {
             compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription), useUnmergedTree = true).assertCountEquals(0)
             val live = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion), useUnmergedTree = true).fetchSemanticsNodes()
             assertEquals("one live region", 1, live.size)
-            val name = if (call.mode == CallMode.Live) "Hermes" else "Otto"
+            val name = if (call.mode == CallMode.Live) "Radio" else "Otto"
             assertEquals(statusLine(call.phase, "Otto", call.handsFree, voice = name), live.single().config[SemanticsProperties.Text].joinToString())
         }
     }

@@ -15,8 +15,10 @@
 # only when you are the one using it) or is not on
 # Wi-Fi (the first run downloads about a gigabyte of speech models).
 #
-# Exit codes: 0 done and brought back; 6 the wait hit its cap (BAKEOFF_MAX_WAIT_S, default 3600 s); 8 done, but the
-# results didn't come back; 130 stopped by Ctrl-C, TERM or HUP; 1, 3, 4 and 7 stopped before the benchmark started.
+# Exit codes: 0 done and brought back; 6 the wait hit its cap (BAKEOFF_MAX_WAIT_S, default 3600 s); 8 could not verify
+# the returned files; 9 adb was unavailable for three polls; 10 the worker ended without done or failed;
+# 11 the benchmark failed but its diagnostics came back;
+# 130 stopped by Ctrl-C, TERM or HUP; 1, 3, 4 and 7 stopped before the benchmark started.
 # Every adb call has a time limit: BAKEOFF_ADB_CAP_S (default 10 s); BAKEOFF_PULL_CAP_S (120 s) for the results;
 # BAKEOFF_INSTALL_CAP_S (300 s) for the install. A limit fires within its time plus 1 s; then that adb and everything
 # it started get TERM, and KILL 1 s later. So a stalled adb can't hold the run, or the lock, past its limit, and the
@@ -25,12 +27,19 @@
 # leaves no process behind: whatever adb the run had started is stopped first. Before T-347 an orphaned `tee` and
 # `sleep` kept the phone lock held after the script was gone. A run started with `&` and no job control begins with
 # SIGINT ignored, and then only TERM and HUP stop it.
-# On every exit after it has changed the phone (done, the cap, a stop), it stops the benchmark service, puts the media
-# volume back to what it found and checks it is back, and brings the results so far back to OUT_DIR, so the next run
-# under the lock starts on a quiet phone. Results that didn't come back stay on the phone: the log says where and
-# gives the command to fetch them, and OUT_DIR/PULL-CUT-OFF marks what did arrive as incomplete. The next run keeps
-# them, moved aside to files/bench-kept-<time>, and gives the command again: it clears only a folder whose results came
-# back. Kept folders stay until someone removes them.
+# On exit after it has changed the phone, it tries to stop the benchmark service, restore and verify the original
+# media volume (with one retry), and bring the results so far back to OUT_DIR. Results that
+# didn't come back stay on the phone: the log says where and gives the command to fetch them, and
+# OUT_DIR/PULL-CUT-OFF marks what did arrive as incomplete (a stop in the middle of the pull too). Results that came
+# back are marked fetched only if the benchmark's worker had ended (files/bench/ended). An externally stopped worker's
+# folder stays unmarked and is kept by the next run. After done, wait briefly for the marker. After a stop, wait up to
+# BAKEOFF_STOP_WAIT_S (30 s) before fetching because the worker can still be writing. After three consecutive polls
+# with adb unavailable, cleanup checks the connection once more. If it is still gone, it reports the volume to
+# restore and leaves the folder on the phone. On reconnection, cleanup checks the worker before sending a stop.
+# Copies are eligible to be marked fetched only with evidence of completion, failure or a stop by this script.
+# The next run keeps every folder not marked fetched, moved aside to
+# files/bench-kept-<time>, and gives the command again; when
+# it can't move one aside, it stops before the benchmark starts (exit 1). Kept folders stay until someone removes them.
 # A closed terminal or SSH session doesn't stop the cleanup: the run ignores SIGPIPE, keeps the log file whole, and a
 # HUP to the whole group runs the same cleanup as Ctrl-C. Only a SIGKILL skips it: then the volume stays at 0 and the
 # benchmark runs to its end; run `adb shell cmd media_session volume --stream 3 --set N` by hand.
@@ -47,6 +56,7 @@ service=$package/.voice.VoiceBenchmarkService
 adb_cap=${BAKEOFF_ADB_CAP_S:-10}
 pull_cap=${BAKEOFF_PULL_CAP_S:-120}
 install_cap=${BAKEOFF_INSTALL_CAP_S:-300}
+stop_wait=${BAKEOFF_STOP_WAIT_S:-30}
 # Every adb call is bounded (phone-checks.sh); adb_long is for the two that take their own, longer limits.
 adb=(bounded "$adb_cap" adb -s "$serial")
 adb_long=(adb -s "$serial")
@@ -79,7 +89,11 @@ rm -f "$fifo" "$fifo.term"
 nap_pid=""
 found_volume=""
 bench_started=0
+transport_lost=0
+worker_stopped=0
+worker_failed=0
 fetch_tried=0
+pull_open=0
 in_cleanup=0
 stopped_by=""
 
@@ -118,32 +132,155 @@ stop_work() {
 say() { echo "$*"; if (( in_cleanup )); then (exec >&3; echo "$*") 2>/dev/null; fi; }
 # shellcheck disable=SC2329
 benchmark_listed() { [[ $("${adb[@]}" shell dumpsys activity services "$package" | grep -c VoiceBenchmarkService) != 0 ]]; }
+# exec-out and tar can both return zero after a cut stream. Verify the phone's receipt, printed only after tar
+# finishes. The final byte before the newline identifies a done, failed or interrupted worker. A stale
+# results.json in OUT_DIR is no evidence of a new result. Keep extracting even if the copy is interrupted.
 # shellcheck disable=SC2329
-bring_back() { "${adb_long[@]}" exec-out run-as "$package" tar cf - -C files/bench . | tar xf - -C "$out"; }
+bring_back() {
+  local receipt="RADIO_BENCH_END_${BOUNDED_DIR##*.}" pipe="$BOUNDED_DIR/pull.pipe" tail_file="$BOUNDED_DIR/pull.tail"
+  local reader transfer=0 unpack=0
+  mkfifo "$pipe" || return 1
+  tail -c "$(( ${#receipt} + 2 ))" <"$pipe" >"$tail_file" &
+  reader=$!
+  "${adb_long[@]}" exec-out run-as "$package" sh -c "
+    cd files/bench && tar cf - . || exit 1
+    if [ -e failed ]; then state=F
+    elif [ -e done ]; then [ -s results.json ] || exit 1; state=D
+    else state=P; fi
+    printf '%s%s\\n' '$receipt' \"\$state\"" |
+    tee "$pipe" | {
+      tar xf - -C "$out" || unpack=$?
+      # tar can stop reading at its end blocks, before the phone sends the receipt.
+      cat >/dev/null
+      (( unpack == 0 ))
+    } || transfer=$?
+  wait "$reader" || return 1
+  (( transfer == 0 )) || return 1
+  if printf '%sF\n' "$receipt" | cmp -s - "$tail_file"; then return 11; fi
+  if (( in_cleanup )) && printf '%sP\n' "$receipt" | cmp -s - "$tail_file"; then return 0; fi
+  printf '%sD\n' "$receipt" | cmp -s - "$tail_file"
+}
 # The command that fetches a folder of Radio's on the phone into OUT_DIR, for the log.
 fetch_command() { echo "adb -s $serial exec-out run-as $package tar cf - -C $1 . | tar xf - -C $out"; }
+device_connected() {
+  local state
+  state=$("${adb[@]}" get-state 2>/dev/null) && [[ $state == device ]]
+}
+# Read ended first: if present, done or failed must already be visible when either was written.
+worker_report() {
+  "${adb[@]}" shell "run-as $package sh -c '[ -r files/bench ] && [ -x files/bench ] || exit 1
+    state=running; for marker in ended done failed; do
+      [ ! -e files/bench/\$marker ] || state=\$marker
+    done; echo \$state; cat files/bench/status.txt 2>/dev/null || :'" | tr -d '\r'
+}
 # Gone from the phone's list of services within 5 s of the stop.
 # shellcheck disable=SC2329
 benchmark_gone() { local tries=5; while benchmark_listed; do ((tries-- > 0)) || return 1; sleep 1; done; }
-# Brings the results back once, within its cap. Back: marked fetched on the phone, so the next run clears them. Not
-# back: they stay on the phone, and the next run moves them aside.
+# The benchmark's worker has stopped writing: it writes files/bench/ended last, however it ended (T-364). The service
+# leaving the phone's list doesn't say that: a cancelled worker finishes the synthesis it is in first.
+# shellcheck disable=SC2329
+worker_ended() { "${adb[@]}" shell "run-as $package test -e files/bench/ended" >/dev/null 2>&1; }
+# shellcheck disable=SC2329
+wait_worker() { local tries=$1; until worker_ended; do ((tries-- > 0)) || return 1; sleep 1; done; }
+# Brings the results back once, within its cap. Back, from a worker that had ended before the copy: marked fetched on
+# the phone, so the next run clears them. Back from a worker that may still write, or not back: they stay on the
+# phone, and the next run moves them aside. $1 is 1 when the worker had ended and the folder may be marked fetched.
 # shellcheck disable=SC2329
 fetch_results() {
+  local pulled=0
   fetch_tried=1
-  if bounded "$pull_cap" bring_back; then
-    "${adb[@]}" shell "run-as $package touch files/bench/.pulled" >/dev/null 2>&1
+  # Until the pull ends, what arrives may be cut: a stop in the middle leaves the marker and the cleanup's pointer.
+  pull_open=1
+  echo "this pull didn't finish; the whole results are on the phone in files/bench" >"$out/PULL-CUT-OFF"
+  bounded "$pull_cap" bring_back || pulled=$?
+  if (( pulled == 0 || pulled == 11 )); then
+    if (( pulled == 11 )); then worker_failed=1; say "benchmark failed; its diagnostics came back"; fi
+    pull_open=0
     rm -f "$out/PULL-CUT-OFF"
-    say "results brought back to $out"
+    if (( $1 )) && "${adb[@]}" shell "run-as $package touch files/bench/.pulled" >/dev/null 2>&1; then
+      say "results brought back to $out"
+    elif (( worker_stopped )); then
+      say "interrupted results brought back to $out; the next run also keeps their folder on the phone"
+    else
+      say "results brought back to $out, but not marked fetched on the phone: the next run keeps them aside too"
+    fi
   else
-    # What did arrive may end in a cut file: the marker says so, beside it.
-    echo "this pull was cut off at $pull_cap s; the whole results are on the phone in files/bench" >"$out/PULL-CUT-OFF"
-    say "could not bring the results back over adb within $pull_cap s: they stay on the phone in files/bench until the" \
+    pull_open=0
+    echo "could not verify a complete pull; the source files stay on the phone in files/bench" >"$out/PULL-CUT-OFF"
+    say "could not verify a complete pull over adb (limit $pull_cap s): they stay on the phone in files/bench until the" \
       "next run, which moves them aside and says where. To fetch them: $(fetch_command files/bench)"
     return 1
   fi
 }
-# On every exit: undo what the run changed on the phone (nothing, before the volume), and bring the results so far
-# back. Its lines go straight to the log file, and to the terminal if anyone still reads it: tee may be gone.
+# shellcheck disable=SC2329
+restore_volume() {
+  "${adb[@]}" shell cmd media_session volume --stream 3 --set "$found_volume" >/dev/null 2>&1
+  now=$(volume)
+  [[ $now == "volume is $found_volume" ]]
+}
+# shellcheck disable=SC2329
+finish_phone() {
+  local now="" volume_again=0 ended=0 can_mark_fetched=0 active=1
+  if (( transport_lost )); then
+    if ! device_connected; then
+      say "adb is still unavailable: could not confirm that the benchmark service stopped"
+      say "media volume could not be restored to $found_volume over adb. After reconnecting: adb -s $serial shell" \
+        "cmd media_session volume --stream 3 --set $found_volume"
+      say "the results stay on the phone in files/bench until the next run, which moves them aside and says where." \
+        "To fetch them: $(fetch_command files/bench)"
+      return
+    fi
+    say "adb reconnected: stopping the benchmark, restoring media volume and fetching its results"
+    # An ended marker alone can't distinguish a stop during the disconnect from our own stop.
+    active=0
+    if now=$(worker_report); then
+      case ${now%%$'\n'*} in
+        done|failed) can_mark_fetched=1 ;;
+        ended) worker_stopped=1 ;;
+        running)
+          now=${now#*$'\n'}
+          case ${now#* } in starting:*|round\ *|samples:*) active=1 ;; esac
+          ;;
+      esac
+    fi
+  fi
+  if (( bench_started )); then
+    # Another stop may have won since the status read. Keep the folder unless our stop is confirmed.
+    # Android 12's am can return -1 (255) even on success. Handle that on the phone so a
+    # failed adb transport still fails the check. The last line must confirm this stop.
+    if now=$("${adb[@]}" shell "am stopservice -n $service 2>&1 || [ \$? -eq 255 ]" 2>/dev/null | tr -d '\r') &&
+        [[ ${now##*$'\n'} == "Service stopped" ]]; then
+      say "benchmark service stopped"
+      if (( active )); then can_mark_fetched=1; fi
+    else say "could not stop the benchmark service over adb: check the phone"; fi
+  fi
+  # A stop in the middle of the run's own pull: what arrived is marked as cut (fetch_results), and here is where the
+  # rest is. The cleanup doesn't pull again: a stop asked for an end.
+  (( pull_open )) && say "the pull was cut by the stop: the results stay on the phone in files/bench until the next" \
+    "run, which moves them aside and says where. To fetch them: $(fetch_command files/bench)"
+  if [[ -n $found_volume ]]; then
+    if restore_volume; then say "media volume put back to $found_volume ($now)"; else volume_again=1; fi
+  fi
+  if (( bench_started )); then
+    bounded "$adb_cap" benchmark_gone
+    case $? in
+      0) ;;
+      124) say "could not tell whether the benchmark service is gone (adb did not answer): check the phone" ;;
+      *) say "the benchmark service is still listed on the phone 5 s after the stop: check it" ;;
+    esac
+    if (( ! fetch_tried && ! worker_stopped )); then
+      if bounded $((stop_wait + adb_cap)) wait_worker "$stop_wait" && (( can_mark_fetched )); then ended=1; fi
+    fi
+  fi
+  (( bench_started && ! fetch_tried )) && fetch_results "$ended"
+  # One more try at the volume, after the rest: a set the phone dropped, or a read a second signal cut.
+  if (( volume_again )); then
+    if restore_volume; then say "media volume put back to $found_volume on a second try ($now)"
+    else say "media volume is NOT back to $found_volume (${now:-unreadable}) after two tries: check the phone"; fi
+  fi
+}
+# On every exit: undo what the run changed on the phone and bring the results so far back when adb is available.
+# The cleanup writes directly to the log and to the terminal if anyone still reads it: tee may be gone.
 # shellcheck disable=SC2329
 finish() {
   # Not '': an ignored signal stays ignored in every child, and bounded's TERM must reach the adb it stops.
@@ -153,25 +290,9 @@ finish() {
   exec >>"$log" 2>&1
   in_cleanup=1
   [[ -n $stopped_by ]] && say "stopped by $stopped_by"
-  if (( bench_started )); then
-    if "${adb[@]}" shell am stopservice -n "$service" >/dev/null 2>&1; then say "benchmark service stopped"
-    else say "could not stop the benchmark service over adb: check the phone"; fi
-  fi
-  if [[ -n $found_volume ]]; then
-    "${adb[@]}" shell cmd media_session volume --stream 3 --set "$found_volume" >/dev/null 2>&1
-    local now; now=$(volume)
-    if [[ $now == "volume is $found_volume" ]]; then say "media volume put back to $found_volume ($now)"
-    else say "media volume is NOT back to $found_volume (${now:-unreadable}): check the phone"; fi
-  fi
-  if (( bench_started )); then
-    bounded "$adb_cap" benchmark_gone
-    case $? in
-      0) ;;
-      124) say "could not tell whether the benchmark service is gone (adb did not answer): check the phone" ;;
-      *) say "the benchmark service is still listed on the phone 5 s after the stop: check it" ;;
-    esac
-  fi
-  (( bench_started && ! fetch_tried )) && fetch_results
+  finish_phone
+  # Again: a second signal in the cleanup can cut a bounded call's own shell, which leaves its command running.
+  stop_work
   rm -rf "$BOUNDED_DIR"
 }
 # shellcheck disable=SC2329
@@ -222,7 +343,12 @@ bounded "$install_cap" "${adb_long[@]}" install -r "$apk" || exit 1
 # and whose results didn't come back left it to be kept: it moves aside. results.json can't say: the benchmark writes it
 # only after its last round.
 aside=files/bench-kept-$(date -u +%Y%m%dT%H%M%SZ)
-kept=$("${adb[@]}" shell "run-as $package sh -c 'if [ -e files/bench/.started ] && [ ! -e files/bench/.pulled ]; then mv files/bench $aside && echo $aside; else rm -rf files/bench; fi; mkdir -p files/bench'" | tr -d '\r') || exit 1
+kept=$("${adb[@]}" shell "run-as $package sh -c 'if [ -e files/bench/.started ] && [ ! -e files/bench/.pulled ]; then mv files/bench $aside && echo $aside || { echo KEEP_FAILED; exit 0; }; else rm -rf files/bench; fi; mkdir -p files/bench'" | tr -d '\r') || exit 1
+if [[ $kept == KEEP_FAILED || $kept == *$'\n'KEEP_FAILED ]]; then
+  echo "could not move the last run's results aside (files/bench, results that never came back): stopping before the" \
+    "benchmark starts, so they aren't mixed with a new run's. To fetch them: $(fetch_command files/bench)"
+  exit 1
+fi
 [[ -n $kept ]] && echo "the last run's results never came back: kept on the phone in $kept. To fetch them: $(fetch_command "$kept")"
 "${adb[@]}" push "$spec" /data/local/tmp/radio-samples.json >/dev/null
 "${adb[@]}" shell "run-as $package cp /data/local/tmp/radio-samples.json files/bench/samples.json" || exit 1
@@ -242,12 +368,32 @@ poll=${BAKEOFF_POLL_S:-15}
 step "waiting for it to finish (status changes only; at most ${max_wait} s)"
 last=""
 gave_up=0
+lost_polls=0
 waited_from=$SECONDS
 while :; do
-  now=$("${adb[@]}" shell "run-as $package sh -c 'cat files/bench/status.txt 2>/dev/null; ls files/bench 2>/dev/null'" | tr '\n' ' ')
-  status=${now#* }
-  if [[ $status != "$last" ]]; then echo "$(date -u +%T) $status"; last=$status; fi
-  case $now in *" done "*|*" failed "*) break;; esac
+  if now=$(worker_report) && [[ -n $now ]]; then
+    lost_polls=0
+    status=${now#*$'\n'}
+    status=${status#* }
+    if [[ $status != "$last" ]]; then echo "$(date -u +%T) $status"; last=$status; fi
+    case ${now%%$'\n'*} in
+      done|failed) break ;;
+      ended)
+        worker_stopped=1
+        echo "benchmark worker ended before completion; keeping its interrupted folder on the phone"
+        exit 10 ;;
+    esac
+  elif device_connected; then
+    # A failed phone shell command alone doesn't establish a lost link.
+    lost_polls=0
+  else
+    ((lost_polls += 1))
+    if (( lost_polls >= 3 )); then
+      transport_lost=1
+      echo "adb unavailable for $lost_polls consecutive polls; ending the benchmark wait"
+      exit 9
+    fi
+  fi
   if (( SECONDS - waited_from >= max_wait )); then
     echo "gave up after $((SECONDS - waited_from)) s: the benchmark is stopped at the end"
     gave_up=1
@@ -258,7 +404,12 @@ done
 
 step "bring the results back"
 # A benchmark the cap cut short is still writing: the cleanup stops it first, then brings the results back.
-if (( gave_up )); then echo "after the stop, in the cleanup"; else fetch_results || brought=no; fi
+if (( gave_up )); then echo "after the stop, in the cleanup"
+else
+  # The worker publishes ended just after done. Wait for the marker before taking a copy eligible for cleanup.
+  ended=0; if bounded $((3 + adb_cap)) wait_worker 3; then ended=1; fi
+  fetch_results "$ended" || brought=no
+fi
 ls -l "$out" "$out/samples" 2>/dev/null
 volume
 echo "$(locked)  (the phone was never woken or unlocked)"
@@ -267,4 +418,5 @@ step "Radio's log"
 radio_log "$package" RadioBench | tail -30
 (( gave_up )) && exit 6
 [[ ${brought:-} == no ]] && exit 8
+(( worker_failed )) && exit 11
 exit 0

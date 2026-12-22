@@ -40,7 +40,7 @@ class SpokenAnswersTest {
         val (_, requested, resolved) = recorded("stream-approval.json")
         assertEquals(
             RunEvent.ApprovalRequested("otto", "a_0000000000000001", "run rm -r /tmp/cockpit-t222, flagged as recursive delete",
-                listOf("once", "session", "always", "deny")),
+                listOf("once", "session", "always", "deny"), turnId = "t_0000000000000001", clientTurnId = "c1"),
             requested,
         )
         // Hermes Agent's own prompt names Hermes; the call never reads it out.
@@ -52,7 +52,7 @@ class SpokenAnswersTest {
         val (_, asked, answered) = recorded("stream-question.json")
         assertEquals(
             RunEvent.QuestionAsked("otto", "q_0000000000000001", "Which shift should I log today?",
-                listOf("Afternoon 12-5", "Evening 5-9", "Full day"), multiSelect = false),
+                listOf("Afternoon 12-5", "Evening 5-9", "Full day"), multiSelect = false, turnId = "t_0000000000000001", clientTurnId = "c1"),
             asked,
         )
         assertEquals(RunEvent.CardClosed("otto", "q_0000000000000001", "Evening 5-9"), answered)

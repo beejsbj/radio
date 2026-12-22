@@ -16,8 +16,8 @@ Studio Lavender and Night Cockpit already share one layout across all four scree
   - the green and amber state colours, each with a light-theme tone, and one meaning per colour (green: gate open; amber: direct mode);
   - the **call-screen layout in both themes**: mode and gate as labelled chips at the top, one large face, "X is speaking", a transcript where only the newest line is emphasised, secondary buttons "Hold on", "Send now", "That felt off".
 - **From Expressive Pulse (02):**
-  - the live-mode hand-off picture: Hermes's face large, the bot's face small beside it;
-  - the "Hermes · relaying Otto" transcript label;
+  - the live-mode hand-off picture with Radio's face large and the bot's face small beside it.
+  - the "Radio · relaying Otto" transcript label.
   - the inline voice message bubble (play control plus transcript) and the code block in chat;
   - the hint "Say 'Hey Otto' or tap to call".
 - **Left out:** Expressive Pulse's fixed dark header over light screens (it fails in dark mode) and its bottom-bar "Call" tab (a call is a state, not a place).
@@ -28,7 +28,7 @@ Studio Lavender and Night Cockpit already share one layout across all four scree
 
 1. **One conversation per bot.** All three mockups put Coach's question card inside Otto's chat. A bot's cards appear only in its own conversation; the bot list's banner points to them (story 51).
 2. **"Gate" is a glossary word.** Sample data showing "Gate #4421" or a "Gate code" column becomes "Door code".
-3. **The live voice always speaks as Hermes.** Studio Lavender's call screen tags the relayed approval "OTTO" and makes Otto the hero face; use Expressive Pulse's picture and label instead. Hermes never states something no bot reported (Studio Lavender's "River Rd looks clear"; story 29).
+3. **The live voice speaks as Radio.** Use Expressive Pulse's picture and label to distinguish Radio from the bot. Only the phone's separate announcement establishes a verified result ([ADR 0002](../../adr/0002-app-starts-hand-offs.md)).
 4. **Driving safety on the call screen.** End call is the dominant control, full width at the bottom. Mute is smaller and set apart from it. A button's label is an action only; status (such as "barge-in on") is shown separately. Approvals on the call screen are spoken, not tapped.
 5. **Labels.** "Voice message", never "Voice msg" or "Hold voice". "End-of-turn", never "EOU". No "Live cues" (cues are pre-recorded, and "live" means live mode). No jargon badges ("T3 busy", "PR", "INSTANT", "LOCAL", "On-device"); show real states instead (Sending, Waiting for signal, Offline).
 6. **No fake system chrome.** The "TAILNET 5G 88%" chip is a mock status bar, not app UI.

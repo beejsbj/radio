@@ -568,6 +568,10 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
             "X-Accel-Buffering": "no",
             "X-Cockpit-Epoch": hub.epoch,
         })
+        if bot_chat_of is None and subscription.live_after is not None:
+            response.headers["X-Cockpit-After"] = str(subscription.live_after)
+        elif bot_chat_of is None:
+            response.headers["X-Cockpit-Replay"] = "gap" if subscription.replay_gap else "complete"
         presented = _bearer(request)
         await response.prepare(request)
         await response.write(b": cockpit contract v0\n\n")
@@ -828,13 +832,25 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
         # The chain off answers before any work, Hermes Agent's bot list included (Haiku review 4).
         if judge is None or not judge.on:
             return _json(contract.error_body("no_judge", "The judge chain is off here: judge on the phone."), 503)
-        bots = await bridge.list_bots()
+        deadline = asyncio.get_running_loop().time() + judge.budget
+        try:
+            async with asyncio.timeout_at(deadline):
+                bots = await bridge.list_bots()
+        except asyncio.TimeoutError:
+            logger.warning("cockpit: judge bot lookup timed out")
+            return _json(contract.error_body("judge_failed", "The judge could not read the bot list in time: try again."), 503)
         if current not in {b["id"] for b in bots}:
             return _json(contract.error_body("unknown_bot", f"No bot {current!r} here."), 404)
         try:
-            verdict = await judge.addressed(transcript.strip(), current, bots)
-        except judging.NoJudge:
-            return _json(contract.error_body("no_judge", "Every judge provider failed: judge on the phone."), 503)
+            verdict = await judge.addressed(transcript.strip(), current, bots, deadline=deadline)
+        except judging.NoJudge as no_judge:
+            # T-312: a chain that failed this time is not one that is off. The phone holds a line it can't place
+            # while the judge fails, and asks again next line; once told the chain is off, it stops asking.
+            if no_judge.reason == "failed":
+                message = ("The judge ran out of time: try again." if any(a["error"] == "NO_TIME" for a in no_judge.attempts)
+                           else "Every judge provider failed: try again.")
+                return _json(contract.error_body("judge_failed", message), 503)
+            return _json(contract.error_body("no_judge", "The judge chain is off here: judge on the phone."), 503)
         return _json({"contract": contract.CONTRACT_VERSION, "question": "addressed",
                       "addressed_to_bot": verdict.addressed_to_bot, "bot": verdict.bot,
                       "confidence": verdict.confidence, "provider": verdict.provider, "ms": verdict.ms,

@@ -4,7 +4,7 @@
 
 ## The question
 
-Burooj: "When I call Duet or OpenBot, the phone knows it's in call mode. When I leave the app it shows that hanging notification with hang up… Really fit the parity." Today a Radio call is a foreground service of type microphone and media playback with a plain notification ("Call with Otto", End call), and replies play as media.
+T-273 calls for Radio to behave like an Android phone or VoIP call. The user should still see an ongoing-call status-bar chip and have a Hang up action after leaving Radio. Today a Radio call is a foreground service of type microphone and media playback with a plain notification ("Call with Otto", End call), and replies play as media.
 
 ## What the docs say
 

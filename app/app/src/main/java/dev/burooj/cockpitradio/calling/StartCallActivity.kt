@@ -30,7 +30,7 @@ class StartCallActivity : Activity() {
         done = true
         val assistGesture = intent?.action == Intent.ACTION_ASSIST || intent?.action == Intent.ACTION_VOICE_COMMAND
         if (assistGesture && AssistantRole.isHeld(this) && !Calls.isActive) {
-            CallService.start(this, CallService.DEFAULT_BOT, "Otto", source = Source.Assistant)
+            return CallService.startFromShortcut(this, Source.Assistant)
         } else {
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK))
         }

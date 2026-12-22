@@ -9,6 +9,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import kotlinx.coroutines.runBlocking
 import org.junit.Test
 
 /** T-219: cues are rendered once, kept as files, and rendered again when the voice changes. */
@@ -38,21 +39,44 @@ class CueCacheTest {
     private val bots = listOf(CueCatalog.Named("otto", "Otto"), CueCatalog.Named("rose", "Rose"))
 
     @Test
-    fun `every cue has a clip, and each bot has a switching clip of its own`() {
+    fun `every spoken cue has a clip, and each bot has a switching clip of its own`() {
         val specs = CueCatalog.specs(bots)
 
         assertEquals(
-            setOf("heard-you", "working", "done", "needs-yes-or-no", "switched-to-direct", "no-signal", "switching-otto", "switching-rose"),
+            setOf("heard-you", "working", "done", "needs-yes-or-no", "switched-to-direct", "no-signal", "who-for", "repeat-request", "switching-otto", "switching-rose"),
             specs.map { it.key }.toSet(),
         )
         assertEquals("Switching to Rose.", specs.single { it.key == "switching-rose" }.text)
-        // A cue added to the engine without a line here would play nothing.
-        for (cue in Cue.entries) assertNotNull(cue.name, CueCatalog.text(cue, "Rose"))
-        assertEquals(Cue.entries.size - 1 + bots.size, specs.size)
+        val spoken = Cue.entries - setOf(Cue.Switching, Cue.DeliveryUncertain)
+        for (cue in spoken) {
+            val spec = specs.single { it.key == CueCatalog.key(cue) }
+            assertTrue(cue.name, spec.text.isNotBlank())
+            assertEquals(CueCatalog.text(cue), spec.text)
+        }
+        assertEquals(spoken.size + bots.size, specs.size)
     }
 
     @Test
-    fun `a first run renders every cue, a second renders nothing`() {
+    fun `the warning never loads cached speech or asks a voice to render the tones`() = runBlocking {
+        val old = listOf(
+            CueCatalog.Spec("delivery-uncertain", "Check before repeating."),
+            CueCatalog.Spec("delivery-unconfirmed", "Unconfirmed."),
+        )
+        cache.ensure(old, "kokoro", "", engine)
+        assertEquals(old.size, cache.load(old, "kokoro", "").size)
+        rendered.clear()
+        val key = CueCatalog.key(Cue.DeliveryUncertain)
+        val specs = CueCatalog.specs(bots)
+        assertEquals("delivery-uncertain-tones", key)
+        assertEquals("", CueCatalog.text(Cue.DeliveryUncertain))
+        assertTrue(specs.none { it.key == key || it.text.isBlank() })
+        cache.ensure(specs, "kokoro", "", engine)
+        assertEquals(specs.map { it.key }.toSet(), cache.load(specs, "kokoro", "").keys)
+        assertTrue(rendered.none { (text, _) -> text.isBlank() || old.any { it.text == text } })
+    }
+
+    @Test
+    fun `a first run renders every cue, a second renders nothing`() = runBlocking {
         val specs = CueCatalog.specs(bots)
 
         val first = cache.ensure(specs, "kokoro", "", engine)
@@ -66,7 +90,7 @@ class CueCacheTest {
     }
 
     @Test
-    fun `changing the voice renders every cue again and removes the old files`() {
+    fun `changing the voice renders every cue again and removes the old files`() = runBlocking {
         val specs = CueCatalog.specs(bots)
         cache.ensure(specs, "kokoro", "", engine)
         rendered.clear()
@@ -85,7 +109,7 @@ class CueCacheTest {
     }
 
     @Test
-    fun `a new bot renders only its own switching cue`() {
+    fun `a new bot renders only its own switching cue`() = runBlocking {
         cache.ensure(CueCatalog.specs(bots), "kokoro", "", engine)
         rendered.clear()
 
@@ -95,7 +119,7 @@ class CueCacheTest {
     }
 
     @Test
-    fun `a failed render is reported, leaves no file, and the others still render`() {
+    fun `a failed render is reported, leaves no file, and the others still render`() = runBlocking {
         val specs = CueCatalog.specs(bots)
         val flaky = CueCache.Renderer { text, voice -> if ("Rose" in text) error("engine stopped") else engine.render(text, voice) }
 
@@ -107,7 +131,7 @@ class CueCacheTest {
     }
 
     @Test
-    fun `cue files are plain WAV, trimmed of the silence round the speech`() {
+    fun `cue files are plain WAV, trimmed of the silence round the speech`() = runBlocking {
         val specs = CueCatalog.specs(emptyList())
         cache.ensure(specs, "kokoro", "", engine)
 
@@ -139,7 +163,7 @@ class CueCacheTest {
     }
 
     @Test
-    fun `a voice the engine does not know falls back to the default and keeps the working cues`() {
+    fun `a voice the engine does not know falls back to the default and keeps the working cues`() = runBlocking {
         val specs = CueCatalog.specs(bots)
         cache.ensure(specs, "kokoro", "", picky)
         val filesBefore = File(dir, "cues").listFiles()!!.map { it.name }.sorted()
@@ -153,7 +177,7 @@ class CueCacheTest {
     }
 
     @Test
-    fun `a rejected voice with no cues yet renders the default voice instead`() {
+    fun `a rejected voice with no cues yet renders the default voice instead`() = runBlocking {
         val specs = CueCatalog.specs(bots)
 
         val resolved = cache.ensureWithFallback(specs, "kokoro", "af_bella", defaultVoice = "", picky)
@@ -163,7 +187,7 @@ class CueCacheTest {
     }
 
     @Test
-    fun `one cue failing for another reason does not change the voice`() {
+    fun `one cue failing for another reason does not change the voice`() = runBlocking {
         val specs = CueCatalog.specs(bots)
         val flaky = CueCache.Renderer { text, voice -> if ("Rose" in text) error("engine stopped") else engine.render(text, voice) }
 
@@ -174,7 +198,7 @@ class CueCacheTest {
     }
 
     @Test
-    fun `a failed render leaves the cues that were working`() {
+    fun `a failed render leaves the cues that were working`() = runBlocking {
         val specs = CueCatalog.specs(bots)
         cache.ensure(specs, "kokoro", "", engine)
         val broken = CueCache.Renderer { _, _ -> error("engine stopped") }
@@ -186,7 +210,7 @@ class CueCacheTest {
     }
 
     @Test
-    fun `until the new voice is rendered, the old voice's cue still plays`() {
+    fun `until the new voice is rendered, the old voice's cue still plays`() = runBlocking {
         val specs = CueCatalog.specs(bots)
         cache.ensure(specs, "kokoro", "", engine)
 
@@ -196,7 +220,7 @@ class CueCacheTest {
     }
 
     @Test
-    fun `a truncated or damaged WAV is not a clip, and is rendered again`() {
+    fun `a truncated or damaged WAV is not a clip, and is rendered again`() = runBlocking {
         val specs = CueCatalog.specs(emptyList())
         cache.ensure(specs, "kokoro", "", engine)
         val damaged = cache.file(specs.first(), "kokoro", "")
@@ -214,7 +238,7 @@ class CueCacheTest {
 
     // Hydrogen H4 on a0b8a54: "every cue has a file" must mean every cue has a clip, or a damaged file is never re-rendered.
     @Test
-    fun `a cache with a damaged file is not complete, and is when every file is a clip`() {
+    fun `a cache with a damaged file is not complete, and is when every file is a clip`() = runBlocking {
         val specs = CueCatalog.specs(bots)
         assertTrue("nothing rendered yet", !cache.isComplete(specs, "kokoro", ""))
         cache.ensure(specs, "kokoro", "", engine)

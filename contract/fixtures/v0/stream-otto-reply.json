@@ -106,6 +106,7 @@
     "data": {
       "client_message_id": "c1",
       "outcome": "success",
+      "outcome_confirmed": true,
       "turn_id": "t_0000000000000001"
     },
     "seq": 9,

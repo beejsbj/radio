@@ -11,8 +11,8 @@ import org.junit.Test
  * stretches the own-voice check admits, and only turns the judge places as meant for a bot. The live voice
  * answers aloud, and each exchange is kept in Radio's own conversation, not a bot's. When the provider refuses (credit,
  * quota, key or network) the call carries on in direct mode, switching between turns, never while the live
- * voice is mid-sentence, with the "switching to direct mode" cue; a turn the live voice never answered goes to
- * the bot instead of being lost. The live voice never starts a hand-off (ADR 0002).
+ * voice is mid-sentence, with the "switching to direct mode" cue; unanswered ordinary talk goes to
+ * the bot. A request waiting for consent must be repeated. The live voice never starts a hand-off (ADR 0002).
  */
 class LiveModeTimelineTest {
     private val otto = CallBot("otto", "Otto", voice = "am_michael")
@@ -73,7 +73,7 @@ class LiveModeTimelineTest {
 
         assertEquals(listOf("how's it going"), call.toLiveVoice())
         assertTrue("no run: the bot was sent nothing", call.backend.received.isEmpty())
-        assertEquals(listOf(Speaker.Burooj to "how's it going", Speaker.Hermes to "Not bad at all. Busy route today?"),
+        assertEquals(listOf(Speaker.Burooj to "how's it going", Speaker.Radio to "Not bad at all. Busy route today?"),
             call.transcript.map { it.speaker to it.text })
         // Kept as Radio's own: the action names no bot (the live voice is the app, not a bot).
         val kept = call.kept().single()
@@ -147,11 +147,14 @@ class LiveModeTimelineTest {
         call.liveVoice.ignores()
         call.backend.answers("otto", "Noted.")
         call.burooj.says("note that the van needs oil", fromMs = 1_000, toMs = 2_500)
+        call.burooj.says("note that the van needs oil", fromMs = 31_000, toMs = 32_500)
 
         call.run(untilMs = 30_000)
 
         val switch = call.modeSwitches().single()
         assertTrue("after the live voice's wait (${switch.at} ms)", switch.at - 2_500 >= CallEngine.LIVE_REPLY_TIMEOUT_MS)
+        assertTrue("a timeout cannot grant consent to make the note", call.backend.received.isEmpty())
+        call.run(untilMs = 40_000)
         assertEquals(listOf("note that the van needs oil"), call.backend.received.map { it.text })
     }
 
@@ -171,10 +174,11 @@ class LiveModeTimelineTest {
 
     @Test
     fun `the live voice saying it did something starts nothing`() {
-        // ADR 0002: only the call engine starts a hand-off, using the judge (T-226). The live voice's words never do.
+        // ADR 0002: only the call engine starts a hand-off, using the judge (T-226). The live voice's words never do:
+        // Burooj only chats, and the live voice claims a job anyway.
         val call = call()
         call.liveVoice.answers("Done, I've booked the dentist and emailed Rose.")
-        call.burooj.says("book the dentist and tell Rose", fromMs = 1_000, toMs = 2_500)
+        call.burooj.says("the dentist is a pain to get hold of", fromMs = 1_000, toMs = 2_500)
 
         call.run(untilMs = 20_000)
 
@@ -191,9 +195,9 @@ class LiveModeTimelineTest {
         // the real session reports it in (round 3; LiveSessionEngineTest joins the two).
         val call = call()
         repeat(3) { call.liveVoice.ignores() }
-        call.burooj.says("first", fromMs = 1_000, toMs = 1_500)
-        call.burooj.says("second", fromMs = 2_000, toMs = 2_500)
-        call.burooj.says("third", fromMs = 3_000, toMs = 3_500)
+        call.burooj.says("Hello.", fromMs = 1_000, toMs = 1_500)
+        call.burooj.says("How are you?", fromMs = 2_000, toMs = 2_500)
+        call.burooj.says("What time is it?", fromMs = 3_000, toMs = 3_500)
         call.live(4_000, LiveVoiceEvent.Speaking(started = true))
         call.live(4_001, LiveVoiceEvent.Said("One."))
         call.live(5_000, LiveVoiceEvent.Speaking(started = false))
@@ -204,8 +208,8 @@ class LiveModeTimelineTest {
         call.run(untilMs = 20_000)
 
         assertEquals("the first was answered; the cut-off second and the third go to the bot",
-            listOf("second", "third"), call.backend.received.map { it.text })
-        assertEquals("first", call.kept().single().lines.first().text)
+            listOf("How are you?", "What time is it?"), call.backend.received.map { it.text })
+        assertEquals("Hello.", call.kept().single().lines.first().text)
     }
 
     @Test
@@ -336,5 +340,38 @@ class LiveModeTimelineTest {
 
         val card = call.speaker.spoken.single { it.text.endsWith("Yes or no?") }
         assertTrue("the card waited for the live voice to stop: read at ${card.at}", card.at >= 9_001)
+    }
+
+    // PR #36 r5 (Opus N1, Codex at CallEngine.kt:330; T-339): a reply owed but not yet begun is as good as playing.
+    @Test
+    fun `a card that arrives while a live reply is owed waits for that reply`() {
+        val call = call(locked = false)
+        call.liveVoice.ignores()
+        call.burooj.says("tell me a story", fromMs = 1_000, toMs = 2_000)
+        call.at(3_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "a_1", "add 'buy cat food' to tududi")) }
+        call.live(4_000, LiveVoiceEvent.Speaking(started = true))
+        call.live(7_000, LiveVoiceEvent.Said("Once upon a time, there was a short story."))
+        call.live(7_001, LiveVoiceEvent.Speaking(started = false))
+
+        call.run(untilMs = 30_000)
+
+        assertTrue("his turn was with the live voice before the card came", call.liveVoice.received.single().first < 3_000)
+        val card = call.speaker.spoken.single { it.text.endsWith("Yes or no?") }
+        assertTrue("the card waited for the owed reply to end: read at ${card.at}", card.at >= 7_001)
+    }
+
+    @Test
+    fun `a card waits for an owed live reply no longer than the live timeout`() {
+        val call = call(locked = false)
+        call.liveVoice.ignores()
+        call.burooj.says("tell me a story", fromMs = 1_000, toMs = 2_000)
+        call.at(3_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "a_1", "add 'buy cat food' to tududi")) }
+
+        call.run(untilMs = 30_000)
+
+        val sentAt = call.liveVoice.received.single().first
+        val card = call.speaker.spoken.single { it.text.endsWith("Yes or no?") }
+        assertTrue("the card is read once the live voice is given up on: read at ${card.at}, turn sent at $sentAt",
+            card.at >= sentAt + CallEngine.LIVE_REPLY_TIMEOUT_MS && card.at < sentAt + CallEngine.LIVE_REPLY_TIMEOUT_MS + 5_000)
     }
 }

@@ -1,5 +1,6 @@
 package dev.burooj.cockpitradio.backend
 
+import dev.burooj.cockpitradio.calling.FeedbackWords
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import mockwebserver3.MockResponse
@@ -95,5 +96,119 @@ class FeedbackCodecTest {
             assertEquals(415, e.status)
             assertFalse(e.retryable)
         }
+    }
+
+    private fun answer(body: String) = server.enqueue(MockResponse.Builder().code(200).body(body).build())
+    private val receipt = """{"contract":"v0","kind":"marker","record_id":"fb_mark_0001","stored":true,"duplicate":true}"""
+    private val modern = receipt.dropLast(1) + ""","accepts_words":true}"""
+
+    @Test fun onlyAnExactReceiptCounts() = runTest {
+        for (bad in listOf("{}", "not json", receipt.replace("0001", "0002"), receipt.replace("marker", "tap"),
+            receipt.replace("true", "false"), receipt.replace("duplicate", "unrecognized"))) {
+            answer(bad)
+            try {
+                backend.sendFeedback(markerT310.copy(transcript = emptyList()))
+                fail("mistook a bad receipt for delivery")
+            } catch (_: BackendException.BadAnswer) {}
+        }
+    }
+
+    @Test fun noFeedbackOrKeyOnAnUntrustedCleartextConnection() = runTest {
+        val unsafe = HermesBackend("http://example.invalid/cockpit/v0", deviceKey = { error("read key") })
+        try {
+            unsafe.sendFeedback(tap)
+            fail("untrusted connection")
+        } catch (_: BackendException.NotPermitted) {}
+        assertEquals(FeedbackWords.UNAVAILABLE, FeedbackWords.attach(unsafe, markerT310))
+    }
+
+    @Test fun oldPluginNeverGetsWords() = runTest {
+        answer(receipt)
+        try {
+            backend.attachFeedbackWords(markerT310.copy(transcript = marker.transcript.take(2)))
+            fail("old intake cannot attach")
+        } catch (e: BackendException.Http) { assertEquals(404, e.status) }
+        assertEquals(1, server.requestCount)
+        assertEquals(FeedbackCodec.encode(markerT310.copy(transcript = emptyList())), server.takeRequest().body!!.utf8())
+    }
+
+    @Test fun aPluginThatAcceptsWordsButRefusesRadioKeepsTheMarkWithoutASecondUpload() = runTest {
+        answer(modern)
+        server.enqueue(MockResponse.Builder().code(400).body("""{"error":"bad_request"}""").build())
+        val live = markerT310.copy(about = markerT310.about!!.copy(mode = "live"), transcript = listOf(
+            FeedbackRecord.Marker.Line(41_900, "burooj", null, "Synthetic question."),
+            FeedbackRecord.Marker.Line(42_920, "radio", null, "Synthetic reply."),
+        ))
+        var receipts = 0
+        assertEquals(FeedbackWords.UNAVAILABLE, FeedbackWords.attach(backend, live) { receipts++ })
+        assertEquals(1, receipts)
+        assertEquals(2, server.requestCount)
+        assertEquals(FeedbackCodec.encode(live.copy(transcript = emptyList())), server.takeRequest().body!!.utf8())
+        sameJson("feedback-words-live.json", server.takeRequest().body!!.utf8())
+    }
+
+    @Test fun onlyExplicitWordsUseTheSecondRouteForTheSameMarker() = runTest {
+        answer(modern)
+        answer(receipt.dropLast(1) + ""","words_attached":true}""")
+        var receipts = 0
+        backend.attachFeedbackWords(markerT310.copy(transcript = marker.transcript.take(2))) {
+            assertEquals(1, server.requestCount)
+            receipts++
+        }
+        assertEquals(1, receipts)
+        val first = server.takeRequest()
+        assertEquals("/cockpit/v0/feedback", first.url.encodedPath)
+        assertEquals(FeedbackCodec.encode(markerT310.copy(transcript = emptyList())), first.body!!.utf8())
+        val second = server.takeRequest()
+        assertEquals("/cockpit/v0/feedback/words", second.url.encodedPath)
+        assertEquals(FeedbackCodec.encodeWords(markerT310.copy(transcript = marker.transcript.take(2))), second.body!!.utf8())
+        try {
+            backend.sendFeedback(markerT310)
+            fail("ordinary sends cannot carry words")
+        } catch (_: IllegalArgumentException) {}
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun missingWordsReceiptIsUnconfirmed() = runTest {
+        answer(modern)
+        answer(receipt)
+        try {
+            backend.attachFeedbackWords(markerT310.copy(transcript = marker.transcript.take(2)))
+            fail("a marker receipt does not confirm words")
+        } catch (_: BackendException.BadAnswer) {}
+    }
+
+    @Test fun distinguishRefusalFromAnUnconfirmedWordsUploadWithoutReplayingIt() = runTest {
+        val eligible = markerT310.copy(transcript = marker.transcript.take(2))
+        // Ambiguous preflight. No attempt to upload words.
+        answer("{}")
+        assertEquals(FeedbackWords.UNAVAILABLE, FeedbackWords.attach(backend, eligible))
+        assertEquals(1, server.requestCount)
+        // A cut-off answer after transmission cannot tell us whether the words were kept.
+        answer(modern)
+        answer("{")
+        assertEquals(FeedbackWords.UNKNOWN, FeedbackWords.attach(backend, eligible))
+        assertEquals(3, server.requestCount)
+        repeat(2) { assertEquals("/cockpit/v0/feedback", server.takeRequest().url.encodedPath) }
+        assertEquals("/cockpit/v0/feedback/words", server.takeRequest().url.encodedPath)
+    }
+
+    @Test fun aServerAskingForAnImmediateRetryCannotReplayWords() = runTest {
+        answer(modern)
+        server.enqueue(MockResponse.Builder().code(503).addHeader("Retry-After", "0").body("{}").build())
+        answer(receipt.dropLast(1) + ""","words_attached":true}""")
+        val eligible = markerT310.copy(transcript = marker.transcript.take(2))
+        assertEquals(FeedbackWords.UNKNOWN, FeedbackWords.attach(backend, eligible))
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun neverRedirectAnAttachmentOrItsKey() = runTest {
+        answer(modern)
+        server.enqueue(MockResponse.Builder().code(307).addHeader("Location", server.url("/elsewhere")).build())
+        try {
+            backend.attachFeedbackWords(markerT310.copy(transcript = marker.transcript.take(2)))
+            fail("redirect cannot confirm delivery")
+        } catch (e: BackendException.Http) { assertEquals(307, e.status) }
+        assertEquals(2, server.requestCount)
     }
 }

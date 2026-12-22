@@ -13,9 +13,9 @@ class SpokenApprovalsFollowUpsTimelineTest {
     private val otto = CallBot("otto", "Otto", voice = "af_heart")
     private val reading = "Otto wants to add 'buy cat food' to tududi. Yes or no?"
 
-    private fun call() = CallTimeline(CallEngine("call-1")).apply {
+    private fun call(mode: CallMode = CallMode.Direct) = CallTimeline(CallEngine("call-1")).apply {
         judge = FallbackJudge(chain = null)
-        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(), roster = listOf(otto), startedLocked = false) }
+        at(0) { CallEvent.CallStarted(it, otto, mode, CallSettings(), roster = listOf(otto), startedLocked = false) }
     }
 
     private fun CallTimeline.ottoAsksApproval(ms: Long = 5_000) =
@@ -29,8 +29,7 @@ class SpokenApprovalsFollowUpsTimelineTest {
 
     private fun CallTimeline.spoken() = speaker.spoken.map { it.text }
 
-    // Item 2 (Opus): the screen went dark after the call began. Asking "Yes or no?" would only waste a yes. Item 3
-    // (Burooj, then the orchestrator's call): a no is safe whoever says it, so a card read while locked invites one.
+    // Items 2 and 3: on a call started unlocked, an approval read while locked invites only a no.
     private val lockedReading = "Otto wants to add 'buy cat food' to tududi. It needs the phone to approve. Say no to turn it down."
     // Read at 5.3 s, it plays out whole by about 12 s: an answer after it is pressed at 15 s.
 
@@ -49,8 +48,23 @@ class SpokenApprovalsFollowUpsTimelineTest {
     }
 
     @Test
+    fun `a stray refusal after the whole locked approval can close that card`() {
+        for (word in listOf("stop", "cancel", "don't")) {
+            val call = call().apply {
+                at(3_000) { CallEvent.PhoneLocked(it, locked = true) }
+                ottoAsksApproval()
+                buroojSays(word, pressAt = 15_000)
+                run()
+            }
+            assertEquals(word, listOf(CallAction.AnswerApproval("otto", "a_1", approved = false)), call.backend.cardAnswers)
+            assertEquals(word, listOf(lockedReading, "Denied."), call.spoken())
+            assertTrue(word, call.backend.received.isEmpty() && call.backend.stopped.isEmpty())
+        }
+    }
+
+    @Test
     fun `a yes to a card read while the screen was dark approves nothing, even once the phone is unlocked`() {
-        for (unlockAt in listOf<Long?>(null, 8_000)) {
+        for (unlockAt in listOf<Long?>(null, 8_000, 14_000)) {
             val call = call().apply {
                 at(3_000) { CallEvent.PhoneLocked(it, locked = true) }
                 ottoAsksApproval()
@@ -62,7 +76,7 @@ class SpokenApprovalsFollowUpsTimelineTest {
             assertEquals("unlocked at $unlockAt", emptyList<CallAction>(), call.backend.cardAnswers)
             assertEquals(
                 "unlocked at $unlockAt",
-                listOf(lockedReading, "The phone is locked, so I didn't approve it. It's on the phone."),
+                listOf(lockedReading, "I didn't approve it. The screen was off or locked. It's on the phone."),
                 call.spoken(),
             )
             assertTrue("unlocked at $unlockAt: kept from the bot", call.backend.received.isEmpty())
@@ -108,6 +122,57 @@ class SpokenApprovalsFollowUpsTimelineTest {
 
         assertEquals(reading, call.spoken().first())
         assertEquals(listOf(CallAction.AnswerApproval("otto", "a_1", approved = true)), call.backend.cardAnswers)
+    }
+
+    @Test
+    fun `the screen goes dark before the first frame or during the reading then unlocks before yes`() {
+        for (lockAt in listOf(5_500L, 7_000L)) {
+            val call = call().apply {
+                speaker.firstAudioMs = 1_200
+                ottoAsksApproval()
+                at(lockAt) { CallEvent.PhoneLocked(it, locked = true) }
+                at(14_000) { CallEvent.PhoneLocked(it, locked = false) }
+                buroojSays("yes", pressAt = 15_000)
+                run()
+            }
+
+            assertTrue("locked at $lockAt", call.backend.cardAnswers.isEmpty())
+            assertTrue(call.backend.received.isEmpty())
+            // The synthetic speaker logs every synthesis request, even if cancelled.
+            // Only a Started reading appears in the transcript.
+            val prompt = call.transcript.single { it.text.startsWith("Otto wants to") }
+            assertEquals(if (lockAt < 6_200) lockedReading else reading, prompt.text)
+            assertTrue(call.spoken().last().contains("didn't approve it"))
+        }
+    }
+
+    @Test
+    fun `a question locked during the reading cannot be answered on unlock`() {
+        val call = call().apply {
+            at(5_000) { CallEvent.Run(it, RunEvent.QuestionAsked("otto", "q_1", "Delete the old list?", choices = listOf("Yes", "No"))) }
+            at(6_000) { CallEvent.PhoneLocked(it, locked = true) }
+            at(12_000) { CallEvent.PhoneLocked(it, locked = false) }
+            buroojSays("yes", pressAt = 15_000)
+            run()
+        }
+
+        assertTrue(call.backend.cardAnswers.isEmpty())
+        assertTrue(call.backend.received.isEmpty())
+        assertTrue(call.spoken().last().contains("on the phone"))
+    }
+
+    @Test
+    fun `a no still denies an approval the screen went dark during`() {
+        val call = call().apply {
+            ottoAsksApproval()
+            at(6_000) { CallEvent.PhoneLocked(it, locked = true) }
+            at(12_000) { CallEvent.PhoneLocked(it, locked = false) }
+            buroojSays("no", pressAt = 15_000)
+            run()
+        }
+
+        assertEquals(listOf(CallAction.AnswerApproval("otto", "a_1", approved = false)), call.backend.cardAnswers)
+        assertTrue(call.backend.received.isEmpty())
     }
 
     // Item 4 (Opus): a reading that wasn't heard (ducked under navigation, cut off) is read again after a pause, so it
@@ -165,6 +230,29 @@ class SpokenApprovalsFollowUpsTimelineTest {
         assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
         assertTrue(call.backend.received.isEmpty())
         assertEquals(2, call.spoken().count { it == reading })
+    }
+
+    @Test fun interruptedDirectCardKeepsPossibleAnswersLocal() = gapAfterCut(CallMode.Direct)
+    @Test fun interruptedLiveCardKeepsPossibleAnswersLocal() = gapAfterCut(CallMode.Live)
+
+    private fun gapAfterCut(mode: CallMode) {
+        val unrelated = "How’s dinner going?"
+        for (line in listOf(unrelated, "yes", "\"yes\"", "“no”", "'yes'", "‘no’", "‘don’t’",
+            "'go ahead' please", "Yes?", "No?", "Do it?", "yes？")) {
+            val call = call(mode).apply {
+                speaker.fails(ScriptedSpeaker.Failure.CutOff) { it == reading }
+                ottoAsksApproval() // cut at 6.3 s, before the question ends
+                if (mode == CallMode.Live) liveVoice.answers("The rice is ready.")
+                buroojSays(line, pressAt = 7_000)
+                run(untilMs = 20_000)
+            }
+            val live = call.actions.mapNotNull { (it.value as? CallAction.SendToLiveVoice)?.text }
+            assertEquals(line, if (mode == CallMode.Live && line == unrelated) listOf(line) else emptyList<String>(), live)
+            assertEquals(line, if (mode == CallMode.Direct && line == unrelated) listOf(line) else emptyList<String>(),
+                call.backend.received.map { it.text })
+            assertTrue(line, call.backend.cardAnswers.isEmpty())
+            assertEquals(line, 2, call.spoken().count { it == reading })
+        }
     }
 
     // T-345 (c), Sonnet on #46: a question without choices takes any words as its answer, so nothing tells an answer

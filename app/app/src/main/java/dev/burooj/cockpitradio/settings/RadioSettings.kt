@@ -3,9 +3,12 @@ package dev.burooj.cockpitradio.settings
 import android.content.Context
 import android.content.SharedPreferences
 import dev.burooj.cockpitradio.cues.CueCatalog
+import dev.burooj.cockpitradio.cues.CuePermit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
  * The app's settings store (T-219 starts it; T-214's Feel page grows it). Plain preferences on the
@@ -44,7 +47,19 @@ class RadioSettings internal constructor(private val prefs: SharedPreferences) {
     /** The bots last seen on the backend's list, so their switching cues can be rendered without the network. */
     val bots: StateFlow<List<CueCatalog.Named>> = _bots.asStateFlow()
 
-    fun setCuesEnabled(on: Boolean) {
+    // The call queue can observe a mute late or miss a quick off/on altogether. A queued
+    // cue keeps the permit from its own enabled interval, never the next one.
+    private val playback = MutableStateFlow(CuePermit())
+    @Synchronized internal fun cuePermit() = playback.value.takeIf { cuesEnabled.value }
+    // Read the pair under the setter's lock. A fast off/on can skip false in the
+    // Boolean flow, but a new permit still tells the call about the intervening mute.
+    internal val cueChanges = combine(cuesEnabled, playback) { _, _ -> cuePermit() }.distinctUntilChanged()
+
+    @Synchronized fun setCuesEnabled(on: Boolean) {
+        if (!on && cuesEnabled.value) {
+            playback.value.revoke()
+            playback.value = CuePermit()
+        }
         prefs.edit().putBoolean(KEY_CUES, on).apply()
         _cuesEnabled.value = on
     }
