@@ -27,6 +27,7 @@ import logging
 import os
 import re
 import secrets
+import stat
 import threading
 import time
 import unicodedata
@@ -328,6 +329,9 @@ class AttachmentStore:
         cutoff = now - self.retention_days * 86400
         removed = 0
         for note_path in self.root.glob("a_*.json"):
+            attachment_id = note_path.stem
+            if not ID_PATTERN.fullmatch(attachment_id) or not self._is_regular_file(note_path):
+                continue
             try:
                 at = float(json.loads(note_path.read_text("utf-8")).get("at"))
             except (OSError, ValueError, TypeError, AttributeError):
@@ -337,7 +341,9 @@ class AttachmentStore:
                     continue
             if at > cutoff:
                 continue
-            for path in (self.root / note_path.stem, note_path):
+            for path in (self.root / attachment_id, note_path):
+                if not self._is_regular_file(path):
+                    continue
                 try:
                     path.unlink()
                 except FileNotFoundError:
@@ -355,11 +361,13 @@ class AttachmentStore:
         removed = 0
         for path in self.root.glob("a_*"):
             stem = path.stem if path.suffix == ".json" else path.name
+            if not ID_PATTERN.fullmatch(stem) or not self._is_regular_file(path):
+                continue
             partner = (self.root / stem) if path.suffix == ".json" else self._note(stem)
-            if not ID_PATTERN.fullmatch(stem) or partner.exists():
+            if partner.exists() or partner.is_symlink():
                 continue
             try:
-                if now - path.stat().st_mtime < ORPHAN_GRACE_SECONDS:
+                if now - path.lstat().st_mtime < ORPHAN_GRACE_SECONDS:
                     continue
                 path.unlink()
                 removed += 1
@@ -369,17 +377,26 @@ class AttachmentStore:
                 logger.warning("cockpit: could not remove a partial upload")
         return removed
 
+    @staticmethod
+    def _is_regular_file(path: Path) -> bool:
+        try:
+            return stat.S_ISREG(path.lstat().st_mode)
+        except OSError:
+            return False
+
     # Disk ------------------------------------------------------------------------------------------
 
     def _disk_used(self) -> int:
         total = 0
-        for path in self.root.glob("a_*"):
-            if path.suffix == ".json":
-                continue  # a note is a few hundred bytes; the cap is on what a file's bytes take
+        for path in self.root.iterdir():
+            if path.suffix == ".json" and ID_PATTERN.fullmatch(path.stem):
+                continue  # the note exemption applies only to attachment metadata
             try:
-                total += path.stat().st_size
+                entry = path.lstat()
             except OSError:
-                pass
+                continue
+            if stat.S_ISREG(entry.st_mode):
+                total += entry.st_size
         return total
 
     def _note(self, attachment_id: str) -> Path:

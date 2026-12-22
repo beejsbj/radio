@@ -6,7 +6,7 @@ import stat
 
 import pytest
 
-from cockpit.keys import DeviceKeyStore, main
+from cockpit.keys import DeviceKeyStore, hash_key, main
 
 
 def test_issued_key_verifies_and_only_its_hash_is_stored(tmp_path):
@@ -78,3 +78,28 @@ def test_a_device_id_with_a_trailing_newline_is_refused(tmp_path):
     with pytest.raises(ValueError, match="device id"):
         store.issue("radio-s23\n")
     assert not (tmp_path / "devices.json").exists()
+
+
+def test_legacy_device_id_requires_exact_revocation_before_clean_reissue(tmp_path):
+    store = DeviceKeyStore(tmp_path / "devices.json")
+    clean_id = "synthetic-device"
+    legacy_id = clean_id + "\n"
+    legacy_key = "cpr_synthetic-legacy-test"
+    store.path.write_text(json.dumps({"devices": [
+        {"device_id": legacy_id, "key_sha256": hash_key(legacy_key)},
+    ]}))
+    command = ["--store", str(store.path), "revoke"]
+
+    assert store.verify(legacy_key).device_id == legacy_id
+    with pytest.raises(ValueError, match="device id"):
+        store.issue(legacy_id)
+    assert main([*command, clean_id]) == 1
+    clean_key = store.issue(clean_id)
+    assert store.verify(legacy_key).device_id == legacy_id
+
+    assert main([*command, legacy_id]) == 0
+    assert store.verify(legacy_key) is None
+    assert store.verify(clean_key).device_id == clean_id
+    replacement = store.issue(clean_id)
+    assert store.verify(clean_key) is None
+    assert store.verify(replacement).device_id == clean_id
