@@ -11,11 +11,14 @@ import dev.burooj.cockpitradio.call.CallEngine
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.FallbackJudge
 import dev.burooj.cockpitradio.call.Judge
+import dev.burooj.cockpitradio.call.JudgeAnswer
 import dev.burooj.cockpitradio.call.JudgeQuestion
 import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.voice.TaggedPrinter
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -187,6 +190,67 @@ class DirectDeliveryTest {
         }
         release.complete(Unit)
         assertEquals(listOf("rose", "otto"), rose.posts.toList())
+    }
+
+    @Test fun `End routes both queued Direct lines to the first target with established streams`() {
+        val asked = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val returned = CompletableDeferred<Unit>()
+        val judge = Judge { question ->
+            if (question is JudgeQuestion.Addressed) {
+                if (question.transcript == "Rose, what is for dinner") {
+                    asked.complete(Unit)
+                    withContext(NonCancellable) {
+                        release.await()
+                        returned.complete(Unit)
+                    }
+                }
+                JudgeAnswer.Addressed(when {
+                    question.transcript.startsWith("Rose,") -> "rose"
+                    question.transcript.startsWith("Otto,") -> "otto"
+                    else -> null
+                })
+            } else FallbackJudge(null).answer(question)
+        }
+        val posts = LinkedBlockingQueue<Pair<String, String>>()
+        val gateway = object : Backend by call.backend {
+            override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt {
+                posts.add(botId to transcript)
+                return call.backend.sendVoiceTurn(botId, transcript, clientMessageId)
+            }
+        }
+        call.start(settings = CallSettings(handsFree = true, cues = false), judge = judge, gateway = gateway)
+        call.waitFor("both bots in the roster") { "rose" in state.botNames }
+        // Follow Rose, then return to Otto. Complete both setup runs so neither is busy.
+        fun setup(text: String, bot: String, run: String) {
+            call.says(text)
+            call.waitFor("setup POST to $bot") { call.backend.voiceTurns.any { it.first == bot && it.second == text } }
+            val id = call.backend.voiceTurns.single { it.first == bot && it.second == text }.third
+            call.backend.turnStarted(bot, run, id)
+            call.backend.turnCompleted(bot, run)
+            call.waitFor("switched to $bot") { state.botId == bot }
+            call.justAfterALockTick()
+        }
+        setup("Rose, hello", "rose", "setup-rose")
+        setup("Otto, hello", "otto", "setup-otto")
+        posts.clear()
+        try {
+            call.says("Rose, what is for dinner")
+            call.waitFor("the first address decision is outstanding") { asked.isCompleted }
+            call.says("What time is it served")
+            // Give the serial queue a barrier before End; the first decision remains suspended.
+            call.justAfterALockTick()
+            assertTrue("the queued lines must wait for End", posts.isEmpty())
+            call.runtime.end()
+            call.waitFor("End settles both queued lines") { state.phase == CallPhase.Ended && posts.size >= 2 }
+            val sent = listOf(posts.poll(), posts.poll()).toSet()
+            release.complete(Unit)
+            call.waitFor("the late judge returns") { returned.isCompleted }
+            assertNull("a late judge repeated a POST", posts.poll(500, TimeUnit.MILLISECONDS))
+            assertEquals(setOf("rose" to "Rose, what is for dinner", "rose" to "What time is it served"), sent)
+        } finally {
+            release.complete(Unit)
+        }
     }
 
     private fun ask() {
