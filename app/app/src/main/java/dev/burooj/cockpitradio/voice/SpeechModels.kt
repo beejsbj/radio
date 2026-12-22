@@ -170,6 +170,8 @@ internal class DeviceModelPlatform : ModelPlatform {
     }
 
     // Wi-Fi with a sign-in page is unmetered but not validated. One read of the active network answers both.
+    // shortcut: an app VPN (Tailscale) is the active network and Android calls it validated without probing it, so
+    // this can't see a sign-in page under one; upgrade by also checking the network under an active VPN.
     override fun validatedUnmetered(context: Context): Boolean {
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
         val caps = connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities)
