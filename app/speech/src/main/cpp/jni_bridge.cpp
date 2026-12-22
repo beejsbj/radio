@@ -1,4 +1,5 @@
 // Modified by Cockpit Radio (T-282): event log lines carry the text's length, not its text.
+// Modified by Cockpit Radio (T-283): optional generation-keyed speech and callback-scoped PCM.
 // Copied from soniqo speech-android (Apache-2.0); see app/speech/UPSTREAM.md.
 #include <jni.h>
 #include <android/log.h>
@@ -27,6 +28,8 @@
 #include <speech_core/pipeline/voice_pipeline.h>
 
 #include <algorithm>
+#include <array>
+#include <limits>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -51,7 +54,16 @@
 // here was deleted in this change.
 // ---------------------------------------------------------------------------
 
-struct PipelineHandle {
+// A single callback object keeps the legacy ABI
+// and can opt into keyed source delivery before capture starts.
+struct PipelineCallbacks {
+    JavaVM* jvm = nullptr;
+    jobject callback = nullptr;
+    jmethodID on_event_mid = nullptr;
+    jmethodID on_bound_speech_mid = nullptr;
+};
+
+struct PipelineHandle : PipelineCallbacks {
     std::unique_ptr<speech_core::SileroVad> vad;
     std::unique_ptr<speech_core::STTInterface> stt;  // Parakeet-EOU, Parakeet TDT, or Nemotron
     std::unique_ptr<speech_core::TTSInterface> tts;  // Kokoro/Pocket (ONNX) or Supertonic (LiteRT)
@@ -68,10 +80,7 @@ struct PipelineHandle {
     // In TranscribeOnly mode the pipeline itself never touches TTS, so this
     // only guards against concurrent Kotlin-side synthesize() calls.
     std::mutex tts_mutex;
-
-    JavaVM* jvm = nullptr;
-    jobject callback = nullptr;
-    jmethodID on_event_mid = nullptr;
+    bool supports_source_bound_speech = false;
 };
 
 struct SynthesizerHandle {
@@ -243,40 +252,150 @@ static jint to_kotlin_event(speech_core::EventType t) {
         case ET::ToolCallStarted:        return 9;
         case ET::ToolCallCompleted:      return 10;
         case ET::Error:                  return 11;
+        case ET::StretchFailed:          return 12;
     }
     return -1;
 }
 
-static void dispatch_event(PipelineHandle* h,
+// A native worker has no Java caller to own its attachment or local refs.
+class PipelineCallbackThread {
+public:
+    explicit PipelineCallbackThread(JavaVM* jvm) : jvm_(jvm) {
+        void* env = nullptr;
+        const auto status = jvm_->GetEnv(&env, JNI_VERSION_1_6);
+        if (status == JNI_OK) {
+            env_ = static_cast<JNIEnv*>(env);
+        } else if (status == JNI_EDETACHED) {
+#ifdef __ANDROID__
+            attached_here_ = jvm_->AttachCurrentThread(&env_, nullptr) == JNI_OK;
+#else
+            if (jvm_->AttachCurrentThread(&env, nullptr) == JNI_OK) {
+                env_ = static_cast<JNIEnv*>(env);
+                attached_here_ = true;
+            }
+#endif
+        }
+    }
+
+    ~PipelineCallbackThread() {
+        if (attached_here_) {
+            if (env_->ExceptionCheck()) env_->ExceptionClear();
+            jvm_->DetachCurrentThread();
+        }
+    }
+
+    JNIEnv* env() const { return env_; }
+
+private:
+    JavaVM* jvm_;
+    JNIEnv* env_ = nullptr;
+    bool attached_here_ = false;
+};
+
+static jstring utf8_string(JNIEnv* env, const std::string& text);
+
+static void dispatch_bound_speech(JNIEnv* env, const PipelineCallbacks& callbacks,
+                                  const speech_core::PipelineEvent& event, jint kind) {
+    // A newly attached worker can only report allocation failures by dropping
+    // this delivery. The caller's keyed deadline handles a missing callback.
+    if (env->PushLocalFrame(8) != JNI_OK) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        LOGE("bound speech callback allocation failed");
+        return;
+    }
+
+    jstring text = nullptr;
+    jfloatArray pcm = nullptr;
+    jsize sample_count = 0;
+    if (kind == 4) {
+        if (!event.source_pcm || event.source_pcm->empty() ||
+            event.source_pcm->size() > speech_core::VoicePipeline::kMaxSourceSamples) {
+            kind = 12;
+        } else {
+            sample_count = static_cast<jsize>(event.source_pcm->size());
+            text = utf8_string(env, event.text);
+            if (text && !env->ExceptionCheck()) pcm = env->NewFloatArray(sample_count);
+            if (pcm && !env->ExceptionCheck()) {
+                env->SetFloatArrayRegion(pcm, 0, sample_count, event.source_pcm->data());
+            }
+        }
+    }
+
+    bool failed = env->ExceptionCheck() || (kind == 4 && (!text || !pcm));
+    if (!failed) {
+        env->CallVoidMethod(callbacks.callback, callbacks.on_bound_speech_mid, kind,
+            static_cast<jlong>(event.input_generation), static_cast<jlong>(event.stretch_id),
+            text, pcm, static_cast<jfloat>(event.confidence),
+            static_cast<jfloat>(event.stt_duration_ms));
+        failed = env->ExceptionCheck();
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (pcm) {
+        // Java may hold a reference accidentally. Clear our array after *any*
+        // delivery outcome without pinning it or making another PCM copy.
+        constexpr std::array<jfloat, 4096> zeros{};
+        for (jsize at = 0; at < sample_count;) {
+            const jsize count = std::min(sample_count - at, static_cast<jsize>(zeros.size()));
+            env->SetFloatArrayRegion(pcm, at, count, zeros.data());
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+                failed = true;
+                break;
+            }
+            at += count;
+        }
+    }
+    env->PopLocalFrame(nullptr);
+    if (failed) LOGE("bound speech callback failed");
+}
+
+static void dispatch_event(const PipelineCallbacks& callbacks,
                            const speech_core::PipelineEvent& event) {
+    const auto kind = to_kotlin_event(event.type);
     // T-282: log the text's length, never its text. Transcripts and replies are user content.
     LOGI("event type=%d text_len=%zu audio=%zu stt=%.0fms tts=%.0fms",
          static_cast<int>(event.type), event.text.size(),
          event.audio_data.size(), event.stt_duration_ms,
          event.tts_duration_ms);
 
-    if (!h->callback) return;
+    if (!callbacks.callback) return;
+    PipelineCallbackThread thread(callbacks.jvm);
+    JNIEnv* env = thread.env();
+    if (!env || env->ExceptionCheck()) return;
 
-    JNIEnv* env = get_env(h->jvm);
-    if (!env) return;
-
-    jstring text = !event.text.empty()
-        ? env->NewStringUTF(event.text.c_str()) : nullptr;
-
-    jbyteArray audio = nullptr;
-    if (!event.audio_data.empty()) {
-        audio = env->NewByteArray(static_cast<jsize>(event.audio_data.size()));
-        env->SetByteArrayRegion(audio, 0,
-            static_cast<jsize>(event.audio_data.size()),
-            reinterpret_cast<const jbyte*>(event.audio_data.data()));
+    if (callbacks.on_bound_speech_mid) {
+        // In opt-in mode a stretch event can only go down its keyed path.
+        // Never fall back to an unbound final if allocation or delivery fails.
+        if (kind == 1 || kind == 2 || kind == 4 || kind == 12) {
+            if (event.input_generation && event.stretch_id) {
+                dispatch_bound_speech(env, callbacks, event, kind);
+            }
+            return;
+        }
+        if (kind == 3) return;
     }
 
-    env->CallVoidMethod(h->callback, h->on_event_mid,
-        to_kotlin_event(event.type),
-        text, audio,
-        event.confidence,
-        event.stt_duration_ms,
-        event.tts_duration_ms);
+    // Preserve the existing callback and its payload when opted out.
+    jstring text = nullptr;
+    if (callbacks.on_bound_speech_mid && kind == 11) {
+        text = env->NewStringUTF("Speech pipeline failed");
+    } else if (!event.text.empty()) {
+        text = env->NewStringUTF(event.text.c_str());
+    }
+
+    jbyteArray audio = nullptr;
+    if (!env->ExceptionCheck() && !event.audio_data.empty()) {
+        audio = env->NewByteArray(static_cast<jsize>(event.audio_data.size()));
+        if (audio) {
+            env->SetByteArrayRegion(audio, 0, static_cast<jsize>(event.audio_data.size()),
+                reinterpret_cast<const jbyte*>(event.audio_data.data()));
+        }
+    }
+    if (!env->ExceptionCheck()) {
+        env->CallVoidMethod(callbacks.callback, callbacks.on_event_mid, kind, text, audio,
+            static_cast<jfloat>(event.confidence), static_cast<jfloat>(event.stt_duration_ms),
+            static_cast<jfloat>(event.tts_duration_ms));
+    }
 
     if (audio) env->DeleteLocalRef(audio);
     if (text) env->DeleteLocalRef(text);
@@ -350,7 +469,7 @@ static std::vector<std::string> jstring_array_to_vector(JNIEnv* env, jobjectArra
 
 // A C++ exception must never unwind through a JNI frame. Bad arguments reach
 // Kotlin as IllegalArgumentException, every other failure as RuntimeException,
-// both carrying the native reason.
+// both carrying a fixed operation name for native failures.
 static void throw_java(JNIEnv* env, const char* class_name, const std::string& message) {
     if (env->ExceptionCheck()) return;
     jclass cls = env->FindClass(class_name);
@@ -358,8 +477,10 @@ static void throw_java(JNIEnv* env, const char* class_name, const std::string& m
 }
 
 static void throw_native_failure(JNIEnv* env, const char* what, const std::exception& e) {
-    const std::string message = std::string(what) + ": " + e.what();
-    LOGE("%s", message.c_str());
+    // Call sites supply a fixed operation name. An exception from a speech
+    // model or callback can embed content and Kotlin may log its message.
+    const std::string message = what;
+    LOGE("%s", what);
     if (dynamic_cast<const std::invalid_argument*>(&e) != nullptr) {
         throw_java(env, "java/lang/IllegalArgumentException", message);
     } else {
@@ -372,19 +493,22 @@ static void throw_native_failure(JNIEnv* env, const char* what, const std::excep
 // String(byte[], charset) also turns a malformed byte into U+FFFD instead of
 // aborting the VM.
 static jstring utf8_string(JNIEnv* env, const std::string& text) {
+    if (text.size() > static_cast<size_t>(std::numeric_limits<jsize>::max())) return nullptr;
     jbyteArray bytes = env->NewByteArray(static_cast<jsize>(text.size()));
     if (!bytes) return nullptr;
     if (!text.empty()) {
         env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(text.size()),
             reinterpret_cast<const jbyte*>(text.data()));
     }
-    jclass string_class = env->FindClass("java/lang/String");
-    jmethodID ctor = env->GetMethodID(string_class, "<init>", "([BLjava/lang/String;)V");
-    jstring charset = env->NewStringUTF("UTF-8");
-    auto result = static_cast<jstring>(env->NewObject(string_class, ctor, bytes, charset));
-    env->DeleteLocalRef(charset);
+    jclass string_class = env->ExceptionCheck() ? nullptr : env->FindClass("java/lang/String");
+    jmethodID ctor = string_class
+        ? env->GetMethodID(string_class, "<init>", "([BLjava/lang/String;)V") : nullptr;
+    jstring charset = ctor ? env->NewStringUTF("UTF-8") : nullptr;
+    jstring result = charset
+        ? static_cast<jstring>(env->NewObject(string_class, ctor, bytes, charset)) : nullptr;
+    if (charset) env->DeleteLocalRef(charset);
     env->DeleteLocalRef(bytes);
-    env->DeleteLocalRef(string_class);
+    if (string_class) env->DeleteLocalRef(string_class);
     return result;
 }
 
@@ -458,13 +582,15 @@ Java_audio_soniqo_speech_NativeBridge_nativeCreate(
     (void)lang_hints;  // reserved for prompt-conditioned backends; Parakeet autodetects
 
     auto h = std::make_unique<PipelineHandle>();
-    env->GetJavaVM(&h->jvm);
-    h->callback = env->NewGlobalRef(callback);
+    if (!callback || env->ExceptionCheck() || env->GetJavaVM(&h->jvm) != JNI_OK) return 0;
 
-    // Cache event method ID
     jclass cls = env->GetObjectClass(callback);
-    h->on_event_mid = env->GetMethodID(cls, "onEvent",
-        "(ILjava/lang/String;[BFFF)V");
+    if (!cls) return 0;
+    h->on_event_mid = env->GetMethodID(cls, "onEvent", "(ILjava/lang/String;[BFFF)V");
+    env->DeleteLocalRef(cls);
+    if (!h->on_event_mid) return 0;
+    h->callback = env->NewGlobalRef(callback);
+    if (!h->callback) return 0;
 
     try {
         if (enableEnhancer) {
@@ -541,8 +667,7 @@ Java_audio_soniqo_speech_NativeBridge_nativeCreate(
                 if (m->set_language(lang)) {
                     m->set_target_language(lang);
                 } else {
-                    LOGI("Canary has no prompt token for '%s', keeping the bundle default",
-                         lang.c_str());
+                    LOGI("Canary has no prompt token, keeping the bundle default");
                 }
             }
             h->stt = std::move(m);
@@ -603,10 +728,12 @@ Java_audio_soniqo_speech_NativeBridge_nativeCreate(
             ? speech_core::AgentConfig::Mode::TranscribeOnly
             : speech_core::AgentConfig::Mode::Echo;
 
+        h->supports_source_bound_speech =
+            sttModel == STT_PARAKEET_EOU && pipelineMode == MODE_TRANSCRIBE_ONLY;
         PipelineHandle* raw = h.get();
         h->pipeline = std::make_unique<speech_core::VoicePipeline>(
             *h->stt, *h->tts, /*llm=*/nullptr, *h->vad, cfg,
-            [raw](const speech_core::PipelineEvent& e) { dispatch_event(raw, e); },
+            [raw](const speech_core::PipelineEvent& e) { dispatch_event(*raw, e); },
             h->enhancer.get());
         if (h->smart_turn) {
             h->pipeline->set_turn_completion(h->smart_turn.get());
@@ -614,19 +741,14 @@ Java_audio_soniqo_speech_NativeBridge_nativeCreate(
 
         auto& engine = OnnxEngine::get();
         if (engine.had_nnapi_fallback()) {
-            LOGI("Pipeline created with NNAPI fallback to CPU: %s",
-                 engine.nnapi_fallback_reason().c_str());
+            LOGI("Pipeline created with NNAPI fallback to CPU");
         } else {
             LOGI("Pipeline created (NNAPI=%d)", nnapi);
         }
     } catch (const std::exception& e) {
-        LOGE("Pipeline creation failed: %s", e.what());
-        if (h->callback) env->DeleteGlobalRef(h->callback);
-        jclass ex_cls = env->FindClass("java/lang/RuntimeException");
-        if (ex_cls) {
-            std::string msg = std::string("Native pipeline failed: ") + e.what();
-            env->ThrowNew(ex_cls, msg.c_str());
-        }
+        h->pipeline.reset();
+        env->DeleteGlobalRef(h->callback);
+        throw_native_failure(env, "Native pipeline creation failed", e);
         return 0;
     }
 
@@ -644,12 +766,43 @@ Java_audio_soniqo_speech_NativeBridge_nativeNnapiFallbackReason(
     return nullptr;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_audio_soniqo_speech_NativeBridge_nativeEnableSourceBoundSpeech(
+    JNIEnv* env, jobject, jlong handle)
+{
+    auto* h = reinterpret_cast<PipelineHandle*>(handle);
+    if (!h || !h->pipeline || !h->supports_source_bound_speech) return JNI_FALSE;
+
+    jclass cls = env->GetObjectClass(h->callback);
+    if (!cls) return JNI_FALSE;
+    const jmethodID method = env->GetMethodID(cls, "onBoundSpeech",
+        "(IJJLjava/lang/String;[FFF)V");
+    env->DeleteLocalRef(cls);
+    if (!method) {
+        // GetMethodID leaves NoSuchMethodError pending for a legacy receiver.
+        env->ExceptionClear();
+        return JNI_FALSE;
+    }
+    if (!h->pipeline->enable_source_bound_transcription()) return JNI_FALSE;
+    h->on_bound_speech_mid = method;
+    return JNI_TRUE;
+}
+
+JNIEXPORT jlong JNICALL
+Java_audio_soniqo_speech_NativeBridge_nativeInputGeneration(JNIEnv*, jobject, jlong handle)
+{
+    auto* h = reinterpret_cast<PipelineHandle*>(handle);
+    return h && h->pipeline ? static_cast<jlong>(h->pipeline->input_generation()) : 0;
+}
+
 JNIEXPORT void JNICALL
 Java_audio_soniqo_speech_NativeBridge_nativeDestroy(
     JNIEnv* env, jobject /*thiz*/, jlong handle)
 {
     auto* h = reinterpret_cast<PipelineHandle*>(handle);
     if (h) {
+        // Destruction joins the worker before releasing its Java target.
+        h->pipeline.reset();
         if (h->callback) env->DeleteGlobalRef(h->callback);
         delete h;
     }
@@ -679,29 +832,53 @@ Java_audio_soniqo_speech_NativeBridge_nativeCancelTurn(
     if (h && h->pipeline) h->pipeline->cancel_current_turn();
 }
 
-JNIEXPORT void JNICALL
-Java_audio_soniqo_speech_NativeBridge_nativePushAudio(
-    JNIEnv* env, jobject /*thiz*/, jlong handle,
-    jfloatArray samples, jint count)
+static jboolean push_pipeline_audio(JNIEnv* env, PipelineHandle* h, jfloatArray samples,
+                                    jint count, uint64_t generation)
 {
-    auto* h = reinterpret_cast<PipelineHandle*>(handle);
-    if (!h || !h->pipeline) return;
-
+    if (!h || !h->pipeline) return JNI_FALSE;
     if (!samples || count < 0 || count > env->GetArrayLength(samples)) {
         throw_java(env, "java/lang/IllegalArgumentException", "Invalid audio sample count");
-        return;
+        return JNI_FALSE;
     }
-    if (count == 0) return;
-    float* data = env->GetFloatArrayElements(samples, nullptr);
-    if (!data) return;
+    if (count == 0) return JNI_FALSE;
+    jfloat* data = env->GetFloatArrayElements(samples, nullptr);
+    if (!data) return JNI_FALSE;
+    bool accepted = false;
     try {
-        h->pipeline->push_audio(data, static_cast<size_t>(count));
+        if (generation) {
+            accepted = h->pipeline->push_source_bound_audio(generation, data, static_cast<size_t>(count));
+        } else {
+            h->pipeline->push_audio(data, static_cast<size_t>(count));
+            accepted = true;
+        }
     } catch (const std::exception& e) {
         env->ReleaseFloatArrayElements(samples, data, JNI_ABORT);
         throw_native_failure(env, "Audio processing failed", e);
-        return;
+        return JNI_FALSE;
     }
     env->ReleaseFloatArrayElements(samples, data, JNI_ABORT);
+    return accepted ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_audio_soniqo_speech_NativeBridge_nativePushAudio(
+    JNIEnv* env, jobject, jlong handle, jfloatArray samples, jint count)
+{
+    auto* h = reinterpret_cast<PipelineHandle*>(handle);
+    if (h && h->on_bound_speech_mid) {
+        throw_java(env, "java/lang/IllegalStateException", "Source-bound capture requires an input generation");
+        return;
+    }
+    push_pipeline_audio(env, h, samples, count, 0);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_audio_soniqo_speech_NativeBridge_nativePushSourceBoundAudio(
+    JNIEnv* env, jobject, jlong handle, jlong generation, jfloatArray samples, jint count)
+{
+    auto* h = reinterpret_cast<PipelineHandle*>(handle);
+    if (!h || !h->on_bound_speech_mid || generation <= 0) return JNI_FALSE;
+    return push_pipeline_audio(env, h, samples, count, static_cast<uint64_t>(generation));
 }
 
 JNIEXPORT void JNICALL

@@ -1,0 +1,475 @@
+--- a/include/speech_core/pipeline/voice_pipeline.h
++++ b/include/speech_core/pipeline/voice_pipeline.h
+@@ -1,2 +1,3 @@
++// Modified by Cockpit Radio (T-283) for optional same-stretch transcription.
+ #pragma once
+
+@@ -108,4 +109,12 @@
+     void wait_idle();
+
++    // Select before the first lifecycle call, with the input owner serialized.
++    bool enable_source_bound_transcription();
++    bool push_source_bound_audio(uint64_t generation, const float* samples, size_t count);
++    static constexpr size_t kMaxSourceSamples = 16'000 * 16;
++
++    // Read by an asynchronous consumer at its own admission boundary.
++    uint64_t input_generation() const { return turn_generation_.load(); }
++
+     /// Set an optional speech enhancer (runs before VAD in push_audio).
+     /// Must be called before start(). Pass nullptr to disable.
+@@ -156,8 +165,9 @@
+     std::unique_ptr<StreamingResampler> enhancer_input_resampler_;
+     std::unique_ptr<StreamingResampler> enhancer_output_resampler_;
+-    std::vector<float> enhanced_pending_;
+-    size_t enhanced_pending_count_ = 0;
++    std::vector<float> vad_pending_;
++    size_t vad_pending_count_ = 0;
+     void reset_enhancer_stream();  // caller holds mutex_; preserves model weights
+-    void push_enhanced_audio(const float* samples, size_t count);
++    void push_audio_locked(const float* samples, size_t count);
++    void push_vad_frames(const float* samples, size_t count);
+
+     // Worker thread for STT/LLM/TTS — keeps push_audio non-blocking
+@@ -167,5 +177,12 @@
+         bool eager = false;  // true if from eager STT (agent_speaking_ not set)
+         uint64_t generation = 0;
++        uint64_t stretch_id = 0;
+     };
++    // The capture mutex protects both the active id and detector. Zero means
++    // no active stretch. The counter never restarts at a recorder boundary.
++    bool source_bound_transcription_ = false;
++    uint64_t last_stretch_id_ = 0;
++    uint64_t active_stretch_id_ = 0;
++    static constexpr size_t kMaxPendingStretches = 4;
+     std::thread worker_thread_;
+     std::mutex worker_mutex_;
+@@ -175,5 +192,6 @@
+     std::atomic<bool> worker_busy_{false};
+     bool worker_reset_requested_ = false;  // protected by worker_mutex_
+-    std::atomic<uint64_t> turn_generation_{1};
++    static constexpr uint64_t kInitialInputGeneration = 1;
++    std::atomic<uint64_t> turn_generation_{kInitialInputGeneration};
+     // Generation whose eager utterance should be discarded after SpeechResumed.
+     std::atomic<uint64_t> eager_invalidated_generation_{0};
+--- a/include/speech_core/protocol/events.h
++++ b/include/speech_core/protocol/events.h
+@@ -1,2 +1,3 @@
++// Modified by Cockpit Radio (T-283) for optional same-stretch transcription.
+ #pragma once
+
+@@ -33,5 +34,8 @@
+
+     // Error
+-    Error
++    Error,
++
++    // Source-bound transcription settled without a final.
++    StretchFailed
+ };
+
+@@ -46,4 +50,8 @@
+     std::string text;                   // transcript, error message, token
+     std::vector<uint8_t> audio_data;    // PCM16 bytes (for audio delta)
++    // TranscribeOnly final source. Borrowed for the synchronous callback only.
++    uint64_t input_generation = 0;
++    uint64_t stretch_id = 0;
++    const std::vector<float>* source_pcm = nullptr;
+     float start_time = 0.0f;
+     float end_time = 0.0f;
+--- a/src/pipeline/voice_pipeline.cpp
++++ b/src/pipeline/voice_pipeline.cpp
+@@ -1,2 +1,3 @@
++// Modified by Cockpit Radio (T-283) for optional same-stretch transcription.
+ #include "speech_core/pipeline/voice_pipeline.h"
+ #include "speech_core/audio/pcm_codec.h"
+@@ -35,4 +36,15 @@
+ }
+
++bool VoicePipeline::enable_source_bound_transcription() {
++    if (input_generation() != kInitialInputGeneration ||
++        config_.mode != AgentConfig::Mode::TranscribeOnly ||
++        config_.eager_stt || vad_chunk_size_ == 0 ||
++        input_sample_rate_ != 16000 || stt_.input_sample_rate() != input_sample_rate_) {
++        return false;
++    }
++    source_bound_transcription_ = true;
++    return true;
++}
++
+ void VoicePipeline::start() {
+     if (running_.load()) return;
+@@ -64,4 +76,5 @@
+         worker_reset_requested_ = false;
+         worker_busy_.store(false);
++        active_stretch_id_ = 0;
+         turn_detector_.reset_for_new_stream();
+         speech_queue_.cancel_all();
+@@ -87,4 +100,9 @@
+         pending_utterances_.clear();
+         worker_reset_requested_ = false;
++        active_stretch_id_ = 0;
++        if (source_bound_transcription_) {
++            vad_pending_count_ = 0;
++            vad_pending_.clear();
++        }
+         turn_detector_.reset_for_new_stream();
+         speech_queue_.cancel_all();
+@@ -137,4 +155,5 @@
+         pending_utterances_.clear();
+         worker_reset_requested_ = running_.load();
++        active_stretch_id_ = 0;
+         turn_detector_.reset_for_new_stream();
+         speech_queue_.cancel_all();
+@@ -176,5 +195,16 @@
+     // running=true immediately before stop() acquired this mutex.
+     if (!running_.load()) return;
+-
++    push_audio_locked(samples, count);
++}
++
++bool VoicePipeline::push_source_bound_audio(
++    uint64_t generation, const float* samples, size_t count) {
++    std::lock_guard<std::mutex> lock(mutex_);
++    if (!source_bound_transcription_ || !running_.load() || !is_current_turn(generation)) return false;
++    push_audio_locked(samples, count);
++    return true;
++}
++
++void VoicePipeline::push_audio_locked(const float* samples, size_t count) {
+     const float* audio = samples;
+
+@@ -197,14 +227,18 @@
+             }
+             auto clean = enhancer_output_resampler_->process(enhance_buf_.data(), enhance_buf_.size());
+-            push_enhanced_audio(clean.data(), clean.size());
++            push_vad_frames(clean.data(), clean.size());
+             return;
+         }
+         enhance_buf_.resize(count);
+         enhancer_->enhance_stream(audio, count, input_sample_rate_, enhance_buf_.data());
+-        push_enhanced_audio(enhance_buf_.data(), enhance_buf_.size());
++        push_vad_frames(enhance_buf_.data(), enhance_buf_.size());
+         return;
+     }
+
+-    turn_detector_.push_audio(audio, count);
++    if (source_bound_transcription_) {
++        push_vad_frames(audio, count);
++    } else {
++        turn_detector_.push_audio(audio, count);
++    }
+ }
+
+@@ -213,9 +247,11 @@
+     enhancer_output_resampler_.reset();
+     enhance_buf_.clear();
+-    enhanced_pending_count_ = 0;
+-    enhanced_pending_.clear();
++    vad_pending_count_ = 0;
++    vad_pending_.clear();
++    if (enhancer_ || source_bound_transcription_) {
++        if (vad_chunk_size_ == 0) throw std::invalid_argument("VAD chunk size must be positive");
++        vad_pending_.resize(vad_chunk_size_);
++    }
+     if (!enhancer_) return;
+-    if (vad_chunk_size_ == 0) throw std::invalid_argument("VAD chunk size must be positive");
+-    enhanced_pending_.resize(vad_chunk_size_);
+     enhancer_->reset();
+     const int native_rate = enhancer_->input_sample_rate();
+@@ -226,17 +262,17 @@
+ }
+
+-void VoicePipeline::push_enhanced_audio(const float* samples, size_t count) {
++void VoicePipeline::push_vad_frames(const float* samples, size_t count) {
+     // TurnDetector consumes complete VAD frames. Resampling and arbitrary mic
+     // packets can leave a partial frame; dropping it loses PCM at every call.
+     if (count == 0) return;
+     size_t offset = 0;
+-    if (enhanced_pending_count_ > 0) {
+-        const size_t copied = std::min(count, vad_chunk_size_ - enhanced_pending_count_);
+-        std::copy_n(samples, copied, enhanced_pending_.data() + enhanced_pending_count_);
+-        enhanced_pending_count_ += copied;
++    if (vad_pending_count_ > 0) {
++        const size_t copied = std::min(count, vad_chunk_size_ - vad_pending_count_);
++        std::copy_n(samples, copied, vad_pending_.data() + vad_pending_count_);
++        vad_pending_count_ += copied;
+         offset += copied;
+-        if (enhanced_pending_count_ == vad_chunk_size_) {
+-            enhanced_pending_count_ = 0;
+-            turn_detector_.push_audio(enhanced_pending_.data(), vad_chunk_size_);
++        if (vad_pending_count_ == vad_chunk_size_) {
++            vad_pending_count_ = 0;
++            turn_detector_.push_audio(vad_pending_.data(), vad_chunk_size_);
+         } else {
+             return;
+@@ -246,6 +282,8 @@
+     if (complete > 0) turn_detector_.push_audio(samples + offset, complete);
+     offset += complete;
+-    enhanced_pending_count_ = count - offset;
+-    std::copy_n(samples + offset, enhanced_pending_count_, enhanced_pending_.data());
++    vad_pending_count_ = count - offset;
++    if (vad_pending_count_ > 0) {
++        std::copy_n(samples + offset, vad_pending_count_, vad_pending_.data());
++    }
+ }
+
+@@ -290,4 +328,16 @@
+     size_t stream_offset = 0;  // samples already sent to push_chunk
+     uint64_t streaming_generation = 0;
++    uint64_t streaming_stretch_id = 0;
++    const bool bind_stretches = source_bound_transcription_;
++
++    auto discard_stream = [&] {
++        if (streaming_active) {
++            try { stt_.cancel_stream(); } catch (...) {}
++        }
++        streaming_active = false;
++        streaming_generation = 0;
++        streaming_stretch_id = 0;
++        stream_offset = 0;
++    };
+
+     // Cancel any active streaming STT on exit from any path — the inner
+@@ -342,10 +392,5 @@
+             }
+             if (!running_.load()) {
+-                if (streaming_active) {
+-                    stt_.cancel_stream();
+-                    streaming_active = false;
+-                    streaming_generation = 0;
+-                    stream_offset = 0;
+-                }
++                discard_stream();
+                 return;
+             }
+@@ -367,8 +412,5 @@
+         if (reset_worker_state) {
+             if (streaming_active) {
+-                try { stt_.cancel_stream(); } catch (...) {}
+-                streaming_active = false;
+-                streaming_generation = 0;
+-                stream_offset = 0;
++                discard_stream();
+             }
+             {
+@@ -385,16 +427,18 @@
+         if (!have_utterance && streaming_active) {
+             if (!is_current_turn(streaming_generation)) {
+-                try { stt_.cancel_stream(); } catch (...) {}
+-                streaming_active = false;
+-                streaming_generation = 0;
+-                stream_offset = 0;
++                discard_stream();
+                 continue;
+             }
+
++#ifdef RADIO_TEST_BEFORE_SNAPSHOT
++            extern void before_snapshot();
++            before_snapshot();
++#endif
+             std::vector<float> snapshot;
+             {
+                 std::lock_guard<std::mutex> lock(mutex_);
+                 if (is_current_turn(streaming_generation)
+-                    && turn_detector_.in_speech()) {
++                    && turn_detector_.in_speech()
++                    && (!bind_stretches || active_stretch_id_ == streaming_stretch_id)) {
+                     snapshot = turn_detector_.utterance_snapshot();
+                 }
+@@ -406,5 +450,5 @@
+                         snapshot.size() - stream_offset);
+                     stream_offset = snapshot.size();
+-                    if (!partial.text.empty()
++                    if (!bind_stretches && !partial.text.empty()
+                         && is_current_turn(streaming_generation)) {
+                         PipelineEvent event;
+@@ -414,5 +458,9 @@
+                         on_event_(event);
+                     }
+-                } catch (...) {}
++                } catch (...) {
++                    // push_chunk can mutate decoder state before throwing.
++                    // Recover from the full sealed stretch with a fresh decoder.
++                    if (bind_stretches) discard_stream();
++                }
+             }
+             continue;
+@@ -425,7 +473,10 @@
+             bool speech_active;
+             uint64_t generation;
++            uint64_t stretch_id;
+             {
+                 std::lock_guard<std::mutex> lock(mutex_);
+-                speech_active = turn_detector_.in_speech();
++                stretch_id = active_stretch_id_;
++                speech_active = turn_detector_.in_speech()
++                    && (!bind_stretches || stretch_id != 0);
+                 generation = turn_generation_.load(std::memory_order_acquire);
+             }
+@@ -434,10 +485,8 @@
+                 streaming_active = true;
+                 streaming_generation = generation;
++                streaming_stretch_id = stretch_id;
+                 stream_offset = 0;
+                 if (!is_current_turn(generation)) {
+-                    try { stt_.cancel_stream(); } catch (...) {}
+-                    streaming_active = false;
+-                    streaming_generation = 0;
+-                    stream_offset = 0;
++                    discard_stream();
+                 }
+             }
+@@ -457,4 +506,8 @@
+             ended.type = EventType::SpeechEnded;
+             ended.start_time = utterance.time;
++            if (bind_stretches) {
++                ended.input_generation = utterance.generation;
++                ended.stretch_id = utterance.stretch_id;
++            }
+             on_event_(ended);
+         }
+@@ -470,9 +523,8 @@
+
+             if (streaming_active
+-                && streaming_generation != utterance.generation) {
+-                try { stt_.cancel_stream(); } catch (...) {}
+-                streaming_active = false;
+-                streaming_generation = 0;
+-                stream_offset = 0;
++                && (streaming_generation != utterance.generation ||
++                    (bind_stretches && (streaming_stretch_id != utterance.stretch_id ||
++                                        stream_offset > utterance.audio.size())))) {
++                discard_stream();
+             }
+
+@@ -487,4 +539,5 @@
+                 streaming_active = false;
+                 streaming_generation = 0;
++                streaming_stretch_id = 0;
+                 stream_offset = 0;
+             } else {
+@@ -494,4 +547,9 @@
+             }
+
++            if (bind_stretches) {
++                // The pinned EOU decoder keeps overlap after end_stream().
++                // Release that logical PCM buffer before delivering the final.
++                stt_.cancel_stream();
++            }
+             float stt_ms = std::chrono::duration<float, std::milli>(
+                 std::chrono::steady_clock::now() - stt_start).count();
+@@ -518,4 +576,10 @@
+                 transcript_event.start_time = utterance.time;
+                 transcript_event.stt_duration_ms = stt_ms;
++                if (bind_stretches) {
++                    transcript_event.input_generation = utterance.generation;
++                    transcript_event.stretch_id = utterance.stretch_id;
++                    transcript_event.source_pcm = &utterance.audio;
++                    transcript_event.confidence = result.confidence;
++                }
+                 on_event_(transcript_event);
+             }
+@@ -525,5 +589,13 @@
+                                   result.confidence < config_.min_transcription_confidence;
+
+-            if (!invalidated && !result.text.empty() && !low_confidence) {
++            if (bind_stretches) {
++                // A completed job cannot reset a newer active detector stretch.
++                // This mode never needs to retain transcript text in context.
++                std::lock_guard<std::mutex> lock(mutex_);
++                if (is_current_turn(utterance.generation)
++                    && !turn_detector_.in_speech()) {
++                    state_.store(State::Idle);
++                }
++            } else if (!invalidated && !result.text.empty() && !low_confidence) {
+                 process_utterance(result.text, result.language, stt_ms,
+                                   utterance.generation);
+@@ -546,13 +618,23 @@
+         } catch (const std::exception& ex) {
+             if (streaming_active) {
++                discard_stream();
++            } else if (bind_stretches) {
+                 try { stt_.cancel_stream(); } catch (...) {}
+-                streaming_active = false;
+-                streaming_generation = 0;
+-                stream_offset = 0;
+             }
+             if (is_current_turn(utterance.generation)) {
+-                emit_error(std::string("STT failed: ") + ex.what(),
+-                           utterance.generation);
+-                state_.store(State::Idle);
++                if (bind_stretches) {
++                    PipelineEvent failed;
++                    failed.type = EventType::StretchFailed;
++                    failed.input_generation = utterance.generation;
++                    failed.stretch_id = utterance.stretch_id;
++                    on_event_(failed);
++                } else {
++                    emit_error(std::string("STT failed: ") + ex.what(), utterance.generation);
++                }
++                std::lock_guard<std::mutex> lock(mutex_);
++                if (is_current_turn(utterance.generation) &&
++                    (!bind_stretches || !turn_detector_.in_speech())) {
++                    state_.store(State::Idle);
++                }
+             }
+         }
+@@ -586,4 +668,5 @@
+     switch (event.type) {
+     case TurnEvent::UserSpeechStarted: {
++        if (source_bound_transcription_) active_stretch_id_ = ++last_stretch_id_;
+         // If user resumed speaking after an eager STT utterance was dispatched,
+         // signal the worker to discard its result (it's a partial utterance).
+@@ -598,4 +681,8 @@
+         e.type = EventType::SpeechStarted;
+         e.start_time = event.time;
++        if (source_bound_transcription_) {
++            e.input_generation = input_generation();
++            e.stretch_id = active_stretch_id_;
++        }
+         on_event_(e);
+         break;
+@@ -603,5 +690,7 @@
+
+     case TurnEvent::UserSpeechEnded: {
+-        state_.store(State::Transcribing);
++        const uint64_t sealed_id = active_stretch_id_;
++        active_stretch_id_ = 0;
++        const auto generation = input_generation();
+         // Don't set agent_speaking_ here — the agent isn't responding yet.
+         // New speech during STT should queue as a new utterance, not interrupt.
+@@ -610,14 +699,26 @@
+         // Enqueue audio for the worker thread — don't block push_audio
+         // with STT/TTS which can take seconds.
++        bool dropped;
+         {
+             std::lock_guard<std::mutex> wlock(worker_mutex_);
+-            pending_utterances_.push_back({
+-                event.audio,
+-                event.time,
+-                event.eager,
+-                turn_generation_.load(std::memory_order_acquire)
+-            });
+-        }
+-        worker_cv_.notify_one();
++            dropped = source_bound_transcription_ &&
++                (sealed_id == 0 || event.audio.empty() || event.audio.size() > kMaxSourceSamples ||
++                 pending_utterances_.size() >= kMaxPendingStretches);
++            if (!dropped) {
++                state_.store(State::Transcribing);
++                pending_utterances_.push_back({event.audio, event.time, event.eager,
++                                               generation, sealed_id});
++            }
++        }
++        if (dropped) {
++            state_.store(State::Idle);
++            PipelineEvent failed;
++            failed.type = EventType::StretchFailed;
++            failed.input_generation = generation;
++            failed.stretch_id = sealed_id;
++            on_event_(failed);
++        } else {
++            worker_cv_.notify_one();
++        }
+         break;
+     }

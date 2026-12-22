@@ -1,0 +1,45 @@
+name: Native speech
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/native-speech.yml'
+      - 'app/speech/native-ci/**'
+      - 'app/speech/src/main/cpp/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/native-speech.yml'
+      - 'app/speech/native-ci/**'
+      - 'app/speech/src/main/cpp/**'
+
+permissions: {}
+
+jobs:
+  arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Read public sources at the event SHA
+        run: |
+          git init -q
+          git fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout "$GITHUB_SHA" -- app/speech/native-ci app/speech/src/main/cpp
+      - name: Verify build tools and fetch pinned inputs
+        run: |
+          sdk="$ANDROID_HOME/cmake/4.1.2/bin"
+          ndk="$ANDROID_HOME/ndk/29.0.14206865"
+          grep -Eq '^Pkg.Revision *= *29\.0\.14206865$' "$ndk/source.properties"
+          test "$("$sdk/cmake" --version | head -1)" = 'cmake version 4.1.2'
+          "$sdk/ninja" --version
+          python3 -B app/speech/native-ci/fetch.py "$RUNNER_TEMP/native"
+      - name: Test and build without network access
+        run: |
+          # Only namespace setup is privileged. Drop privileges before running project code.
+          sudo -n /usr/bin/unshare --net -- /usr/bin/setpriv \
+            --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs \
+            /usr/bin/env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP" ANDROID_HOME="$ANDROID_HOME" \
+            bash app/speech/native-ci/build.sh "$RUNNER_TEMP/native"

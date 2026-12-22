@@ -7,6 +7,11 @@ This directory contains the Kotlin SDK and JNI bridge source of soniqo/speech-an
 (see LICENSE in this directory). The upstream repository ships no NOTICE file; this one records
 where the code came from, as section 4 of the license asks.
 
+The separate native CI check modifies the JNI bridge for metadata-only event logging
+and optional delivery of a final with its source samples. It patches the Apache-2.0
+speech-core revision below to track stretch ownership during streaming and final decode.
+The check does not distribute the rebuilt library. See UPSTREAM.md and native-ci/.
+
 The app packages soniqo's prebuilt native libraries from the published artifact
 audio.soniqo:speech:0.0.29 (Maven Central), built from the same tag and from speech-core
 (https://github.com/soniqo/speech-core, commit cc2a5a438ea1fbc2cbd14164eed635d6a3835b74,

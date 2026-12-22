@@ -3,7 +3,7 @@
 - **Source:** https://github.com/soniqo/speech-android, tag `v0.0.29`, commit `63a49400d825070b6e26ba4bd4b5e13aba98e407` (2026-12-04).
 - **License:** Apache-2.0 (`LICENSE` here). Attribution and bundled components: `NOTICE`.
 - **Copied:** `sdk/src/main` (Kotlin SDK, manifest, JNI bridge source) and `sdk/consumer-rules.pro`, unchanged. The copy is commit `9992b38` on this branch. Not copied: the demo apps, the SDK's tests, and the `speech-core` submodule (`cc2a5a438ea1fbc2cbd14164eed635d6a3835b74`).
-- **Changed here:** three divergences in `src/`, below. `build.gradle.kts` and `src/test` are ours.
+- **Changed here:** divergences in `src/` are listed below. `build.gradle.kts` and `src/test` are ours.
 
 ## Divergences from upstream
 
@@ -27,11 +27,41 @@ The own-voice gate uses upstream's `SpeakerEmbedder` (ReDimNet2-B6, MIT, 51.2 MB
 
 ### 4. The event log line carries no message text (T-282)
 
-`src/main/cpp/jni_bridge.cpp`, `dispatch_event`: upstream logs each pipeline event at INFO with `text='%.60s'`, which put the first 60 characters of every transcript and reply in logcat. Here the line logs `text_len=%zu` (`event.text.size()`) in place of the text. The file has a modification notice at the top. `src/test/kotlin/audio/soniqo/speech/NativeLogTest.kt` covers it. This copy's C++ is not compiled by this build (see "How it builds"), so the change reaches a phone only when the native libraries are built from source. Upstream's prebuilt `libspeech_android.so` in the 0.0.29 AAR still has the old format string. Carry this change forward on every update.
+`src/main/cpp/jni_bridge.cpp`, `dispatch_event`: upstream logs each pipeline event at INFO with `text='%.60s'`, which put the first 60 characters of every transcript and reply in logcat. Here the line logs `text_len=%zu` (`event.text.size()`) in place of the text. The file has a modification notice at the top. `src/test/kotlin/audio/soniqo/speech/NativeLogTest.kt` covers it. The app build does not compile this copy's C++ (see "How it builds"), so the change reaches a phone only when the native libraries are built from source. Upstream's prebuilt `libspeech_android.so` in the 0.0.29 AAR still has the old format string. Carry this change forward on every update.
+
+### 5. Source-only speech check (T-283)
+
+The separate `Native speech` workflow compiles this JNI bridge and the pinned
+Apache-2.0 [speech-core](https://github.com/soniqo/speech-core/tree/cc2a5a438ea1fbc2cbd14164eed635d6a3835b74)
+with [Radio's patch](native-ci/speech-core.patch). Each changed file carries a
+modification notice. The check builds only an arm64-v8a library for API 31.
+It never packages or uploads it. The app still uses the T-284 path below.
+
+The [source manifest](native-ci/sources.sha256) covers core and its notices,
+ONNX Runtime 1.27.0 headers (MIT), and utf8proc 2.11.0 (MIT and Unicode data
+licenses). Core supplies the LiteRT 2.4.1 headers. The checked 0.0.29 AAR
+supplies the three runtime libraries listed in NOTICE and an ABI reference.
+Only the reference is prebuilt for `libspeech_android.so`. Update the commit
+pins and file hashes together. Build inputs must come from licensed sources.
+
+The runner uses its installed NDK r29 and SDK CMake 4.1.2. After fetching,
+it isolates the tests, configuration and build in a fresh network namespace.
+The host test pauses between checking the queue and reading the detector.
+The first stretch closes and the next one begins during that pause. Every
+decoder sample must still match the sealed first stretch.
+
+Before the first start, a Parakeet-EOU TranscribeOnly client can explicitly
+enable `nativeEnableSourceBoundSpeech`. It must serialize capture and lifecycle,
+pass the current `nativeInputGeneration` to `nativePushSourceBoundAudio`, and
+reject callbacks from stale openings. The synchronous `onBoundSpeech` callback
+keys start (1), end (2), final (4) and failure (12) by generation and stretch.
+Only the final borrows the sealed samples. Consume them before returning.
+The bridge clears the Java array on return. Handle missing callbacks with a
+deadline. No app client opts in here.
 
 ## How it builds
 
-The Kotlin layer compiles from this copy. The native libraries (`libspeech_android.so`, `libonnxruntime.so`, `libLiteRt.so`, `libc++_shared.so`, arm64-v8a only) come from soniqo's published `audio.soniqo:speech:0.0.29` AAR, the build of the same tag. The `extractSoniqoNative` task checks the AAR's SHA-256 before unpacking it. `src/main/cpp` is kept for reference and is not compiled.
+The Kotlin layer compiles from this copy. The native libraries (`libspeech_android.so`, `libonnxruntime.so`, `libLiteRt.so`, `libc++_shared.so`, arm64-v8a only) come from soniqo's published `audio.soniqo:speech:0.0.29` AAR, the build of the same tag. The `extractSoniqoNative` task checks the AAR's SHA-256 before unpacking it. Only the separate native check compiles `src/main/cpp`.
 
 ### The prebuilt binary is modified (T-284)
 
