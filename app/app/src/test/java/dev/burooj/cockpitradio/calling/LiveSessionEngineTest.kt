@@ -664,6 +664,61 @@ class LiveSessionEngineTest {
     @Test fun firstWriteStillBlockedAfterPhoneResumeFallsBackOnce() = resultRelay("stalled")
     @Test fun aReturnedWriteDoesNotTimeOutDuringPlayback() = resultRelay("completed", hold = Hold.LongPlayback)
 
+    @Test fun phoneCutDropsOnlyTheCurrentProviderTail() {
+        says("How are you?")
+        provider.takeTurn()
+        provider.send(audio())
+        now = 2_000
+        relay(1)
+        handle(CallEvent.PhoneHold(++now, held = true))
+        assertEquals(LiveProtocol.cancel(), provider.received.poll(2, TimeUnit.SECONDS))
+        // A completed response can cross our cancel. None of its tail belongs to the next slot.
+        reply("Stale.")
+        now += 5_000
+        handle(CallEvent.PhoneHold(now, held = false))
+        relay(1)
+        assertEquals(listOf(listOf("How are you?")), exchanges)
+        assertTrue(switches.isEmpty() && sentToBot.isEmpty() && jobs.isEmpty())
+        says("Hello.")
+        provider.takeTurn()
+        reply("Hi.")
+        relay(3)
+        assertEquals(listOf("Hi."), answers)
+        assertEquals(listOf("call-1-live-2"), answerIds)
+        assertEquals(2, player.writes)
+        assertTrue(switches.isEmpty() && sentToBot.isEmpty() && jobs.isEmpty())
+    }
+
+    @Test fun phoneCutDuringAnOfferLeavesNothingForYesToAuthorize() = offerAcrossPhoneCall(drained = false)
+    @Test fun phoneCutAfterAnOfferLeavesNothingForYesToAuthorize() = offerAcrossPhoneCall(drained = true)
+
+    private fun offerAcrossPhoneCall(drained: Boolean) {
+        player.block = !drained
+        says("Cancel my appointment")
+        now = 2_000
+        relay(if (drained) 3 else 1)
+        if (!drained) check(player.draining.await(5, TimeUnit.SECONDS))
+        handle(CallEvent.PhoneHold(++now, held = true))
+        if (!drained) {
+            try {
+                assertEquals("phone hold must flush the prompt", 0L, player.release.count)
+            } finally {
+                player.release.countDown()
+            }
+        }
+        now += 5_000 // Still inside the offer's normal thirty-second window.
+        handle(CallEvent.PhoneHold(now, held = false))
+        if (!drained) relay(1)
+        assertEquals(if (drained) 1 else 0, answers.size)
+        says("yes")
+        assertTrue(jobs.isEmpty() && approvals.isEmpty() && sentToBot.isEmpty() && switches.isEmpty())
+        provider.takeTurn()
+        reply("Please ask again.")
+        relay(3)
+        assertEquals("Please ask again.", answers.last())
+        assertTrue(jobs.isEmpty() && approvals.isEmpty() && sentToBot.isEmpty() && switches.isEmpty())
+    }
+
     @Test fun phoneHoldBeforeTheFirstResultFrame() = resultRelay("completed", hold = Hold.BeforeAudio)
     @Test fun phoneHoldEndingWithTalkOpenKeepsTheResultWaiting() = resultRelay("completed", hold = Hold.ThenTalk)
     @Test fun phoneHoldBetweenResultFrames() = resultRelay("completed", hold = Hold.BetweenFrames)

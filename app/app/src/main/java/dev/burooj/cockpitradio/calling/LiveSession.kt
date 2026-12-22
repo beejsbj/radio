@@ -297,11 +297,19 @@ class LiveSession(
         if (allowed) next()
     }
 
-    /** A phone call also suspends audio already playing. Only resume after the engine knows. */
+    /** Cut the caller's current reply. A separate local work report still pauses and resumes. */
     internal fun phoneHold(held: Boolean) {
         synchronized(lock) {
             if (closed || phoneHeld.value == held) return
-            if (held) phoneHeld.value = true
+            if (held) {
+                phoneHeld.value = true
+                // say() carries the caller's route. A hand-off report from context() has none.
+                val route = currentRoute
+                if (route != null) playing?.let { id ->
+                    route.interruptPlayback()
+                    stop(expectedPlayback = id)
+                }
+            }
             player.phoneHold(held)
             if (!held) {
                 if (progressNs != null) progressNs = System.nanoTime()

@@ -671,12 +671,13 @@ class CallRuntime(
     /** A phone call took this call's audio: the idle end stops counting until [resumeAfterHold]. */
     fun holdBegan() {
         capture.hold()
+        // A cut can report quiet immediately. Queue the hold first so it cannot release a card.
+        // begin() supplies the initial hold after CallStarted if it came before startup.
+        post { if (begun) CallEvent.PhoneHold(now(), held = true) else null }
         live?.phoneHold(true) // stop buffered audio without waiting for the serial queue
         voice.cues.hold()
         voice.stopPlayback()
         _state.update { it.copy(held = true) }
-        // begin() supplies the initial hold after CallStarted if it came before startup.
-        post { if (begun) CallEvent.PhoneHold(now(), held = true) else null }
         // Retire an active microphone before the queued return, even if its blocking read
         // hasn't failed yet. A late error belongs only to that recorder.
         post { if (begun && voiceReady) interruption(settings.handsFree, engine.status, now()) else null }

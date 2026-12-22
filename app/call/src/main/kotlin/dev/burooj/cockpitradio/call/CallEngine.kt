@@ -1337,7 +1337,7 @@ class CallEngine(
                 // One that didn't leaves the question unasked, so a yes to it is told as not passed (round 5).
                 if (turn?.relay != null) question?.asked = false
                 question?.takeIf { id == it.replyTo }?.let { q ->
-                    q.asked = turn != null && turn.heard && !q.line.retired &&
+                    q.asked = heldSince == null && turn != null && turn.heard && !q.line.retired &&
                         live.localQuestion === turn.route && turn.route.question == live.text
                 }
                 // A local report has no caller line. The bot's result is already recorded under its name.
@@ -3557,6 +3557,8 @@ class CallEngine(
     private fun phoneHold(event: CallEvent.PhoneHold): List<CallAction> {
         val since = heldSince
         if (event.held) {
+            // A yes after another conversation cannot answer the offer heard before it.
+            question?.takeIf { it.asked }?.retire()
             if (since == null) heldSince = event.at
         } else if (since != null) {
             // The quiet starts again where the hold found it: the live quiet before the hold, or none if something
