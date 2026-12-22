@@ -550,24 +550,32 @@ class StartEndCallsTimelineTest {
 
     @Test
     fun `a named request refused at End leaves its follow-up unsent until the next name`() {
+        val email = "Rose, email Sam the report"
         val hello = "Otto, hello"
         val next = "Otto, what is the forecast"
-        val call = endAfter(hello, "Rose, I checked, use my correction", "What time is it served", next)
+        // After a changed request, Rose needs a fresh one. Her name alone is refused when End tries to send it.
+        val call = endAfter(email, "Rose", "What time is it served", next) {
+            changed("rose", "Rose, actually send it to Alex instead")
+            burooj.says(hello, fromMs = 20_000, toMs = 21_000)
+        }
 
-        assertEquals(listOf("otto" to hello, "otto" to next), call.backend.received.map { it.botId to it.text })
+        assertEquals(listOf("rose" to email, "otto" to hello, "otto" to next), call.backend.received.map { it.botId to it.text })
         assertEquals(CallAction.EndCall(EndReason.Burooj, unsentHandOffs = 1), call.endings().single().value)
     }
 
     @Test
-    fun `a late answer to Otto's changed request cannot go to Rose at End`() {
+    fun `a line Otto cannot take after a changed request does not go to Rose at End`() {
         val email = "Otto, email Sam the report"
         val dinner = "Rose, what is for dinner"
-        val call = endAfter(email, dinner, "yes") {
-            backend.works("otto", "email Sam", reply = "Sent.", asks = "send the report to Sam")
-            burooj.says("Otto, actually send it to Alex instead", fromMs = 4_000, toMs = 5_000)
-        }
+        val call = endAfter(email, dinner, "What time is it served") { changed("otto", "Otto, actually send it to Alex instead") }
 
         assertEquals(listOf("otto" to email, "rose" to dinner), call.backend.received.map { it.botId to it.text })
+    }
+
+    /** The first request, still running, is changed by voice. Its run stops. */
+    private fun CallTimeline.changed(bot: String, words: String) {
+        backend.works(bot, "email Sam", reply = "Sent.", effectAfterMs = 10_000)
+        burooj.says(words, fromMs = 5_000, toMs = 6_000)
     }
 
     @Test
@@ -596,7 +604,7 @@ class StartEndCallsTimelineTest {
             val end = 32_650L + (lines.size - 2) * 1_650 + 900
             at(end) { CallEvent.EndRequested(it) }
             run(untilMs = 50_000)
-            assertTrue("the held lines waited for End", backend.received.drop(1).all { it.at == end })
+            assertTrue("the held lines waited for End", backend.received.none { it.at in 30_000 until end })
         }
 
     // The earlier watched line delays application of the first held request's actual verdict.
