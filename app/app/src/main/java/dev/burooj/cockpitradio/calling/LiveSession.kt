@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -100,6 +101,9 @@ class LiveSession(
     private var stoppingPlayer = false
     private val playbackAllowed = MutableStateFlow(true)
     private val phoneHeld = MutableStateFlow(false)
+    // A phone hold can pause a buffered local report through a transient focus loss.
+    private var pausedWithoutFocus = false
+    private var reportCut = false
     // One identity per queued answer, including all of its tool continuations.
     private var playback = 0L
     // From admission of the first write until drain or stop, even if the engine hasn't
@@ -184,6 +188,10 @@ class LiveSession(
         audio.launch {
             try {
                 for (op in queue) {
+                    // A cut report gets quiet before fallback. Its Stopped releases the pending
+                    // refusal. A refusal's own End cannot drain the flushed track, even if its
+                    // two queue writes straddle the cut. Ordinary Live turns still transfer.
+                    if ((op is Op.Refused || op is Op.End && !op.words) && synchronized(lock) { reportCut }) continue
                     try {
                         play(op)
                     } catch (e: Exception) {
@@ -310,6 +318,8 @@ class LiveSession(
                     stop(expectedPlayback = id)
                 }
             }
+            // Never unpause buffered speech if the other app still owns the output.
+            if (!held && pausedWithoutFocus) playing?.let { cutReport(it) }
             player.phoneHold(held)
             if (!held) {
                 if (progressNs != null) progressNs = System.nanoTime()
@@ -325,6 +335,7 @@ class LiveSession(
             if (turnId != null && replyingTo != turnId) return
             if (expectedPlayback != null && expectedPlayback != playing) return
             val interrupted = playing != null
+            pausedWithoutFocus = false
             playing = null
             toolCalls.clear()
             progressNs = null
@@ -459,24 +470,37 @@ class LiveSession(
         listener.onSpeaking { stop(expectedPlayback = id) }
     }
 
-    // One request across all frames and tool continuations. No Android request under the session lock.
-    private fun requestFocus(id: Long): Boolean {
+    // Called under lock. Finish this interruption before a queued refusal can move the
+    // partially played report to Direct. No new result was earned by cutting playback.
+    private fun cutReport(id: Long) {
+        reportCut = true
+        stop(expectedPlayback = id)
+    }
+
+    // One grant across all frames and tool continuations. No Android request under the session lock.
+    private fun requestFocus(id: Long, report: Boolean): Boolean {
+        var denied = false
         fun interrupt() {
             synchronized(lock) {
-                if (playing != id) return
+                if (playing != id || denied) return
+                if (report) {
+                    if (phoneHeld.value) pausedWithoutFocus = true else cutReport(id)
+                    return
+                }
                 currentRoute?.interruptPlayback()
                 stop(expectedPlayback = id)
             }
         }
         fun duck(quiet: Boolean) {
             synchronized(lock) {
-                if (playing != id) return
+                if (playing != id || denied) return
+                if (!quiet) pausedWithoutFocus = false
                 // A question obscured by navigation cannot authorize a later yes.
                 if (quiet && currentRoute?.question != null) interrupt() else player.duck(quiet)
             }
         }
         focus = try { listener.requestFocus(::duck, ::interrupt) } catch (_: RuntimeException) { null }
-        if (focus == null) interrupt()
+        if (focus == null) synchronized(lock) { denied = true }
         return focus != null
     }
 
@@ -509,6 +533,8 @@ class LiveSession(
             is Op.Play -> {
                 // Either Talk holds this frame, or Talk can stop this exact write. Never
                 // hold the session lock while the output device is blocking.
+                fun current() = op.generation == generation.get() && op.result?.withdrawn != true
+                var retry = op.result != null
                 while (true) {
                     val ready = synchronized(lock) {
                         if (op.generation != generation.get()) return
@@ -517,15 +543,26 @@ class LiveSession(
                             true
                         }
                     }
-                    if (ready) break
-                    phoneHeld.first { !it }
-                    playbackAllowed.first { allowed -> allowed || synchronized(lock) { playing == op.playback } }
+                    if (!ready) {
+                        phoneHeld.first { !it }
+                        playbackAllowed.first { allowed -> allowed || synchronized(lock) { playing == op.playback } }
+                        continue
+                    }
+                    if (speaking || !current() || requestFocus(op.playback, op.result != null)) break
+                    synchronized(lock) {
+                        if (playing != op.playback) return
+                        if (!retry) {
+                            currentRoute?.interruptPlayback()
+                            stop(expectedPlayback = op.playback)
+                            return
+                        }
+                        // First write only. Leave the reading in its original slot, behind
+                        // Talk or a phone hold. A focus denial never requests bot work.
+                        playing = null
+                    }
+                    retry = false
+                    delay(250)
                 }
-                // Ownership can change during synthesis or while the phone holds an
-                // admitted frame. Stop this playback only, preserving the next reply.
-                fun current() = op.generation == generation.get() && op.result?.withdrawn != true
-                // Local hand-off reports keep their existing checked pause/resume across a phone hold.
-                if (!speaking && op.result == null && current() && !requestFocus(op.playback)) return
                 // A report can already be audible while the first write blocks. Give it
                 // the feedback and stop target now. Only a successful drain earns its words.
                 val first = op.result?.takeUnless { speaking }
@@ -563,6 +600,7 @@ class LiveSession(
                 if (phoneHeld.value) phoneHeld.first { !it }
                 synchronized(lock) {
                     if (op.generation != generation.get()) return
+                    pausedWithoutFocus = false
                     playing = null
                 }
                 releaseFocus()
@@ -589,9 +627,11 @@ class LiveSession(
                     speaking = false
                     listener.onSpeaking(null)
                 } else if (op.interrupted) listener.onInterruptedBeforeStart()
-                synchronized(lock) {
+                val cut = synchronized(lock) {
                     if (op.generation == generation.get()) stoppingPlayer = false
+                    reportCut.also { reportCut = false }
                 }
+                if (cut) refusal.get()?.let(::reportRefusal)
                 next()
             }
             is Op.Refused -> Unit
