@@ -174,7 +174,8 @@ class LiveSwitchTest {
         override fun getPlaybackHeadPosition() = 1
     }
 
-    private inner class Navigation {
+    /** [telecom]: Telecom has the call, so Android refuses every focus request Radio makes (T-277). */
+    private inner class Navigation(telecom: Boolean = false) {
         val audio = shadowOf(call.app.getSystemService(AudioManager::class.java))
         val track = FocusTrack()
         val release = Semaphore(0)
@@ -182,6 +183,7 @@ class LiveSwitchTest {
         val saved = LinkedBlockingQueue<List<String>>()
 
         init {
+            if (telecom) audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
             val recording = object : Backend by gateway {
                 override suspend fun keepLiveExchange(exchangeId: String, lines: List<LiveLine>) {
                     saved.add(lines.map { it.text })
@@ -196,7 +198,7 @@ class LiveSwitchTest {
                 }
                 override fun stop() { output.stop(); release.release() }
             }
-            call.start(settings = CallSettings(handsFree = false, cues = false), gateway = recording, live = { credential, listener ->
+            call.start(settings = CallSettings(handsFree = false, cues = false), gateway = recording, telecomOwnsAudio = { telecom }, live = { credential, listener ->
                 LiveSession(credential, pausing, object : LiveSession.Listener by listener {
                     override suspend fun renderLocalSpeech(text: String) = byteArrayOf(1, 2)
                 })
@@ -212,8 +214,10 @@ class LiveSwitchTest {
             call.voice.heard.onEndOfTurn()
         }
 
+        fun playing() = assertTrue("no audio to interrupt", draining.tryAcquire(5, TimeUnit.SECONDS))
+
         fun focus() = run {
-            assertTrue("no audio to interrupt", draining.tryAcquire(5, TimeUnit.SECONDS))
+            playing()
             // ShadowAudioManager records the listener alongside the platform request.
             val captured = checkNotNull(audio.lastAudioFocusRequest) { "Live did not request focus" }
             checkNotNull(captured.audioFocusRequest) to checkNotNull(captured.listener)
@@ -294,6 +298,50 @@ class LiveSwitchTest {
         assertTrue("check before repeating" in checkNotNull(saved.poll(5, TimeUnit.SECONDS)).single())
         assertEquals(1, call.backend.delivered.size)
         assertEquals(CallMode.Live, call.runtime.state.value.mode)
+    }
+
+    // T-277. Telecom locks focus for a registered call, so its hold is the only interruption there is.
+    @Test fun aTelecomCallSpeaksWithoutAskingAndroidForFocus() = with(Navigation(telecom = true)) {
+        ask("Hello.")
+        playing()
+        release.release()
+        expect("Hello.", "Reply.")
+        assertEquals(null, audio.lastAudioFocusRequest)
+    }
+
+    @Test fun aTelecomHoldLeavesTheWarningToBeReadOnceFromItsStart() = with(Navigation(telecom = true)) {
+        ask("Otto, add milk to my list")
+        playing()
+        release.release()
+        assertEquals(listOf("Otto, add milk to my list", "Reply."), saved.poll(5, TimeUnit.SECONDS))
+        call.waitFor("the hand-off") { call.backend.delivered.size == 1 }
+        val client = call.backend.delivered.single().clientMessageId
+        call.backend.turnStarted("otto", "run", client)
+        call.backend.turnCompleted("otto", "run", "failure")
+        playing()
+        call.runtime.holdBegan()
+        assertEquals("read during the phone call", null, saved.poll(1, TimeUnit.SECONDS))
+        release.drainPermits()
+        call.runtime.resumeAfterHold()
+        playing()
+        release.release()
+        assertTrue("check before repeating" in checkNotNull(saved.poll(5, TimeUnit.SECONDS)).single())
+        assertEquals("read twice", null, saved.poll(1, TimeUnit.SECONDS))
+        assertEquals(1, call.backend.delivered.size)
+        assertEquals(CallMode.Live, call.runtime.state.value.mode)
+    }
+
+    @Test fun anOfferCutByATelecomHoldCannotAuthorizeAYes() = with(Navigation(telecom = true)) {
+        ask("Cancel my appointment")
+        playing()
+        call.runtime.holdBegan()
+        expect("Cancel my appointment")
+        call.runtime.resumeAfterHold()
+        release.drainPermits()
+        ask("yes")
+        playing()
+        release.release()
+        expect("yes", "Reply.")
     }
 
     @Test fun liveFocusCoveredOfferCannotAuthorizeAYes() = with(Navigation()) {

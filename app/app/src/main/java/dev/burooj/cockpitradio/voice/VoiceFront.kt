@@ -103,6 +103,8 @@ class VoiceFront(
     private val beforeFocus: (utteranceId: String) -> Unit = {},
     /** How replies play: media by default; a call's play as voice communication, to follow its route (T-273). */
     private val playback: AudioAttributes = PLAYBACK,
+    /** Whether the call itself has the audio, when Telecom holds focus for it (T-277). Null: ask Android for focus. */
+    private val callFocus: () -> Boolean? = { null },
     /** Burooj's voice print, when he has enrolled (T-216): a hands-free front checks every stretch against it. */
     private val ownVoice: OwnVoiceProfile? = null,
     /** Loads the voice printer; tests pass a stand-in. */
@@ -1183,7 +1185,7 @@ class VoiceFront(
             .build()
     }
 
-    private class Focus(val request: AudioFocusRequest, val granted: Boolean)
+    private class Focus(val request: AudioFocusRequest?, val granted: Boolean)
 
     /**
      * Ask for transient focus for [utteranceId]'s reply; losing it (a call, another app) stops the
@@ -1194,6 +1196,11 @@ class VoiceFront(
     private fun requestFocus(utteranceId: String, cutIfDucked: Boolean = false): Focus? = synchronized(focusLock) {
         if (playingId.get() != utteranceId) return@synchronized null
         focus?.let { audio.abandonAudioFocusRequest(it) }
+        // Android refuses every request while Telecom has the call, Radio's too. Its hold stops the reply instead.
+        callFocus()?.let { granted ->
+            focus = null
+            return@synchronized Focus(null, granted)
+        }
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(playback)
             .setOnAudioFocusChangeListener { change ->

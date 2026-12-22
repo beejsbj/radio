@@ -200,6 +200,8 @@ class CallRuntime(
     private val feedback: FeedbackDelivery? = null,
     private val feedbackPairing: String? = null,
     hasCallAudio: Boolean = false,
+    /** Telecom has registered this call and holds its audio focus (T-277). Read at each reading: it can stop mid-call. */
+    private val telecomOwnsAudio: () -> Boolean = { false },
     private val waitForTick: suspend (Long) -> Unit = { delay(it) },
 ) {
     private val radio = RadioSettings.of(context)
@@ -352,7 +354,10 @@ class CallRuntime(
 
     private val voice: CallVoice = voiceFront?.invoke(voiceListener) ?: VoiceFront(context.applicationContext, scope, ::now, voiceListener,
         engine = voiceEngine, handsFree = settings.handsFree, input = audioInput, playback = CallAudio.PLAYBACK,
-        ownVoice = ownVoice.takeIf { checksVoice }, watchPhoneCalls = !hasCallAudio)
+        ownVoice = ownVoice.takeIf { checksVoice }, watchPhoneCalls = !hasCallAudio, callFocus = ::callFocus)
+
+    /** Whether this call has the audio, when Telecom holds focus for it. Null: Radio asks Android itself. */
+    private fun callFocus(): Boolean? = if (telecomOwnsAudio()) !phoneHeld else null
 
     fun start() {
         // Preparation dispatches model IO separately. Queue consent and the next download start with End.
@@ -391,9 +396,17 @@ class CallRuntime(
     // The player may already be on its next reply while the engine still hears this one.
     private var stopLivePlayback: (() -> Unit)? = null
 
+    /** Cuts what Live is saying on a Telecom call, as losing focus does on any other ([holdBegan]). */
+    @Volatile private var interruptLive: (() -> Unit)? = null
+
     /** What the live session tells the engine, stamped as it happens. */
     private val liveEvents = object : LiveSession.Listener {
         override fun requestFocus(duck: (Boolean) -> Unit, interrupt: () -> Unit): AutoCloseable? {
+            callFocus()?.let { granted ->
+                if (!granted) return null
+                interruptLive = interrupt
+                return AutoCloseable { interruptLive = null }
+            }
             val audio = context.getSystemService(AudioManager::class.java) ?: return null
             val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(CallAudio.PLAYBACK)
@@ -700,6 +713,8 @@ class CallRuntime(
         // A cut can report quiet immediately. Queue the hold first so it cannot release a card.
         // begin() supplies the initial hold after CallStarted if it came before startup.
         post { if (begun) CallEvent.PhoneHold(now(), held = true) else null }
+        // Telecom takes no focus from Radio, so a report must be cut here to be read again from its start.
+        interruptLive?.invoke()
         live?.phoneHold(true) // stop buffered audio without waiting for the serial queue
         voice.cues.hold()
         voice.stopPlayback()

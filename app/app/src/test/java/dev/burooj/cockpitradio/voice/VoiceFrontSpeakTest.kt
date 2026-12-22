@@ -91,7 +91,11 @@ class VoiceFrontSpeakTest {
             }
         },
         openPrimer = { AutoCloseable { } },
+        callFocus = { callFocus },
     )
+
+    /** Whether the call has the audio on a Telecom call (T-277). Null: Radio asks Android, as in every other call. */
+    @Volatile private var callFocus: Boolean? = null
 
     @After fun tearDown() {
         pipeline.gates.forEach { it.countDown() }
@@ -198,6 +202,25 @@ class VoiceFrontSpeakTest {
             while (heard.isEmpty()) kotlinx.coroutines.delay(5)
         }
         assertEquals(listOf("u1:stopped"), heard.toList())
+    }
+
+    // T-277: Telecom locks focus for a call it has registered, so Android refuses Radio's own requests.
+    @Test fun `a reply on a Telecom call plays although Android refuses Radio focus`() = telecomReply(held = false, "u1:started", "u1:finished")
+    @Test fun `a reply that comes while Telecom holds the call isn't spoken`() = telecomReply(held = true, "u1:stopped")
+
+    private fun telecomReply(held: Boolean, vararg reports: String) = runBlocking<Unit> {
+        shadowOf(audio).setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        callFocus = !held
+        pipeline.chunkAfterGate = true
+        finishTrack.countDown()
+        assertTrue(voice.adopt(pipeline))
+        pipeline.gates[0].countDown()
+        withTimeout(5_000) {
+            voice.spoken.onSubscription { voice.speak("u1", "A reply.", "") }.first { it.utteranceId == "u1" }
+            while (heard.size < reports.size) kotlinx.coroutines.delay(5)
+        }
+        assertEquals(reports.toList(), heard.toList())
+        assertEquals(null, shadowOf(audio).lastAudioFocusRequest)
     }
 
     @Test fun `a reply that played reports its start, then a finish`() = runBlocking<Unit> {

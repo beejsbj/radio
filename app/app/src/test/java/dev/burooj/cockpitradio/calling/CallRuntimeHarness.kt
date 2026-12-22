@@ -64,6 +64,7 @@ class CallRuntimeHarness(
         ownVoice: OwnVoiceProfile? = null,
         live: ((LiveCredential, LiveSession.Listener) -> LiveSession)? = null,
         waitForTick: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
+        telecomOwnsAudio: () -> Boolean = { false },
     ): CallRuntime {
         runtime = CallRuntime(
             app, gateway, bot, onEnded = {},
@@ -72,6 +73,7 @@ class CallRuntimeHarness(
             settings = settings,
             judge = judge,
             waitForTick = waitForTick,
+            telecomOwnsAudio = telecomOwnsAudio,
             ownVoice = ownVoice,
             startedLocked = startedLocked,
             lockedNow = { lockChecks.incrementAndGet(); locked.get() },
