@@ -120,14 +120,14 @@ class VoiceFront(
         fun onModelsProgress(percent: Int)
         /** The models must be fetched on a metered network: [bytes] is roughly how much. True to go ahead. */
         suspend fun onDownloadNeedsConsent(bytes: Long, mobile: Boolean): Boolean
-        /** A download under way stopped because the network turned metered (T-258): [bytes] is roughly what is left. True to resume it. */
-        suspend fun onDownloadPaused(bytes: Long, mobile: Boolean): Boolean = onDownloadNeedsConsent(bytes, mobile)
-        /** Calls can wait for an unmetered network alongside the prompt. Only a tap grants metered consent. */
+        /**
+         * Calls can wait for an unmetered network alongside the prompt. Only a tap grants metered consent.
+         * [paused]: a download under way stopped because the network turned metered (T-258).
+         */
         suspend fun awaitDownloadDecision(
             consent: SpeechModelStore.Consent, paused: Boolean, awaitUnmetered: suspend () -> Unit,
         ): DownloadDecision {
-            val approved = if (paused) onDownloadPaused(consent.bytes, consent.mobile)
-            else onDownloadNeedsConsent(consent.bytes, consent.mobile)
+            val approved = onDownloadNeedsConsent(consent.bytes, consent.mobile)
             return if (approved) DownloadDecision.Approved else DownloadDecision.Declined
         }
         fun onReady()
