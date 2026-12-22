@@ -137,7 +137,7 @@ fun CallScreen(runtime: CallRuntime, bot: Bot) {
         if (state.handsFree && !hasMic) talk()
     }
 
-    CallContent(state, bot, onTalk = { talk() }, onEnd = { CallService.end(context) }, onAllowDownload = { runtime.allowDownload() })
+    CallContent(state, bot, onTalk = { talk() }, onEnd = { CallService.end(context) }, onAllowDownload = runtime::allowDownload)
 }
 
 /** The configured Live name when available, including while the call is with the Hermes bot. */
@@ -166,7 +166,7 @@ internal fun CallContent(
     bot: Bot,
     onTalk: () -> Unit,
     onEnd: () -> Unit,
-    onAllowDownload: () -> Unit,
+    onAllowDownload: (CallPhase.NeedsDownloadConsent) -> Unit,
 ) = BotTheme(bot) {
     val live = state.mode == CallMode.Live
     val accent = MaterialTheme.colorScheme.primary
@@ -342,13 +342,14 @@ private const val SHORT_NAME = 14
 
 /** The talk control, or while the models wait on Burooj's yes, the download's. */
 @Composable
-private fun TalkOrDownload(state: CallUiState, onTalk: () -> Unit, onAllowDownload: () -> Unit, compact: Boolean) {
+private fun TalkOrDownload(
+    state: CallUiState, onTalk: () -> Unit, onAllowDownload: (CallPhase.NeedsDownloadConsent) -> Unit, compact: Boolean,
+) {
     val consent = state.phase as? CallPhase.NeedsDownloadConsent
     if (consent != null) {
-        // The models aren't on the phone and the network is metered: nothing downloads
-        // until Burooj says so. End call below is the way to say no.
+        // End call declines the metered download and stops waiting for an unmetered network.
         FilledTonalButton(
-            onClick = onAllowDownload,
+            onClick = { onAllowDownload(consent) },
             modifier = Modifier.fillMaxWidth().height(if (compact) 56.dp else 64.dp),
             shapes = ButtonDefaults.shapes(),
         ) {
@@ -594,8 +595,12 @@ internal fun statusLine(phase: CallPhase, name: String, handsFree: Boolean = fal
     CallPhase.VoiceFailed -> "The voice didn't load.\nEnd the call and try again."
     is CallPhase.NeedsDownloadConsent -> {
         val network = if (phase.mobile) "on mobile data" else "on this metered network"
-        if (phase.paused) "Wi-Fi dropped, so the download paused.\nAbout ${phase.megabytes} MB left, $network. Carry on?"
-        else "Download about ${phase.megabytes} MB $network?"
+        if (phase.paused) {
+            "Wi-Fi dropped, so the download paused.\nAbout ${phase.megabytes} MB left, $network. Carry on?" +
+                "\nOr wait: it carries on by itself on unmetered Wi-Fi."
+        } else {
+            "Download about ${phase.megabytes} MB $network?\nOr wait: it starts by itself on unmetered Wi-Fi."
+        }
     }
     CallPhase.Connecting -> "Connecting to $name…"
     CallPhase.Ready -> if (handsFree) "Tap Send now to start the microphone" else "Tap Talk to speak"
