@@ -263,8 +263,9 @@ sealed interface RunEvent {
 
 /** What the live voice did (T-225), as the live session client reports it. */
 sealed interface LiveVoiceEvent {
-    /** Its reply's audio began to play ([started]), or the last of it finished or was cut. */
-    data class Speaking(val started: Boolean) : LiveVoiceEvent
+    /** Its reply's audio began to play ([started]), or the last of it finished or was cut. A hand-off report
+     *  that a phone call or another app cut is still [unread]: the player reads it again, or Direct does. */
+    data class Speaking(val started: Boolean, val unread: Boolean = false) : LiveVoiceEvent
 
     /** Talk cut the first audio write before any playback could be confirmed. */
     data object InterruptedBeforeStart : LiveVoiceEvent

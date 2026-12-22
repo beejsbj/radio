@@ -22,6 +22,8 @@ class LiveTrackPlayer(
     private var track: AudioTrack? = null
     /** Frames owed by this reply, including the current blocking write. */
     private var frames = 0L
+    /** The last stop came after the final frame, before the drain could see it. */
+    private var playedOut = false
 
     override fun write(pcm16: ByteArray, beforeWrite: () -> Unit, current: () -> Boolean) {
         check(pcm16.isNotEmpty() && pcm16.size % 2 == 0) { "invalid live PCM16 frame" }
@@ -61,6 +63,7 @@ class LiveTrackPlayer(
                     while (held && frames > 0) lock.wait()
                     deadline += SystemClock.elapsedRealtime() - since
                 }
+                if (frames == 0L && playedOut) return
                 check(!interrupted && t.playState == AudioTrack.PLAYSTATE_PLAYING) { "live playback stopped before drain" }
                 t.playbackHeadPosition.toLong() and 0xffffffffL
             }
@@ -102,6 +105,7 @@ class LiveTrackPlayer(
     /** Stop the track and drop what's left; the next reply starts it again from nothing. */
     private fun reset() = synchronized(lock) {
         track?.let {
+            if (frames > 0) playedOut = runCatching { it.playbackHeadPosition.toLong() and 0xffffffffL }.getOrNull() == frames
             runCatching { it.pause() }
             runCatching { it.flush() }
             runCatching { it.stop() }

@@ -395,7 +395,11 @@ class CallRuntime(
                     }
                 }.build()
             if (audio.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return null
-            return AutoCloseable { audio.abandonAudioFocusRequest(request) }
+            voice.cues.liveHasFocus = true
+            return AutoCloseable {
+                voice.cues.liveHasFocus = false
+                audio.abandonAudioFocusRequest(request)
+            }
         }
 
         override fun onSpeaking(stop: (() -> Unit)?) {
@@ -403,6 +407,13 @@ class CallRuntime(
             post {
                 stopLivePlayback = stop
                 CallEvent.LiveVoice(at, LiveVoiceEvent.Speaking(stop != null))
+            }
+        }
+        override fun onReportUnread() {
+            val at = now()
+            post {
+                stopLivePlayback = null
+                CallEvent.LiveVoice(at, LiveVoiceEvent.Speaking(started = false, unread = true))
             }
         }
         override fun onInterruptedBeforeStart() = liveEvent(LiveVoiceEvent.InterruptedBeforeStart)

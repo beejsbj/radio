@@ -1091,7 +1091,7 @@ class CallEngine(
      * Once the call is quiet (nothing playing, Burooj not mid-turn), the cards say their next line (T-218): a card is
      * never read over his turn or over another line, the live voice's included, and a confirmation never cuts the next
      * card's reading. A live reply owed but not yet begun counts as speaking: its audio would start over the card
-     * (T-339). The first-audio deadlines in [liveTimedOut] bound that wait.
+     * (T-339). The first-audio deadlines in [liveTimedOut] bound that wait, except while another app has the audio.
      */
     private fun whenQuiet(at: Long): List<CallAction> {
         if (!active || ended || heldSince != null || speaking || liveTurns.any { !it.heard }) return emptyList()
@@ -1311,6 +1311,8 @@ class CallEngine(
                 liveQuietSince = at
                 // The transcript may arrive during playback. Only the audible end arms consent.
                 question?.takeIf { it.asked && it.finishedAt == null }?.finishedAt = at
+                // The report keeps its slot. Once focus returns it is read from its start, here or in Direct.
+                if (live.unread) liveTurns.firstOrNull()?.heard = false
                 if (liveLost) return switchToDirectIfLost(at)
                 if (liveTurns.firstOrNull()?.heard == true) releaseInterruptedTurn() else emptyList()
             }
@@ -1445,6 +1447,10 @@ class CallEngine(
     /** A local reading can spend longer producing the first audio buffer than a streamed reply. */
     private fun liveTimedOut(at: Long): List<CallAction> {
         if (!livePlaybackAllowed || heldSince != null) return emptyList()
+        if (liveTurns.any { it.relay?.pending?.awaitingAudio == true }) {
+            liveQuietSince = at
+            return emptyList()
+        }
         val waiting = liveTurns.firstOrNull() ?: return emptyList()
         // Counted from when the live voice was free to answer it: a turn queued behind a long reply isn't late.
         val since = maxOf(waiting.sentAt, liveQuietSince)

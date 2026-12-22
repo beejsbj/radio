@@ -179,7 +179,7 @@ class LiveSwitchTest {
         val track = FocusTrack()
         val release = Semaphore(0)
         private val draining = Semaphore(0)
-        private val saved = LinkedBlockingQueue<List<String>>()
+        val saved = LinkedBlockingQueue<List<String>>()
 
         init {
             val recording = object : Backend by gateway {
@@ -220,7 +220,7 @@ class LiveSwitchTest {
         }
 
         fun expect(vararg words: String) {
-            assertEquals(words.toList(), saved.poll(5, TimeUnit.SECONDS))
+            assertEquals(words.toList(), saved.poll(10, TimeUnit.SECONDS)) // A denied reply asks for almost four seconds.
             assertTrue(posts.isEmpty() && call.backend.delivered.isEmpty())
             assertEquals(CallMode.Live, call.runtime.state.value.mode)
         }
@@ -229,6 +229,7 @@ class LiveSwitchTest {
     @Test fun liveFocusDucksRestoresAndIgnoresTheLastReplysListener() = with(Navigation()) {
         ask("Hello.")
         val (first, old) = focus()
+        assertTrue("a cue would take Live's focus", call.voice.cues.liveHasFocus)
         assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK, first.focusGain)
         assertEquals(CallAudio.PLAYBACK, first.audioAttributes)
         old.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
@@ -238,6 +239,7 @@ class LiveSwitchTest {
         release.release()
         expect("Hello.", "Reply.")
         assertTrue(first === audio.lastAbandonedAudioFocusRequest)
+        assertTrue(!call.voice.cues.liveHasFocus)
 
         ask("How are you?")
         val second = focus().first
@@ -268,6 +270,30 @@ class LiveSwitchTest {
         focus()
         release.release()
         expect("How are you?", "Reply.")
+    }
+
+    @Test fun aPhoneCallLeavesTheWarningToBeReadAfterIt() = with(Navigation()) {
+        ask("Otto, add milk to my list")
+        focus()
+        release.release()
+        assertEquals(listOf("Otto, add milk to my list", "Reply."), saved.poll(5, TimeUnit.SECONDS))
+        call.waitFor("the hand-off") { call.backend.delivered.size == 1 }
+        val client = call.backend.delivered.single().clientMessageId
+        call.backend.turnStarted("otto", "run", client)
+        call.backend.turnCompleted("otto", "run", "failure")
+        val (_, listener) = focus()
+        // Telecom's order: focus, ringing mode, normal mode, focus again.
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        call.runtime.holdBegan()
+        call.runtime.resumeAfterHold()
+        assertEquals(null, saved.poll(1, TimeUnit.SECONDS))
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        focus()
+        release.release()
+        assertTrue("check before repeating" in checkNotNull(saved.poll(5, TimeUnit.SECONDS)).single())
+        assertEquals(1, call.backend.delivered.size)
+        assertEquals(CallMode.Live, call.runtime.state.value.mode)
     }
 
     @Test fun liveFocusCoveredOfferCannotAuthorizeAYes() = with(Navigation()) {
