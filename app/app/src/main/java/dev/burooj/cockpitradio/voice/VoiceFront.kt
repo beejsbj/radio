@@ -76,8 +76,8 @@ import kotlin.concurrent.write
  *
  * Threading: the public methods are called from the call runtime's one serial queue. The native
  * pipeline is shared with background jobs (the microphone loop, the flush after the gate shuts,
- * synthesis), so every call into it goes through [withPipeline], under a read lock; [close] frees
- * it only under the write lock, once those calls have returned. It never touches a freed pipeline.
+ * synthesis). Ordinary calls into it go through [withPipeline] under a read lock. Dropping an
+ * unfinished turn and freeing the pipeline take the write lock, once those calls have returned.
  * The turn model and the keyword spotter, native too, live under the same lock.
  *
  * Times passed to the listener come from [clock], the call's own elapsed-time clock.
@@ -107,6 +107,8 @@ class VoiceFront(
     private val loadPrinter: () -> VoicePrinter = { SpeakerPrint.load(context) },
     /** CallAudio already watches both edges for a call. Keep this fallback for other users. */
     private val watchPhoneCalls: Boolean = true,
+    /** Where the microphone and the pipeline are freed after they stop; tests pass one they can wait on. */
+    private val cleanup: CoroutineScope = VoiceFront.cleanup,
     /** What plays silence before a reply's first audio ([OutputPrimer]); tests pass a stand-in. */
     private val openPrimer: () -> AutoCloseable = { OutputPrimer(playback) },
 ) : CallVoice {
@@ -708,8 +710,7 @@ class VoiceFront(
 
     /**
      * Stop the microphone and free it, without flushing the recogniser (hands-free). With [dropTurn] (the screen paused,
-     * the recogniser stays loaded) the turn it had half-heard is dropped too, once the microphone has stopped feeding
-     * it, so half a word can't join the next recording.
+     * the recogniser stays loaded) drop the unfinished turn if the microphone stops before the gate reopens.
      */
     private fun releaseMic(dropTurn: Boolean = false) {
         val r = record
@@ -731,14 +732,19 @@ class VoiceFront(
             } else {
                 Log.w(TAG, "microphone loop didn't stop; leaving its recorder unreleased")
             }
-            // Not if the gate has opened again meanwhile: a new microphone is feeding the recogniser by now.
-            if (dropTurn && stopped && !gateOpen) dropTurnInFlight()
+            if (dropTurn && stopped) dropTurnIfShut()
         }
     }
 
-    /** Throw away the turn the recogniser has half-heard, without freeing the models. */
-    private fun dropTurnInFlight() {
-        withPipeline { runCatching { it.cancelCurrentTurn() } }
+    /**
+     * Drop the recogniser's unfinished turn while the gate is shut and keep the models loaded (T-281).
+     * Hold the pipeline's write lock across the check and drop. Audio frames take the read lock, so a
+     * drop that has already started finishes before the recogniser can receive audio from a reopened gate.
+     */
+    private fun dropTurnIfShut() {
+        native.write {
+            if (!gateOpen) pipeline?.let { runCatching { it.cancelCurrentTurn() } }
+        }
     }
 
     /**
@@ -751,7 +757,7 @@ class VoiceFront(
     override fun closeGate(dropTurn: Boolean) {
         if (handsFree) {
             // Hands-free, the gate shuts only when the call stops listening; the engine ends turns.
-            if (gateOpen) releaseMic(dropTurn) else if (dropTurn) cleanup.launch { if (!gateOpen) dropTurnInFlight() }
+            if (gateOpen) releaseMic(dropTurn) else if (dropTurn) cleanup.launch { dropTurnIfShut() }
             return
         }
         if (!gateOpen) {
