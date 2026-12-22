@@ -34,6 +34,9 @@ interface LivePlayer {
     /** Pause or resume any audio already buffered in the output device. */
     fun phoneHold(held: Boolean) {}
 
+    /** Lower the current reply while another app speaks. */
+    fun duck(quiet: Boolean) {}
+
     /** Stop at once and drop what hasn't played. May be called from any thread. */
     fun stop()
 
@@ -67,6 +70,9 @@ class LiveSession(
     private val log: (String) -> Unit = {},
 ) {
     interface Listener {
+        /** Null if another app owns the audio. The player thread releases this reply's request. */
+        fun requestFocus(duck: (Boolean) -> Unit, interrupt: () -> Unit): AutoCloseable? = AutoCloseable {}
+
         /** A stop for this audible reply only, or null when the voice falls quiet. */
         fun onSpeaking(stop: (() -> Unit)?)
         fun onInterruptedBeforeStart()
@@ -143,6 +149,7 @@ class LiveSession(
     private val queue = Channel<Op>(Channel.UNLIMITED)
     private val generation = AtomicInteger()
     private var speaking = false // the player's thread only
+    private var focus: AutoCloseable? = null // the player's thread only
 
     // The words of the reply under way, until its audio has played. The player's thread only.
     // The player already holds these words until drain. An explicit request may consult them
@@ -192,6 +199,7 @@ class LiveSession(
                 }
             } finally {
                 // The session closed: what was queued has been skipped, and the player is free to go.
+                releaseFocus()
                 runCatching { player.close() }
             }
         }
@@ -416,6 +424,7 @@ class LiveSession(
     private fun playerFailed(e: Exception) {
         log("live: the player failed (${e::class.simpleName})")
         said = null
+        releaseFocus()
         // No more frames are taken, and what was queued is skipped. Then, in the session's one order: the refusal, then
         // the voice's stop (this is the player's thread). When the connection had already dropped, its refusal is
         // still queued behind the failed audio: it is reported here, before the stop, and not again (T-343).
@@ -440,6 +449,34 @@ class LiveSession(
         if (speaking) return
         speaking = true
         listener.onSpeaking { stop(expectedPlayback = id) }
+    }
+
+    // One request across all frames and tool continuations. No Android request under the session lock.
+    private fun requestFocus(id: Long): Boolean {
+        fun interrupt() {
+            synchronized(lock) {
+                if (playing != id) return
+                currentRoute?.interruptPlayback()
+                stop(expectedPlayback = id)
+            }
+        }
+        fun duck(quiet: Boolean) {
+            synchronized(lock) {
+                if (playing != id) return
+                // A question obscured by navigation cannot authorize a later yes.
+                if (quiet && currentRoute?.question != null) interrupt() else player.duck(quiet)
+            }
+        }
+        focus = try { listener.requestFocus(::duck, ::interrupt) } catch (_: RuntimeException) { null }
+        if (focus == null) interrupt()
+        return focus != null
+    }
+
+    private fun releaseFocus() {
+        val held = focus ?: return
+        focus = null
+        runCatching { held.close() }
+        player.duck(false)
     }
 
     private suspend fun play(op: Op) {
@@ -479,6 +516,8 @@ class LiveSession(
                 // Ownership can change during synthesis or while the phone holds an
                 // admitted frame. Stop this playback only, preserving the next reply.
                 fun current() = op.generation == generation.get() && op.result?.withdrawn != true
+                // Local hand-off reports keep their existing checked pause/resume across a phone hold.
+                if (!speaking && op.result == null && current() && !requestFocus(op.playback)) return
                 // A report can already be audible while the first write blocks. Give it
                 // the feedback and stop target now. Only a successful drain earns its words.
                 val first = op.result?.takeUnless { speaking }
@@ -518,6 +557,7 @@ class LiveSession(
                     if (op.generation != generation.get()) return
                     playing = null
                 }
+                releaseFocus()
                 val local = op.local
                 if (local?.question != null) listener.onQuestionPlayed(local.question)
                 else if (local?.result?.verifiedResult == true) listener.onResultPlayed(local.result, clock(), local.turnId)
@@ -535,6 +575,7 @@ class LiveSession(
             }
             is Op.Stopped -> {
                 // Cut short: its words, if any came, are not what was heard.
+                releaseFocus()
                 said = null
                 if (speaking) {
                     speaking = false

@@ -36,6 +36,8 @@ class LiveTurnRoute internal constructor() {
 
     private val owner = AtomicReference<CallMode?>()
     fun beginRead() = owner.compareAndSet(null, CallMode.Live) || owner.get() == CallMode.Live
+    /** A focus interruption is a local stop, even if a disconnect reaches the engine before quiet. */
+    fun interruptPlayback() { owner.compareAndSet(null, CallMode.Live) }
     internal fun beginTransfer() = owner.compareAndSet(null, CallMode.Direct)
 }
 

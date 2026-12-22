@@ -9,8 +9,7 @@ import android.os.SystemClock
  * Plays the live voice's reply (T-225) through the call's audio, as the bots' replies are played: a streaming
  * track, made when the first reply arrives and kept for the call.
  *
- * shortcut: the track asks for no audio focus of its own (the call's replies do, per utterance in VoiceFront),
- * so music isn't ducked under the live voice; upgrade once the device proof hears whether it matters.
+ * LiveSession owns focus for the current reply. A navigation prompt can arrive before the first write.
  */
 class LiveTrackPlayer(
     attributes: AudioAttributes = CallAudio.PLAYBACK,
@@ -18,6 +17,7 @@ class LiveTrackPlayer(
 ) : LivePlayer {
     private val lock = Object()
     private var held = false
+    private var ducked = false
     private var interrupted = false
     private var track: AudioTrack? = null
     /** Frames owed by this reply, including the current blocking write. */
@@ -32,7 +32,10 @@ class LiveTrackPlayer(
             if (!current()) return
             check(!interrupted) { "phone interrupted a live write" }
             val t = track ?: newTrack().also { track = it }
-            if (frames == 0L) t.play()
+            if (frames == 0L) {
+                if (ducked) t.setVolume(DUCKED_VOLUME)
+                t.play()
+            }
             else check(t.playState == AudioTrack.PLAYSTATE_PLAYING) { "live playback stopped during a reply" }
             // Stop can reset the track during write. A late return must not add frames to the next reply.
             frames += pcm16.size / 2
@@ -68,6 +71,13 @@ class LiveTrackPlayer(
         reset()
     }
 
+    override fun duck(quiet: Boolean) = synchronized(lock) {
+        if (ducked == quiet) return
+        ducked = quiet
+        track?.let { runCatching { it.setVolume(if (quiet) DUCKED_VOLUME else 1f) } }
+        Unit
+    }
+
     override fun phoneHold(held: Boolean) = synchronized(lock) {
         if (this.held == held) return
         this.held = held
@@ -101,6 +111,7 @@ class LiveTrackPlayer(
     }
 
     private companion object {
+        const val DUCKED_VOLUME = 0.2f // Same level as VoiceFront.
         const val DRAIN_MARGIN_MS = 500L
         const val POLL_MS = 40L
 

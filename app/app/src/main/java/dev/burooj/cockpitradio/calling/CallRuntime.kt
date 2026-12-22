@@ -1,6 +1,8 @@
 package dev.burooj.cockpitradio.calling
 
 import android.content.Context
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.os.SystemClock
 import android.util.Log
@@ -380,6 +382,22 @@ class CallRuntime(
 
     /** What the live session tells the engine, stamped as it happens. */
     private val liveEvents = object : LiveSession.Listener {
+        override fun requestFocus(duck: (Boolean) -> Unit, interrupt: () -> Unit): AutoCloseable? {
+            val audio = context.getSystemService(AudioManager::class.java) ?: return null
+            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(CallAudio.PLAYBACK)
+                .setWillPauseWhenDucked(true) // Ask for the callback, including for a local confirmation.
+                .setOnAudioFocusChangeListener { change ->
+                    when (change) {
+                        AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> interrupt()
+                        AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> duck(true)
+                        AudioManager.AUDIOFOCUS_GAIN -> duck(false)
+                    }
+                }.build()
+            if (audio.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return null
+            return AutoCloseable { audio.abandonAudioFocusRequest(request) }
+        }
+
         override fun onSpeaking(stop: (() -> Unit)?) {
             val at = now()
             post {
