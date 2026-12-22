@@ -595,8 +595,12 @@ internal fun statusLine(phase: CallPhase, name: String, handsFree: Boolean = fal
     CallPhase.VoiceFailed -> "The voice didn't load.\nEnd the call and try again."
     is CallPhase.NeedsDownloadConsent -> {
         val network = if (phase.mobile) "on mobile data" else "on this metered network"
-        if (phase.paused) "Wi-Fi dropped, so the download paused.\nAbout ${phase.megabytes} MB left, $network. Carry on?"
-        else "Download about ${phase.megabytes} MB $network?"
+        if (phase.paused) {
+            "Wi-Fi dropped, so the download paused.\nAbout ${phase.megabytes} MB left, $network. Carry on?" +
+                "\nOr wait: it carries on by itself on unmetered Wi-Fi."
+        } else {
+            "Download about ${phase.megabytes} MB $network?\nOr wait: it starts by itself on unmetered Wi-Fi."
+        }
     }
     CallPhase.Connecting -> "Connecting to $name…"
     CallPhase.Ready -> if (handsFree) "Tap Send now to start the microphone" else "Tap Talk to speak"

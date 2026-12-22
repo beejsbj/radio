@@ -36,6 +36,9 @@ interface ModelPlatform {
 
     fun network(context: Context): ModelNetwork
 
+    /** Whether a waiting download may start by itself: the active network is unmetered and Android has seen it work. */
+    fun validatedUnmetered(context: Context): Boolean = network(context) == ModelNetwork.Unmetered
+
     /** The network as it changes while a download runs (the first value is how it is now). Tests drive it by hand. */
     fun networkChanges(context: Context): Flow<ModelNetwork> = emptyFlow()
 
@@ -94,11 +97,11 @@ class SpeechModelStore(scope: CoroutineScope, private val platform: ModelPlatfor
         return if (bytes > 0) Consent(bytes, mobile = network == ModelNetwork.Mobile) else null
     }
 
-    /** Wait for the active network to become unmetered. A queued callback can describe an earlier network. */
+    /** Wait for an unmetered network that works. A queued callback can describe an earlier network. */
     internal suspend fun awaitUnmetered(context: Context) {
-        if (platform.network(context) == ModelNetwork.Unmetered) return
+        if (platform.validatedUnmetered(context)) return
         platform.networkChanges(context).firstOrNull {
-            it == ModelNetwork.Unmetered && platform.network(context) == ModelNetwork.Unmetered
+            it == ModelNetwork.Unmetered && platform.validatedUnmetered(context)
         } ?: awaitCancellation()
     }
 
@@ -164,6 +167,14 @@ internal class DeviceModelPlatform : ModelPlatform {
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
         val active = connectivity.activeNetwork ?: return ModelNetwork.OtherMetered
         return classify(connectivity.getNetworkCapabilities(active))
+    }
+
+    // Wi-Fi with a sign-in page is unmetered but not validated. One read of the active network answers both.
+    override fun validatedUnmetered(context: Context): Boolean {
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        val caps = connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities)
+        return classify(caps) == ModelNetwork.Unmetered &&
+            caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
     }
 
     override fun networkChanges(context: Context): Flow<ModelNetwork> = callbackFlow {
