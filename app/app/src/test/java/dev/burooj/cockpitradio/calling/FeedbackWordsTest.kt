@@ -126,6 +126,18 @@ class FeedbackWordsTest {
         assertNull(old.request(request.copy(requestedAt = 35_500), 36_000, "otto", lines))
     }
 
+    @Test fun aLiveMarkWhileWaitingCannotAttachAudioThatOnlyBeganAfterTheMark() {
+        // The transcript arrived at 5s, before any audio. The reply drained before the opt-in.
+        val drained = answer.copy(speaker = Speaker.Radio, at = 10_500, readyAt = 5_000)
+        fun selected(moment: MarkMoment): List<String> {
+            val target = FeedbackWords(feel) { CallMode.Live }
+            target.marked(mark(mode = CallMode.Live, during = moment), 9_000, verified = true)
+            return target.request(request, 12_000, "otto", listOf(question, drained))?.transcript.orEmpty().map { it.text }
+        }
+        assertEquals(listOf(question.text, drained.text), selected(MarkMoment.Playing))
+        assertEquals(listOf(question.text), selected(MarkMoment.Waiting))
+    }
+
     @Test fun liveReplyBeforeAndAfterDrainRequiresTheExactTurnAndPreexistingWords() {
         fun target(start: Long = 9_000) = FeedbackWords(feel) { CallMode.Live }.apply { marked(mark(mode = CallMode.Live), start, true) }
         val ask = request.copy(liveTurnId = "turn-1")

@@ -1,7 +1,8 @@
 package dev.burooj.cockpitradio.calling
 
 import dev.burooj.cockpitradio.backend.LiveCredential
-import dev.burooj.cockpitradio.call.LiveRefusal
+import dev.burooj.cockpitradio.call.*
+import dev.burooj.cockpitradio.voice.VoiceEngine
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
@@ -21,6 +22,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The live session (T-225) against a scripted provider: a MockWebServer WebSocket speaking the realtime wire
@@ -401,9 +403,9 @@ class LiveSessionTest {
         provider.send("""{"type":"response.function_call_arguments.done","call_id":"$callId","name":"$name","arguments":"{}"}""")
     }
 
-    private fun preamble() {
+    private fun preamble(turnId: String? = null) {
         session.open()
-        session.say("what's on today")
+        session.say("what's on today", turnId = turnId)
         sent(); sent()
         provider.send(audio(1, 2))
         assertEquals("speaking", next())
@@ -711,13 +713,65 @@ class LiveSessionTest {
         assertEquals("""{"type":"response.cancel"}""", sent())
     }
 
+    @Test fun aPlayingPreambleCannotAuthorizeTheUnheardToolContinuation() {
+        val clock = AtomicLong(4_000)
+        session.clock = clock::get
+        val turn = "turn-1"
+        val question = TranscriptLine(2_000, Speaker.Burooj, "what's on today", turn)
+        val feel = CallFeedback("c_synthetic", VoiceEngine.Kokoro, 1_797_800_000_000L)
+        // Independent marks on the same scripted timeline. Ask only through the real opt-in selector.
+        fun selected(markAt: Long): String? {
+            val target = FeedbackWords(feel) { CallMode.Live }
+            val mark = feel.marker(FeltOffMark(markAt, "otto", CallSettings(), turn, MarkMoment.Playing, CallMode.Live))
+            target.marked(mark, markAt, verified = true)
+            val include = CallAction.IncludeFeedbackWords(true, turn, markAt + 2_000)
+            return target.request(include, clock.get(), "otto", listOf(question)) {
+                session.currentWords()?.let { TranscriptLine(it.readyAt, Speaker.Radio, it.text, it.turnId) }
+            }?.transcript?.lastOrNull()?.text
+        }
+
+        preamble(turn)
+        toolCall("read", "calendar")
+        assertEquals("tool: calendar {}", next())
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        session.toolResult(reads.single(), "{}")
+        assertEquals(LiveProtocol.toolOutput("read", "{}"), sent())
+        assertEquals(LiveProtocol.reply(), sent())
+
+        val write = CountDownLatch(1)
+        player.gate = write
+        player.blockDrain = true
+        try {
+            provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Friday."}""")
+            provider.send(audio(3, 4))
+            provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+            assertTrue(player.atWrite.await(5, TimeUnit.SECONDS))
+            assertEquals(listOf<Byte>(1, 2), player.played.toList())
+            clock.set(11_000)
+            val whileBlocked = selected(6_000)
+            write.countDown()
+            assertTrue(player.draining.await(5, TimeUnit.SECONDS))
+            clock.set(18_000)
+            assertEquals("Let me look. Friday.", selected(13_000))
+            val afterWrite = selected(6_000)
+            assertEquals("Let me look.", whileBlocked)
+            assertEquals("later playback cannot extend an earlier mark", null, afterWrite)
+        } finally {
+            write.countDown()
+            player.releaseDrain.countDown()
+        }
+        assertEquals("said: Let me look. Friday.", next())
+        assertEquals("quiet", next())
+    }
+
     @Test fun duringPlaybackAnExplicitRequestCanReadOnlyTheActiveReply() {
         val gate = player.releaseDrain
         player.blockDrain = true
         val write = CountDownLatch(1)
         val arrived = CountDownLatch(1)
         player.gate = write
-        session.clock = { arrived.countDown(); 4_000L }
+        val now = AtomicLong(4_000)
+        session.clock = { now.get().also { arrived.countDown() } }
         session.open()
         session.say("synthetic", turnId = "turn-1")
         provider.received.poll(5, TimeUnit.SECONDS)
@@ -726,12 +780,14 @@ class LiveSessionTest {
             // The socket has the timestamp even while the player is blocked on the first chunk.
             assertTrue(arrived.await(4, TimeUnit.SECONDS))
             assertEquals(null, session.currentWords())
+            now.set(7_000)
             write.countDown()
             assertEquals("speaking", next())
             assertTrue(player.draining.await(5, TimeUnit.SECONDS))
             val current = requireNotNull(session.currentWords())
             assertEquals("turn-1", current.turnId)
-            assertEquals(4_000L, current.readyAt)
+            // The text arrived at 4 s. No samples were accepted until 7 s.
+            assertEquals(7_000L, current.readyAt)
             assertEquals("synthetic answer", current.text)
             assertTrue(heard.isEmpty())
             assertFalse(logs.any { "synthetic" in it })

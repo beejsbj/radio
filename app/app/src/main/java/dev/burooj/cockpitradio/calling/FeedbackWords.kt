@@ -57,7 +57,11 @@ internal class FeedbackWords(private val feel: CallFeedback, private val activeM
         val lastCaller = lines.lastOrNull { it.speaker == Speaker.Burooj } ?: return null
         if (lastCaller.turnId != turn || lastCaller.at > mark.atMs) return null
         val window = (mark.atMs - FeltOff.WINDOW_MS)..cutoff
-        val exchange = lines.filter { it.turnId == turn && (it.readyAt ?: it.at) in window }.map {
+        // A waiting mark precedes this answer, even if it drains before the opt-in.
+        val exchange = lines.filter {
+            it.turnId == turn && (it.readyAt ?: it.at) in window &&
+                !(it.speaker == Speaker.Radio && about.during == "waiting")
+        }.map {
             if (it.readyAt == null) it else it.copy(at = it.readyAt ?: it.at)
         }
         if (exchange.count { it.speaker == Speaker.Burooj } != 1) return null

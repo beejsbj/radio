@@ -168,6 +168,10 @@ class LiveSession(
     // The player already holds these words until drain. An explicit request may consult them
     // during playback, never the queue of future replies.
     internal data class Said(val text: String, val readyAt: Long, val generation: Int, val turnId: String?)
+    // A tool continuation has its own first audio. The player's queue may receive its
+    // transcript first. Keep that part out of feedback until its first write returns.
+    private var beforeAudio: Op.Said? = null
+    private var partStartedAt = 0L
     @Volatile private var said: Said? = null
     internal fun currentWords(): Said? = said?.takeIf { it.generation == generation.get() }
     internal var clock: () -> Long = { System.nanoTime() / 1_000_000 }
@@ -181,8 +185,11 @@ class LiveSession(
         val generation: Int
         class Play(
             override val generation: Int, val pcm16: ByteArray, val playback: Long, val result: PendingLiveResult? = null,
+            val firstInPart: Boolean = false,
         ) : Op
-        class Said(override val generation: Int, val text: String, val turnId: String?, val readyAt: Long) : Op
+        data class Said(
+            override val generation: Int, val text: String, val turnId: String?, val readyAt: Long, val beforeAudio: Boolean,
+        ) : Op
         class Reading(
             override val generation: Int, val text: String, val question: LiveTurnRoute?,
             val playback: Long, val turnId: String?, val result: PendingLiveResult?,
@@ -449,6 +456,7 @@ class LiveSession(
     /** The player threw (no audio track, a write that failed): report the voice quiet, and live mode lost. */
     private suspend fun playerFailed(e: Exception) {
         log("live: the player failed (${e::class.simpleName})")
+        beforeAudio = null
         said = null
         releaseFocus()
         // No more frames are taken, and what was queued is skipped. Then, in the session's one order: the refusal, then
@@ -519,6 +527,12 @@ class LiveSession(
         focus = null
         runCatching { held.close() }
         player.duck(false)
+    }
+
+    private fun heard(op: Op.Said) {
+        val before = currentWords()?.takeIf { it.turnId == op.turnId }
+        val words = before?.let { "${it.text} ${op.text}" } ?: op.text
+        said = Said(words, maxOf(op.readyAt, partStartedAt), op.generation, op.turnId)
     }
 
     private suspend fun play(op: Op) {
@@ -602,15 +616,22 @@ class LiveSession(
                     player.stop()
                     return
                 }
+                if (op.firstInPart) {
+                    partStartedAt = clock()
+                    beforeAudio?.takeIf { it.generation == op.generation }?.let(::heard)
+                    beforeAudio = null
+                }
                 if (op.result == null) startSpeaking(op.playback)
             }
             // A reply that called tools speaks in parts: its words are all of them.
             is Op.Said -> {
-                val before = currentWords()?.takeIf { it.turnId == op.turnId }
-                val words = before?.let { "${it.text} ${op.text}" } ?: op.text
-                said = Said(words, op.readyAt, op.generation, op.turnId)
+                if (op.beforeAudio) {
+                    val earlier = beforeAudio?.takeIf { it.generation == op.generation && it.turnId == op.turnId }
+                    beforeAudio = earlier?.let { op.copy(text = "${it.text} ${op.text}") } ?: op
+                } else heard(op)
             }
             is Op.End -> {
+                beforeAudio = null
                 if (speaking) player.drain()
                 // The hold can start while the last frame is draining.
                 if (phoneHeld.value) phoneHeld.first { !it }
@@ -645,6 +666,7 @@ class LiveSession(
             is Op.Stopped -> {
                 // Cut short: its words, if any came, are not what was heard.
                 releaseFocus()
+                beforeAudio = null
                 said = null
                 val cut = synchronized(lock) { unread.also { unread = null; report = null } }
                 // A deleted report is over. The engine still has to let go of its turn.
@@ -696,15 +718,15 @@ class LiveSession(
                     refuse(LiveRefusal.Network)
                 }
                 is LiveServerEvent.Audio -> receiveOutput {
+                    queue.trySend(Op.Play(gen, event.pcm16, playback, firstInPart = !hasAudio))
                     hasAudio = true
                     progressNs = System.nanoTime()
-                    queue.trySend(Op.Play(gen, event.pcm16, playback))
                 }
                 // The reply's end (below) plays its audio out.
                 LiveServerEvent.AudioDone -> Unit
                 is LiveServerEvent.Said -> receiveOutput {
                     hasWords = true
-                    queue.trySend(Op.Said(gen, event.text, replyingTo, clock()))
+                    queue.trySend(Op.Said(gen, event.text, replyingTo, clock(), beforeAudio = !hasAudio))
                 }
                 is LiveServerEvent.ToolCall -> receiveOutput {
                     // Claim the actual turn before starting the lookup, even without audio.
