@@ -2,6 +2,7 @@ package dev.burooj.cockpitradio.calling
 
 import android.os.ParcelUuid
 import android.telecom.DisconnectCause
+import androidx.core.telecom.CallAttributesCompat
 import androidx.core.telecom.CallControlResult
 import androidx.core.telecom.CallControlScope
 import androidx.core.telecom.CallEndpointCompat
@@ -25,7 +26,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
 
 internal class FakeTelecom : CallControlScope, TelecomRegistrar {
     override val coroutineContext = EmptyCoroutineContext
@@ -40,10 +43,13 @@ internal class FakeTelecom : CallControlScope, TelecomRegistrar {
     @Volatile var disconnects = 0
     var release: suspend () -> CallControlResult = { CallControlResult.Success() }
     var activate: suspend () -> CallControlResult = { CallControlResult.Success() }
+    /** Whether Telecom has the call, as it changes. */
+    var onRegistered: (Boolean) -> Unit = {}
 
     override suspend fun addCall(name: String, call: TelecomCall) {
         callbacks.complete(call)
         admit.await()
+        onRegistered(true)
         call.added(this)
         finished.await()
     }
@@ -57,6 +63,7 @@ internal class FakeTelecom : CallControlScope, TelecomRegistrar {
         assertEquals(DisconnectCause.LOCAL, disconnectCause.code)
         disconnects++
         val result = release()
+        if (result is CallControlResult.Success) onRegistered(false)
         finished.complete(Unit)
         return result
     }
@@ -241,6 +248,128 @@ class TelecomCallTest : CallRegistration.Owner {
         runCurrent()
         assertEquals(listOf("posted"), events)
         assertEquals(1, fake.disconnects)
+    }
+
+    @Test fun aFailureAfterAdmissionEndsTheCallWithoutLocalAudio() = runTest {
+        val call = call(testScheduler)
+        fake.admit.complete(Unit)
+        call.awaitAudio()
+        fake.finished.completeExceptionally(IllegalStateException("private detail"))
+        runCurrent()
+        assertEquals(listOf("posted", "ended"), events)
+        assertTrue(call.closed)
+        assertEquals(listOf("telecom: admitted", "telecom: active",
+            "telecom: failed after admission (IllegalStateException); ending the call"), logged())
+    }
+
+    @Test fun releaseFallsBackOnlyOnceTelecomHasLetGo() = runTest {
+        val released = CompletableDeferred<CallControlResult>()
+        fake.release = { released.await() }
+        val call = call(testScheduler)
+        fake.admit.complete(Unit)
+        call.awaitAudio()
+        call.inactive(true)
+        call.release()
+        call.release()
+        runCurrent()
+        // Telecom can still report on a call it is letting go. Local audio decides from here.
+        call.inactive(false)
+        assertEquals(listOf("posted", "held"), events)
+        released.complete(CallControlResult.Success())
+        runCurrent()
+        assertEquals(listOf("posted", "held", "fallback"), events)
+        assertEquals(1, fake.disconnects)
+    }
+
+    @Test fun endDuringAReleaseCannotReturnToLocalAudio() = runTest {
+        val released = CompletableDeferred<CallControlResult>()
+        fake.release = { released.await() }
+        val call = call(testScheduler)
+        fake.admit.complete(Unit)
+        call.awaitAudio()
+        call.inactive(true)
+        call.release()
+        call.close()
+        released.complete(CallControlResult.Success())
+        runCurrent()
+        assertEquals(listOf("posted", "held"), events)
+        assertEquals(1, fake.disconnects)
+    }
+
+    @Test fun aReleaseThatTelecomRefusesEndsTheCall() = runTest {
+        fake.release = { CallControlResult.Error(CallException.ERROR_UNKNOWN) }
+        val call = call(testScheduler)
+        fake.admit.complete(Unit)
+        call.awaitAudio()
+        call.inactive(true)
+        call.release()
+        runCurrent()
+        assertEquals(listOf("posted", "held", "ended"), events)
+    }
+
+    @Test fun aReleaseBeforeTheHandleArrivesWaitsForIt() = runTest {
+        val call = call(testScheduler)
+        fake.callbacks.await()
+        call.inactive(true)
+        call.release()
+        fake.admit.complete(Unit)
+        call.awaitAudio()
+        assertEquals(listOf("held", "fallback"), events)
+        assertEquals(0, fake.activations)
+        assertEquals(1, fake.disconnects)
+    }
+
+    // A hardware run reads its path from the log, so each has its own line and none carries the bot's name.
+    @Test fun aRefusalLogsItsCode() = path("telecom: refused (CallException code 5); using ordinary call audio") {
+        fake.admit.completeExceptionally(CallException(CallException.ERROR_CALL_NOT_PERMITTED_AT_PRESENT_TIME))
+    }
+    @Test fun anAdmissionTimeoutLogsThatItEndsTheCall() = path("telecom: not admitted (timed out); ending the call") {
+        fake.admit.completeExceptionally(CallException(CallException.ERROR_OPERATION_TIMED_OUT))
+    }
+    @Test fun aRefusedActivationLogsItsCode() = path("telecom: admitted", "telecom: activation failed (error code 4)",
+        "telecom: released; using ordinary call audio") {
+        fake.activate = { CallControlResult.Error(CallException.ERROR_CALL_CANNOT_BE_SET_TO_ACTIVE) }
+        fake.admit.complete(Unit)
+    }
+
+    private fun path(vararg lines: String, happens: () -> Unit) = runTest {
+        call(testScheduler)
+        happens()
+        runCurrent()
+        assertEquals(lines.toList(), logged())
+    }
+
+    private fun logged() = ShadowLog.getLogsForTag("RadioTelecom").map { it.msg }
+
+    /** The library's own parameter order, so a swapped callback in the real adapter shows. */
+    @Test fun theAdapterWiresEachOfAndroidsRequestsToItsOwnEdge() = runTest {
+        lateinit var active: suspend () -> Unit
+        lateinit var inactive: suspend () -> Unit
+        lateinit var disconnect: suspend (DisconnectCause) -> Unit
+        lateinit var attributes: CallAttributesCompat
+        val adapter = AndroidTelecom(RuntimeEnvironment.getApplication()) {
+            { given, _, onDisconnect, onSetActive, onSetInactive, block ->
+                attributes = given
+                active = onSetActive
+                inactive = onSetInactive
+                disconnect = onDisconnect
+                fake.block()
+                fake.finished.await()
+            }
+        }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val call = TelecomCall(this@TelecomCallTest, adapter, dispatcher, dispatcher).also { it.start("Test") }
+        call.awaitAudio()
+        assertEquals(CallAttributesCompat.DIRECTION_OUTGOING, attributes.direction)
+        assertEquals(CallAttributesCompat.SUPPORTS_SET_INACTIVE, attributes.callCapabilities)
+        inactive()
+        assertEquals("held", events.last())
+        active()
+        assertEquals("resumed", events.last())
+        disconnect(DisconnectCause(DisconnectCause.LOCAL))
+        fake.finished.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("posted", "held", "resumed", "ended"), events)
     }
 
     @Test fun aStalledMainQueueCannotApplyTimedOutResumeLater() = runTest {

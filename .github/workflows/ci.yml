@@ -231,7 +231,7 @@ jobs:
           import xml.etree.ElementTree as ET
 
           reports = Path("app/app/build/test-results/testDebugUnitTest")
-          for name, minimum in (("TelecomCallTest", 11), ("CallServiceTelecomTest", 12)):
+          for name, minimum in (("TelecomCallTest", 20), ("CallServiceTelecomTest", 18)):
               report = reports / f"TEST-dev.burooj.cockpitradio.calling.{name}.xml"
               if not report.is_file():
                   raise SystemExit(f"Missing Telecom test report for {name}")

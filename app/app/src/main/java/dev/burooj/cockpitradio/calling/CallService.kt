@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
@@ -95,7 +96,9 @@ class CallService : Service() {
 
     // The running call's audio and headset button, and whether a phone call holds it (T-273). Main thread.
     private var audio: CallAudio? = null
-    private var telecom: CallRegistration? = null
+    /** The call's registration, for as long as Telecom owns its audio. The runtime reads it off the main thread. */
+    @Volatile private var telecom: CallRegistration? = null
+    private var phoneWatch: AutoCloseable? = null
     private var running: CallRuntime? = null
     private var buttons: CallButtons? = null
     private var held = false
@@ -255,7 +258,7 @@ class CallService : Service() {
         starting = true
         startingName = botName
         // A call to Android from the moment it starts, before the voice lookup (T-273).
-        val registrar = if (phoneForeground) telecomRegistrar(applicationContext) else null
+        val registrar = telecomRegistrar(applicationContext)?.takeIf { telecomCanTake(phoneForeground) }
         if (registrar == null) startCallAudio()
         buttons = CallButtons(this, ::endCall)
         val vault = DeviceKeyVault(applicationContext)
@@ -379,6 +382,7 @@ class CallService : Service() {
             modeChoice = FeelStore.get(this).current.mode,
             // With call audio set up, its one listener owns both edges of a phone hold.
             hasCallAudio = audio != null || telecom != null,
+            telecomOwnsAudio = { telecom != null },
             startedLocked = proof.startedLocked,
         )
         running = runtime
@@ -401,7 +405,20 @@ class CallService : Service() {
         Calls.current.value?.end() ?: stopNow()
     }
 
+    /** Only an opt-in build has a registrar to ask about (T-277). */
+    private fun telecomCanTake(phoneForeground: Boolean): Boolean {
+        val reason = when {
+            !phoneForeground -> "no phone-call foreground type"
+            // Telecom would put that call on hold to make Radio's active. The ordinary path waits for it.
+            callAudioDevices(this).mode in CallAudio.PHONE_MODES -> "a phone call is under way"
+            else -> return true
+        }
+        Log.i(TAG, "telecom: not tried ($reason); using ordinary call audio")
+        return false
+    }
+
     private fun startTelecom(registrar: CallRegistrar, name: String) {
+        val devices = callAudioDevices(this)
         lateinit var attempt: CallRegistration
         attempt = registrar.prepare(object : CallRegistration.Owner {
             override fun current() = telecom === attempt &&
@@ -414,27 +431,45 @@ class CallService : Service() {
                 if (held && running?.phoneHeld == true) return
                 if (!held && !this@CallService.held) return
                 changeHold(held)
+                leaveForPhoneCall(devices)
             }
 
             override fun end() = endCall()
 
             override fun fallback() {
                 telecom = null
-                // Capture is still gated on awaitAudio. Re-sample a phone interruption in T-273.
+                phoneWatch?.close()
+                phoneWatch = null
+                // T-273 decides from Android's mode now whether a phone call still has the audio.
                 val wasHeld = held
                 held = false
                 startCallAudio()
-                if (wasHeld && !held) repost()
+                if (wasHeld && !held) changeHold(false)
             }
         })
         telecom = attempt
+        // Android's mode events are posts: one can arrive after its watcher closed.
+        phoneWatch = devices.watchMode { if (telecom === attempt) leaveForPhoneCall(devices) }
         attempt.start(name)
+    }
+
+    /**
+     * Telecom never resumes a call that a phone call put on hold, and doesn't say that the phone call ended: it
+     * even keeps the phone call's mode while Radio's call is on hold. So Radio leaves Telecom once a phone call has
+     * the audio, and T-273 resumes it when that ends. A hold for anything else (another app's call, a headset, a
+     * car) stays with Telecom, which alone knows when it is over.
+     */
+    private fun leaveForPhoneCall(devices: CallAudioDevices) {
+        if (held && devices.mode == AudioManager.MODE_IN_CALL) telecom?.release()
     }
 
     private fun changeHold(phoneCall: Boolean) {
         if (running != null && Calls.current.value !== running) return
         held = phoneCall
-        if (telecom == null) Log.i(TAG, if (phoneCall) "held for a phone call" else "back from the phone call")
+        Log.i(TAG, when {
+            telecom != null -> if (phoneCall) "telecom: on hold" else "telecom: back from hold"
+            else -> if (phoneCall) "held for a phone call" else "back from the phone call"
+        })
         // Close capture before doing any notification work, even if Android refuses the update.
         if (phoneCall) running?.holdBegan() else afterPhoneCall()
         repost()
@@ -502,6 +537,8 @@ class CallService : Service() {
         proofWake = null
         telecom?.close()
         telecom = null
+        phoneWatch?.close()
+        phoneWatch = null
         running = null
         audio?.stop()
         audio = null

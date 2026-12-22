@@ -150,7 +150,7 @@ class CallAudio(private val audio: CallAudioDevices, private val onHold: (Boolea
         private const val RETRY_MS = 250L
 
         /** Modes that mean a phone call has the audio. */
-        private val PHONE_MODES = setOf(
+        internal val PHONE_MODES = setOf(
             AudioManager.MODE_RINGTONE,
             AudioManager.MODE_IN_CALL,
             AudioManager.MODE_CALL_SCREENING,
