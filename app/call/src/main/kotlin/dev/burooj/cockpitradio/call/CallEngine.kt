@@ -2804,12 +2804,13 @@ class CallEngine(
 
     /**
      * Settle Direct lines as before. End cannot supply a missing Live address verdict
-     * or hand a new job to the sender. Return the number of named jobs left unsent.
+     * or hand a new job to the sender. Return the number of requests to report as unsent.
      */
     private fun settleForTheEnd(at: Long, actions: MutableList<CallAction>): Int {
         val current = bot ?: return 0
-        // Only a Direct send can set the destination of the next unnamed line.
-        var recipient = current
+        // Where an unnamed line goes: the bot the last request went to. Null once a line for another bot
+        // stays here, until a named one goes. No earlier bot may get words that followed that name.
+        var recipient: CallBot? = current
         var unsent = 0
         var awaitingName = asides.holding
         for (line in verdicts.all.toList()) {
@@ -2823,32 +2824,42 @@ class CallEngine(
             // The judge never answered: only a line that calls a bot by name goes (T-312).
             val answer = line.answer
                 ?: byTheRules(line, current).copy(fallback = noVerdict)
-            if (unavailableAddress(answer)) continue
-            val direct = mode == CallMode.Direct && !beganInLive(line)
-            if (!line.farewell && (heldBack(answer, current) || (direct && heldBack(answer, recipient)))) {
+            if (unavailableAddress(answer)) {
+                recipient = null
+                continue
+            }
+            if (!line.farewell && heldBack(answer, current)) {
                 awaitingName = true
                 continue
             }
             // End cannot promote a name still queued behind a possible aside to an independent turn.
-            if (mode == CallMode.Direct && guarded && awaitingName && AsideGuard.bareName(line.text, botsFor(current)) != null) continue
+            if (mode == CallMode.Direct && guarded && awaitingName && AsideGuard.bareName(line.text, botsFor(current)) != null) {
+                recipient = null
+                continue
+            }
             // The gate still decides whether it goes at all (T-216).
-            if (gate?.admitsTurn(answer, at) == false || !answer.toABot) continue
+            if (gate?.admitsTurn(answer, at) == false) continue
             // The call is ending anyway: a held farewell only keeps its place in the transcript.
             if (line.farewell) {
                 actions += append(TranscriptLine(at, Speaker.Burooj, line.text))
                 continue
             }
             val addressed = roster.firstOrNull { it.id == answer.botId } ?: current
-            if (!direct) {
+            if (answer.botId != null && addressed.id != recipient?.id) recipient = null
+            if (mode == CallMode.Live || beganInLive(line)) {
                 if (!line.quiet && AskOrChangeRules.decide(line.text, (roster + addressed).map { it.name },
                         addressed.name, liveReadTools) == AskVerdict.Ask) unsent++
                 continue
             }
             val to = if (answer.botId == null) recipient else addressed
-            // Keep the original protections for an unnamed line even if a prior send moved its destination.
+            if (to == null) {
+                if (!line.quiet) unsent++
+                continue
+            }
+            // Never turn a held correction into an independent request on End.
             if (line.correctionBotId != null || blocksEndCorrection(line, addressed)) continue
-            if (to.id != addressed.id && (blocksEndCorrection(line, to) ||
-                    blocksEndRedirect(at, line, addressed) || blocksEndRedirect(at, line, to))) continue
+            // What the current bot could not take as an answer or a repeat cannot go to another bot instead.
+            if (to.id != addressed.id && (blocksEndCorrection(line, to) || blocksEndRedirect(at, line, addressed))) continue
             val dispatched = dispatch(at, to, line, correcting = false)
             actions += dispatched
             if (dispatched.any { it is CallAction.SendVoiceTurn }) recipient = to

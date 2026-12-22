@@ -517,7 +517,7 @@ class StartEndCallsTimelineTest {
     }
 
     @Test
-    fun `a held correction cannot set the destination of another turn at End`() {
+    fun `End sends no unnamed line after a held correction for another bot`() {
         val call = call(handsFree = true)
         val original = "Rose, set a timer for ten minutes"
         val change = "Rose, actually set a timer for five minutes instead"
@@ -533,11 +533,54 @@ class StartEndCallsTimelineTest {
 
         call.run(untilMs = 15_000)
 
-        assertEquals(listOf("rose" to original, "otto" to other, "otto" to followUp),
-            call.backend.received.map { it.botId to it.text })
-        assertEquals(10_550L, call.backend.received.last().at)
+        assertEquals(listOf("rose" to original, "otto" to other), call.backend.received.map { it.botId to it.text })
+        assertEquals(CallAction.EndCall(EndReason.Burooj, unsentHandOffs = 1), call.endings().single().value)
         assertTrue(call.backend.stopped.isEmpty())
     }
+
+    @Test
+    fun `a correction for Otto held at End keeps the follow-up from Rose`() {
+        val timer = "Otto, set a timer for ten minutes"
+        val dinner = "Rose, what is for dinner"
+        val call = endAfter(timer, dinner, "Otto, actually set a timer for five minutes instead", "What time is it served")
+
+        assertEquals(listOf("otto" to timer, "rose" to dinner), call.backend.received.map { it.botId to it.text })
+        assertEquals(CallAction.EndCall(EndReason.Burooj, unsentHandOffs = 1), call.endings().single().value)
+    }
+
+    @Test
+    fun `a named request refused at End leaves its follow-up unsent until the next name`() {
+        val hello = "Otto, hello"
+        val next = "Otto, what is the forecast"
+        val call = endAfter(hello, "Rose, I checked, use my correction", "What time is it served", next)
+
+        assertEquals(listOf("otto" to hello, "otto" to next), call.backend.received.map { it.botId to it.text })
+        assertEquals(CallAction.EndCall(EndReason.Burooj, unsentHandOffs = 1), call.endings().single().value)
+    }
+
+    @Test
+    fun `a late answer to Otto's changed request cannot go to Rose at End`() {
+        val email = "Otto, email Sam the report"
+        val dinner = "Rose, what is for dinner"
+        val call = endAfter(email, dinner, "yes") {
+            backend.works("otto", "email Sam", reply = "Sent.", asks = "send the report to Sam")
+            burooj.says("Otto, actually send it to Alex instead", fromMs = 4_000, toMs = 5_000)
+        }
+
+        assertEquals(listOf("otto" to email, "rose" to dinner), call.backend.received.map { it.botId to it.text })
+    }
+
+    /** Send [first], then hold [lines] behind the first one's slow address verdict until End. */
+    private fun endAfter(first: String, vararg lines: String, before: CallTimeline.() -> Unit = {}) =
+        call(handsFree = true).apply {
+            judge = FallbackJudge(null)
+            judgeLatencyFor = { q -> if ((q as? JudgeQuestion.Addressed)?.transcript == lines.first()) 60_000L else 100L }
+            burooj.says(first, fromMs = 1_000, toMs = 2_000)
+            before()
+            lines.forEachIndexed { i, line -> burooj.says(line, fromMs = 30_000L + i * 2_000, toMs = 31_000L + i * 2_000) }
+            at(30_000L + lines.size * 2_000) { CallEvent.EndRequested(it) }
+            run(untilMs = 50_000)
+        }
 
     // The earlier watched line delays application of the first held request's actual verdict.
     private fun pairBehindWatchedTurn(placement: JudgeAnswer.Addressed) = CallTimeline(CallEngine("call-1")).apply {
