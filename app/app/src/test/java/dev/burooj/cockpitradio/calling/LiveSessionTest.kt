@@ -713,10 +713,7 @@ class LiveSessionTest {
         assertEquals("""{"type":"response.cancel"}""", sent())
     }
 
-    @Test fun aPlayingPreambleCannotAuthorizeTheUnheardToolContinuation() {
-        val clock = AtomicLong(4_000)
-        session.clock = clock::get
-        val turn = "turn-1"
+    private fun playingSelector(clock: AtomicLong, turn: String): (Long) -> String? {
         val question = TranscriptLine(2_000, Speaker.Burooj, "what's on today", turn)
         val feel = CallFeedback("c_synthetic", VoiceEngine.Kokoro, 1_797_800_000_000L)
         // Independent marks on the same scripted timeline. Ask only through the real opt-in selector.
@@ -729,6 +726,109 @@ class LiveSessionTest {
                 session.currentWords()?.let { TranscriptLine(it.readyAt, Speaker.Radio, it.text, it.turnId) }
             }?.transcript?.lastOrNull()?.text
         }
+        return ::selected
+    }
+
+    private fun part(item: String, content: Int) =
+        """"response_id":"one","item_id":"$item","content_index":$content"""
+
+    @Test fun aSecondItemInOneReplyWaitsForItsOwnWrite() =
+        checkParts(part("a", 0), part("b", 0))
+
+    @Test fun aSecondContentIndexWaitsEvenWithoutAnAudioDoneBoundary() =
+        checkParts(part("a", 0), part("a", 1), finishFirst = false)
+
+    @Test fun anUnrelatedWriteCannotReleaseUnmatchedWords() =
+        checkParts(part("a", 0), part("b", 1), written = part("c", 1), matched = false)
+
+    @Test fun missingIdsCannotExtendAnAnonymousReply() =
+        checkParts("", "", matched = false)
+
+    @Test fun partialIdsCannotBorrowTheFirstWrite() =
+        checkParts(part("a", 0), """"item_id":"a"""", matched = false)
+
+    @Test fun aDuplicateTranscriptCannotReuseAWrittenPart() =
+        checkParts(part("a", 0), part("a", 0), matched = false)
+
+    @Test fun aNamedTranscriptCanStillFollowItsOwnAudioDone() {
+        session.open()
+        session.say("what's on today", turnId = "turn-1")
+        sent(); sent()
+        val key = part("a", 0)
+        provider.send(audio(1, 2).dropLast(1) + ",$key}")
+        provider.send("""{"type":"response.output_audio.done",$key}""")
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Morning.",$key}""")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        assertEquals(listOf("speaking", "said: Morning.", "quiet"), List(3) { next() })
+    }
+
+    @Test fun anUnidentifiedTranscriptAfterAudioDoneCannotCompleteAToolPreamble() {
+        preamble("turn-1")
+        toolCall("read", "calendar")
+        assertEquals("tool: calendar {}", next())
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        session.toolResult(reads.single(), "{}")
+        assertEquals(LiveProtocol.toolOutput("read", "{}"), sent())
+        assertEquals(LiveProtocol.reply(), sent())
+        provider.send(audio(3, 4))
+        provider.send("""{"type":"response.output_audio.done"}""")
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Friday."}""")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        assertEquals("quiet", next())
+        assertEquals(listOf<Byte>(1, 2, 3, 4), player.played.toList())
+        assertEquals(null, session.currentWords())
+    }
+
+    private fun checkParts(
+        first: String, second: String, written: String = second,
+        finishFirst: Boolean = true, matched: Boolean = true,
+    ) {
+        fun frame(json: String, key: String) =
+            provider.send(if (key.isEmpty()) json else json.dropLast(1) + ",$key}")
+        val clock = AtomicLong(4_000)
+        session.clock = clock::get
+        val turn = "turn-1"
+        val selected = playingSelector(clock, turn)
+        session.open()
+        session.say("what's on today", turnId = turn)
+        assertEquals(LiveProtocol.say("what's on today"), List(2) { sent() })
+        frame(audio(1, 2), first)
+        assertEquals("speaking", next())
+        frame("""{"type":"response.output_audio_transcript.done","transcript":"Morning."}""", first)
+        if (finishFirst) frame("""{"type":"response.output_audio.done"}""", first)
+
+        val write = CountDownLatch(1)
+        player.gate = write
+        player.blockDrain = true
+        try {
+            frame("""{"type":"response.output_audio_transcript.done","transcript":"Friday."}""", second)
+            frame(audio(3, 4), written)
+            assertTrue(player.atWrite.await(5, TimeUnit.SECONDS))
+            assertEquals(listOf<Byte>(1, 2), player.played.toList())
+            clock.set(11_000)
+            assertEquals("only the first part was written", "Morning.", selected(6_000))
+            write.countDown()
+            provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+            assertTrue(player.draining.await(5, TimeUnit.SECONDS))
+            assertEquals(listOf<Byte>(1, 2, 3, 4), player.played.toList())
+            clock.set(18_000)
+            assertEquals(if (matched) "Morning. Friday." else "Morning.", selected(13_000))
+            assertEquals(if (matched) null else "Morning.", selected(6_000))
+        } finally {
+            write.countDown()
+            player.releaseDrain.countDown()
+        }
+        assertEquals(if (matched) "said: Morning. Friday." else "said: Morning.", next())
+        assertEquals("quiet", next())
+        assertEquals(null, session.currentWords())
+        assertTrue(provider.received.isEmpty())
+    }
+
+    @Test fun aPlayingPreambleCannotAuthorizeTheUnheardToolContinuation() {
+        val clock = AtomicLong(4_000)
+        session.clock = clock::get
+        val turn = "turn-1"
+        val selected = playingSelector(clock, turn)
 
         preamble(turn)
         toolCall("read", "calendar")
