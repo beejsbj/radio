@@ -123,10 +123,9 @@
 @@ -176,5 +195,16 @@
      // running=true immediately before stop() acquired this mutex.
      if (!running_.load()) return;
--
 +    push_audio_locked(samples, count);
 +}
-+
+
 +bool VoicePipeline::push_source_bound_audio(
 +    uint64_t generation, const float* samples, size_t count) {
 +    std::lock_guard<std::mutex> lock(mutex_);
@@ -213,12 +212,12 @@
 +    }
  }
 
-@@ -290,4 +328,16 @@
+@@ -290,5 +328,17 @@
      size_t stream_offset = 0;  // samples already sent to push_chunk
      uint64_t streaming_generation = 0;
 +    uint64_t streaming_stretch_id = 0;
 +    const bool bind_stretches = source_bound_transcription_;
-+
+
 +    auto discard_stream = [&] {
 +        if (streaming_active) {
 +            try { stt_.cancel_stream(); } catch (...) {}
@@ -228,8 +227,9 @@
 +        streaming_stretch_id = 0;
 +        stream_offset = 0;
 +    };
-
++
      // Cancel any active streaming STT on exit from any path — the inner
+     // !running_ check at the top of the loop only fires when the worker
 @@ -342,10 +392,5 @@
              }
              if (!running_.load()) {
@@ -252,7 +252,7 @@
 +                discard_stream();
              }
              {
-@@ -385,16 +427,18 @@
+@@ -385,19 +427,34 @@
          if (!have_utterance && streaming_active) {
              if (!is_current_turn(streaming_generation)) {
 -                try { stt_.cancel_stream(); } catch (...) {}
@@ -268,6 +268,7 @@
 +            before_snapshot();
 +#endif
              std::vector<float> snapshot;
++            bool rejected = false;
              {
                  std::lock_guard<std::mutex> lock(mutex_);
                  if (is_current_turn(streaming_generation)
@@ -275,15 +276,30 @@
 +                    && turn_detector_.in_speech()
 +                    && (!bind_stretches || active_stretch_id_ == streaming_stretch_id)) {
                      snapshot = turn_detector_.utterance_snapshot();
++                }
++                if (bind_stretches && active_stretch_id_ != streaming_stretch_id) {
++                    // Sealed since the queue check. If it was not queued, it was
++                    // rejected and no job will ever settle this stream.
++                    std::lock_guard<std::mutex> wlock(worker_mutex_);
++                    rejected = std::none_of(
++                        pending_utterances_.begin(), pending_utterances_.end(),
++                        [&](const PendingUtterance& p) { return p.stretch_id == streaming_stretch_id; });
                  }
-@@ -406,5 +450,5 @@
+             }
++            if (rejected) {
++                discard_stream();
++                continue;
++            }
+             if (snapshot.size() > stream_offset) {
+                 try {
+@@ -406,5 +463,5 @@
                          snapshot.size() - stream_offset);
                      stream_offset = snapshot.size();
 -                    if (!partial.text.empty()
 +                    if (!bind_stretches && !partial.text.empty()
                          && is_current_turn(streaming_generation)) {
                          PipelineEvent event;
-@@ -414,5 +458,9 @@
+@@ -414,5 +471,9 @@
                          on_event_(event);
                      }
 -                } catch (...) {}
@@ -294,7 +310,7 @@
 +                }
              }
              continue;
-@@ -425,7 +473,10 @@
+@@ -425,7 +486,10 @@
              bool speech_active;
              uint64_t generation;
 +            uint64_t stretch_id;
@@ -306,7 +322,7 @@
 +                    && (!bind_stretches || stretch_id != 0);
                  generation = turn_generation_.load(std::memory_order_acquire);
              }
-@@ -434,10 +485,8 @@
+@@ -434,10 +498,8 @@
                  streaming_active = true;
                  streaming_generation = generation;
 +                streaming_stretch_id = stretch_id;
@@ -319,7 +335,7 @@
 +                    discard_stream();
                  }
              }
-@@ -457,4 +506,8 @@
+@@ -457,4 +519,8 @@
              ended.type = EventType::SpeechEnded;
              ended.start_time = utterance.time;
 +            if (bind_stretches) {
@@ -328,7 +344,7 @@
 +            }
              on_event_(ended);
          }
-@@ -470,9 +523,8 @@
+@@ -470,9 +536,8 @@
 
              if (streaming_active
 -                && streaming_generation != utterance.generation) {
@@ -342,13 +358,13 @@
 +                discard_stream();
              }
 
-@@ -487,4 +539,5 @@
+@@ -487,4 +552,5 @@
                  streaming_active = false;
                  streaming_generation = 0;
 +                streaming_stretch_id = 0;
                  stream_offset = 0;
              } else {
-@@ -494,4 +547,9 @@
+@@ -494,4 +560,9 @@
              }
 
 +            if (bind_stretches) {
@@ -358,7 +374,7 @@
 +            }
              float stt_ms = std::chrono::duration<float, std::milli>(
                  std::chrono::steady_clock::now() - stt_start).count();
-@@ -518,4 +576,10 @@
+@@ -518,4 +589,10 @@
                  transcript_event.start_time = utterance.time;
                  transcript_event.stt_duration_ms = stt_ms;
 +                if (bind_stretches) {
@@ -369,7 +385,7 @@
 +                }
                  on_event_(transcript_event);
              }
-@@ -525,5 +589,13 @@
+@@ -525,5 +602,13 @@
                                    result.confidence < config_.min_transcription_confidence;
 
 -            if (!invalidated && !result.text.empty() && !low_confidence) {
@@ -384,7 +400,7 @@
 +            } else if (!invalidated && !result.text.empty() && !low_confidence) {
                  process_utterance(result.text, result.language, stt_ms,
                                    utterance.generation);
-@@ -546,13 +618,23 @@
+@@ -546,13 +631,23 @@
          } catch (const std::exception& ex) {
              if (streaming_active) {
 +                discard_stream();
@@ -414,13 +430,13 @@
 +                }
              }
          }
-@@ -586,4 +668,5 @@
+@@ -586,4 +681,5 @@
      switch (event.type) {
      case TurnEvent::UserSpeechStarted: {
 +        if (source_bound_transcription_) active_stretch_id_ = ++last_stretch_id_;
          // If user resumed speaking after an eager STT utterance was dispatched,
          // signal the worker to discard its result (it's a partial utterance).
-@@ -598,4 +681,8 @@
+@@ -598,4 +694,8 @@
          e.type = EventType::SpeechStarted;
          e.start_time = event.time;
 +        if (source_bound_transcription_) {
@@ -429,7 +445,7 @@
 +        }
          on_event_(e);
          break;
-@@ -603,5 +690,7 @@
+@@ -603,5 +703,7 @@
 
      case TurnEvent::UserSpeechEnded: {
 -        state_.store(State::Transcribing);
@@ -438,7 +454,7 @@
 +        const auto generation = input_generation();
          // Don't set agent_speaking_ here — the agent isn't responding yet.
          // New speech during STT should queue as a new utterance, not interrupt.
-@@ -610,14 +699,26 @@
+@@ -610,14 +712,26 @@
          // Enqueue audio for the worker thread — don't block push_audio
          // with STT/TTS which can take seconds.
 +        bool dropped;
@@ -450,8 +466,6 @@
 -                event.eager,
 -                turn_generation_.load(std::memory_order_acquire)
 -            });
--        }
--        worker_cv_.notify_one();
 +            dropped = source_bound_transcription_ &&
 +                (sealed_id == 0 || event.audio.empty() || event.audio.size() > kMaxSourceSamples ||
 +                 pending_utterances_.size() >= kMaxPendingStretches);
@@ -460,7 +474,8 @@
 +                pending_utterances_.push_back({event.audio, event.time, event.eager,
 +                                               generation, sealed_id});
 +            }
-+        }
+         }
+-        worker_cv_.notify_one();
 +        if (dropped) {
 +            state_.store(State::Idle);
 +            PipelineEvent failed;
