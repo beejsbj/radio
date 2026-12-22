@@ -824,8 +824,8 @@ class CallEngine(
      *  while a reply is awaited or plays, when [status] says something else. */
     val micOpen: Boolean get() = active && gateOpen
 
-    /** Hold the first frame through recognition, even if synthesis began before the caller spoke. */
-    val livePlaybackAllowed: Boolean get() = active && mode == CallMode.Live && !talking() &&
+    /** A card can start before a delayed interruption admits a Live question. Wait for its speaker. */
+    val livePlaybackAllowed: Boolean get() = active && mode == CallMode.Live && playing == null && !talking() &&
         !(settings.handsFree && handsFree.inProgress)
 
     val status: CallStatus
@@ -963,8 +963,10 @@ class CallEngine(
     }
 
     private fun rules(event: CallEvent): List<CallAction> {
-        // The event ending a hands-free stretch can also tick the reply timer.
-        if (mode == CallMode.Live && settings.handsFree && handsFree.inProgress) liveQuietSince = event.at
+        // The first-frame clock resumes when the local player or the caller releases the floor.
+        // Include the event that releases it, even if that event also checks the timeout.
+        if (mode == CallMode.Live && (playing != null || (settings.handsFree && handsFree.inProgress)))
+            liveQuietSince = event.at
         val actions = when (event) {
             is CallEvent.CallStarted -> start(event)
             is CallEvent.TalkPressed -> talkPressed(event)

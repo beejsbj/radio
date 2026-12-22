@@ -596,6 +596,47 @@ class LiveSessionEngineTest {
         assertEquals(1, jobs.size)
     }
 
+    @Test fun aLateStopKeepsTheLiveQuestionBehindTheNewCard() = lateCardStop(newCard = true)
+    @Test fun aLateStopStillAsksTheLiveQuestionWhenQuiet() = lateCardStop(newCard = false)
+
+    private fun lateCardStop(newCard: Boolean) {
+        handle(CallEvent.SettingsChanged(100, CallSettings(handsFree = true, cues = false)))
+        // This call started locked. Only the phone can approve either card.
+        fun read(at: Long, id: String): String {
+            val card = RunEvent.ApprovalRequested("otto", id, "save list $id")
+            val speech = engine.handleWithLive(CallEvent.Run(at, card), session).filterIsInstance<CallAction.Speak>().single()
+            assertTrue(speech.beginPlayback())
+            handle(CallEvent.Playback(at + 100, speech.utteranceId, PlaybackState.Started))
+            return speech.utteranceId
+        }
+        val first = read(500, "first")
+        handle(CallEvent.SpeechStarted(1_500))
+        val words = CallEvent.SpeechSegment(2_400, 1_500, 2_300, "stop, cancel my appointment")
+        val judge = engine.handleWithLive(words, session).filterIsInstance<CallAction.AskJudge>().single()
+        handle(CallEvent.TurnModelVerdict(2_450, 2_300, complete = true))
+        handle(CallEvent.Playback(2_500, first, PlaybackState.Finished))
+        val second = if (newCard) read(2_600, "second") else null
+
+        // The verdict belongs to the first reading. Its request still merits one local question.
+        now = 3_000
+        handle(CallEvent.JudgeAnswered(now, judge.questionId, JudgeAnswer.Interruption.Stop))
+        assertTrue("the request survived", "cancel my appointment" in transcript)
+        if (second != null) {
+            handle(CallEvent.Playback(++now, first, PlaybackState.Stopped))
+            assertTrue("the new card still owns playback", engine.status.speaking)
+            assertEquals("Live spoke over the new card", null, heard.poll(300, TimeUnit.MILLISECONDS))
+            assertEquals(0, player.writes)
+            now += CallEngine.LIVE_REPLY_TIMEOUT_MS + 1
+            handle(CallEvent.Tick(now))
+            assertTrue("card playback consumed the Live timeout", switches.isEmpty())
+            handle(CallEvent.Playback(++now, second, PlaybackState.Finished))
+        }
+        relay(3)
+        assertEquals(listOf("Want me to pass that to Otto?"), answers)
+        assertEquals(1, player.writes)
+        assertTrue(jobs.isEmpty() && approvals.isEmpty() && sentToBot.isEmpty() && provider.received.isEmpty())
+    }
+
     @Test fun handsFreeSpeechDuringSynthesisHoldsTheFirstFrameThroughRecognition() {
         says("Otto, add milk to my list")
         provider.takeTurn()
