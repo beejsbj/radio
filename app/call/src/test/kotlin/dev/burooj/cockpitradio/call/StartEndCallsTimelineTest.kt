@@ -570,16 +570,19 @@ class StartEndCallsTimelineTest {
         assertEquals(listOf("otto" to email, "rose" to dinner), call.backend.received.map { it.botId to it.text })
     }
 
-    /** Send [first], then hold [lines] behind the first one's slow address verdict until End. */
+    /** Send [first], then hold up to three [lines] behind the first one's verdict. End comes before that times out. */
     private fun endAfter(first: String, vararg lines: String, before: CallTimeline.() -> Unit = {}) =
         call(handsFree = true).apply {
             judge = FallbackJudge(null)
-            judgeLatencyFor = { q -> if ((q as? JudgeQuestion.Addressed)?.transcript == lines.first()) 60_000L else 100L }
+            judgeLatencyFor = { q -> if ((q as? JudgeQuestion.Addressed)?.transcript == lines.first()) 10_000L else 100L }
             burooj.says(first, fromMs = 1_000, toMs = 2_000)
             before()
-            lines.forEachIndexed { i, line -> burooj.says(line, fromMs = 30_000L + i * 2_000, toMs = 31_000L + i * 2_000) }
-            at(30_000L + lines.size * 2_000) { CallEvent.EndRequested(it) }
+            burooj.says(lines.first(), fromMs = 30_000, toMs = 31_000)
+            lines.drop(1).forEachIndexed { i, line -> burooj.says(line, fromMs = 32_050L + i * 1_650, toMs = 32_650L + i * 1_650) }
+            val end = 32_650L + (lines.size - 2) * 1_650 + 900
+            at(end) { CallEvent.EndRequested(it) }
             run(untilMs = 50_000)
+            assertTrue("the held lines waited for End", backend.received.drop(1).all { it.at == end })
         }
 
     // The earlier watched line delays application of the first held request's actual verdict.
