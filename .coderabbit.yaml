@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "en-US"
+tone_instructions: "Plain, specific, brief. Name the file and line, the failure it causes, and the fix. No praise, no summaries of what the diff already says."
+reviews:
+  profile: "chill"
+  request_changes_workflow: false
+  poem: false
+  collapse_walkthrough: true
+  auto_review:
+    enabled: true
+    drafts: false
+    auto_incremental_review: false
+  path_filters:
+    - "!**/*.png"
+    - "!**/*.mp4"
+    - "!**/*.log"
