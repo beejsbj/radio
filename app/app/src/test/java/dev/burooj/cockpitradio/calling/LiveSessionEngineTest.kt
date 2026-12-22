@@ -57,6 +57,11 @@ class LiveSessionEngineTest {
     private val started = CountDownLatch(1)
     private var stopLivePlayback: (() -> Unit)? = null
     private val player = NullPlayer()
+    private class Focus(val duck: (Boolean) -> Unit, val lose: () -> Unit) {
+        val released = CountDownLatch(1)
+    }
+    private val requests = LinkedBlockingQueue<Focus>()
+    @Volatile private var grant: (Focus) -> Boolean = { true }
     private var omitLocalRoute = false
     private var locallyRendered: ByteArray? = byteArrayOf(4, 5)
     private val prompts = LinkedBlockingQueue<String>()
@@ -83,12 +88,18 @@ class LiveSessionEngineTest {
         server.start()
         val credential = LiveCredential("test-credential", "2027-01-15T08:10:00Z", server.url("/v1/realtime").toString(), "m", "Radio")
         session = LiveSession(credential, player, object : LiveSession.Listener {
+            override fun requestFocus(duck: (Boolean) -> Unit, interrupt: () -> Unit): AutoCloseable? {
+                val focus = Focus(duck, interrupt)
+                requests.put(focus)
+                return if (grant(focus)) AutoCloseable { focus.released.countDown() } else null
+            }
             override fun onToolCall(callId: String, name: String, arguments: String) { readId = callId; tool.countDown() }
             override fun onSpeaking(stop: (() -> Unit)?) {
                 if (stop != null) starts.put(stop)
                 heard.put(LiveVoiceEvent.Speaking(stop != null))
                 if (stop != null) started.countDown()
             }
+            override fun onReportUnread() = heard.put(LiveVoiceEvent.Speaking(started = false, unread = true))
             override fun onInterruptedBeforeStart() = heard.put(LiveVoiceEvent.InterruptedBeforeStart)
             override fun onSaid(text: String) = heard.put(LiveVoiceEvent.Said(text))
             override fun onSaidAt(text: String, readyAt: Long, turnId: String?) =
@@ -596,6 +607,47 @@ class LiveSessionEngineTest {
         assertEquals(1, jobs.size)
     }
 
+    @Test fun aLateStopKeepsTheLiveQuestionBehindTheNewCard() = lateCardStop(newCard = true)
+    @Test fun aLateStopStillAsksTheLiveQuestionWhenQuiet() = lateCardStop(newCard = false)
+
+    private fun lateCardStop(newCard: Boolean) {
+        handle(CallEvent.SettingsChanged(100, CallSettings(handsFree = true, cues = false)))
+        // This call started locked. Only the phone can approve either card.
+        fun read(at: Long, id: String): String {
+            val card = RunEvent.ApprovalRequested("otto", id, "save list $id")
+            val speech = engine.handleWithLive(CallEvent.Run(at, card), session).filterIsInstance<CallAction.Speak>().single()
+            assertTrue(speech.beginPlayback())
+            handle(CallEvent.Playback(at + 100, speech.utteranceId, PlaybackState.Started))
+            return speech.utteranceId
+        }
+        val first = read(500, "first")
+        handle(CallEvent.SpeechStarted(1_500))
+        val words = CallEvent.SpeechSegment(2_400, 1_500, 2_300, "stop, cancel my appointment")
+        val judge = engine.handleWithLive(words, session).filterIsInstance<CallAction.AskJudge>().single()
+        handle(CallEvent.TurnModelVerdict(2_450, 2_300, complete = true))
+        handle(CallEvent.Playback(2_500, first, PlaybackState.Finished))
+        val second = if (newCard) read(2_600, "second") else null
+
+        // The verdict belongs to the first reading. Its request still merits one local question.
+        now = 3_000
+        handle(CallEvent.JudgeAnswered(now, judge.questionId, JudgeAnswer.Interruption.Stop))
+        assertTrue("the request survived", "cancel my appointment" in transcript)
+        if (second != null) {
+            handle(CallEvent.Playback(++now, first, PlaybackState.Stopped))
+            assertTrue("the new card still owns playback", engine.status.speaking)
+            assertEquals("Live spoke over the new card", null, heard.poll(300, TimeUnit.MILLISECONDS))
+            assertEquals(0, player.writes)
+            now += CallEngine.LIVE_REPLY_TIMEOUT_MS + 1
+            handle(CallEvent.Tick(now))
+            assertTrue("card playback consumed the Live timeout", switches.isEmpty())
+            handle(CallEvent.Playback(++now, second, PlaybackState.Finished))
+        }
+        relay(3)
+        assertEquals(listOf("Want me to pass that to Otto?"), answers)
+        assertEquals(1, player.writes)
+        assertTrue(jobs.isEmpty() && approvals.isEmpty() && sentToBot.isEmpty() && provider.received.isEmpty())
+    }
+
     @Test fun handsFreeSpeechDuringSynthesisHoldsTheFirstFrameThroughRecognition() {
         says("Otto, add milk to my list")
         provider.takeTurn()
@@ -663,6 +715,399 @@ class LiveSessionEngineTest {
     @Test fun localDrainFailureLeavesOneDirectReading() = resultRelay("drain")
     @Test fun firstWriteStillBlockedAfterPhoneResumeFallsBackOnce() = resultRelay("stalled")
     @Test fun aReturnedWriteDoesNotTimeOutDuringPlayback() = resultRelay("completed", hold = Hold.LongPlayback)
+
+    @Test fun phoneCutDropsOnlyTheCurrentProviderTail() {
+        says("How are you?")
+        provider.takeTurn()
+        provider.send(audio())
+        now = 2_000
+        relay(1)
+        handle(CallEvent.PhoneHold(++now, held = true))
+        assertEquals(LiveProtocol.cancel(), provider.received.poll(2, TimeUnit.SECONDS))
+        // A completed response can cross our cancel. None of its tail belongs to the next slot.
+        reply("Stale.")
+        now += 5_000
+        handle(CallEvent.PhoneHold(now, held = false))
+        relay(1)
+        assertEquals(listOf(listOf("How are you?")), exchanges)
+        assertTrue(switches.isEmpty() && sentToBot.isEmpty() && jobs.isEmpty())
+        says("Hello.")
+        provider.takeTurn()
+        reply("Hi.")
+        relay(3)
+        assertEquals(listOf("Hi."), answers)
+        assertEquals(listOf("call-1-live-2"), answerIds)
+        assertEquals(2, player.writes)
+        assertTrue(switches.isEmpty() && sentToBot.isEmpty() && jobs.isEmpty())
+    }
+
+    @Test fun phoneCutDuringAnOfferLeavesNothingForYesToAuthorize() = offerAcrossPhoneCall(drained = false)
+    @Test fun phoneCutAfterAnOfferLeavesNothingForYesToAuthorize() = offerAcrossPhoneCall(drained = true)
+    @Test fun aRingDuringAnOfferLeavesNothingForYesToAuthorize() = offerAcrossPhoneCall(drained = false, lossFirst = true)
+
+    private fun offerAcrossPhoneCall(drained: Boolean, lossFirst: Boolean = false) {
+        player.block = !drained
+        says("Cancel my appointment")
+        now = 2_000
+        relay(if (drained) 3 else 1)
+        if (!drained) check(player.draining.await(5, TimeUnit.SECONDS))
+        if (lossFirst) requests.remove().lose()
+        handle(CallEvent.PhoneHold(++now, held = true))
+        if (!drained) {
+            try {
+                assertEquals("phone hold must flush the prompt", 0L, player.release.count)
+            } finally {
+                player.release.countDown()
+            }
+        }
+        now += 5_000 // Still inside the offer's normal thirty-second window.
+        handle(CallEvent.PhoneHold(now, held = false))
+        if (!drained) relay(1)
+        assertEquals(if (drained) 1 else 0, answers.size)
+        assertEquals("a cut question is not asked again by itself", 1, prompts.size)
+        says("yes")
+        assertTrue(jobs.isEmpty() && approvals.isEmpty() && sentToBot.isEmpty() && switches.isEmpty())
+        provider.takeTurn()
+        reply("Please ask again.")
+        relay(3)
+        assertEquals("Please ask again.", answers.last())
+        assertTrue(jobs.isEmpty() && approvals.isEmpty() && sentToBot.isEmpty() && switches.isEmpty())
+    }
+
+    // A report is local. The already drained provider acknowledgement cannot lend it focus.
+    private fun report(warning: Boolean = false, whenAsked: (Focus) -> Boolean = { true }) {
+        says("Otto, add milk to my list")
+        provider.takeTurn()
+        reply("Checking.")
+        relay(3)
+        assertEquals(0L, requests.remove().released.count)
+        grant = whenAsked
+        player.block = true
+        if (warning) {
+            now += CallEngine.TURN_START_TIMEOUT_MS + 1_000
+            handle(CallEvent.Tick(now))
+        } else {
+            val id = jobs.single().clientTurnId
+            handle(CallEvent.Run(++now, RunEvent.TurnStarted("otto", "run", id)))
+            handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", "run", "msg", "Added milk.", true, seq = 2)))
+            handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", "run", id, "success", verifiedResultSeq = 2)))
+        }
+    }
+
+    private fun reportFocus(): Focus {
+        relay(1)
+        check(player.draining.await(5, TimeUnit.SECONDS))
+        return requests.poll() ?: error("the report reached drain without its own focus")
+    }
+
+    @Test fun resultFocusIsIndependentAndDucksUntilNavigationEnds() = navigation(warning = false)
+    @Test fun warningFocusDucksWithoutAResultChime() = navigation(warning = true)
+
+    private fun navigation(warning: Boolean) {
+        report(warning)
+        val focus = reportFocus()
+        focus.duck(true)
+        focus.duck(false)
+        assertEquals(listOf(true, false), player.ducks.takeLast(2))
+        assertEquals(1L, focus.released.count)
+        player.release.countDown()
+        relay(2)
+        assertEquals(0L, focus.released.count)
+        assertEquals(listOf("Checking.", spoken(warning)), answers)
+        val speech = checkNotNull(locallyRendered)
+        assertArrayEquals(byteArrayOf(1, 2) + (if (warning) speech else ResultChime.prepend(speech, LiveProtocol.SAMPLE_RATE)), player.audio())
+        assertTrue(requests.isEmpty() && switches.isEmpty() && sentToBot.isEmpty())
+        assertEquals(1, jobs.size)
+    }
+
+    private fun spoken(warning: Boolean) =
+        if (warning) "I can't confirm whether Otto finished that job. Please check before repeating it." else "Otto says: Added milk."
+
+    private fun assertReadOnce(warning: Boolean = false) {
+        assertEquals("the report was read again", null, heard.poll(400, TimeUnit.MILLISECONDS))
+        assertEquals(listOf("Checking.", spoken(warning)), answers)
+        assertTrue(switches.isEmpty() && direct.isEmpty() && sentToBot.isEmpty())
+        assertEquals(1, jobs.size)
+    }
+
+    /** The other app keeps the audio for two more requests and longer than any reply timeout. */
+    private fun stillDenied() {
+        requests.clear()
+        repeat(2) { checkNotNull(requests.poll(5, TimeUnit.SECONDS)) { "stopped asking for focus" } }
+        now += 60_000
+        handle(CallEvent.Tick(now))
+        assertTrue(heard.isEmpty() && switches.isEmpty() && direct.isEmpty() && sentToBot.isEmpty())
+        assertEquals(1, answers.size)
+    }
+
+    // Telecom takes focus before the ringing mode, and restores the normal mode before it gives focus up.
+    @Test fun aPhoneCallLeavesTheResultToBeReadAfterIt() = reportAcrossPhoneCall(warning = false)
+    @Test fun aPhoneCallLeavesTheWarningToBeReadAfterIt() = reportAcrossPhoneCall(warning = true)
+    @Test fun aHoldBeforeTheFocusLossKeepsTheResultToo() = reportAcrossPhoneCall(warning = false, holdFirst = true)
+    @Test fun aHoldBeforeTheFocusLossKeepsTheWarningToo() = reportAcrossPhoneCall(warning = true, holdFirst = true)
+
+    private fun reportAcrossPhoneCall(warning: Boolean, holdFirst: Boolean = false) {
+        report(warning)
+        val focus = reportFocus()
+        grant = { false }
+        if (!holdFirst) focus.lose()
+        handle(CallEvent.PhoneHold(++now, held = true))
+        if (holdFirst) focus.lose()
+        relay(1)
+        if (holdFirst) grant = { true } // Focus is back before the hold ends.
+        now += 60_000
+        handle(CallEvent.Tick(now))
+        assertEquals("spoke over the phone call", null, heard.poll(400, TimeUnit.MILLISECONDS))
+        handle(CallEvent.PhoneHold(++now, held = false))
+        if (!holdFirst) {
+            stillDenied()
+            grant = { true }
+        }
+        relay(3)
+        assertReadOnce(warning)
+        assertEquals(0L, focus.released.count)
+    }
+
+    @Test fun aSecondSynthesisThatStallsStillFallsBack() = stallAfterFocusReturns(synthesis = true)
+    @Test fun aWriteThatStallsAfterADenialStillFallsBack() = stallAfterFocusReturns(synthesis = false)
+
+    private fun stallAfterFocusReturns(synthesis: Boolean) {
+        if (synthesis) {
+            report()
+            val focus = reportFocus()
+            beforeAudio = CountDownLatch(1)
+            prompts.clear()
+            focus.lose()
+            relay(1)
+            assertEquals(spoken(false), prompts.poll(5, TimeUnit.SECONDS))
+        } else {
+            report { (requests.size > 1).also { player.stallBeforeSamples = true } }
+            relay(1)
+            check(player.writing.await(5, TimeUnit.SECONDS))
+        }
+        now += 31_000
+        handle(CallEvent.Tick(now))
+        assertEquals(listOf(CallMode.Direct), switches)
+        assertEquals(listOf("Added milk."), direct)
+        assertTrue(sentToBot.isEmpty())
+        session.close()
+        beforeAudio?.countDown()
+    }
+
+    @Test fun aCutAfterTheLastFrameCannotReadTheResultTwice() {
+        report()
+        val focus = reportFocus()
+        player.afterDrain = { focus.lose() }
+        player.release.countDown()
+        relay(2)
+        assertReadOnce()
+        player.afterDrain = {}
+        nextTurnIsAnswered()
+    }
+
+    private fun nextTurnIsAnswered() {
+        val before = answers.toList()
+        says("How are you?")
+        provider.takeTurn()
+        reply("Fine.")
+        relay(3)
+        assertEquals(before + "Fine.", answers)
+        assertEquals(listOf("How are you?", "Fine."), exchanges.last())
+        assertTrue(switches.isEmpty() && direct.isEmpty() && sentToBot.isEmpty())
+        assertEquals(1, jobs.size)
+    }
+
+    @Test fun talkStillCutsAReportForGood() {
+        report(warning = true)
+        reportFocus()
+        handle(CallEvent.TalkPressed(++now))
+        relay(1)
+        handle(CallEvent.TalkReleased(++now))
+        handle(CallEvent.EndOfTurn(++now))
+        assertEquals(null, heard.poll(500, TimeUnit.MILLISECONDS))
+        nextTurnIsAnswered()
+    }
+
+    @Test fun aResultDeletedBeforeTheCutReleasesItsTurn() = deletedResult(Deleted.WhilePlaying)
+    @Test fun aResultDeletedDuringThePhoneCallIsNotRead() = deletedResult(Deleted.DuringHold)
+    @Test fun aResultDeletedWhileFocusIsDeniedIsNotRead() = deletedResult(Deleted.WhileDenied)
+    @Test fun aLateStopReleasesADeletedResultsTurn() = deletedResult(Deleted.WhileDenied, stop = true)
+
+    private enum class Deleted { WhilePlaying, DuringHold, WhileDenied }
+
+    private fun deletedResult(at: Deleted, stop: Boolean = false) {
+        report()
+        val focus = reportFocus()
+        fun delete() = handle(CallEvent.Run(++now, RunEvent.MessageDeleted("otto", "msg")))
+        if (at == Deleted.WhilePlaying) delete()
+        if (at == Deleted.DuringHold) handle(CallEvent.PhoneHold(++now, held = true))
+        grant = { false }
+        focus.lose()
+        relay(1)
+        if (at == Deleted.WhileDenied) stillDenied()
+        if (at != Deleted.WhilePlaying) delete()
+        if (at == Deleted.DuringHold) handle(CallEvent.PhoneHold(++now, held = false))
+        if (stop) session.stop("call-1-live-2")
+        if (at == Deleted.WhileDenied) relay(1)
+        grant = { true }
+        nextTurnIsAnswered()
+    }
+
+    @Test fun aReplyHeldBeforeItsFirstFramePlaysOnceFocusReturns() {
+        says("How are you?")
+        provider.takeTurn()
+        handle(CallEvent.PhoneHold(++now, held = true))
+        reply("Fine.")
+        assertEquals("spoke over the phone call", null, heard.poll(300, TimeUnit.MILLISECONDS))
+        var denials = 2
+        grant = { denials-- <= 0 }
+        handle(CallEvent.PhoneHold(++now, held = false))
+        relay(3)
+        assertEquals(listOf("Fine."), answers)
+        assertEquals(3, requests.size)
+        assertTrue(switches.isEmpty() && sentToBot.isEmpty())
+    }
+
+    @Test fun aReplyDeniedFocusGivesUpWithoutSendingTheTurnToABot() {
+        grant = { false }
+        says("How are you?")
+        provider.takeTurn()
+        reply("Fine.")
+        relay(1)
+        assertEquals(5, requests.size)
+        assertEquals(listOf(listOf("How are you?")), exchanges)
+        assertTrue(answers.isEmpty() && player.writes == 0 && switches.isEmpty() && sentToBot.isEmpty())
+    }
+
+    @Test fun focusDenialAtPhoneHoldDefersTheUnstartedReportOnly() {
+        val asked = CountDownLatch(1)
+        val deny = CountDownLatch(1)
+        report {
+            asked.countDown()
+            check(deny.await(5, TimeUnit.SECONDS))
+            false
+        }
+        val denied = try {
+            assertTrue("no report focus request", asked.await(5, TimeUnit.SECONDS))
+            assertArrayEquals(byteArrayOf(1, 2), player.audio())
+            handle(CallEvent.PhoneHold(++now, held = true))
+            grant = { true }
+            requests.remove()
+        } finally {
+            deny.countDown()
+        }
+        handle(CallEvent.PhoneHold(++now, held = false))
+        val focus = reportFocus()
+        denied.lose()
+        assertEquals("the old request cut the new grant", 1L, player.release.count)
+        player.release.countDown()
+        relay(2)
+        assertMarkedMilkReport()
+        assertEquals(listOf("Checking.", "Otto says: Added milk."), answers)
+        assertEquals(0L, focus.released.count)
+        assertTrue(switches.isEmpty() && sentToBot.isEmpty() && requests.isEmpty())
+        assertEquals(1, jobs.size)
+    }
+
+    @Test fun aDeniedResultWaitsAheadOfTheNextTurn() = deniedReport(warning = false)
+    @Test fun aDeniedWarningWaitsAheadOfTheNextTurn() = deniedReport(warning = true)
+
+    @Test fun aReportOutlastsTheRequestsAReplyGets() {
+        report(warning = true) { false }
+        player.release.countDown()
+        repeat(6) { checkNotNull(requests.poll(6, TimeUnit.SECONDS)) { "gave up after $it requests" } }
+        grant = { true }
+        relay(3)
+        assertReadOnce(warning = true)
+        val from = System.nanoTime()
+        nextTurnIsAnswered()
+        assertTrue("the next reply inherited the wait", System.nanoTime() - from < TimeUnit.SECONDS.toNanos(3))
+    }
+
+    private fun deniedReport(warning: Boolean) {
+        report(warning) { false }
+        player.release.countDown()
+        stillDenied()
+        says("How are you?")
+        assertArrayEquals(byteArrayOf(1, 2), player.audio())
+        grant = { true }
+        relay(3)
+        provider.takeTurn()
+        reply("Fine.")
+        relay(3)
+        assertEquals(listOf("Checking.", spoken(warning), "Fine."), answers)
+        assertTrue(switches.isEmpty() && direct.isEmpty() && sentToBot.isEmpty())
+        assertEquals(1, jobs.size)
+    }
+
+    @Test fun aLateStopCannotDropAReportStillWaitingForFocus() {
+        report(warning = true) { false }
+        player.release.countDown()
+        stillDenied()
+        session.stop("call-1-live-2")
+        stillDenied()
+        requests.clear()
+        assertEquals("a busy retry loop", null, heard.poll(1_500, TimeUnit.MILLISECONDS))
+        assertTrue("${requests.size} requests in 1.5 s", requests.size <= 2)
+        grant = { true }
+        relay(3)
+        assertReadOnce(warning = true)
+    }
+
+    @Test fun aResultCutAfterADisconnectIsReadByDirect() = dropWithAnUnreadReport(warning = false, dropFirst = true)
+    @Test fun aWarningCutAfterADisconnectIsReadByDirect() = dropWithAnUnreadReport(warning = true, dropFirst = true)
+    @Test fun aResultStillUnreadAtADisconnectIsReadByDirect() = dropWithAnUnreadReport(warning = false, dropFirst = false)
+    @Test fun aWarningStillUnreadAtADisconnectIsReadByDirect() = dropWithAnUnreadReport(warning = true, dropFirst = false)
+
+    /** Same refusal as a dropped socket. Deliberately omit the adapter's ownership token
+     *  to enqueue it synchronously, for example behind a blocked local drain. */
+    private fun drop() = session.context("Unowned report.", spoken = true)
+
+    @Test fun aReportWaitingForFocusAtADisconnectIsReadOnceBeforeTheSwitch() {
+        report { false }
+        player.release.countDown()
+        stillDenied()
+        drop()
+        stillDenied()
+        grant = { true }
+        relay(4)
+        handle(CallEvent.Tick(++now))
+        assertEquals(listOf("Checking.", "Otto says: Added milk."), answers)
+        assertEquals(listOf(CallMode.Direct), switches)
+        assertTrue(direct.isEmpty() && sentToBot.isEmpty())
+        assertEquals(1, jobs.size)
+    }
+
+    private fun dropWithAnUnreadReport(warning: Boolean, dropFirst: Boolean) {
+        report(warning)
+        val focus = reportFocus()
+        grant = { false }
+        if (dropFirst) {
+            drop()
+            focus.lose()
+        }
+        handle(CallEvent.PhoneHold(++now, held = true))
+        if (!dropFirst) focus.lose()
+        relay(1)
+        if (!dropFirst) drop()
+        grant = { true } // Even if focus is free, the phone still has the call.
+        assertEquals("left Live during the hold", null, heard.poll(600, TimeUnit.MILLISECONDS))
+        grant = { false }
+        handle(CallEvent.PhoneHold(++now, held = false))
+        // Direct asks for focus only once, so the call must not hand it a report it cannot play.
+        stillDenied()
+        grant = { true }
+        relay(1)
+        handle(CallEvent.Tick(++now))
+        assertEquals(listOf(CallMode.Direct), switches)
+        assertEquals(listOf(if (warning) spoken(true) else "Added milk."), direct)
+        assertEquals(if (warning) emptyList() else direct, markedDirect)
+        assertEquals(listOf("Checking."), answers)
+        assertEquals(listOf(listOf("Otto, add milk to my list", "Checking.")), exchanges)
+        assertTrue(sentToBot.isEmpty())
+        assertEquals(1, jobs.size)
+        assertEquals(0L, focus.released.count)
+    }
 
     @Test fun phoneHoldBeforeTheFirstResultFrame() = resultRelay("completed", hold = Hold.BeforeAudio)
     @Test fun phoneHoldEndingWithTalkOpenKeepsTheResultWaiting() = resultRelay("completed", hold = Hold.ThenTalk)
@@ -1163,6 +1608,8 @@ class LiveSessionEngineTest {
         private val samples = ByteArrayOutputStream()
         fun audio(): ByteArray = samples.toByteArray()
         @Volatile var writes = 0
+        val ducks = mutableListOf<Boolean>()
+        override fun duck(quiet: Boolean) { ducks += quiet }
         val writing = CountDownLatch(1)
         var blockWrite = false
         var stallBeforeSamples = false
@@ -1188,14 +1635,19 @@ class LiveSessionEngineTest {
         val draining = CountDownLatch(1)
         val release = CountDownLatch(1)
         var block = false
+        @Volatile private var stopped = false
+        @Volatile var afterDrain: () -> Unit = {}
         override fun drain() {
             check(!failDrain)
+            stopped = false
             if (block) {
                 draining.countDown()
                 check(release.await(5, TimeUnit.SECONDS))
             }
+            check(!stopped) { "stopped before drain" }
+            afterDrain()
         }
-        override fun stop() { release.countDown() }
+        override fun stop() { stopped = true; release.countDown() }
         override fun close() = closed.countDown()
     }
 }

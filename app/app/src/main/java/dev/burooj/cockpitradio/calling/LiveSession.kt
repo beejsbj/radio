@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -33,6 +34,9 @@ interface LivePlayer {
 
     /** Pause or resume any audio already buffered in the output device. */
     fun phoneHold(held: Boolean) {}
+
+    /** Lower the current reply while another app speaks. */
+    fun duck(quiet: Boolean) {}
 
     /** Stop at once and drop what hasn't played. May be called from any thread. */
     fun stop()
@@ -67,8 +71,14 @@ class LiveSession(
     private val log: (String) -> Unit = {},
 ) {
     interface Listener {
+        /** Null if another app owns the audio. The player thread releases this reply's request. */
+        fun requestFocus(duck: (Boolean) -> Unit, interrupt: () -> Unit): AutoCloseable? = AutoCloseable {}
+
         /** A stop for this audible reply only, or null when the voice falls quiet. */
         fun onSpeaking(stop: (() -> Unit)?)
+
+        /** The voice fell quiet because the phone or another app cut a hand-off report. It is still to be read. */
+        fun onReportUnread()
         fun onInterruptedBeforeStart()
         fun onSaid(text: String)
         fun onSaidAt(text: String, readyAt: Long, turnId: String?) = onSaid(text)
@@ -94,6 +104,12 @@ class LiveSession(
     private var stoppingPlayer = false
     private val playbackAllowed = MutableStateFlow(true)
     private val phoneHeld = MutableStateFlow(false)
+    // The hand-off report being read, and the same report once lost focus has cut it. Its
+    // Stopped puts it back at the head of the line, unless a finished drain got there first.
+    private var report: Pending? = null
+    private var unread: Pending? = null
+    // Reports left when the socket was lost. Direct reads them.
+    private var leftForDirect = emptyList<PendingLiveResult>()
     // One identity per queued answer, including all of its tool continuations.
     private var playback = 0L
     // From admission of the first write until drain or stop, even if the engine hasn't
@@ -143,6 +159,10 @@ class LiveSession(
     private val queue = Channel<Op>(Channel.UNLIMITED)
     private val generation = AtomicInteger()
     private var speaking = false // the player's thread only
+    private var focus: AutoCloseable? = null // the player's thread only
+    // The wait before the next focus request. It grows with each denial or cut, so two apps
+    // cannot keep taking the audio from each other. The player's thread only.
+    private var focusWaitMs = 0L
 
     // The words of the reply under way, until its audio has played. The player's thread only.
     // The player already holds these words until drain. An explicit request may consult them
@@ -192,6 +212,7 @@ class LiveSession(
                 }
             } finally {
                 // The session closed: what was queued has been skipped, and the player is free to go.
+                releaseFocus()
                 runCatching { player.close() }
             }
         }
@@ -289,11 +310,19 @@ class LiveSession(
         if (allowed) next()
     }
 
-    /** A phone call also suspends audio already playing. Only resume after the engine knows. */
+    /** Cut the caller's current reply. A hand-off report pauses, and carries on if it kept the focus. */
     internal fun phoneHold(held: Boolean) {
         synchronized(lock) {
             if (closed || phoneHeld.value == held) return
-            if (held) phoneHeld.value = true
+            if (held) {
+                phoneHeld.value = true
+                // say() carries the caller's route. A hand-off report from context() has none.
+                val route = currentRoute
+                if (route != null) playing?.let { id ->
+                    route.interruptPlayback()
+                    stop(expectedPlayback = id)
+                }
+            }
             player.phoneHold(held)
             if (!held) {
                 if (progressNs != null) progressNs = System.nanoTime()
@@ -309,6 +338,7 @@ class LiveSession(
             if (turnId != null && replyingTo != turnId) return
             if (expectedPlayback != null && expectedPlayback != playing) return
             val interrupted = playing != null
+            if (!interrupted) unread = report // Nobody has heard it yet, so there is nothing to stop.
             playing = null
             toolCalls.clear()
             progressNs = null
@@ -365,6 +395,7 @@ class LiveSession(
             replyGeneration = generation.get()
             replyingTo = pending.turnId
             currentRoute = pending.route
+            report = pending.takeIf { it.result != null }
             playback++
             // The phone owns offers and work reports. Ignore unrelated provider
             // frames while reading and leave the next switch for a conversation.
@@ -389,12 +420,14 @@ class LiveSession(
 
     /** Only a completed response queues an end that can report words. An unfinished
      *  prefix or tool preamble must leave the original turn or result for Direct. */
-    private fun refuse(reason: LiveRefusal) {
+    private fun refuse(reason: LiveRefusal) = synchronized(lock) {
         if (!stopTaking(reason)) return
         // A completed reply already draining has its own End ahead of these two events.
         // Otherwise report loss before quiet, so the engine keeps the unfinished turn.
+        // Under the lock, or a cut between the two could leave an End that drains a flushed track.
         queue.trySend(Op.Refused(generation.get(), reason))
         queue.trySend(Op.End(generation.get(), words = false))
+        Unit
     }
 
     /** Take nothing more from the provider. False if that was already so. */
@@ -402,6 +435,7 @@ class LiveSession(
         val ws = synchronized(lock) {
             if (finished) return false
             finished = true
+            leftForDirect = (listOfNotNull(report) + waiting.filterIsInstance<Pending>()).mapNotNull { it.result }
             waiting.clear()
             toolCalls.clear()
             refusal.set(reason)
@@ -413,28 +447,43 @@ class LiveSession(
     }
 
     /** The player threw (no audio track, a write that failed): report the voice quiet, and live mode lost. */
-    private fun playerFailed(e: Exception) {
+    private suspend fun playerFailed(e: Exception) {
         log("live: the player failed (${e::class.simpleName})")
         said = null
+        releaseFocus()
         // No more frames are taken, and what was queued is skipped. Then, in the session's one order: the refusal, then
         // the voice's stop (this is the player's thread). When the connection had already dropped, its refusal is
         // still queued behind the failed audio: it is reported here, before the stop, and not again (T-343).
         stopTaking(LiveRefusal.Network)
         generation.incrementAndGet()
+        runCatching { player.stop() }
         refusal.get()?.let { reportRefusal(it) }
         if (speaking) {
             speaking = false
             listener.onSpeaking(null)
         }
-        runCatching { player.stop() }
     }
 
-    /** Tell the engine live mode is lost, once. The player's thread only. */
-    private fun reportRefusal(reason: LiveRefusal) {
+    /** Tell the engine live mode is lost, once. The player's thread only. Direct asks for focus
+     *  once per reading, so keep an unread report back until another app or a phone call lets go. */
+    private suspend fun reportRefusal(reason: LiveRefusal) {
         if (refusalReported) return
         refusalReported = true
+        while (synchronized(lock) { leftForDirect.isNotEmpty() && !closed }) {
+            leftForDirect.forEach { it.awaitingAudio = true }
+            delay(focusWaitMs)
+            phoneHeld.first { !it }
+            val free = try { listener.requestFocus({}, {}) } catch (_: RuntimeException) { null }
+            if (free != null) {
+                runCatching { free.close() }
+                break
+            }
+            waitLongerForFocus()
+        }
         listener.onRefused(reason)
     }
+
+    private fun waitLongerForFocus() { focusWaitMs = (focusWaitMs * 2).coerceIn(250, 4_000) }
 
     private fun startSpeaking(id: Long) {
         if (speaking) return
@@ -442,9 +491,40 @@ class LiveSession(
         listener.onSpeaking { stop(expectedPlayback = id) }
     }
 
+    // One grant across all frames and tool continuations. No Android request under the session lock.
+    private fun requestFocus(id: Long): Boolean {
+        var denied = false
+        fun interrupt() {
+            synchronized(lock) {
+                if (playing != id || denied) return
+                unread = report
+                currentRoute?.interruptPlayback()
+                stop(expectedPlayback = id)
+            }
+        }
+        fun duck(quiet: Boolean) {
+            synchronized(lock) {
+                if (playing != id || denied) return
+                // A question obscured by navigation cannot authorize a later yes.
+                if (quiet && currentRoute?.question != null) interrupt() else player.duck(quiet)
+            }
+        }
+        focus = try { listener.requestFocus(::duck, ::interrupt) } catch (_: RuntimeException) { null }
+        if (focus == null) synchronized(lock) { denied = true }
+        return focus != null
+    }
+
+    private fun releaseFocus() {
+        val held = focus ?: return
+        focus = null
+        runCatching { held.close() }
+        player.duck(false)
+    }
+
     private suspend fun play(op: Op) {
         // A refusal is always reported: the engine must hear it even after a stop or a failure.
-        if (op is Op.Refused) return reportRefusal(op.reason)
+        // After a cut report the Stopped behind it reports both, quiet first.
+        if (op is Op.Refused) return if (synchronized(lock) { unread != null }) Unit else reportRefusal(op.reason)
         if (op.generation != generation.get()) return
         when (op) {
             is Op.Reading -> {
@@ -464,7 +544,10 @@ class LiveSession(
             is Op.Play -> {
                 // Either Talk holds this frame, or Talk can stop this exact write. Never
                 // hold the session lock while the output device is blocking.
+                fun current() = op.generation == generation.get() && op.result?.withdrawn != true
+                var denials = 0
                 while (true) {
+                    if (!speaking) delay(focusWaitMs)
                     val ready = synchronized(lock) {
                         if (op.generation != generation.get()) return
                         if (phoneHeld.value || (!playbackAllowed.value && playing != op.playback)) false else {
@@ -472,13 +555,30 @@ class LiveSession(
                             true
                         }
                     }
-                    if (ready) break
-                    phoneHeld.first { !it }
-                    playbackAllowed.first { allowed -> allowed || synchronized(lock) { playing == op.playback } }
+                    if (!ready) {
+                        phoneHeld.first { !it }
+                        playbackAllowed.first { allowed -> allowed || synchronized(lock) { playing == op.playback } }
+                        focusWaitMs = 0
+                        continue
+                    }
+                    if (speaking || !current() || requestFocus(op.playback)) break
+                    synchronized(lock) {
+                        if (playing != op.playback) return
+                        // A report asks until it can be read. A phone call gives focus back a moment
+                        // after the hold ends, so a reply gets a few requests too, over almost 4 s.
+                        if (op.result == null && ++denials == REPLY_FOCUS_REQUESTS) {
+                            currentRoute?.interruptPlayback()
+                            stop(expectedPlayback = op.playback)
+                            return
+                        }
+                        // First write only. Leave the reading in its original slot, behind
+                        // Talk or a phone hold. A focus denial never requests bot work.
+                        playing = null
+                    }
+                    op.result?.awaitingAudio = true
+                    waitLongerForFocus()
                 }
-                // Ownership can change during synthesis or while the phone holds an
-                // admitted frame. Stop this playback only, preserving the next reply.
-                fun current() = op.generation == generation.get() && op.result?.withdrawn != true
+                op.result?.awaitingAudio = false
                 // A report can already be audible while the first write blocks. Give it
                 // the feedback and stop target now. Only a successful drain earns its words.
                 val first = op.result?.takeUnless { speaking }
@@ -515,9 +615,18 @@ class LiveSession(
                 // The hold can start while the last frame is draining.
                 if (phoneHeld.value) phoneHeld.first { !it }
                 synchronized(lock) {
-                    if (op.generation != generation.get()) return
+                    if (unread != null) {
+                        // The drain returned, so all of it was heard before the cut. Outdate the
+                        // cut's Stopped, or it would read the report again.
+                        unread = null
+                        stoppingPlayer = false
+                        generation.incrementAndGet()
+                    } else if (op.generation != generation.get()) return
                     playing = null
+                    report = null
                 }
+                focusWaitMs = 0
+                releaseFocus()
                 val local = op.local
                 if (local?.question != null) listener.onQuestionPlayed(local.question)
                 else if (local?.result?.verifiedResult == true) listener.onResultPlayed(local.result, clock(), local.turnId)
@@ -535,14 +644,23 @@ class LiveSession(
             }
             is Op.Stopped -> {
                 // Cut short: its words, if any came, are not what was heard.
+                releaseFocus()
                 said = null
+                val cut = synchronized(lock) { unread.also { unread = null; report = null } }
+                // A deleted report is over. The engine still has to let go of its turn.
+                val again = cut?.result?.defer() == true
+                if (again) {
+                    synchronized(lock) { if (!finished) waiting.addFirst(checkNotNull(cut)) }
+                    waitLongerForFocus()
+                } else focusWaitMs = 0
                 if (speaking) {
                     speaking = false
-                    listener.onSpeaking(null)
-                } else if (op.interrupted) listener.onInterruptedBeforeStart()
+                    if (again) listener.onReportUnread() else listener.onSpeaking(null)
+                } else if ((op.interrupted || cut != null) && !again) listener.onInterruptedBeforeStart()
                 synchronized(lock) {
                     if (op.generation == generation.get()) stoppingPlayer = false
                 }
+                refusal.get()?.let { reportRefusal(it) }
                 next()
             }
             is Op.Refused -> Unit
@@ -667,6 +785,7 @@ class LiveSession(
     }
 
     companion object {
+        private const val REPLY_FOCUS_REQUESTS = 5
         private val defaultClient: OkHttpClient by lazy {
             OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).pingInterval(15, TimeUnit.SECONDS).build()
         }

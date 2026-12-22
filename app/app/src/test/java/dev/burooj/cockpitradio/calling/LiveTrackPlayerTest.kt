@@ -87,6 +87,22 @@ class LiveTrackPlayerTest {
         assertEquals(2, track.writes)
     }
 
+    @Test fun aStopAfterTheLastFrameStillFinishesTheDrain() = stopDuringDrain(played = 2)
+    @Test fun aStopBeforeTheLastFrameFailsTheDrain() = stopDuringDrain(played = 1)
+
+    private fun stopDuringDrain(played: Int) {
+        val track = FailingTrack(result = 4)
+        val player = LiveTrackPlayer(newTrack = { track })
+        player.write(ByteArray(4))
+        track.pollTime = Duration.ZERO
+        track.duringPoll = {
+            track.duringPoll = null
+            track.played = played
+            player.stop()
+        }
+        if (played == 2) player.drain() else assertThrows(IllegalStateException::class.java) { player.drain() }
+    }
+
     @Test fun phoneHoldAfterFrameAdmissionWaitsForResume() = holdBeforeWrite(stop = false)
     @Test fun stopDuringPhoneHoldDiscardsTheAdmittedFrame() = holdBeforeWrite(stop = true)
 
@@ -172,6 +188,8 @@ class LiveTrackPlayerTest {
         var stateForPlayback: Int? = null
         var duringWrite: (() -> Unit)? = null
         var failPause = false
+        var pollTime: Duration = Duration.ofSeconds(1)
+        var duringPoll: (() -> Unit)? = null
         override fun pause() {
             check(!failPause)
             super.pause()
@@ -179,8 +197,8 @@ class LiveTrackPlayerTest {
         override fun getPlayState(): Int = stateForPlayback ?: super.getPlayState()
         override fun getPlaybackHeadPosition(): Int {
             // Advance the simulated clock beyond the four-frame deadline without a real wait.
-            ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
-            return played
+            ShadowSystemClock.advanceBy(pollTime)
+            return played.also { duringPoll?.invoke() }
         }
         override fun write(audioData: ByteArray, offsetInBytes: Int, sizeInBytes: Int): Int {
             writes++

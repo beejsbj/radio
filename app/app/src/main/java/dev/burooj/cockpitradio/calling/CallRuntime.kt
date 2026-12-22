@@ -1,6 +1,8 @@
 package dev.burooj.cockpitradio.calling
 
 import android.content.Context
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.os.SystemClock
 import android.util.Log
@@ -391,11 +393,38 @@ class CallRuntime(
 
     /** What the live session tells the engine, stamped as it happens. */
     private val liveEvents = object : LiveSession.Listener {
+        override fun requestFocus(duck: (Boolean) -> Unit, interrupt: () -> Unit): AutoCloseable? {
+            val audio = context.getSystemService(AudioManager::class.java) ?: return null
+            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(CallAudio.PLAYBACK)
+                .setWillPauseWhenDucked(true) // Ask for the callback, including for a local confirmation.
+                .setOnAudioFocusChangeListener { change ->
+                    when (change) {
+                        AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> interrupt()
+                        AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> duck(true)
+                        AudioManager.AUDIOFOCUS_GAIN -> duck(false)
+                    }
+                }.build()
+            if (audio.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return null
+            voice.cues.liveHasFocus = true
+            return AutoCloseable {
+                voice.cues.liveHasFocus = false
+                audio.abandonAudioFocusRequest(request)
+            }
+        }
+
         override fun onSpeaking(stop: (() -> Unit)?) {
             val at = now()
             post {
                 stopLivePlayback = stop
                 CallEvent.LiveVoice(at, LiveVoiceEvent.Speaking(stop != null))
+            }
+        }
+        override fun onReportUnread() {
+            val at = now()
+            post {
+                stopLivePlayback = null
+                CallEvent.LiveVoice(at, LiveVoiceEvent.Speaking(started = false, unread = true))
             }
         }
         override fun onInterruptedBeforeStart() = liveEvent(LiveVoiceEvent.InterruptedBeforeStart)
@@ -668,12 +697,13 @@ class CallRuntime(
     /** A phone call took this call's audio: the idle end stops counting until [resumeAfterHold]. */
     fun holdBegan() {
         capture.hold()
+        // A cut can report quiet immediately. Queue the hold first so it cannot release a card.
+        // begin() supplies the initial hold after CallStarted if it came before startup.
+        post { if (begun) CallEvent.PhoneHold(now(), held = true) else null }
         live?.phoneHold(true) // stop buffered audio without waiting for the serial queue
         voice.cues.hold()
         voice.stopPlayback()
         _state.update { it.copy(held = true) }
-        // begin() supplies the initial hold after CallStarted if it came before startup.
-        post { if (begun) CallEvent.PhoneHold(now(), held = true) else null }
         // Retire an active microphone before the queued return, even if its blocking read
         // hasn't failed yet. A late error belongs only to that recorder.
         post { if (begun && voiceReady) interruption(settings.handsFree, engine.status, now()) else null }
