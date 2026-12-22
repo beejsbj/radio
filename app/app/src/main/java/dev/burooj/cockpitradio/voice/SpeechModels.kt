@@ -6,9 +6,11 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import audio.soniqo.speech.ModelManager
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -21,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.firstOrNull
 import java.io.File
 
 /** How the phone is online now, as it matters for a big download. */
@@ -91,6 +94,14 @@ class SpeechModelStore(scope: CoroutineScope, private val platform: ModelPlatfor
         return if (bytes > 0) Consent(bytes, mobile = network == ModelNetwork.Mobile) else null
     }
 
+    /** Wait for the active network to become unmetered. A queued callback can describe an earlier network. */
+    internal suspend fun awaitUnmetered(context: Context) {
+        if (platform.network(context) == ModelNetwork.Unmetered) return
+        platform.networkChanges(context).firstOrNull {
+            it == ModelNetwork.Unmetered && platform.network(context) == ModelNetwork.Unmetered
+        } ?: awaitCancellation()
+    }
+
     /** Burooj agreed to [engine]'s download on a metered network: until it ends, joining it needs no second ask. */
     @Synchronized
     fun consentGiven(engine: VoiceEngine) {
@@ -121,19 +132,26 @@ class SpeechModelStore(scope: CoroutineScope, private val platform: ModelPlatfor
      * the next fetch resumes by Range from what was kept. An agreed download carries on.
      */
     private suspend fun fetchWatchingNetwork(context: Context, engine: VoiceEngine, onPercent: (Int) -> Unit): String = coroutineScope {
-        val watching = launch {
+        val watching = launch(start = CoroutineStart.UNDISPATCHED) {
             platform.networkChanges(context).collect { network ->
-                if (network == ModelNetwork.Unmetered) return@collect
-                if (synchronized(this@SpeechModelStore) { engine in consented }) return@collect
-                val bytes = platform.bytesToFetch(context, engine)
-                if (bytes > 0) throw DownloadNeedsConsent(Consent(bytes, mobile = network == ModelNetwork.Mobile))
+                checkDownloadNetwork(context, engine, network)
             }
         }
         try {
+            // The active network can change while the start or resume is being dispatched.
+            checkDownloadNetwork(context, engine, platform.network(context))
+            ensureActive()
             platform.ensure(context, engine, onPercent)
         } finally {
             watching.cancel()
         }
+    }
+
+    private fun checkDownloadNetwork(context: Context, engine: VoiceEngine, network: ModelNetwork) {
+        if (network == ModelNetwork.Unmetered) return
+        if (synchronized(this) { engine in consented }) return
+        val bytes = platform.bytesToFetch(context, engine)
+        if (bytes > 0) throw DownloadNeedsConsent(Consent(bytes, mobile = network == ModelNetwork.Mobile))
     }
 }
 
@@ -144,8 +162,8 @@ internal class DeviceModelPlatform : ModelPlatform {
 
     override fun network(context: Context): ModelNetwork {
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
-        if (!connectivity.isActiveNetworkMetered) return ModelNetwork.Unmetered
-        return classify(connectivity.getNetworkCapabilities(connectivity.activeNetwork))
+        val active = connectivity.activeNetwork ?: return ModelNetwork.OtherMetered
+        return classify(connectivity.getNetworkCapabilities(active))
     }
 
     override fun networkChanges(context: Context): Flow<ModelNetwork> = callbackFlow {
@@ -153,9 +171,7 @@ internal class DeviceModelPlatform : ModelPlatform {
         val callback = object : ConnectivityManager.NetworkCallback() {
             // The default network's capabilities, as the system reports them: the first call is how it is now.
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                trySend(
-                    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) ModelNetwork.Unmetered else classify(caps),
-                )
+                trySend(classify(caps))
             }
         }
         connectivity.registerDefaultNetworkCallback(callback)
@@ -170,8 +186,11 @@ internal class DeviceModelPlatform : ModelPlatform {
     internal fun stopCheckApplies(p: ModelManager.Progress): Boolean =
         p.fileTotalBytes <= 0 || p.bytesDownloaded < p.fileTotalBytes
 
-    private fun classify(caps: NetworkCapabilities?): ModelNetwork =
-        if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true) ModelNetwork.Mobile else ModelNetwork.OtherMetered
+    private fun classify(caps: NetworkCapabilities?): ModelNetwork = when {
+        caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true -> ModelNetwork.Unmetered
+        caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> ModelNetwork.Mobile
+        else -> ModelNetwork.OtherMetered
+    }
 
     // Stopping the download means stopping its job: the blocking read loop only looks at progress
     // reports (about every megabyte), so each one checks the job, and a cancelled one throws out of

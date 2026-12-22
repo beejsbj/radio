@@ -33,6 +33,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -112,12 +114,22 @@ class VoiceFront(
     /** What plays silence before a reply's first audio ([OutputPrimer]); tests pass a stand-in. */
     private val openPrimer: () -> AutoCloseable = { OutputPrimer(playback) },
 ) : CallVoice {
+    enum class DownloadDecision { Approved, Declined, Unmetered }
+
     interface Listener {
         fun onModelsProgress(percent: Int)
         /** The models must be fetched on a metered network: [bytes] is roughly how much. True to go ahead. */
         suspend fun onDownloadNeedsConsent(bytes: Long, mobile: Boolean): Boolean
         /** A download under way stopped because the network turned metered (T-258): [bytes] is roughly what is left. True to resume it. */
         suspend fun onDownloadPaused(bytes: Long, mobile: Boolean): Boolean = onDownloadNeedsConsent(bytes, mobile)
+        /** Calls can wait for an unmetered network alongside the prompt. Only a tap grants metered consent. */
+        suspend fun awaitDownloadDecision(
+            consent: SpeechModelStore.Consent, paused: Boolean, awaitUnmetered: suspend () -> Unit,
+        ): DownloadDecision {
+            val approved = if (paused) onDownloadPaused(consent.bytes, consent.mobile)
+            else onDownloadNeedsConsent(consent.bytes, consent.mobile)
+            return if (approved) DownloadDecision.Approved else DownloadDecision.Declined
+        }
         fun onReady()
         fun onSegment(startedAt: Long, endedAt: Long, transcript: String)
 
@@ -255,19 +267,18 @@ class VoiceFront(
             var consent = withContext(Dispatchers.IO) { models.consentNeeded(context, engine) }
             var paused = false
             while (true) {
-                if (consent != null) {
-                    val yes = if (paused) listener.onDownloadPaused(consent.bytes, consent.mobile)
-                    else listener.onDownloadNeedsConsent(consent.bytes, consent.mobile)
-                    if (!yes) return
-                    models.consentGiven(engine)
+                val decision = consent?.let { ask ->
+                    listener.awaitDownloadDecision(ask, paused) { models.awaitUnmetered(context) }
                 }
+                currentCoroutineContext().ensureActive()
+                if (closing || decision == DownloadDecision.Declined) return
+                if (decision == DownloadDecision.Approved) models.consentGiven(engine)
                 val download = models.fetch(context, engine)
                 val progress = scope.launch { models.percent(engine).collect { listener.onModelsProgress(it) } }
                 val dir = try {
                     download.await()
                 } catch (stopped: DownloadNeedsConsent) {
-                    // The phone left Wi-Fi mid-download (T-258): what was fetched is kept, and a yes
-                    // resumes it by Range.
+                    // The network turned metered (T-258). Keep any partial file for the next Range request.
                     consent = stopped.consent
                     paused = true
                     null
@@ -275,7 +286,7 @@ class VoiceFront(
                     progress.cancel()
                 }
                 if (dir != null) {
-                    load(dir)
+                    withContext(Dispatchers.Default) { load(dir) }
                     return
                 }
             }

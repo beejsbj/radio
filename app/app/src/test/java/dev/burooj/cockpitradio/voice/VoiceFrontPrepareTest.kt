@@ -65,6 +65,7 @@ class VoiceFrontPrepareTest {
             override fun onProblem(message: String) { heard += "problem:$message" }
             override fun onModelsFailed(message: String) { heard += "failed:$message" }
         },
+        engine = VoiceEngine.Supertonic, // The fake download needs no separate Kokoro voice files.
         buildPipeline = { buildWith() },
         models = store,
     )

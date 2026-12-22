@@ -50,6 +50,7 @@ import dev.burooj.cockpitradio.voice.CapturePermit
 import dev.burooj.cockpitradio.voice.OwnVoiceProfile
 import dev.burooj.cockpitradio.voice.SpeechTuning
 import dev.burooj.cockpitradio.voice.SpokenTiming
+import dev.burooj.cockpitradio.voice.SpeechModelStore
 import dev.burooj.cockpitradio.voice.TurnModel
 import dev.burooj.cockpitradio.voice.VoiceEngine
 import dev.burooj.cockpitradio.voice.VoiceFront
@@ -60,6 +61,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,6 +73,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
@@ -114,9 +118,10 @@ data class CallUiState(
 sealed interface CallPhase {
     /** Getting the speech models ready; [percent] of the download. It carries on if the call ends. */
     data class Preparing(val percent: Int) : CallPhase
-    /** The models must download on a metered network: about [megabytes] MB. Waits for a tap. */
-    /** Waiting for a yes to download; [paused] when a download already under way stopped because the network turned metered. */
-    data class NeedsDownloadConsent(val megabytes: Long, val mobile: Boolean, val paused: Boolean = false) : CallPhase
+    /** Waiting for approval or an unmetered network. [paused] means the network changed during a download. */
+    data class NeedsDownloadConsent(
+        val megabytes: Long, val mobile: Boolean, val paused: Boolean = false, internal val promptId: Long = 0,
+    ) : CallPhase
     /** The speech models couldn't be fetched or loaded (the problem says why): this call has no voice. */
     data object VoiceFailed : CallPhase
     /** The voice is ready but the bot's stream hasn't opened yet. */
@@ -242,7 +247,8 @@ class CallRuntime(
     private var voiceReady = false
     private var streamOpen = false
     private var preparing: CallPhase = CallPhase.Preparing(0)
-    private var downloadConsent: CompletableDeferred<Boolean>? = null
+    private var downloadConsent: CompletableDeferred<Unit>? = null
+    private var downloadPromptId = 0L
     // Hands-free: the engine opened the gate before the voice was ready; open it once it is.
     private var gateWanted = false
     // Only this turn owns the header. Every Direct request keeps its own transcript notice.
@@ -278,12 +284,16 @@ class CallRuntime(
     private val checksVoice = ownVoice != null && settings.handsFree
 
     private val voiceListener = object : VoiceFront.Listener {
-        // (A progress report that arrives after the models failed doesn't bring the "getting ready" back.)
-        override fun onModelsProgress(percent: Int) = serially { if (preparing != CallPhase.VoiceFailed) preparing = CallPhase.Preparing(percent) }
+        // A late progress report cannot replace a consent prompt or a load failure.
+        override fun onModelsProgress(percent: Int) = serially {
+            if (preparing is CallPhase.Preparing) preparing = CallPhase.Preparing(percent)
+        }
 
-        override suspend fun onDownloadNeedsConsent(bytes: Long, mobile: Boolean): Boolean = askDownload(bytes, mobile, paused = false)
+        override suspend fun onDownloadNeedsConsent(bytes: Long, mobile: Boolean): Boolean = false
 
-        override suspend fun onDownloadPaused(bytes: Long, mobile: Boolean): Boolean = askDownload(bytes, mobile, paused = true)
+        override suspend fun awaitDownloadDecision(
+            consent: SpeechModelStore.Consent, paused: Boolean, awaitUnmetered: suspend () -> Unit,
+        ): VoiceFront.DownloadDecision = askDownload(consent, paused, awaitUnmetered)
 
         override fun onReady() = serially {
             voiceReady = true
@@ -343,7 +353,8 @@ class CallRuntime(
         ownVoice = ownVoice.takeIf { checksVoice }, watchPhoneCalls = !hasCallAudio)
 
     fun start() {
-        scope.launch { voice.prepare() }
+        // Preparation dispatches model IO separately. Queue consent and the next download start with End.
+        scope.launch(serial) { voice.prepare() }
         // The money guard: Direct, the default, and a dry run never ask for a live credential ([LiveStart.asks]).
         if (!LiveStart.asks(modeChoice, dryRun)) begin(CallMode.Direct, null) else scope.launch { beginLive() }
     }
@@ -550,8 +561,12 @@ class CallRuntime(
      */
     fun speakForProbe(utteranceId: String, text: String) = serially { perform(CallAction.Speak(utteranceId, text, bot.voice)) }
 
-    /** Burooj agreed to download the models on a metered network. */
-    fun allowDownload() = serially { downloadConsent?.complete(true) }
+    /** Burooj agreed to this prompt's download on a metered network. */
+    fun allowDownload(prompt: CallPhase.NeedsDownloadConsent) = serially {
+        if (preparing === prompt && !ended && !endWanted) {
+            downloadConsent?.complete(Unit)
+        }
+    }
 
     /** End the call. Before it has begun (live mode waits for its credential), once it begins. */
     fun end() = post {
@@ -664,14 +679,30 @@ class CallRuntime(
         post { if (begun && voiceReady) interruption(settings.handsFree, engine.status, now()) else null }
     }
 
-    /** Waits for Burooj's answer to "download about this much?" ([paused]: one already under way stopped, T-258). */
-    private suspend fun askDownload(bytes: Long, mobile: Boolean, paused: Boolean): Boolean {
-        val answer = CompletableDeferred<Boolean>()
-        serially {
-            downloadConsent = answer
-            preparing = CallPhase.NeedsDownloadConsent((bytes + 999_999) / 1_000_000, mobile, paused)
+    /** Waits for a tap or an unmetered network (T-258). End cancels both with the call. */
+    private suspend fun askDownload(
+        consent: SpeechModelStore.Consent, paused: Boolean, awaitUnmetered: suspend () -> Unit,
+    ): VoiceFront.DownloadDecision = withContext(serial) {
+        if (ended || endWanted) return@withContext VoiceFront.DownloadDecision.Declined
+        val answer = CompletableDeferred<Unit>()
+        downloadConsent = answer
+        preparing = CallPhase.NeedsDownloadConsent(
+            (consent.bytes + 999_999) / 1_000_000, consent.mobile, paused, ++downloadPromptId,
+        )
+        refresh()
+        val unmetered = async(Dispatchers.IO) { awaitUnmetered() }
+        try {
+            val decision = select {
+                answer.onAwait { VoiceFront.DownloadDecision.Approved }
+                unmetered.onAwait { VoiceFront.DownloadDecision.Unmetered }
+            }
+            if (endWanted) VoiceFront.DownloadDecision.Declined else decision
+        } finally {
+            unmetered.cancel()
+            downloadConsent = null
+            preparing = CallPhase.Preparing(0)
+            refresh()
         }
-        return answer.await().also { serially { preparing = CallPhase.Preparing(0) } }
     }
 
     /** Run [block] on the serial queue, then refresh the screen from the engine. */
