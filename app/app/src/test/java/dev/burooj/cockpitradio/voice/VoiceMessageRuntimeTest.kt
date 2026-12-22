@@ -284,4 +284,22 @@ class VoiceMessageRuntimeTest {
         assertEquals("the next visit loads afresh", 2, rig.made)
         assertTrue(rig.mic.open)
     }
+
+    // T-281 (PR #47 review, Haiku M2): the phone asks for memory while the screen is paused, and the screen is back in front
+    // before the queue reaches the trim. By then the models are in use again, so the trim must leave them.
+    @Test fun `a trim asked for while paused leaves the models once the screen is back before it is handled`() = runTest {
+        val rig = rig()
+        rig.runtime.opened(rose, spokenTrigger = true); runCurrent()
+        val first = rig.mic
+
+        rig.runtime.paused()
+        rig.runtime.trimmed()
+        rig.runtime.opened(rose, spokenTrigger = true)
+        runCurrent()
+
+        assertFalse("back in front before the trim was handled: the models stay", first.released)
+        assertEquals("one recogniser, made once", 1, rig.made)
+        assertEquals("the models were loaded once", 1, first.prepares)
+        assertTrue("listening again", first.open)
+    }
 }

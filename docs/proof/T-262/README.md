@@ -33,3 +33,15 @@ Which test fails varies from run to run, and a full run sometimes passes. `origi
 (`summary.txt`). The logs do not name the source; the one report I read listed `CallServiceTest`'s deliberate
 fatal-error test as the suppressed cause, which is a lead, not a proof. It is ticket T-270. The lane here runs the
 `calling` package on its own, and I left `CallServiceTest` alone: #37 and #42 are changing that area.
+
+## Speech carried over on a fast resume (T-281)
+
+On pause, Radio can drop the recogniser's unfinished turn once the old microphone stops feeding it. If the gate
+reopens before the drop runs, Radio keeps the turn so it preserves the new recording. A fragment captured before
+the pause can then join the next voice message.
+
+T-281 accepts the possible fragment so resuming can start the microphone while the previous one stops.
+Cleanup waits up to one second for the old microphone and skips the drop if that wait expires. If the drop
+already holds the pipeline lock when Radio resumes, reopening waits for the recogniser to finish the drop.
+
+The exact audio and text that speech-core's `cancelCurrentTurn()` discards still need a device check.
