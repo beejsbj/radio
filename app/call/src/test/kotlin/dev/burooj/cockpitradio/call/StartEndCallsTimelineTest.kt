@@ -570,9 +570,23 @@ class StartEndCallsTimelineTest {
         assertEquals(listOf("otto" to email, "rose" to dinner), call.backend.received.map { it.botId to it.text })
     }
 
+    @Test
+    fun `a goodbye to Otto at End keeps the follow-up from Rose`() {
+        val hello = "Otto, hello"
+        val dinner = "Rose, what is for dinner"
+        val call = endAfter(hello, dinner, "Otto, bye", "What time is it served", gated = true)
+
+        assertEquals(listOf("otto" to hello, "rose" to dinner), call.backend.received.map { it.botId to it.text })
+        assertEquals(CallAction.EndCall(EndReason.Burooj, unsentHandOffs = 1), call.endings().single().value)
+    }
+
     /** Send [first], then hold up to three [lines] behind the first one's verdict. End comes before that times out. */
-    private fun endAfter(first: String, vararg lines: String, before: CallTimeline.() -> Unit = {}) =
-        call(handsFree = true).apply {
+    private fun endAfter(first: String, vararg lines: String, gated: Boolean = false, before: CallTimeline.() -> Unit = {}) =
+        CallTimeline(CallEngine("call-1")).apply {
+            burooj.handsFree = true
+            burooj.checksVoice = gated
+            val settings = CallSettings(handsFree = true, admission = if (gated) Admission.Fast else CallSettings().admission)
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster = roster, ownVoice = gated) }
             judge = FallbackJudge(null)
             judgeLatencyFor = { q -> if ((q as? JudgeQuestion.Addressed)?.transcript == lines.first()) 10_000L else 100L }
             burooj.says(first, fromMs = 1_000, toMs = 2_000)

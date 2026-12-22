@@ -2839,13 +2839,13 @@ class CallEngine(
             }
             // The gate still decides whether it goes at all (T-216).
             if (gate?.admitsTurn(answer, at) == false) continue
+            val addressed = roster.firstOrNull { it.id == answer.botId } ?: current
+            if (answer.botId != null && addressed.id != recipient?.id) recipient = null
             // The call is ending anyway: a held farewell only keeps its place in the transcript.
             if (line.farewell) {
                 actions += append(TranscriptLine(at, Speaker.Burooj, line.text))
                 continue
             }
-            val addressed = roster.firstOrNull { it.id == answer.botId } ?: current
-            if (answer.botId != null && addressed.id != recipient?.id) recipient = null
             if (mode == CallMode.Live || beganInLive(line)) {
                 if (!line.quiet && AskOrChangeRules.decide(line.text, (roster + addressed).map { it.name },
                         addressed.name, liveReadTools) == AskVerdict.Ask) unsent++
