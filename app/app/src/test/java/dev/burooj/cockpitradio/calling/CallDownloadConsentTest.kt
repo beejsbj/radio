@@ -1,8 +1,11 @@
 package dev.burooj.cockpitradio.calling
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.FallbackJudge
+import dev.burooj.cockpitradio.voice.DeviceModelPlatform
 import dev.burooj.cockpitradio.voice.ModelNetwork
 import dev.burooj.cockpitradio.voice.ModelPlatform
 import dev.burooj.cockpitradio.voice.SpeechModelStore
@@ -13,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,7 +31,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
@@ -42,7 +48,7 @@ class CallDownloadConsentTest {
     private val started = Channel<Int>(Channel.UNLIMITED)
     private val stopped = Channel<Int>(Channel.UNLIMITED)
     private val finished = CompletableDeferred<Unit>()
-    private val platform = object : ModelPlatform {
+    private val fake = object : ModelPlatform {
         override fun bytesToFetch(context: Context, engine: VoiceEngine) = 20_000_000L
         override fun network(context: Context) = network.value
         override fun networkChanges(context: Context) = network
@@ -58,20 +64,23 @@ class CallDownloadConsentTest {
         }
     }
     private val engine = VoiceEngine.Supertonic
-    private val models = SpeechModelStore(scope, platform)
+    private var platform: ModelPlatform = fake
+    private val models by lazy { SpeechModelStore(scope, platform) }
     private val ended = CompletableDeferred<Unit>()
     private val ticks = Channel<Unit>()
-    private val runtime = CallRuntime(
-        call.app, call.backend, call.bot, onEnded = { ended.complete(Unit) },
-        settings = CallSettings(handsFree = false), voiceEngine = engine, dryRun = true,
-        judge = FallbackJudge(chain = null), waitForTick = { ticks.receive() },
-        voiceFront = { listener ->
-            VoiceFront(
-                call.app, scope, { 0L }, listener, engine = engine, models = models,
-                buildPipeline = { error("synthetic end of preparation") },
-            )
-        },
-    )
+    private val runtime by lazy {
+        CallRuntime(
+            call.app, call.backend, call.bot, onEnded = { ended.complete(Unit) },
+            settings = CallSettings(handsFree = false), voiceEngine = engine, dryRun = true,
+            judge = FallbackJudge(chain = null), waitForTick = { ticks.receive() },
+            voiceFront = { listener ->
+                VoiceFront(
+                    call.app, scope, { 0L }, listener, engine = engine, models = models,
+                    buildPipeline = { error("synthetic end of preparation") },
+                )
+            },
+        )
+    }
 
     @After fun close() = runBlocking {
         runtime.end()
@@ -161,6 +170,55 @@ class CallDownloadConsentTest {
         withTimeout(3_000) { network.subscriptionCount.first { it == 0 } }
         assertEquals(CallPhase.Ended, runtime.state.value.phase)
         assertEquals(0, attempts.get())
+    }
+
+    // Wi-Fi with a sign-in page is unmetered but nothing gets through it. These two run the phone's own network
+    // classes, so what Android reports is what the call sees.
+    @Test fun `unvalidated unmetered Wi-Fi keeps the prompt until Android validates it`() = runBlocking {
+        useDeviceNetwork()
+        report(NetworkCapabilities.TRANSPORT_CELLULAR, NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        val watchers = shadowOf(connectivity).networkCallbacks.size
+        runtime.start()
+        val prompt = awaitPrompt(paused = false)
+        withTimeout(3_000) { while (shadowOf(connectivity).networkCallbacks.size == watchers) delay(10) }
+
+        report(NetworkCapabilities.TRANSPORT_WIFI, NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        assertNull("a network Android hasn't validated starts nothing", withTimeoutOrNull(500) { started.receive() })
+        assertEquals(prompt, runtime.state.value.phase)
+
+        report(
+            NetworkCapabilities.TRANSPORT_WIFI,
+            NetworkCapabilities.NET_CAPABILITY_NOT_METERED, NetworkCapabilities.NET_CAPABILITY_VALIDATED,
+        )
+        awaitDownload(1)
+    }
+
+    @Test fun `an ordinary download on unmetered Wi-Fi does not wait for validation`() = runBlocking {
+        useDeviceNetwork()
+        report(NetworkCapabilities.TRANSPORT_WIFI, NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        runtime.start()
+        awaitDownload(1)
+    }
+
+    private val connectivity get() = call.app.getSystemService(ConnectivityManager::class.java)
+
+    /** The real network reports, with the synthetic download. Call before the call starts. */
+    private fun useDeviceNetwork() {
+        platform = object : ModelPlatform by DeviceModelPlatform() {
+            override fun bytesToFetch(context: Context, engine: VoiceEngine) = fake.bytesToFetch(context, engine)
+            override suspend fun ensure(context: Context, engine: VoiceEngine, onPercent: (Int) -> Unit) =
+                fake.ensure(context, engine, onPercent)
+        }
+    }
+
+    /** Android's active network now has [transport] and [capabilities], and whoever watches it is told. */
+    private fun report(transport: Int, vararg capabilities: Int) {
+        val caps = ShadowNetworkCapabilities.newInstance()
+        shadowOf(caps).addTransportType(transport)
+        capabilities.forEach { shadowOf(caps).addCapability(it) }
+        val active = connectivity.activeNetwork!!
+        shadowOf(connectivity).setNetworkCapabilities(active, caps)
+        shadowOf(connectivity).networkCallbacks.toList().forEach { it.onCapabilitiesChanged(active, caps) }
     }
 
     private suspend fun awaitDownload(attempt: Int) {
