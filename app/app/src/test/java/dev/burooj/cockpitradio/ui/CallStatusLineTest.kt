@@ -25,12 +25,17 @@ class CallStatusLineTest {
 
     @Test fun `a download that paused because Wi-Fi dropped says so, not just asks`() {
         val line = statusLine(CallPhase.NeedsDownloadConsent(100, mobile = true, paused = true), "Otto")
-        assertEquals("Wi-Fi dropped, so the download paused.\nAbout 100 MB left, on mobile data. Carry on?", line)
+        assertEquals(
+            "Wi-Fi dropped, so the download paused.\nAbout 100 MB left, on mobile data. Carry on?\n" +
+                "Or wait: it carries on by itself on unmetered Wi-Fi.",
+            line,
+        )
     }
 
-    @Test fun `a first ask on a metered network still reads as before`() {
-        assertEquals("Download about 330 MB on mobile data?", statusLine(CallPhase.NeedsDownloadConsent(330, mobile = true), "Otto"))
-        assertEquals("Download about 330 MB on this metered network?", statusLine(CallPhase.NeedsDownloadConsent(330, mobile = false), "Otto"))
+    @Test fun `a first ask on a metered network says it can also wait for Wi-Fi`() {
+        val wait = "\nOr wait: it starts by itself on unmetered Wi-Fi."
+        assertEquals("Download about 330 MB on mobile data?$wait", statusLine(CallPhase.NeedsDownloadConsent(330, mobile = true), "Otto"))
+        assertEquals("Download about 330 MB on this metered network?$wait", statusLine(CallPhase.NeedsDownloadConsent(330, mobile = false), "Otto"))
     }
 
     @Test fun `a pause on a metered wifi names the network`() {

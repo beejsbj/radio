@@ -6,9 +6,14 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -53,12 +58,14 @@ class SpeechModelStoreTest {
     }
 
     @Test fun `a download started on Wi-Fi and joined from mobile data asks first`() = runBlocking<Unit> {
+        val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        platform.ensure = { _, _ -> release.await(); "dir" }
+        platform.ensure = { _, _ -> started.complete(Unit); release.await(); "dir" }
         platform.bytes = 330_000_000L
         platform.network = ModelNetwork.Unmetered
         assertNull("nothing to ask on Wi-Fi", store.consentNeeded(app, engine))
         val download = store.fetch(app, engine)
+        withTimeout(2_000) { started.await() }
         assertTrue(store.downloading(engine))
 
         platform.network = ModelNetwork.Mobile
@@ -161,6 +168,41 @@ class SpeechModelStoreTest {
         assertTrue(store.downloading(engine))
         release.complete(Unit)
         assertEquals("dir", download.await())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `a queued unmetered event cannot resume on a currently metered network`() = runTest {
+        platform.network = ModelNetwork.OtherMetered
+        val waiting = async { store.awaitUnmetered(app) }
+        runCurrent()
+
+        platform.changes.emit(ModelNetwork.Unmetered)
+        runCurrent()
+        assertFalse(waiting.isCompleted)
+
+        platform.network = ModelNetwork.Unmetered
+        platform.changes.emit(ModelNetwork.Unmetered)
+        runCurrent()
+        assertTrue(waiting.isCompleted)
+        waiting.await()
+    }
+
+    @Test fun `a network that turns metered before the scheduled fetch reads no bytes`() = runTest {
+        val downloadScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val scheduledStore = SpeechModelStore(downloadScope, platform)
+        var fetched = false
+        platform.ensure = { _, _ -> fetched = true; "dir" }
+        try {
+            platform.network = ModelNetwork.Unmetered
+            val download = scheduledStore.fetch(app, engine)
+            platform.network = ModelNetwork.OtherMetered
+
+            val failure = runCatching { download.await() }.exceptionOrNull()
+            assertTrue("the store asks again: $failure", failure is DownloadNeedsConsent)
+            assertFalse("the platform did not start the transfer", fetched)
+        } finally {
+            downloadScope.cancel()
+        }
     }
 
     private data class StoreConsent(val bytes: Long, val mobile: Boolean)

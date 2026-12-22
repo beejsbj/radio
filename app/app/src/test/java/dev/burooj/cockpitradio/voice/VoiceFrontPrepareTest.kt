@@ -49,13 +49,12 @@ class VoiceFrontPrepareTest {
         app, scope, System::currentTimeMillis,
         object : VoiceFront.Listener {
             override fun onModelsProgress(percent: Int) {}
-            override suspend fun onDownloadNeedsConsent(bytes: Long, mobile: Boolean): Boolean {
-                heard += "consent:$bytes:$mobile"
-                return consent
-            }
-            override suspend fun onDownloadPaused(bytes: Long, mobile: Boolean): Boolean {
-                heard += "paused:$bytes:$mobile"
-                return consent
+            override suspend fun onDownloadNeedsConsent(bytes: Long, mobile: Boolean) = consent
+            override suspend fun awaitDownloadDecision(
+                consent: SpeechModelStore.Consent, paused: Boolean, awaitUnmetered: suspend () -> Unit,
+            ): VoiceFront.DownloadDecision {
+                heard += "${if (paused) "paused" else "consent"}:${consent.bytes}:${consent.mobile}"
+                return super.awaitDownloadDecision(consent, paused, awaitUnmetered)
             }
             override fun onReady() { heard += "ready" }
             override fun onSegment(startedAt: Long, endedAt: Long, transcript: String) {}
@@ -65,6 +64,7 @@ class VoiceFrontPrepareTest {
             override fun onProblem(message: String) { heard += "problem:$message" }
             override fun onModelsFailed(message: String) { heard += "failed:$message" }
         },
+        engine = VoiceEngine.Supertonic, // The fake download needs no separate Kokoro voice files.
         buildPipeline = { buildWith() },
         models = store,
     )
