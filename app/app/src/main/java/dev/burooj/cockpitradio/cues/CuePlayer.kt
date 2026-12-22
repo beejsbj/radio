@@ -64,6 +64,9 @@ class CuePlayer(
     /** A test can let Talk stop an already built track just before playback. */
     @Volatile internal var beforePlayback: (() -> Unit)? = null
 
+    /** The live voice holds this app's focus for its reply. As with [busyElsewhere], a cue must not take it. */
+    @Volatile internal var liveHasFocus = false
+
     /** Nothing plays while held: another app has the audio (a phone call, an interruption). See [hold]. */
     @Volatile private var held = false
 
@@ -206,7 +209,7 @@ class CuePlayer(
         var sounding = false
         // Everything taken from here on is given back in the finally, whatever fails or stops us.
         try {
-            focus = if (busyElsewhere()) null else requestFocus()
+            focus = if (busyElsewhere() || liveHasFocus) null else requestFocus()
             val focusNs = System.nanoTime()
             if (generation != mine) return
             t = (trackFactory ?: ::newTrack)(clip)

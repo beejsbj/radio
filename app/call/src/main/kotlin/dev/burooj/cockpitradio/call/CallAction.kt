@@ -36,6 +36,8 @@ class LiveTurnRoute internal constructor() {
 
     private val owner = AtomicReference<CallMode?>()
     fun beginRead() = owner.compareAndSet(null, CallMode.Live) || owner.get() == CallMode.Live
+    /** A focus interruption is a local stop, even if a disconnect reaches the engine before quiet. */
+    fun interruptPlayback() { owner.compareAndSet(null, CallMode.Live) }
     internal fun beginTransfer() = owner.compareAndSet(null, CallMode.Direct)
 }
 
@@ -45,7 +47,13 @@ class PendingLiveResult internal constructor(val reading: String, val verifiedRe
     private enum class State { Queued, Rendering, Withdrawn }
     private val state = AtomicReference(State.Queued)
     internal fun withdraw() = state.getAndSet(State.Withdrawn) == State.Queued
-    fun beginReading() = state.compareAndSet(State.Queued, State.Rendering)
+    fun beginReading() = state.compareAndSet(State.Queued, State.Rendering).also { if (it) awaitingAudio = false }
+
+    /** Lost audio focus cut the reading. False if it was withdrawn and must not be read again. */
+    fun defer() = state.compareAndSet(State.Rendering, State.Queued).also { if (it) awaitingAudio = true }
+
+    /** Another app or a phone call has the audio. That time is not the reading's delay. */
+    @Volatile var awaitingAudio = false
     internal val claimed get() = state.get() != State.Queued
     val withdrawn get() = state.get() == State.Withdrawn
 

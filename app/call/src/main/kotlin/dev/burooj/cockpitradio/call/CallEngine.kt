@@ -824,8 +824,8 @@ class CallEngine(
      *  while a reply is awaited or plays, when [status] says something else. */
     val micOpen: Boolean get() = active && gateOpen
 
-    /** Hold the first frame through recognition, even if synthesis began before the caller spoke. */
-    val livePlaybackAllowed: Boolean get() = active && mode == CallMode.Live && !talking() &&
+    /** A card can start before a delayed interruption admits a Live question. Wait for its speaker. */
+    val livePlaybackAllowed: Boolean get() = active && mode == CallMode.Live && playing == null && !talking() &&
         !(settings.handsFree && handsFree.inProgress)
 
     val status: CallStatus
@@ -963,8 +963,10 @@ class CallEngine(
     }
 
     private fun rules(event: CallEvent): List<CallAction> {
-        // The event ending a hands-free stretch can also tick the reply timer.
-        if (mode == CallMode.Live && settings.handsFree && handsFree.inProgress) liveQuietSince = event.at
+        // The first-frame clock resumes when the local player or the caller releases the floor.
+        // Include the event that releases it, even if that event also checks the timeout.
+        if (mode == CallMode.Live && (playing != null || (settings.handsFree && handsFree.inProgress)))
+            liveQuietSince = event.at
         val actions = when (event) {
             is CallEvent.CallStarted -> start(event)
             is CallEvent.TalkPressed -> talkPressed(event)
@@ -1089,7 +1091,7 @@ class CallEngine(
      * Once the call is quiet (nothing playing, Burooj not mid-turn), the cards say their next line (T-218): a card is
      * never read over his turn or over another line, the live voice's included, and a confirmation never cuts the next
      * card's reading. A live reply owed but not yet begun counts as speaking: its audio would start over the card
-     * (T-339). The first-audio deadlines in [liveTimedOut] bound that wait.
+     * (T-339). The first-audio deadlines in [liveTimedOut] bound that wait, except while another app has the audio.
      */
     private fun whenQuiet(at: Long): List<CallAction> {
         if (!active || ended || heldSince != null || speaking || liveTurns.any { !it.heard }) return emptyList()
@@ -1309,6 +1311,8 @@ class CallEngine(
                 liveQuietSince = at
                 // The transcript may arrive during playback. Only the audible end arms consent.
                 question?.takeIf { it.asked && it.finishedAt == null }?.finishedAt = at
+                // The report keeps its slot. Once focus returns it is read from its start, here or in Direct.
+                if (live.unread) liveTurns.firstOrNull()?.heard = false
                 if (liveLost) return switchToDirectIfLost(at)
                 if (liveTurns.firstOrNull()?.heard == true) releaseInterruptedTurn() else emptyList()
             }
@@ -1337,7 +1341,7 @@ class CallEngine(
                 // One that didn't leaves the question unasked, so a yes to it is told as not passed (round 5).
                 if (turn?.relay != null) question?.asked = false
                 question?.takeIf { id == it.replyTo }?.let { q ->
-                    q.asked = turn != null && turn.heard && !q.line.retired &&
+                    q.asked = heldSince == null && turn != null && turn.heard && !q.line.retired &&
                         live.localQuestion === turn.route && turn.route.question == live.text
                 }
                 // A local report has no caller line. The bot's result is already recorded under its name.
@@ -1443,6 +1447,10 @@ class CallEngine(
     /** A local reading can spend longer producing the first audio buffer than a streamed reply. */
     private fun liveTimedOut(at: Long): List<CallAction> {
         if (!livePlaybackAllowed || heldSince != null) return emptyList()
+        if (liveTurns.any { it.relay?.pending?.awaitingAudio == true }) {
+            liveQuietSince = at
+            return emptyList()
+        }
         val waiting = liveTurns.firstOrNull() ?: return emptyList()
         // Counted from when the live voice was free to answer it: a turn queued behind a long reply isn't late.
         val since = maxOf(waiting.sentAt, liveQuietSince)
@@ -3557,6 +3565,8 @@ class CallEngine(
     private fun phoneHold(event: CallEvent.PhoneHold): List<CallAction> {
         val since = heldSince
         if (event.held) {
+            // A yes after another conversation cannot answer the offer heard before it.
+            question?.takeIf { it.asked }?.retire()
             if (since == null) heldSince = event.at
         } else if (since != null) {
             // The quiet starts again where the hold found it: the live quiet before the hold, or none if something

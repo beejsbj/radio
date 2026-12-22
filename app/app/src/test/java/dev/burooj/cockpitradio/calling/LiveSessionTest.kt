@@ -36,6 +36,7 @@ class LiveSessionTest {
     private val reads = CopyOnWriteArrayList<String>()
     private val listener = object : LiveSession.Listener {
         override fun onSpeaking(stop: (() -> Unit)?) { heard.put(if (stop != null) "speaking" else "quiet") }
+        override fun onReportUnread() = Unit
         override fun onInterruptedBeforeStart() = Unit
         override fun onSaid(text: String) { heard.put("said: $text") }
         override fun onRefused(reason: LiveRefusal) { heard.put("refused: ${reason.name.lowercase()}") }

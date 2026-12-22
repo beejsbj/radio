@@ -1,5 +1,8 @@
 package dev.burooj.cockpitradio.calling
 
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
 import android.os.Looper
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
@@ -34,6 +37,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowToast
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
 /** T-356. Stop the summary fetch while watching what actually crosses the scripted provider socket. */
@@ -150,6 +154,157 @@ class LiveSwitchTest {
     // on that frame can interrupt the synthetic reply we just requested.
     private fun throughSpokenReply() = throughReply().also {
         assertEquals("missing end of playback", Unit, finished.poll(5, TimeUnit.SECONDS))
+    }
+
+    // T-339. Hold the final sample until the focus callback has run. The socket and the
+    // local prompt both provide one PCM16 frame, using the real streaming player.
+    private class FocusTrack : AudioTrack(
+        CallAudio.PLAYBACK,
+        AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(LiveProtocol.SAMPLE_RATE)
+            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build(),
+        4096, MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE,
+    ) {
+        val volumes = LinkedBlockingQueue<Float>()
+        @Volatile var writes = 0
+        override fun setVolume(gain: Float): Int { volumes.add(gain); return SUCCESS }
+        override fun write(audioData: ByteArray, offsetInBytes: Int, sizeInBytes: Int): Int {
+            writes++
+            return sizeInBytes
+        }
+        override fun getPlaybackHeadPosition() = 1
+    }
+
+    private inner class Navigation {
+        val audio = shadowOf(call.app.getSystemService(AudioManager::class.java))
+        val track = FocusTrack()
+        val release = Semaphore(0)
+        private val draining = Semaphore(0)
+        val saved = LinkedBlockingQueue<List<String>>()
+
+        init {
+            val recording = object : Backend by gateway {
+                override suspend fun keepLiveExchange(exchangeId: String, lines: List<LiveLine>) {
+                    saved.add(lines.map { it.text })
+                }
+            }
+            val output = LiveTrackPlayer(newTrack = { track })
+            val pausing = object : LivePlayer by output {
+                override fun drain() {
+                    draining.release()
+                    check(release.tryAcquire(5, TimeUnit.SECONDS))
+                    output.drain()
+                }
+                override fun stop() { output.stop(); release.release() }
+            }
+            call.start(settings = CallSettings(handsFree = false, cues = false), gateway = recording, live = { credential, listener ->
+                LiveSession(credential, pausing, object : LiveSession.Listener by listener {
+                    override suspend fun renderLocalSpeech(text: String) = byteArrayOf(1, 2)
+                })
+            })
+        }
+
+        fun ask(text: String) {
+            call.runtime.talk()
+            call.waitFor("Talk pressed") { call.voice.isListening }
+            call.says(text)
+            call.runtime.talk()
+            call.waitFor("Talk released") { !call.voice.isListening }
+            call.voice.heard.onEndOfTurn()
+        }
+
+        fun focus() = run {
+            assertTrue("no audio to interrupt", draining.tryAcquire(5, TimeUnit.SECONDS))
+            // ShadowAudioManager records the listener alongside the platform request.
+            val captured = checkNotNull(audio.lastAudioFocusRequest) { "Live did not request focus" }
+            checkNotNull(captured.audioFocusRequest) to checkNotNull(captured.listener)
+        }
+
+        fun expect(vararg words: String) {
+            assertEquals(words.toList(), saved.poll(10, TimeUnit.SECONDS)) // A denied reply asks for almost four seconds.
+            assertTrue(posts.isEmpty() && call.backend.delivered.isEmpty())
+            assertEquals(CallMode.Live, call.runtime.state.value.mode)
+        }
+    }
+
+    @Test fun liveFocusDucksRestoresAndIgnoresTheLastReplysListener() = with(Navigation()) {
+        ask("Hello.")
+        val (first, old) = focus()
+        assertTrue("a cue would take Live's focus", call.voice.cues.liveHasFocus)
+        assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK, first.focusGain)
+        assertEquals(CallAudio.PLAYBACK, first.audioAttributes)
+        old.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        assertEquals(0.2f, track.volumes.remove())
+        old.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals(1f, track.volumes.remove())
+        release.release()
+        expect("Hello.", "Reply.")
+        assertTrue(first === audio.lastAbandonedAudioFocusRequest)
+        assertTrue(!call.voice.cues.liveHasFocus)
+
+        ask("How are you?")
+        val second = focus().first
+        assertTrue(first !== second)
+        old.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        old.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS)
+        assertTrue(track.volumes.isEmpty())
+        release.release()
+        expect("How are you?", "Reply.")
+        assertTrue(second === audio.lastAbandonedAudioFocusRequest)
+    }
+
+    @Test fun liveFocusDenialCannotWriteOrSendTheTurnToABot() = with(Navigation()) {
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        release.release()
+        ask("Hello.")
+        expect("Hello.")
+        assertEquals(0, track.writes)
+    }
+
+    @Test fun liveFocusLossStopsOnlyTheCurrentReply() = with(Navigation()) {
+        ask("Hello.")
+        val (request, listener) = focus()
+        listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        expect("Hello.")
+        assertTrue(request === audio.lastAbandonedAudioFocusRequest)
+        ask("How are you?")
+        focus()
+        release.release()
+        expect("How are you?", "Reply.")
+    }
+
+    @Test fun aPhoneCallLeavesTheWarningToBeReadAfterIt() = with(Navigation()) {
+        ask("Otto, add milk to my list")
+        focus()
+        release.release()
+        assertEquals(listOf("Otto, add milk to my list", "Reply."), saved.poll(5, TimeUnit.SECONDS))
+        call.waitFor("the hand-off") { call.backend.delivered.size == 1 }
+        val client = call.backend.delivered.single().clientMessageId
+        call.backend.turnStarted("otto", "run", client)
+        call.backend.turnCompleted("otto", "run", "failure")
+        val (_, listener) = focus()
+        // Telecom's order: focus, ringing mode, normal mode, focus again.
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        call.runtime.holdBegan()
+        call.runtime.resumeAfterHold()
+        assertEquals(null, saved.poll(1, TimeUnit.SECONDS))
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        focus()
+        release.release()
+        assertTrue("check before repeating" in checkNotNull(saved.poll(5, TimeUnit.SECONDS)).single())
+        assertEquals(1, call.backend.delivered.size)
+        assertEquals(CallMode.Live, call.runtime.state.value.mode)
+    }
+
+    @Test fun liveFocusCoveredOfferCannotAuthorizeAYes() = with(Navigation()) {
+        ask("Cancel my appointment")
+        focus().second.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        expect("Cancel my appointment")
+        assertTrue(track.volumes.isEmpty())
+        ask("yes")
+        focus()
+        release.release()
+        expect("yes", "Reply.")
     }
 
     @Test fun aLostAppendReceiptRetriesTheSameTalkExchangeOnlyInRadio() = lostReceipt(afterOffer = false)

@@ -119,6 +119,18 @@ class CuePlayerTest {
     }
 
     @Test
+    fun `a cue leaves the focus with the live voice`() {
+        val player = CuePlayer(audio, { false }) { c -> realTrack(c) }
+        val key = CueCatalog.key(Cue.DeliveryUncertain)
+        player.liveHasFocus = true
+        player.play(key, "over live", System.nanoTime())
+        player.awaitIdle(4_000)
+        assertEquals(1, player.started.get())
+        assertEquals(null, shadowOf(audio).lastAudioFocusRequest)
+        player.close()
+    }
+
+    @Test
     fun `an incomplete write cannot report or play a partial cue`() {
         val first = AtomicInteger()
         val player = CuePlayer(audio, { true }) { c ->
