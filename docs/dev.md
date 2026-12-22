@@ -51,6 +51,14 @@ app/build.sh testDebugUnitTest assembleDebug
 - **Gradle download.** `gradle-wrapper.properties` points at Gradle's GitHub release (`github.com/gradle/gradle-distributions`), the same zip the pinned checksum covers, because `services.gradle.org` is blocked on Daytona. The daytona-run runner's own URL rewrite only looks at a wrapper at the upload root, and this one is in `app/`.
 - The app talks to the backend URL in this machine's `cockpit.backendUrl` (below). Build against another backend with `-Pcockpit.backendUrl=…` or `COCKPIT_BACKEND_URL`.
 
+### Experimental Telecom calls (T-277)
+
+Ordinary builds use T-273 and omit the Core-Telecom dependency, manifest overlay and implementation. For a private verification build only, pass `-Pradio.experimentalTelecom=true` to Gradle. On Android 14+ an accepted outgoing Radio call then registers with [Core-Telecom](https://developer.android.com/develop/connectivity/telecom/voip-app/telecom). Android and connected devices may show the **starting bot's name** even when locked. The address is always `radio:call`. Radio requests call-log exclusion where available (36.1+). The existing notification still follows bot switches. Telecom has no equivalent name update here.
+
+Android owns microphone mute. Only a Telecom hold triggers Radio's existing phone hold and its matching resume. Telecom handles call buttons and endpoints, with the media button still available. Android 12–13, a missing phone-call foreground type and a registration refusal use the existing app-owned audio path. An admission timeout stops the start because ownership is unknown. The merged manifest excludes the library's Bluetooth permission, legacy service and mute receiver. If activation fails after admission, Radio requires confirmed disconnection before using local routing.
+
+Run `-Pradio.experimentalTelecom=true :app:testDebugUnitTest --tests '*TelecomCallTest' --tests '*CallServiceTelecomTest'` through the managed build route. These tests fake Telecom. Keep the flag off pending owner review of external displays and verification of call audio, mute, HFP, car/watch controls and carrier and VoIP interruptions on supported hardware. An Android 13 or older device can exercise only T-273.
+
 ## Machine-local settings (T-274)
 
 Values that must stay out of the repository live in one private file per host: `~/.cockpit-radio/local.properties` (override the path with `COCKPIT_RADIO_CONFIG`), mode 600, never committed. These values are bjslab's tailnet address, the phone's ADB name and Bitwarden secret ids. The app's Gradle build reads it; scripts read it through `tools/local-config.sh KEY`, which fails loudly, naming the key and the file, when either is missing (tested by `tools/test-local-config.sh`).

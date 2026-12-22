@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- T-277 uses only Android 14+ transactional calls and Telecom's own endpoints. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" tools:node="remove" />
+    <application>
+        <service android:name="androidx.core.telecom.internal.JetpackConnectionService" tools:node="remove" />
+        <receiver android:name="androidx.core.telecom.internal.MuteStateReceiver" tools:node="remove" />
+    </application>
+</manifest>

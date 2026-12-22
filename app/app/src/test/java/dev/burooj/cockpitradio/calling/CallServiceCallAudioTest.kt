@@ -43,6 +43,7 @@ import org.robolectric.util.ReflectionHelpers
 @Config(sdk = [34])
 class CallServiceCallAudioTest {
     private val context get() = RuntimeEnvironment.getApplication()
+    private val registrar = CallService.telecomRegistrar
     private val audio = FakeCallAudio()
     private val lookup = CompletableDeferred<String>()
     private var resumed = 0
@@ -51,6 +52,8 @@ class CallServiceCallAudioTest {
 
     @Before fun swapIn() {
         resetCalls()
+        // This suite exercises T-273 even in a private build with Telecom available.
+        CallService.telecomRegistrar = { null }
         CallService.callAudioDevices = { audio }
         CallService.voiceLookup = { _, _, _ -> lookup.await() }
         CallService.afterPhoneCall = { resumed++ }
@@ -67,6 +70,7 @@ class CallServiceCallAudioTest {
         built.forEach { runCatching { it.destroy() } }
         built.clear()
         lookup.cancel()
+        CallService.telecomRegistrar = registrar
         CallService.callAudioDevices = ::PlatformCallAudio
         CallService.voiceLookup = ::lookupVoice
         CallService.afterPhoneCall = { Calls.current.value?.resumeAfterHold() }

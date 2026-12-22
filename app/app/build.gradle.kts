@@ -62,6 +62,9 @@ val gitVersion: List<String>? = if (versionOverride != null && shaOverride != nu
 val buildNumber = versionOverride ?: gitVersion?.get(0)?.toIntOrNull() ?: 1
 val buildSha = shaOverride ?: gitVersion?.get(1) ?: "nogit"
 
+// Only private verification builds include Core-Telecom or its manifest.
+val experimentalTelecom = providers.gradleProperty("radio.experimentalTelecom").orNull == "true"
+
 android {
     namespace = "dev.burooj.cockpitradio"
     // Compose 1.13 needs 37.1 or later (AGP's minor-API-level syntax).
@@ -115,7 +118,11 @@ android {
 
     // The contract fixtures (contract/fixtures/v0: written by the plugin tests, or captured live) are the app's test data.
     sourceSets {
+        named("main") {
+            kotlin.directories += if (experimentalTelecom) "src/telecom/kotlin" else "src/standalone/kotlin"
+        }
         named("test") {
+            if (experimentalTelecom) kotlin.directories += "src/testTelecom/kotlin"
             resources.directories += "../../contract/fixtures"
         }
     }
@@ -171,6 +178,7 @@ dependencies {
     implementation(project(":call"))
     implementation(project(":speech"))
     implementation(libs.androidx.core.ktx)
+    if (experimentalTelecom) implementation(libs.androidx.core.telecom)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
@@ -302,6 +310,7 @@ androidComponents {
     }
 
     onVariants { variant ->
+        if (experimentalTelecom) variant.sources.manifests.addStaticManifestFile("src/telecom/AndroidManifest.xml")
         variant.sources.res?.addGeneratedSourceDirectory(backendFiles, BackendFiles::resDir)
         variant.sources.assets?.addGeneratedSourceDirectory(backendFiles, BackendFiles::assetsDir)
         val name = variant.name.replaceFirstChar { it.uppercase() }

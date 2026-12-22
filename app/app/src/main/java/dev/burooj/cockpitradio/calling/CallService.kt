@@ -95,6 +95,8 @@ class CallService : Service() {
 
     // The running call's audio and headset button, and whether a phone call holds it (T-273). Main thread.
     private var audio: CallAudio? = null
+    private var telecom: CallRegistration? = null
+    private var running: CallRuntime? = null
     private var buttons: CallButtons? = null
     private var held = false
     /** When the call began, for the notification's timer. */
@@ -136,7 +138,7 @@ class CallService : Service() {
             }
             ACTION_END -> {
                 goForeground(call?.state?.value?.botName ?: startingName ?: "your bot")
-                call?.end() ?: stopNow()
+                endCall()
             }
             ACTION_DEBUG_CUE, ACTION_DEBUG_SETTING -> {
                 goForeground(call?.state?.value?.botName ?: "your bot")
@@ -243,7 +245,7 @@ class CallService : Service() {
             startingBotId = botId
             startedAt = System.currentTimeMillis()
         }
-        goForeground(botName)
+        val phoneForeground = goForeground(botName)
         if (starting) {
             shortcut?.send(0, null)
             return
@@ -253,7 +255,9 @@ class CallService : Service() {
         starting = true
         startingName = botName
         // A call to Android from the moment it starts, before the voice lookup (T-273).
-        callAsACall()
+        val registrar = if (phoneForeground) telecomRegistrar(applicationContext) else null
+        if (registrar == null) startCallAudio()
+        buttons = CallButtons(this, ::endCall)
         val vault = DeviceKeyVault(applicationContext)
         // Debug proofs only: files in the app's own private files, never anything else.
         val proofFiles = proofAudio?.takeIf { it.matches(Regex("[A-Za-z0-9_-]+")) }?.let { dir ->
@@ -278,6 +282,8 @@ class CallService : Service() {
                 if (replacing == null) return@launch refuseDuringUpdate("Radio couldn't check whether it's updating. Try calling again.")
                 if (replacing) return@launch refuseDuringUpdate()
                 dismissShortcut()
+                // Never surface a start that lost the install race on a watch or car.
+                if (registrar != null) startTelecom(registrar, botName)
                 // Burooj's voice print is a file: read off the main thread (PR #45 round 2, Hydrogen 7).
                 val (pairing, print) = withContext(Dispatchers.IO) {
                     vault.pairingId() to OwnVoiceStore.of(applicationContext).usable()
@@ -287,6 +293,8 @@ class CallService : Service() {
                     transcriptKey = pairedTranscriptKey(pairing, vault::pairingId, vault::key),
                 )
                 val spoken = voice ?: withContext(Dispatchers.IO) { voiceLookup(backend, botId, engine) }
+                // Don't start capture while Telecom is still dialing or deciding on admission.
+                telecom?.awaitAudio()
                 begin(backend, botId, botName, spoken, engine, proof, print, pairing)
             } catch (e: CancellationException) {
                 throw e
@@ -370,9 +378,10 @@ class CallService : Service() {
             // Live or direct (T-225): the Feel page's choice, direct by default.
             modeChoice = FeelStore.get(this).current.mode,
             // With call audio set up, its one listener owns both edges of a phone hold.
-            hasCallAudio = audio != null,
+            hasCallAudio = audio != null || telecom != null,
             startedLocked = proof.startedLocked,
         )
+        running = runtime
         Calls.started(runtime)
         // A switch moves the call to another bot (the call screen follows); the notification does too.
         // Posted again under the same id, so the foreground service and its types are left alone.
@@ -386,19 +395,54 @@ class CallService : Service() {
         startRuntime(runtime)
     }
 
-    /**
-     * The call is a call to Android too (T-273): call audio, held by a phone call, and the headset's
-     * button, which ends the call as End does. If the audio can't be set up, the call goes on without it.
-     */
-    private fun callAsACall() {
-        if (audio != null) return
-        val callAudio = CallAudio(callAudioDevices(this)) { phoneCall ->
-            held = phoneCall
-            Log.i(TAG, if (phoneCall) "held for a phone call" else "back from the phone call")
-            // Close capture before doing any notification work, even if Android refuses the update.
-            if (phoneCall) Calls.current.value?.holdBegan() else afterPhoneCall()
-            repost()
-        }
+    private fun endCall() {
+        // Close the callback window now, even if the runtime's serial queue hasn't reached End.
+        telecom?.close()
+        Calls.current.value?.end() ?: stopNow()
+    }
+
+    private fun startTelecom(registrar: CallRegistrar, name: String) {
+        lateinit var attempt: CallRegistration
+        attempt = registrar.prepare(object : CallRegistration.Owner {
+            override fun current() = telecom === attempt &&
+                (starting || (running != null && Calls.current.value === running))
+
+            override fun repost() = this@CallService.repost()
+
+            override fun hold(held: Boolean) {
+                // Only release a hold we took. System microphone mute remains Android's own.
+                if (held && running?.phoneHeld == true) return
+                if (!held && !this@CallService.held) return
+                changeHold(held)
+            }
+
+            override fun end() = endCall()
+
+            override fun fallback() {
+                telecom = null
+                // Capture is still gated on awaitAudio. Re-sample a phone interruption in T-273.
+                val wasHeld = held
+                held = false
+                startCallAudio()
+                if (wasHeld && !held) repost()
+            }
+        })
+        telecom = attempt
+        attempt.start(name)
+    }
+
+    private fun changeHold(phoneCall: Boolean) {
+        if (running != null && Calls.current.value !== running) return
+        held = phoneCall
+        if (telecom == null) Log.i(TAG, if (phoneCall) "held for a phone call" else "back from the phone call")
+        // Close capture before doing any notification work, even if Android refuses the update.
+        if (phoneCall) running?.holdBegan() else afterPhoneCall()
+        repost()
+    }
+
+    /** T-273 is the sole routing owner when Telecom is disabled, unsupported or refused. */
+    private fun startCallAudio() {
+        val callAudio = CallAudio(callAudioDevices(this), ::changeHold)
         audio = callAudio
         try {
             callAudio.start()
@@ -406,7 +450,6 @@ class CallService : Service() {
             Log.w(TAG, "the call's audio couldn't be set up; the call goes on without it", e)
             audio = null
         }
-        buttons = CallButtons(this) { Calls.current.value?.end() ?: stopNow() }
     }
 
     /**
@@ -457,6 +500,9 @@ class CallService : Service() {
     private fun callOver() {
         proofWake?.takeIf { it.isHeld }?.release()
         proofWake = null
+        telecom?.close()
+        telecom = null
+        running = null
         audio?.stop()
         audio = null
         buttons?.close()
@@ -472,7 +518,7 @@ class CallService : Service() {
      * keeps the call and its spoken replies alive. A later press of Talk, made in front, upgrades it.
      * If Android refuses the phone-call type, the call carries on as before it existed.
      */
-    private fun goForeground(botName: String) {
+    private fun goForeground(botName: String): Boolean {
         val notification = notification(botName)
         val canRecord = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val playback = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
@@ -482,13 +528,14 @@ class CallService : Service() {
         for ((i, types) in tries.withIndex()) {
             try {
                 startForeground(NOTIFICATION_ID, notification, types)
-                return
+                return types and call != 0
             } catch (e: RuntimeException) {
                 // SecurityException, or IllegalStateException (ForegroundServiceStartNotAllowedException).
                 if (e !is SecurityException && e !is IllegalStateException || i == tries.lastIndex) throw e
                 Log.i(TAG, "foreground types $types not allowed from here; trying fewer (${e.message})")
             }
         }
+        return false
     }
 
     /** The ongoing-call notification for [botName], with its face: the bot the running call is with, or the one it is starting with. */
@@ -571,6 +618,9 @@ class CallService : Service() {
         /** How an adb or proof start finds the bot's voice; a test swaps it for one it can hold still. */
         @VisibleForTesting
         internal var voiceLookup: suspend (Backend, String, VoiceEngine) -> String = ::lookupVoice
+
+        @VisibleForTesting
+        internal var telecomRegistrar: (Context) -> CallRegistrar? = ::platformTelecom
 
         /** The phone's audio as a call sees it; a test swaps in one it can read (PR #55 review). */
         @VisibleForTesting
