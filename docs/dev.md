@@ -411,18 +411,18 @@ A conversation opens on the newest page of history; scrolling up to the top load
 Mid-call, "Rose, what's for dinner" moves the call to Rose: that turn and the ones after it go to her conversation, and her replies are spoken in her voice. "Tell Rose's sister I'm late" stays with the bot the call is with. The call engine decides (`CallEngine`, ADR 0002), and asks the judge only when a turn names another bot; a turn that names none is sent at once.
 
 - **Who judges.** The plugin's judge chain (`POST /cockpit/v0/judge/addressed`, `plugin/cockpit/judge.py`) when it answers; otherwise the phone's own rules (`AddressingRules` in `:call`). The phone falls back when the plugin can't be reached, answers 503 `no_judge`, or takes longer than 3 s; the engine falls back itself after 4 s.
-- **The chain is off by default,** so out of the box the phone's rules judge every line. Each provider either bills (the paid Gemini key, Jev through OpenRouter) or, on the free Gemini key, lets Google train on Burooj's words. To turn it on, once Burooj has said yes to that, add one line in `~/.hermes/config.yaml` on bjslab and restart the gateway (plugin lock, restart log, as above):
+- **The chain is off by default,** so out of the box the phone's rules judge every line. Each provider either bills (the paid Gemini key, Jev through OpenRouter, OpenAI) or, on the free Gemini key, lets Google train on Burooj's words. To turn it on, once Burooj has said yes to that, add one line in `~/.hermes/config.yaml` on bjslab and restart the gateway (plugin lock, restart log, as above):
 
   ```yaml
   platforms:
     cockpit:
       extra:
-        judge_chain: [gemini-paid, jev]   # any subset, in any order; omit to turn it off
+        judge_chain: [gemini-paid, openai, jev]   # any subset, in any order; omit to turn it off
   ```
 
   Leave the free key (`gemini-free`) out: Google trains on what it is sent, so in the chain it would get Burooj's real lines whenever the billed providers fail (the paid key had no credit on 2026-12-02). It is for measuring on synthetic lines only, and the plugin refuses it in the chain unless `judge_allow_training_provider: true` is also set.
 
-  The bot-list read and the provider chain share 2.5 s, half a second under the phone's 3 s wait. Each provider gets up to 1 s by default (`judge_timeout`, in seconds, changes it). The chain skips a provider with less than 250 ms left, or less than its configured timeout if that is shorter, and records `NO_TIME`. A bot-list timeout returns `judge_failed`, so the phone can try again on a later line. The chain moves to the next provider only when one fails, never because an answer is unsure. The keys come from the gateway's environment: `GEMINI_API_KEY` (paid) and, only if the free key is allowed, `DECIDE_GEMINI_API_KEY`; Jev runs `~/.local/bin/jev`, whose launcher finds the OpenRouter key itself. The gateway logs provider outcomes and timings without the line.
+  The bot-list read and the provider chain share 2.5 s, half a second under the phone's 3 s wait. Each provider gets up to 1 s by default (`judge_timeout`, in seconds, changes it). The chain skips a provider with less than 250 ms left, or less than its configured timeout if that is shorter, and records `NO_TIME`. A bot-list timeout returns `judge_failed`, so the phone can try again on a later line. The chain moves to the next provider only when one fails, never because an answer is unsure. The keys come from the gateway's environment: `GEMINI_API_KEY` (paid), `COCKPIT_JUDGE_OPENAI_KEY` (the judge's own OpenAI key, never live mode's) and, only if the free key is allowed, `DECIDE_GEMINI_API_KEY`; Jev runs `~/.local/bin/jev`, whose launcher finds the OpenRouter key itself. The gateway logs provider outcomes and timings without the line.
 - **Measuring a judge.** `contract/judge/` holds the labelled set (synthetic lines only). `:call:test` measures the phone's rules on it; `plugin/judge-eval.py gemini-free` measures a provider and refuses the billed ones without `--allow-billing`. Results: `docs/proof/T-215/quality/`.
 
 ## The own-voice gate (T-216)

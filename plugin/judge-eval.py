@@ -7,7 +7,7 @@ Each line of the set goes through the same chain code the endpoint uses (cockpit
 that one provider, and the answer is scored against the line's label. The set is synthetic, so it
 may go to any provider; never point this at real transcripts.
 
-The paid providers (gemini-paid, jev) bill for every answer, so this refuses them unless
+The paid providers (gemini-paid, jev, openai) bill for every answer, so this refuses them unless
 --allow-billing is given, which needs Burooj's yes first. The key for a Gemini provider is read from
 its environment variable (gemini-free: DECIDE_GEMINI_API_KEY) and never printed.
 """
@@ -28,7 +28,7 @@ sys.path.insert(0, str(HERE))
 from cockpit import judge  # noqa: E402
 
 SET = HERE.parent / "contract" / "judge"
-BILLED = {"gemini-paid", "jev"}
+BILLED = {"gemini-paid", "jev", "openai"}
 
 
 async def measure(provider_name: str, timeout: float, pause: float) -> dict:

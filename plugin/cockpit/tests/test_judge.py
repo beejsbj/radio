@@ -240,14 +240,14 @@ def test_the_free_key_is_refused_unless_training_on_burooj_s_words_is_allowed():
     # The free Gemini key trains on what it is sent: listed last, it would get real transcripts
     # whenever the billed providers fail. It joins the chain only with an explicit yes.
     chain, problems = judge.from_config(list(judge.TICKET_ORDER))
-    assert chain.names == ["gemini-paid", "jev"]
+    assert chain.names == ["gemini-paid", "openai", "jev"]
     assert len(problems) == 1 and "judge_allow_training_provider" in problems[0]
 
 
 def test_with_an_explicit_yes_the_chain_runs_in_the_tickets_order():
     chain, problems = judge.from_config(list(judge.TICKET_ORDER), allow_training=True)
     assert problems == []
-    assert chain.names == ["gemini-paid", "jev", "gemini-free"]
+    assert chain.names == ["gemini-paid", "openai", "jev", "gemini-free"]
 
 
 def test_a_provider_the_plugin_does_not_know_is_reported_and_skipped():
@@ -460,7 +460,7 @@ def test_gemini_decisions_sends_the_key_in_a_header_and_the_questions_in_one_req
     assert answers == says("rose")
     key, body = seen[0]
     assert key == "k-test"
-    assert body == {"model": "gemini-decision-1", "input": "evidence", "questions": {"q": {"type": "noul", "instructions": "?"}}}
+    assert body == {"model": "gemini-decision-2", "input": "evidence", "questions": {"q": {"type": "noul", "instructions": "?"}}}
 
 
 def test_gemini_decisions_without_credit_fails_with_its_status():
@@ -470,6 +470,85 @@ def test_gemini_decisions_without_credit_fails_with_its_status():
         assert failed.code == "HTTP_402"
     else:
         raise AssertionError("HTTP 402 must fail the provider so the chain moves on")
+
+
+def run_openai(status: int, reply: dict, environ: dict, seen: list) -> tuple:
+    """The addressing questions through the OpenAI provider and the chain's own reader."""
+    async def decisions(request: web.Request) -> web.Response:
+        seen.append((request.headers.get("Authorization"), await request.json()))
+        return web.json_response(reply, status=status)
+
+    async def go():
+        app = web.Application()
+        app.router.add_post("/v1/decisions", decisions)
+        server = TestServer(app)
+        await server.start_server()
+        try:
+            provider = judge.OpenAIDecisions(base_url=str(server.make_url("/v1")), environ=environ)
+            questions = judge.addressing_questions("Otto", BOTS)
+            answers = await provider.decide("evidence", questions, timeout=2)
+            return judge.read_answers(answers, list(questions["which_bot"]["criteria"]))
+        finally:
+            await server.close()
+
+    return run(go())
+
+
+OPENAI_KEY = {"COCKPIT_JUDGE_OPENAI_KEY": "k-test"}
+
+
+def openai_says(bot: str, meant: float = 0.9) -> dict:
+    return {"answers": [
+        {"type": "choice", "name": "which_bot", "choice": bot, "confidence": 0.8,
+         "probabilities": [{"value": bot, "probability": 0.9}]},
+        {"type": "predicate", "name": "addressed_to_bot", "probability": meant},
+    ]}
+
+
+def test_openai_decisions_asks_both_questions_in_its_own_shape_and_reads_them_back_by_name():
+    seen: list = []
+    assert run_openai(200, openai_says("rose"), OPENAI_KEY, seen) == (True, "rose", 0.8)
+
+    [(key, body)] = seen
+    assert key == "Bearer k-test"
+    assert (body["model"], body["input"]) == ("gpt-6-luna", "evidence")
+    meant, which = body["questions"]
+    assert (meant["type"], meant["name"]) == ("predicate", "addressed_to_bot")
+    assert (which["type"], which["name"]) == ("choice", "which_bot")
+    assert [c["value"] for c in which["choices"]] == [*(b["id"] for b in BOTS), judge.NO_BOT]
+    assert all(c["description"] for c in which["choices"])
+
+
+def test_openai_decisions_can_say_no_bot_was_named_and_the_line_was_for_the_room():
+    assert run_openai(200, openai_says(judge.NO_BOT, meant=0.1), OPENAI_KEY, []) == (False, None, 0.8)
+
+
+def test_an_openai_answer_that_cannot_be_used_fails_the_provider():
+    refused = {"answers": [{"type": "refusal", "name": "which_bot"}, openai_says("rose")["answers"][1]]}
+    for status, reply, environ, code in (
+        (200, refused, OPENAI_KEY, "MALFORMED"),
+        (200, {"answers": openai_says("rose")["answers"][:1]}, OPENAI_KEY, "MALFORMED"),
+        (200, {"answers": {"which_bot": "rose"}}, OPENAI_KEY, "MALFORMED"),
+        (200, openai_says("a stranger"), OPENAI_KEY, "MALFORMED"),
+        (429, {"error": {"message": "no credit"}}, OPENAI_KEY, "HTTP_429"),
+    ):
+        try:
+            run_openai(status, reply, environ, [])
+        except judge.ProviderFailed as failed:
+            assert failed.code == code
+        else:
+            raise AssertionError(f"{reply} must fail the provider so the chain moves on")
+
+
+def test_openai_decisions_never_borrows_another_tools_key():
+    seen: list = []
+    try:
+        run_openai(200, openai_says("rose"), {"OPENAI_API_KEY": "other", "COCKPIT_LIVE_OPENAI_KEY": "live"}, seen)
+    except judge.ProviderFailed as failed:
+        assert failed.code == "NO_CREDENTIAL"
+    else:
+        raise AssertionError("a missing key must fail the provider")
+    assert seen == []
 
 
 def test_gemini_decisions_without_its_key_fails_before_any_request():

@@ -22,3 +22,18 @@ What the numbers mean, and don't:
 - **"Meant for a bot at all"** (`addressed_to_bot`, for the gate in T-216) is weaker on Gemini: 70 of 80. It calls several lines said to the current bot about a third party not meant for a bot ("The coach said practice is cancelled"). The call engine doesn't use it yet; T-216 should rephrase the question before relying on it.
 - **Latency** fits the call: the plugin gives each provider 1 s and the whole chain 2.5 s, the phone gives the whole judge 3 s over HTTP, and the engine gives it 4 s before the rules decide.
 - 80 lines is a small set; one line is 1.25 points.
+
+## 2026-12-22: the set at 180 lines, Gemini Decision 2 and Jev
+
+The set has grown to 180 synthetic lines. The clearer "talking to a bot on the call?" question was written after seeing one Gemini run's errors on these same lines, then run once per provider.
+
+| Judge | Right bot (of 180) | "Meant for the call" right (of 180) | His lines wrongly ignored (of 169) | Room lines let through (of 11) | Median |
+|---|---|---|---|---|---|
+| Gemini Decision 2, old question | 174 | 145 | 35 | 0 | 249 ms |
+| Gemini Decision 2, new question | 174 | 169 | 9 | 2 | 251 ms |
+| Jev 1.13, old question | 154 | 170 | 0 | 10 | 223 ms |
+| Jev 1.13, new question | 157 | 169 | 0 | 11 | 225 ms |
+
+- The phone's rules get at least 163 of 176 on the same data (the floors in `AddressingQualityTest`), having been tuned on it. **Jev routes worse than the rules**, so it goes last: the chain moves on only when a provider fails, and the first one to answer decides.
+- Gemini ran on the free key. The paid key answered HTTP 402 (no credit) that day. OpenAI has not been measured: there is no judge key for it yet.
+- Only 11 lines are for the room, so the last two columns say little about Jev or Gemini keeping room talk out.

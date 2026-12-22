@@ -10,9 +10,11 @@ credit, a timeout, an unreachable host, an answer it can't read). A low-confiden
 answer, and is returned as it is: confidence from different providers is not on one scale, so
 doubting it is the caller's business, measured per workflow (the ``decide`` skill's rule).
 
-The ticket's order is the paid Gemini Decisions key, then Jev, then the free Gemini key:
+The first one that answers decides, so the order is by measured quality (docs/proof/T-215/quality/).
+Burooj asked for all three billed providers on 2026-12-22. The free Gemini key is only for measuring:
 
     gemini-paid   Gemini Decisions API with GEMINI_API_KEY (paid; reserved for voice)
+    openai        OpenAI Decisions API with COCKPIT_JUDGE_OPENAI_KEY (billed per token)
     jev           TypeSafe Jev through the ``jev`` CLI (OpenRouter; billed per token)
     gemini-free   Gemini Decisions API with DECIDE_GEMINI_API_KEY (free tier: Google may train on
                   what it is sent, and people may read it)
@@ -25,7 +27,7 @@ the gateway (the keys must be in the gateway's environment):
     platforms:
       cockpit:
         extra:
-          judge_chain: [gemini-paid, jev]   # any subset, in any order
+          judge_chain: [gemini-paid, openai, jev]   # any subset, in any order
 
 ``gemini-free`` is for measuring on synthetic lines (``plugin/judge-eval.py``). Google trains on what
 that key is sent, so listed in the chain it would get Burooj's real lines whenever the billed providers
@@ -48,8 +50,10 @@ from typing import Any, Mapping, Optional, Protocol, Sequence
 logger = logging.getLogger(__name__)
 
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta"
-GEMINI_MODEL = "gemini-decision-1"
+GEMINI_MODEL = "gemini-decision-2"
 JEV_MODEL = "typesafe/jev-1.13"
+OPENAI_URL = "https://api.openai.com/v1"
+OPENAI_MODEL = "gpt-6-luna"
 
 # Seconds one provider may take before it counts as failed. The phone waits a little longer for the
 # whole chain, then uses its rules.
@@ -71,8 +75,8 @@ MAX_TRANSCRIPT = 2_000
 # Decisions sorts option keys and breaks exact ties alphabetically, so a positional name means nothing.
 NO_BOT = "nobody"
 
-# The ticket's order (T-215). ``from_config`` takes any subset of these names.
-TICKET_ORDER = ("gemini-paid", "jev", "gemini-free")
+# The order to ask in (T-215). ``from_config`` takes any subset of these names.
+TICKET_ORDER = ("gemini-paid", "openai", "jev", "gemini-free")
 
 
 class ProviderFailed(Exception):
@@ -131,8 +135,11 @@ def addressing_questions(current_name: str, bots: Sequence[Mapping[str, Any]]) -
     return {
         "addressed_to_bot": {
             "type": "noul",
-            "instructions": "Is this line meant for the call (for one of Burooj's bots), rather than "
-                            "said to someone else in the room, sung, or read aloud?",
+            # Spelled out because Gemini heard remarks about other people as said to the room (T-215).
+            "instructions": "Radio is a phone app for talking to bots, and this line was said during a call. "
+                            "Is Burooj talking to a bot on the call? Requests, questions, answers, news, small "
+                            "talk and remarks about other people all count as talking to the bot. Answer no only "
+                            "when the line is clearly said to a person in the room with him, sung, or read aloud.",
         },
         "which_bot": {
             "type": "choice",
@@ -241,6 +248,23 @@ class JudgeChain:
 # Providers ------------------------------------------------------------------------------------
 
 
+async def _post_decisions(url: str, headers: dict[str, str], body: dict[str, Any], timeout: float) -> Any:
+    import aiohttp
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session:
+            async with session.post(url, json=body, headers=headers) as resp:
+                if resp.status != 200:
+                    # 402 is a billed key out of credit. The body is not read: it may quote the input.
+                    raise ProviderFailed(f"HTTP_{resp.status}")
+                return await resp.json(content_type=None)
+    except asyncio.TimeoutError as exc:
+        raise ProviderFailed("TIMEOUT") from exc
+    except aiohttp.ClientError as exc:
+        raise ProviderFailed("UNREACHABLE") from exc
+    except ValueError as exc:
+        raise ProviderFailed("MALFORMED") from exc
+
+
 class GeminiDecisions:
     """Google's Gemini Decisions API: ``POST {base}/decisions`` with the key in ``x-goog-api-key``,
     every question in one request (https://aistudio.google.com/docs/decisions-api, read 2026-12-13).
@@ -258,26 +282,47 @@ class GeminiDecisions:
         key = self.environ.get(self.key_env)
         if not key:
             raise ProviderFailed("NO_CREDENTIAL")
-        import aiohttp
-        body = {"model": self.model, "input": evidence, "questions": questions}
-        try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session:
-                async with session.post(f"{self.base_url}/decisions", json=body,
-                                        headers={"x-goog-api-key": key}) as resp:
-                    if resp.status != 200:
-                        # 402 is a billed key out of credit. The body is not read: it may quote the input.
-                        raise ProviderFailed(f"HTTP_{resp.status}")
-                    reply = await resp.json(content_type=None)
-        except asyncio.TimeoutError as exc:
-            raise ProviderFailed("TIMEOUT") from exc
-        except aiohttp.ClientError as exc:
-            raise ProviderFailed("UNREACHABLE") from exc
-        except ValueError as exc:
-            raise ProviderFailed("MALFORMED") from exc
+        reply = await _post_decisions(f"{self.base_url}/decisions", {"x-goog-api-key": key},
+                                      {"model": self.model, "input": evidence, "questions": questions}, timeout)
         answers = reply.get("answers") if isinstance(reply, dict) else None
         if not isinstance(answers, dict):
             raise ProviderFailed("MALFORMED")
         return answers
+
+
+class OpenAIDecisions:
+    """OpenAI's Decisions API: ``POST {base}/decisions``, a list of named questions in and a list of named
+    answers out (https://developers.openai.com/api/docs/guides/decisions, read 2026-12-22). The key is the
+    judge's own: never ``OPENAI_API_KEY``, which other tools use, nor live mode's, whose credit is capped."""
+
+    def __init__(self, name: str = "openai", key_env: str = "COCKPIT_JUDGE_OPENAI_KEY", *,
+                 model: str = OPENAI_MODEL, base_url: str = OPENAI_URL, environ: Mapping[str, str] = os.environ):
+        self.name = name
+        self.key_env = key_env
+        self.model = model
+        self.base_url = base_url.rstrip("/")
+        self.environ = environ
+
+    async def decide(self, evidence: str, questions: dict[str, Any], timeout: float) -> dict[str, Any]:
+        key = self.environ.get(self.key_env)
+        if not key:
+            raise ProviderFailed("NO_CREDENTIAL")
+        asked = []
+        for name, question in questions.items():
+            entry = {"type": "predicate", "name": name, "instructions": question["instructions"]}
+            if question["type"] == "choice":
+                entry["type"] = "choice"
+                entry["choices"] = [{"value": value, "description": text}
+                                    for value, text in question["criteria"].items()]
+            asked.append(entry)
+        reply = await _post_decisions(f"{self.base_url}/decisions", {"Authorization": f"Bearer {key}"},
+                                      {"model": self.model, "input": evidence, "questions": asked}, timeout)
+        answers = reply.get("answers") if isinstance(reply, dict) else None
+        if not isinstance(answers, list):
+            raise ProviderFailed("MALFORMED")
+        # Into the shared shape. A refusal has neither field, so ``read_answers`` rejects it.
+        return {a["name"]: {"noul": a.get("probability"), "choice": a.get("choice"), "confidence": a.get("confidence")}
+                for a in answers if isinstance(a, dict) and isinstance(a.get("name"), str)}
 
 
 class JevCli:
@@ -347,6 +392,7 @@ def _known() -> dict[str, Provider]:
     return {
         "gemini-paid": GeminiDecisions("gemini-paid", "GEMINI_API_KEY"),
         "jev": JevCli(),
+        "openai": OpenAIDecisions(),
         "gemini-free": GeminiDecisions("gemini-free", "DECIDE_GEMINI_API_KEY"),
     }
 
