@@ -1012,6 +1012,18 @@ class LiveSessionEngineTest {
     @Test fun aDeniedResultWaitsAheadOfTheNextTurn() = deniedReport(warning = false)
     @Test fun aDeniedWarningWaitsAheadOfTheNextTurn() = deniedReport(warning = true)
 
+    @Test fun aReportOutlastsTheRequestsAReplyGets() {
+        report(warning = true) { false }
+        player.release.countDown()
+        repeat(6) { checkNotNull(requests.poll(6, TimeUnit.SECONDS)) { "gave up after $it requests" } }
+        grant = { true }
+        relay(3)
+        assertReadOnce(warning = true)
+        val from = System.nanoTime()
+        nextTurnIsAnswered()
+        assertTrue("the next reply inherited the wait", System.nanoTime() - from < TimeUnit.SECONDS.toNanos(3))
+    }
+
     private fun deniedReport(warning: Boolean) {
         report(warning) { false }
         player.release.countDown()
@@ -1020,11 +1032,9 @@ class LiveSessionEngineTest {
         assertArrayEquals(byteArrayOf(1, 2), player.audio())
         grant = { true }
         relay(3)
-        val from = System.nanoTime()
         provider.takeTurn()
         reply("Fine.")
         relay(3)
-        assertTrue("the next reply inherited the wait", System.nanoTime() - from < TimeUnit.MILLISECONDS.toNanos(1_900))
         assertEquals(listOf("Checking.", spoken(warning), "Fine."), answers)
         assertTrue(switches.isEmpty() && direct.isEmpty() && sentToBot.isEmpty())
         assertEquals(1, jobs.size)
@@ -1080,6 +1090,9 @@ class LiveSessionEngineTest {
         if (!dropFirst) focus.lose()
         relay(1)
         if (!dropFirst) drop()
+        grant = { true } // Even if focus is free, the phone still has the call.
+        assertEquals("left Live during the hold", null, heard.poll(600, TimeUnit.MILLISECONDS))
+        grant = { false }
         handle(CallEvent.PhoneHold(++now, held = false))
         // Direct asks for focus only once, so the call must not hand it a report it cannot play.
         stillDenied()
