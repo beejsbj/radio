@@ -23,6 +23,29 @@ class LiveProtocolTest {
         }
     }
 
+    @Test fun matchingAudioAndWordsKeepTheirContentIdentity() {
+        val key = """"response_id":"r","item_id":"a","output_index":2,"content_index":1"""
+        val expected = LiveAudioPart("a", 1, "r", 2)
+        val audio = LiveProtocol.read("""{"type":"response.output_audio.delta","delta":"AQI=",$key}""")
+        assertEquals(expected, (audio as LiveServerEvent.Audio).part)
+        assertEquals(LiveServerEvent.AudioDone(expected), LiveProtocol.read("""{"type":"response.output_audio.done",$key}"""))
+        val words = LiveProtocol.read("""{"type":"response.output_audio_transcript.done","transcript":"Yes.",$key}""")
+        assertEquals(LiveServerEvent.Said("Yes.", expected), words)
+    }
+
+    @Test fun partialOrMalformedIdentityIsNeverAnonymous() {
+        for (key in listOf(
+            """"item_id":"a"""", """"content_index":0""", """"item_id":"","content_index":0""",
+            """"item_id":"a","content_index":"0"""", """"item_id":"a","content_index":-1""",
+            """"item_id":"a","content_index":0,"output_index":false""",
+            """"item_id":"a","content_index":0,"response_id":null""",
+        )) {
+            val frame = LiveProtocol.read("""{"type":"response.output_audio.delta","delta":"AQI=",$key}""")
+            assertEquals(key, null, (frame as LiveServerEvent.Audio).part)
+            assertArrayEquals(byteArrayOf(1, 2), frame.pcm16)
+        }
+    }
+
     @Test fun onlyNonblankJsonStringsCanSupplySpokenWords() {
         val type = "response.output_audio_transcript.done"
         assertEquals(LiveServerEvent.Damaged, LiveProtocol.read("""{"type":"$type"}"""))
@@ -46,7 +69,7 @@ class LiveProtocolTest {
         val pcm = byteArrayOf(1, 2, 3, 4)
         val audio = LiveProtocol.read("""{"type":"response.output_audio.delta","delta":"${Base64.getEncoder().encodeToString(pcm)}"}""")
         assertArrayEquals(pcm, (audio as LiveServerEvent.Audio).pcm16)
-        assertEquals(LiveServerEvent.AudioDone, LiveProtocol.read("""{"type":"response.output_audio.done"}"""))
+        assertEquals(LiveServerEvent.AudioDone(), LiveProtocol.read("""{"type":"response.output_audio.done"}"""))
         assertEquals(
             LiveServerEvent.Said("sunny all day"),
             LiveProtocol.read("""{"type":"response.output_audio_transcript.done","transcript":"sunny all day"}"""),

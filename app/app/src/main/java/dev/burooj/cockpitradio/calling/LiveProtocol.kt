@@ -66,12 +66,12 @@ object LiveProtocol {
                 val value = o.text("delta") ?: return LiveServerEvent.Damaged
                 val pcm = runCatching { Base64.getDecoder().decode(value) }.getOrNull()
                 if (pcm == null || pcm.isEmpty() || pcm.size % 2 != 0) LiveServerEvent.Damaged
-                else LiveServerEvent.Audio(pcm)
+                else LiveServerEvent.Audio(pcm, o.part())
             }
-            "response.output_audio.done" -> LiveServerEvent.AudioDone
+            "response.output_audio.done" -> LiveServerEvent.AudioDone(o.part())
             "response.output_audio_transcript.done" -> {
                 val words = o.text("transcript")
-                if (words.isNullOrBlank()) LiveServerEvent.Damaged else LiveServerEvent.Said(words)
+                if (words.isNullOrBlank()) LiveServerEvent.Damaged else LiveServerEvent.Said(words, o.part())
             }
             "response.function_call_arguments.done" -> {
                 val callId = o.text("call_id")
@@ -127,18 +127,41 @@ object LiveProtocol {
     private fun cutReason(reason: String?): String =
         reason?.takeIf { it in setOf("turn_detected", "max_output_tokens", "content_filter") } ?: "other"
 
+    // A bad identity must not interrupt playback or match another part. Preserve the
+    // single anonymous stream only when the frame has no identifying fields at all.
+    private fun JsonObject.part(): LiveAudioPart? {
+        if ("item_id" !in this && "content_index" !in this && "response_id" !in this && "output_index" !in this) {
+            return LiveAudioPart.Anonymous
+        }
+        fun index(name: String) = (this[name] as? JsonPrimitive)?.takeUnless { it.isString }
+            ?.content?.toIntOrNull()?.takeIf { it >= 0 }
+        val item = text("item_id")?.takeIf { it.isNotBlank() } ?: return null
+        val content = index("content_index") ?: return null
+        val response = text("response_id")?.takeIf { it.isNotBlank() }
+        val output = index("output_index")
+        if (("response_id" in this && response == null) || ("output_index" in this && output == null)) return null
+        return LiveAudioPart(item, content, response, output)
+    }
+
     private fun JsonObject.text(name: String): String? =
         (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
+}
+
+/** Identity within one response.create. Never included in feedback. */
+data class LiveAudioPart(val itemId: String, val contentIndex: Int, val responseId: String?, val outputIndex: Int?) {
+    companion object {
+        val Anonymous = LiveAudioPart("", -1, null, null)
+    }
 }
 
 /** A frame from the live voice, as the call reads it. */
 sealed interface LiveServerEvent {
     /** Some of the reply's audio, PCM16 at [LiveProtocol.SAMPLE_RATE]. */
-    class Audio(val pcm16: ByteArray) : LiveServerEvent
-    /** The reply's audio has all arrived (it may still be playing). */
-    data object AudioDone : LiveServerEvent
+    class Audio(val pcm16: ByteArray, val part: LiveAudioPart?) : LiveServerEvent
+    /** The part's audio has all arrived (it may still be playing). */
+    data class AudioDone(val part: LiveAudioPart? = LiveAudioPart.Anonymous) : LiveServerEvent
     /** The words the reply said. */
-    data class Said(val text: String) : LiveServerEvent
+    data class Said(val text: String, val part: LiveAudioPart? = LiveAudioPart.Anonymous) : LiveServerEvent
     /** The live voice calls one of its read tools (T-226): [arguments] is JSON text. Its reply waits for the output. */
     data class ToolCall(val callId: String, val name: String, val arguments: String) : LiveServerEvent
     /** The reply is over; [refused] when the provider failed it, and [cut] names why when the provider cut it short. */
