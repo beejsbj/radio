@@ -97,7 +97,7 @@ def test_the_note_rides_beside_the_words_never_in_them(served):
     """The transcript the bot receives and the history row hold only what Burooj said."""
     event = _send(served, "rose", contract.VOICE_TURN, "v-words")
     assert event.text == QUESTION
-    rows = served.hub.log._page("rose", None, 50)["messages"]
+    rows = run(served.hub.log.page("rose"))["messages"]
     assert [(m["text"], m["kind"]) for m in rows if m["role"] == "user"] == [(QUESTION, "voice_turn")]
     assert "spoken aloud" not in str(rows)
 
