@@ -40,7 +40,8 @@ On pause, Radio can drop the recogniser's unfinished turn once the old microphon
 reopens before the drop runs, Radio keeps the turn so it preserves the new recording. A fragment captured before
 the pause can then join the next voice message.
 
-T-281 accepts the possible fragment so resuming can start the microphone without waiting for the previous one
-to stop. Cleanup waits up to one second for the old microphone and skips the drop if it times out.
+T-281 accepts the possible fragment so resuming can start the microphone while the previous one stops.
+Cleanup waits up to one second for the old microphone and skips the drop if that wait expires. If the drop
+already holds the pipeline lock when Radio resumes, reopening waits for the recogniser to finish the drop.
 
 The exact audio and text that speech-core's `cancelCurrentTurn()` discards still need a device check.

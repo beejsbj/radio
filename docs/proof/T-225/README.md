@@ -2,6 +2,10 @@
 
 Branch `feat/live-voice-mode`. Everything that doesn't need the provider's credit is built and tested here; the device proofs below **need the $10 of prepaid OpenAI credit**, which has not been bought, so they are **not run**. No paid call was made while building this: every test runs against a scripted provider.
 
+## What streaming proves
+
+Burooj chose to keep natural streaming on December 18. A live voice can make a false claim before its transcript arrives, and its audio and transcript can disagree. Neither can start a job, approve one or establish its outcome. The phone separately plays two rising notes and a local reading for a verified hand-off result. See [the T-226 controls](../T-226/README.md#conversation-and-the-two-rising-notes) for the false claim, conflicting audio and transcript, missing evidence and recovery. The device and delivery checks below remain open.
+
 ## Criteria
 
 | Criterion | Proof | Result |

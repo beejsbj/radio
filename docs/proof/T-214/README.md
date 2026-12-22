@@ -1,12 +1,12 @@
 # T-214 proofs: the Feel page, feedback and timings
 
-Branch `t-214-feel-page`. Every proof below was run on the branch's final commit unless it says otherwise. The phone (S23+) was off Wi-Fi on 2026-12-13, so no device proof ran; each has its recipe below.
+T-394 supersedes the original transcript default. The checks below the updated marker row are historical evidence for branch `t-214-feel-page`. Every proof below was run on the branch's final commit unless it says otherwise. The phone (S23+) was off Wi-Fi on 2026-12-13, so no device proof ran; each has its recipe below.
 
 | # | Criterion | Proof | Result | Evidence |
 |---|---|---|---|---|
 | 1 | The after-call tap reaches bjslab | Plugin contract test: the tap is stored with the call's settings, mode 600 | **passed** | `plugin-tests-bjslab.log` (`test_the_after_call_tap_is_stored_with_the_calls_settings`, `test_records_are_private_files_in_private_folders`); app side `FeedbackCodecTest`, `CallFeedbackTest`, `FeelScreenTest` in `app-tests-final.log` |
 | 1 | | Device: tap "Felt off" after a call, the record is on bjslab with the call's settings | **not run: no ADB (phone off Wi-Fi)** | recipe A |
-| 2 | The spoken marker works | Timeline test: "Radio, that felt off" marks the moment with the settings and the last 30 s of transcript, and never reaches the bot | **passed** (red first: `red/engine-marker-off.txt`) | `FeelTimelineTest`, `app-tests-final.log`; plugin `test_the_spoken_marker_is_stored_with_its_settings_and_transcript_and_never_logged` |
+| 2 | The spoken marker works | “Radio, that felt off” keeps timing and settings only, without sending the shortcut to the bot or live voice | T-394 replaces the old check | `PrivateFeelTest`, `FeelTimelineTest` and `CallFeedbackTest` |
 | 2 | | Device: a call produces the marker's record on bjslab | **not run: no ADB (phone off Wi-Fi)** | recipe B |
 | 3 | Timings are recorded | Timeline tests: end-of-turn latency and time to first audio per turn, kept across a switch to another bot | **passed** (red first: `red/engine-first-audio-dropped.txt`) | `FeelTimelineTest`, `CallFeedbackTest`; plugin `test_a_calls_timings_are_stored` |
 | 3 | | Device: after a call, its timings are on bjslab | **not run: no ADB (phone off Wi-Fi)** | recipe C |
@@ -97,11 +97,11 @@ flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/proof/push-private
 adb shell am start-foreground-service -n dev.burooj.cockpitradio/.calling.CallService \
   -a dev.burooj.cockpitradio.action.START_CALL --es bot otto --es name Otto \
   --es proof_audio feelproof_marker --ez proof_feedback true --ez proof_skip_own_voice true   # T-347: else, with Burooj enrolled, the gate drops the synthetic voice
-adb logcat -d -s RadioCall | grep -E 'marked: that felt off|feedback:'
-python3 plugin/feedback-report.py --since "$day" --show-transcripts   # read on bjslab only
+adb logcat -d -s RadioCall | grep -E 'Feel mark|feedback:'
+python3 plugin/feedback-report.py --since "$day"
 ```
 
-Pass: one `marker` record whose transcript holds "What's on my list for today?" and not "felt off", with the call's settings. Then delete `files/feelproof_marker` on the phone (`run-as dev.burooj.cockpitradio rm -rf files/feelproof_marker`).
+Pass when one `marker` record has timing and settings, no words and no audio. Then delete `files/feelproof_marker` on the phone (`run-as dev.burooj.cockpitradio rm -rf files/feelproof_marker`).
 
 ### C. Timings (criterion 3)
 

@@ -33,7 +33,7 @@ class OwnVoiceGateTimelineTest {
         }
     }
 
-    private val quiet = CallSettings(handsFree = true, gateQuietMs = 10_000)
+    private val quiet = CallSettings(admission = Admission.Fast, handsFree = true, gateQuietMs = 10_000)
 
     private fun call(
         judge: Judge = LineJudge(),
@@ -142,7 +142,8 @@ class OwnVoiceGateTimelineTest {
         val judge = LineJudge(mapOf(
             "honey, can you grab the door" to JudgeAnswer.Addressed(null, toABot = false),
         ))
-        val call = call(judge)
+        // T-312: T-298's send-at-once path, now Admission.Fast; the default holds the line (AsidesTimelineTest).
+        val call = call(judge, settings = quiet.copy(admission = Admission.Fast))
         call.backend.answers("otto", "It's half past four.")
         // T-298: Otto gets the line to the room too, before the judge's answer stops it; his reply is never heard.
         call.backend.answers("otto", "Sure.")
@@ -303,7 +304,8 @@ class OwnVoiceGateTimelineTest {
 
     @Test
     fun `Burooj's own "send now" just after another voice still sends`() {
-        val call = call()
+        // T-312: T-298's send-at-once path, now Admission.Fast; by default the line waits for its verdict.
+        val call = call(settings = quiet.copy(admission = Admission.Fast))
         call.backend.answers("otto", "Noted.")
         call.burooj.says("add to my list", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Incomplete)
         call.burooj.someoneElseSays("the kettle's on", fromMs = 3_000, toMs = 3_800, turnModel = TurnModelSays.Incomplete)
@@ -468,7 +470,7 @@ class OwnVoiceGateTimelineTest {
     fun `push-to-talk is unchanged by an enrolled voice`() {
         val call = CallTimeline(CallEngine("call-1")).apply {
             judge = FallbackJudge(LineJudge())
-            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = false), roster = roster, ownVoice = true) }
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(admission = Admission.Fast, handsFree = false), roster = roster, ownVoice = true) }
         }
         call.backend.answers("otto", "Half past four.")
         call.burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
@@ -515,6 +517,30 @@ class OwnVoiceGateTimelineTest {
         assertTrue("the judge was asked first", "Otto, bye" in judge.asked)
     }
 
+    // PR #56 round 2 (CodeRabbit): a farewell whose judge times out ends the call from a tick, which then also asks for
+    // the next reply. The reply waiting at End is in the transcript once, and nothing is spoken after End.
+    @Test
+    fun `a farewell whose judge times out, with a reply waiting, leaves that reply once in the transcript`() {
+        val judge = LineJudge()
+        val call = call(judge)
+        call.judgeLatencyFor = { q -> if (q is JudgeQuestion.Addressed && "bye" in q.transcript) 60_000L else null }
+        call.backend.answers("otto", "Monday is sunny and warm, Tuesday brings light rain in the afternoon, and the rest of the week stays mild.")
+        call.backend.answers("otto", "Tomorrow stays dry.")
+        call.burooj.says("Otto, what's the weather this week", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("Otto, and tomorrow", fromMs = 2_600, toMs = 3_100)
+        // Begun before the first reply plays (about 4.45 s): not speech over a reply.
+        call.burooj.says("Otto, bye", fromMs = 3_700, toMs = 4_200)
+
+        call.run(untilMs = 40_000)
+
+        val end = call.actions.single { it.value is CallAction.EndCall }.at
+        val second = call.actions.single { (it.value as? CallAction.AppendTranscript)?.line?.text == "Tomorrow stays dry." }
+        assertEquals("the waiting reply went into the transcript at End", end, second.at)
+        assertEquals("once", 1, call.transcript.count { it.text == "Tomorrow stays dry." })
+        assertTrue("nothing is spoken after End", call.actions.none { it.at >= end && it.value is CallAction.Speak })
+        assertEquals(listOf<CallAction>(CallAction.EndCall(EndReason.Bye)), call.endings())
+    }
+
     // PR #8 round 4 (Opus): a farewell held for the gate is never sent as a turn, even if hands-free is turned off
     // (so the gate is gone) before the judge has answered the turn ahead of it.
     @Test
@@ -549,7 +575,7 @@ class OwnVoiceGateTimelineTest {
     // a phone call that holds the call for longer than gateQuietMs must not count the hold as quiet when it ends.
     @Test
     fun `a phone call longer than the quiet time leaves the gate open when the call comes back`() {
-        val default = CallSettings(handsFree = true) // gateQuietMs 60 s
+        val default = CallSettings(admission = Admission.Fast, handsFree = true) // gateQuietMs 60 s
         val call = call(settings = default)
         call.backend.answers("otto", "Half past three.")
         call.backend.answers("otto", "Sunny, about twenty degrees.")
@@ -574,7 +600,8 @@ class OwnVoiceGateTimelineTest {
     @Test
     fun `a gate the judge closed stays closed after a phone call's hold`() {
         val judge = LineJudge(mapOf("can you grab the door" to JudgeAnswer.Addressed(null, toABot = false)))
-        val call = call(judge, settings = CallSettings(handsFree = true))
+        // T-312: T-298's send-at-once path, now Admission.Fast; the default never sends the room line.
+        val call = call(judge, settings = CallSettings(handsFree = true, admission = Admission.Fast))
         call.backend.answers("otto", "Half past three.")
         call.burooj.says("Otto, what time is it", fromMs = 1_000, toMs = 2_000)
         call.burooj.says("can you grab the door", fromMs = 15_000, toMs = 16_000) // turns to the room: closes the gate
@@ -601,8 +628,8 @@ class OwnVoiceGateTimelineTest {
             judge = FallbackJudge(LineJudge())
             burooj.handsFree = true
             burooj.checksVoice = true
-            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = false), roster = roster, ownVoice = true) }
-            at(90_000) { CallEvent.SettingsChanged(it, CallSettings(handsFree = true)) }
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(admission = Admission.Fast, handsFree = false), roster = roster, ownVoice = true) }
+            at(90_000) { CallEvent.SettingsChanged(it, CallSettings(admission = Admission.Fast, handsFree = true)) }
             for (t in 91_000L..100_000L step 1_000L) at(t) { CallEvent.Tick(it) }
         }
         call.backend.answers("otto", "Half past three.")

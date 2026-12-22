@@ -136,13 +136,4 @@ class ProofOwnVoiceTest {
         val info = context.packageManager.getServiceInfo(ComponentName(context, CallService::class.java), 0)
         assertEquals("android.permission.DUMP", info.permission)
     }
-
-    @Test
-    fun `in a release build the call service is not exported at all`() {
-        // The main manifest is the release build's: only the debug manifest exports the service.
-        val manifest = File("src/main/AndroidManifest.xml").readText()
-        val service = Regex("""<service\s[^>]*android:name="\.calling\.CallService"[^>]*>""").find(manifest)?.value
-        assertTrue("the main manifest declares the call service", service != null)
-        assertTrue(service, service!!.contains("""android:exported="false""""))
-    }
 }

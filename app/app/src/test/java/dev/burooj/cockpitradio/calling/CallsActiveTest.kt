@@ -29,4 +29,24 @@ class CallsActiveTest {
         Calls.startAbandoned()
         assertFalse(Calls.active.first())
     }
+
+    @Test fun `a start just before reservation wins even if the updater previously saw idle`() {
+        assertFalse(Calls.isActive)
+        assertTrue(Calls.startAccepted())
+        assertFalse(Calls.reserveInstall())
+        assertTrue(Calls.isActive)
+    }
+
+    @Test fun `an earlier cancellation finishing cannot release a retry's install hold`() {
+        assertTrue(Calls.reserveInstall())
+        assertTrue(Calls.reserveInstall())
+        Calls.releaseInstall()
+        try {
+            assertFalse(Calls.startAccepted())
+            assertFalse(Calls.isActive)
+        } finally {
+            Calls.releaseInstall()
+        }
+        assertTrue(Calls.startAccepted())
+    }
 }

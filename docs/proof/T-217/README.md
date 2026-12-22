@@ -116,9 +116,9 @@ Opus said not ready, Sonnet ready. Both found the same bug. Main `b9fb1dee` (#43
 | Sonnet 3: tails stripped anywhere garbled his request ("stop talking about the weather" sent "about the weather") | A tail counts only where it ends the stretch or a clause | rows in `a stop said with the usual tails leaves nothing to send` |
 | Both: what is lost with no voice enrolled was stated too narrowly | `docs/dev.md`, the PR body and the list below say it plainly | — |
 
-**The hold's gap: 10 s.** After a stop, the next card waits until 10 s have passed since the stop and since his last turn, and then for the call to be quiet. That leaves room for what he stopped it to say. His turn's reply plays first, because a card is read only when nothing plays.
+**The hold's gap: 10 s.** After a stop, the next card waits until 10 s have passed since the stop and since his last turn, and then for the call to be quiet. That leaves room for what he stopped it to say. His turn's reply plays first only if it comes within the hold, because a card is read only when nothing plays; a slower reply may follow the card. (T-355 renews the hold for a turn that crosses its end and caps it at 60 s from the stop.)
 
-**What is lost with no voice enrolled.** Enrolling his voice removes all of these:
+**What is lost with no voice enrolled.** Enrolling his voice removes nearly all of these. Two rare cases stay: a stop too short for the own-voice check to judge counts as another voice, so the reply plays on; and if the check takes the reply's own voice for his, the reply's words can cut it and be sent as his turn (T-355).
 - his stop is lost when the reply says the same stop phrase followed by his next word anywhere, not only at its start: "stop the timer now" over "I'll stop the timer at five";
 - a correction that opens with the reply's own stop phrase and next word and changes a word or two is lost: "wait, tuesday is wet" over "No, wait, Tuesday is dry";
 - the reply's own words can still cut it and be sent as his turn when the next word after the stop is misheard by more than one letter, by any letter in a word under five letters ("wait rein is coming"), or a contraction comes back expanded ("it is" for "it's");

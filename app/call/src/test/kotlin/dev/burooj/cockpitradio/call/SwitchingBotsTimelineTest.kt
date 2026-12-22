@@ -38,6 +38,70 @@ class SwitchingBotsTimelineTest {
         at(to + 200) { CallEvent.TalkReleased(it) }
     }
 
+    private fun overlappingRequests(next: CallBot) = call(chainOff).apply {
+        turn("Otto, what's the forecast", from = 1_000, to = 2_000)
+        turn("${next.name}, what time is it", from = 5_000, to = 6_000)
+        ticks(untilMs = 190_000)
+    }
+
+    private fun CallTimeline.startFirstWithoutReply() {
+        backend.ignores(otto.id)
+        at(4_000) {
+            val request = checkNotNull(transcript.single().directRequestId)
+            CallEvent.Run(it, RunEvent.TurnStarted(otto.id, "forecast", request))
+        }
+    }
+
+    private fun CallTimeline.checkTimeouts(next: CallBot, vararg rows: Int) {
+        val requests = actions.mapNotNull { it.value as? CallAction.SendVoiceTurn }
+        assertEquals(listOf(otto.id, next.id), backend.received.map { it.botId })
+        assertEquals(listOf(otto, next), requests.map { it.bot })
+        assertEquals(requests.map { it.clientTurnId }, transcript.mapNotNull { it.directRequestId })
+        // These presses identify the request row without opting the caller's words into feedback.
+        assertTrue(transcript.filter { it.speaker == Speaker.Burooj }.all { it.turnId == null })
+        assertEquals(rows.map { CallAction.NoAnswer(requests[it].bot, requests[it].clientTurnId) },
+            actions.mapNotNull { it.value as? CallAction.NoAnswer })
+        assertEquals(rows.map { requests[it].clientTurnId },
+            actions.mapNotNull { (it.value as? CallAction.CheckBeforeRepeating)?.clientTurnId })
+    }
+
+    @Test fun directHeaderIgnoresAnOlderTimeoutAfterTheNewerAnswer() {
+        for (next in listOf(otto, rose)) {
+            val call = overlappingRequests(next)
+            call.startFirstWithoutReply()
+            call.backend.answers(next.id, "Noon.")
+            call.run(untilMs = 15_000)
+            assertEquals(listOf("Noon."), call.speaker.spoken.map { it.text })
+            assertEquals(call.transcript[1].directRequestId, call.transcript.last().turnId)
+            call.run(untilMs = 190_000)
+            call.checkTimeouts(next, 0)
+            assertEquals(CallStatus(), call.engine.status)
+        }
+    }
+
+    @Test fun directHeaderKeepsTheLatestTimeoutAfterAnOlderAnswer() {
+        for (next in listOf(otto, rose)) {
+            val call = overlappingRequests(next)
+            call.backend.answers(otto.id, "Sunny.", afterMs = 30_000)
+            call.backend.ignores(next.id)
+            call.run(untilMs = 29_000)
+            call.checkTimeouts(next, 1)
+            call.run(untilMs = 40_000)
+            assertEquals(listOf("Sunny."), call.speaker.spoken.map { it.text })
+            assertEquals(call.transcript.first().directRequestId, call.transcript.last().turnId)
+            assertEquals(CallStatus(unanswered = next), call.engine.status)
+        }
+    }
+
+    @Test fun directHeaderKeepsRoseWhenOttoTimesOutLast() {
+        val call = overlappingRequests(rose)
+        call.startFirstWithoutReply()
+        call.backend.ignores(rose.id)
+        call.run(untilMs = 190_000)
+        call.checkTimeouts(rose, 1, 0)
+        assertEquals(CallStatus(unanswered = rose), call.engine.status)
+    }
+
     @Test
     fun `"Rose, what's for dinner" moves the call to Rose, in her voice and her conversation`() {
         val call = call(chainOff)

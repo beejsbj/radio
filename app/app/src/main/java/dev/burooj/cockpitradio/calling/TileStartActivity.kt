@@ -23,7 +23,7 @@ class TileStartActivity : Activity() {
         if (Calls.isActive) {
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK))
         } else {
-            CallService.start(this, CallService.DEFAULT_BOT, "Otto", source = Source.Tile)
+            return CallService.startFromShortcut(this, Source.Tile)
         }
         finish()
     }

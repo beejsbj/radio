@@ -4,6 +4,12 @@ import android.app.Application
 import audio.soniqo.speech.PipelineState
 import audio.soniqo.speech.SpeechEvent
 import audio.soniqo.speech.SpeechPipeline
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.LockSupport
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,11 +29,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.locks.LockSupport
 
 /**
  * T-262, PR #47 review (Haiku 3): a pause now leaves the recogniser loaded instead of freeing it, so what it had
@@ -41,7 +42,8 @@ class VoiceFrontPauseTest {
     private val app = RuntimeEnvironment.getApplication() as Application
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pipeline = RecordingPipeline()
-    private val front = VoiceFront(app, scope, System::currentTimeMillis, NoListener, handsFree = true, input = SilentInput())
+    private val input = SilentInput()
+    private val front = VoiceFront(app, scope, System::currentTimeMillis, NoListener, handsFree = true, input = input)
 
     @After fun tearDown() = scope.cancel()
 
@@ -73,6 +75,55 @@ class VoiceFrontPauseTest {
         Thread.sleep(300)
 
         assertEquals("the call engine ends its own turns", 0, pipeline.drops.get())
+    }
+
+    @Test fun `a phone hold cannot be acknowledged inside the platform start`() {
+        val permit = CapturePermit()
+        val holding = CountDownLatch(1)
+        val acknowledged = CountDownLatch(1)
+        assertTrue(permit.start {
+            thread {
+                holding.countDown()
+                permit.hold()
+                acknowledged.countDown()
+            }
+            assertTrue(holding.await(2, TimeUnit.SECONDS))
+            assertFalse("hold crossed start", acknowledged.await(250, TimeUnit.MILLISECONDS))
+        })
+        assertTrue(acknowledged.await(2, TimeUnit.SECONDS))
+        assertFalse(permit.start { error("started after hold") })
+    }
+
+    @Test fun `an old frame cannot cross into the next recording`() {
+        assertTrue(front.adopt(pipeline))
+        val permit = CapturePermit()
+        assertTrue(front.openGate(permit))
+        val prior = input.frame
+        val inside = CountDownLatch(1)
+        val drain = CountDownLatch(1)
+        pipeline.beforePush = { inside.countDown(); drain.await(3, TimeUnit.SECONDS) }
+        val reader = thread { prior(floatArrayOf(1f), 1) }
+        assertTrue(inside.await(2, TimeUnit.SECONDS))
+        permit.hold()
+        val switching = CountDownLatch(1)
+        val reopened = CountDownLatch(1)
+        val next = thread {
+            switching.countDown()
+            front.closeGate()
+            if (front.openGate()) reopened.countDown()
+        }
+        try {
+            assertTrue(switching.await(2, TimeUnit.SECONDS))
+            assertFalse("old frame outlived its gate", reopened.await(250, TimeUnit.MILLISECONDS))
+        } finally {
+            drain.countDown()
+            reader.join(2_000)
+            next.join(2_000)
+        }
+        assertEquals(0L, reopened.count)
+        prior(floatArrayOf(2f), 1)
+        input.frame(floatArrayOf(3f), 1)
+        assertEquals(listOf(1f, 3f), pipeline.audio)
     }
 
     // T-281 (PR #47 review, Haiku M3): the microphone of a pause takes a moment to stop; if the screen comes back and the
@@ -156,7 +207,11 @@ class VoiceFrontPauseTest {
     }
 
     private class SilentInput : AudioInput {
-        override fun start(scope: CoroutineScope, onFrame: (FloatArray, Int) -> Unit): String? = null
+        lateinit var frame: (FloatArray, Int) -> Unit
+        override fun start(scope: CoroutineScope, onFrame: (FloatArray, Int) -> Unit): String? {
+            frame = onFrame
+            return null
+        }
         override fun stop() {}
     }
 
@@ -169,7 +224,12 @@ class VoiceFrontPauseTest {
         override val nnapiFallbackReason: String? = null
         override fun start() {}
         override fun stop() {}
-        override fun pushAudio(samples: FloatArray) {}
+        val audio = mutableListOf<Float>()
+        var beforePush: () -> Unit = {}
+        override fun pushAudio(samples: FloatArray) {
+            beforePush()
+            audio.addAll(samples.toList())
+        }
         override fun resumeListening() {}
         override fun cancelCurrentTurn() { drops.incrementAndGet(); turnDropped.countDown() }
         override fun close() { closes.incrementAndGet() }

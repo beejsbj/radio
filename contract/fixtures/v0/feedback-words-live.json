@@ -1,0 +1,19 @@
+{
+  "at_ms": 51750,
+  "call_id": "c_0a1b2c3d4e5f",
+  "record_id": "fb_mark_0001",
+  "transcript": [
+    {
+      "at_ms": 41900,
+      "bot": null,
+      "speaker": "burooj",
+      "text": "Synthetic question."
+    },
+    {
+      "at_ms": 42920,
+      "bot": null,
+      "speaker": "radio",
+      "text": "Synthetic reply."
+    }
+  ]
+}

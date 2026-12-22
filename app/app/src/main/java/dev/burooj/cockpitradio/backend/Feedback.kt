@@ -1,5 +1,6 @@
 package dev.burooj.cockpitradio.backend
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -28,7 +29,7 @@ sealed interface FeedbackRecord {
         val feltGood: Boolean,
     ) : FeedbackRecord
 
-    /** "Radio, that felt off", at [atMs] of the call, with the transcript of the 30 s before it.
+    /** "Radio, that felt off", at [atMs] of the call. The base record sends an empty [transcript].
      *  [about] is which turn it was about (T-310); null in a record shaped as T-214 sent it. */
     data class Marker(
         override val recordId: String,
@@ -40,7 +41,7 @@ sealed interface FeedbackRecord {
         val transcript: List<Line>,
         val about: About? = null,
     ) : FeedbackRecord {
-        /** [speaker] is `burooj`, `bot` or `hermes`; [botId] is set on a `bot` line only. */
+        /** [speaker] is `burooj`, `bot` or `radio`; [botId] is set on a `bot` line only. */
         data class Line(val atMs: Long, val speaker: String, val botId: String?, val text: String)
 
         /** The turn a mark is about, or null before any; [during] is `waiting`, `playing` or
@@ -157,6 +158,24 @@ object FeedbackCodec {
             })
         }
         return JsonObject(fields).toString()
+    }
+
+    /** A success status alone could be a captive portal, a wrong id, or a truncated receipt. */
+    fun receipt(body: String, record: FeedbackRecord, words: Boolean = false): Boolean {
+        val response = Json.parseToJsonElement(body) as JsonObject
+        require(response["contract"] == JsonPrimitive("v0") &&
+            response["stored"] == JsonPrimitive(true) &&
+            response["record_id"] == JsonPrimitive(record.recordId) &&
+            response["kind"] == JsonPrimitive(kind(record)) &&
+            response["duplicate"] in setOf(JsonPrimitive(false), JsonPrimitive(true)) &&
+            (!words || response["words_attached"] == JsonPrimitive(true))) { "Unconfirmed Feel receipt" }
+        return response["accepts_words"] == JsonPrimitive(true)
+    }
+
+    fun encodeWords(marker: FeedbackRecord.Marker): String {
+        require(marker.transcript.isNotEmpty())
+        val fields = Json.parseToJsonElement(encode(marker)) as JsonObject
+        return JsonObject(fields.filterKeys { it in setOf("record_id", "call_id", "at_ms", "transcript") }).toString()
     }
 
     fun kind(record: FeedbackRecord): String = when (record) {

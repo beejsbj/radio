@@ -9,8 +9,7 @@ import org.junit.Test
 /**
  * T-214: the spoken marker "Radio, that felt off" and each turn's timings, as timelines (seam 1).
  *
- * The marker saves the moment with the call's settings and the last [FeltOff.WINDOW_MS] of
- * transcript, and is never sent to the bot. Timings: how long a turn took to end after Burooj
+ * The marker saves the moment with the call's settings and timing only, and is never sent to the bot. Timings: how long a turn took to end after Burooj
  * stopped speaking, and how long until the reply's first audio.
  *
  * Scripted audio-front timings (see [ScriptedBurooj]): hands-free, a pause is confirmed 300 ms
@@ -31,9 +30,9 @@ class FeelTimelineTest {
     private val CallTimeline.marks get() = actions.mapNotNull { (it.value as? CallAction.MarkFeltOff)?.mark }
     private val CallTimeline.timings get() = actions.mapNotNull { (it.value as? CallAction.RecordTiming)?.timing }
 
-    // Criterion 2: "Radio, that felt off" marks the moment with the settings and the last 30 s.
+    // Criterion 2: "Radio, that felt off" marks the moment with the settings and no words.
     @Test
-    fun `"Radio, that felt off" marks the moment with the call's settings and the last 30 seconds of transcript`() {
+    fun `"Radio, that felt off" marks the moment with the call's settings and no words`() {
         val settings = CallSettings(handsFree = true, endOfTurn = EndOfTurnMethod.Pause, pauseMs = 900)
         val call = handsFreeCall(settings)
         call.backend.answers("otto", "Your first meeting is at nine.", afterMs = 1_000)
@@ -53,10 +52,7 @@ class FeelTimelineTest {
         assertEquals("the moment the marker was heard", 51_750L, mark.at)
         assertEquals("otto", mark.botId)
         assertEquals("with the settings the call had then", settings, mark.settings)
-        assertEquals("the transcript of the 30 seconds before it",
-            listOf(Speaker.Burooj to "what's the weather", Speaker.Bot("otto") to "It's sunny all day."),
-            mark.transcript.map { it.speaker to it.text })
-        assertTrue("every line in the window is from its last 30 s", mark.transcript.all { it.at >= mark.at - FeltOff.WINDOW_MS })
+        assertFalse(mark.toString().contains("weather"))
 
         assertEquals("the marker never reaches the bot; the call carries on",
             listOf("what's my first meeting", "what's the weather", "add bread to my list"),
@@ -74,13 +70,11 @@ class FeelTimelineTest {
 
         assertEquals(listOf("that answer was too long. keep them shorter"), call.backend.received.map { it.text })
         val mark = call.marks.single()
-        assertEquals("the words of the turn so far are in the marked moment",
-            listOf(Speaker.Burooj to "that answer was too long. keep them shorter"),
-            mark.transcript.map { it.speaker to it.text })
+        assertFalse(mark.toString().contains("too long"))
     }
 
     @Test
-    fun `a marker said while the reply plays still marks the moment, and the reply being heard is in it`() {
+    fun `a marker said while the reply plays still marks the moment, without copying the reply`() {
         val call = handsFreeCall()
         // A reply long enough to still be playing 25 s after it started: 600 characters at 60 ms each.
         val longReply = "word ".repeat(120).trim()
@@ -92,8 +86,8 @@ class FeelTimelineTest {
         call.run()
 
         val mark = call.marks.single()
-        assertEquals("the reply that was playing is in the moment, though it began over 30 s before",
-            listOf(Speaker.Bot("otto") to longReply), mark.transcript.map { it.speaker to it.text })
+        assertEquals(MarkMoment.Playing, mark.during)
+        assertFalse(mark.toString().contains(longReply))
         assertEquals("nothing reached Otto but the ask", listOf("tell me everything"), call.backend.received.map { it.text })
     }
 
@@ -152,7 +146,7 @@ class FeelTimelineTest {
         assertEquals("nothing of the phrase reached Otto", listOf("what's the weather."), call.backend.received.map { it.text })
         val mark = call.marks.single()
         assertEquals("marked when the phrase was whole", 3_900L + 550, mark.at)
-        assertFalse("the mark's words hold no phrase", mark.transcript.any { it.text.contains("radio", ignoreCase = true) })
+        assertFalse("the mark's words hold no phrase", mark.toString().contains("Radio,"))
     }
 
     @Test

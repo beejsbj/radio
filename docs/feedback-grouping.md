@@ -1,18 +1,18 @@
 # Grouping Feel feedback into tracker tickets (T-214)
 
-Burooj says how calls feel in three ways: a tap after each call ("felt good" or "felt off"), the spoken marker "Radio, that felt off" during one, and the timings every call records by itself. All of it reaches the plugin's feedback intake on bjslab (`POST /cockpit/v0/feedback`, `docs/contract/v0.md`). Nobody files a ticket per tap. An agent tuning Radio runs this procedure now and then, and turns what has piled up into a few tracker tickets.
+Use this existing manual review when authorized to investigate how a call felt. A tap, spoken shortcut or interruption complaint never opens a ticket. The report groups the private marks, tap counts and call timings. A plain chat comment works too. No form, rating or saved exchange is required. Keep an immediate correction separate from a product change.
 
 ## What is stored, and what stays private
 
 - **Where:** `~/.hermes/plugin-data/cockpit/feedback/<UTC day>/<record_id>.json` on bjslab, one file per record, mode 600. Days older than the retention limit (30 days by default) are deleted by the plugin.
-- **What:** each record's kind, call, bot, time and the call's Feel settings; a tap's `felt`; a marker's moment and the transcript of the 30 seconds before it; a call's turn timings. Never audio.
-- **Burooj's words.** A marker's transcript is what he said. Read it on bjslab only, and never paste it into a ticket, a work log, a PR, a commit or any other log. A ticket describes the moment in your own short words ("the reply ran long after a yes-or-no question") and names the record ids, so whoever picks the ticket up can read the moment where it is kept.
+- A mark contains the moment, call and bot identifiers, Feel settings and timing context. Both “Radio, that felt off” and a direct interruption complaint default to no words. Only an explicit request can attach a recent exchange to one mark. Legacy records may still contain words. Never copy those words, summaries of their content, audio or private identifiers into a ticket, log, public proof or PR.
+- The ordinary report shows counts and timing. Leave any attached text private. A mark alone says **when** the problem happened. It does not establish what went wrong or authorize changing a preference.
 
 ## The procedure
 
-Run it on bjslab, from a checkout of this repository (or with the script copied there).
+For synthetic verification use the [disposable example](proof/T-394/README.md). The live commands below require separate authorization for the private store on bjslab.
 
-1. **Find where the last pass stopped.** Look for the newest ticket titled `Feel: …` in the cockpit-radio project; its body ends with the window it covered (`Window: <since> to <until>`). Start from the day after `<until>`; if there is none, from the oldest record.
+1. **Find where the last pass stopped.** Look for the newest ticket titled `Feel: …` in the cockpit-radio project; its body ends with the window it covered (`Window: <since> to <until>`). Start one day before `<until>` to catch timings that arrived after a mark during up to 24 hours offline. Revisit any earlier unjoined marks still within retention. Count each record id only once across overlapping windows and check for an existing ticket before proposing a follow-up. If this is the first pass, start from the oldest record.
 
    ```sh
    cockpit tracker list --project cockpit-radio --all | grep 'Feel:'
@@ -26,25 +26,23 @@ Run it on bjslab, from a checkout of this repository (or with the script copied 
    python3 plugin/feedback-report.py --since 2026-12-14
    ```
 
-   To read what was said at the marked moments, add `--show-transcripts`, and read it in the terminal on bjslab only.
-
    Check the store holds no audio while you are there:
 
    ```sh
    plugin/proof/feedback-no-audio.sh ~/.hermes/plugin-data/cockpit/feedback
    ```
 
-3. **Group into symptoms.** A group is one symptom under one arrangement, such as "replies take over 5 s to start with Supertonic", "the turn model cuts Burooj off mid-thought" or "the pause slider at 0.9 s sends too early". Use the moments' transcripts and the timings together: two "felt off" taps whose calls both have a long first audio are one group, not two. A group is worth a ticket when any of these hold:
+3. **Group into symptoms.** A group is one symptom under one arrangement, such as "replies take over 5 s to start with Supertonic", "the turn model cuts Burooj off mid-thought" or "the pause slider at 0.9 s sends too early". Use timing and any problem Burooj has chosen to describe in context. For example, two "felt off" taps whose calls both have a long first audio are one group, not two. A group is worth a ticket when any of these hold:
    - three or more "felt off" taps or markers share the symptom;
    - an arrangement's (or a route's) median wait or end-of-turn latency is worse than another's by a margin Burooj would hear (half a second or more), over at least ten turns;
    - replies stall, or are cut short, in more than one turn in ten;
-   - a single marker points at something plainly broken (a reply cut off, a turn sent to the wrong bot).
+   - a single marker points at something plainly broken, such as a reply cut off. **Flag any wrong action or private disclosure on the first occurrence.** Never wait for a pattern in those cases.
 
-   "Felt good" taps count too: an arrangement that gathers them is evidence for making it the default, and that is a ticket as well.
+   Keep “Felt good” examples in the same comparison. A tap or complaint never changes defaults, personal memory or bot rules.
 
-4. **Before filing, look for the ticket already open.** If a `Feel:` ticket for the same symptom is open, add a note to it (`cockpit tracker note <id> …`) with the new counts and record ids, rather than filing a second.
+4. **Before filing, look for the ticket already open.** Check existing fixes and owning tickets even when their titles lack `Feel:`. Add redacted counts and a synthetic regression check to the existing owner when permitted. Never automatically file, schedule a pass or post a follow-up.
 
-5. **File the ticket.** One per group, in the cockpit-radio project, under T-206, ready for an agent:
+5. **Only if authorized and no owner exists**, file one ticket per group under T-206.
 
    ```sh
    cockpit tracker new "Feel: replies take over 5 s to start with Supertonic" \
@@ -56,11 +54,13 @@ Run it on bjslab, from a checkout of this repository (or with the script copied 
    - **Symptom**, in a sentence, in your own words.
    - **Arrangement:** the settings line from the report.
    - **Evidence:** the counts (calls, taps, markers) and the timing numbers, as the report gives them.
-   - **Moments:** the record ids, each with a few words of paraphrase. No quotes of Burooj's words.
+   - **Moments** describe only the technical symptom and the synthetic reproduction.
    - **Suggested change**, if the numbers point at one (a default to switch, a threshold to move), with how it would be measured again.
    - **Window:** `<since> to <until>` (UTC days), so the next pass knows where to start.
 
 6. **Leave the records where they are.** They expire with the store's retention limit; nothing is deleted by hand, and nothing is copied off bjslab.
+
+When Burooj next asks in the same context, state what changed and how far it was checked. Offer one simple way to say whether it helped. Keep that reply separate from the report.
 
 ## When there is nothing to group
 

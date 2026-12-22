@@ -176,6 +176,16 @@ def bot_from_profile(profile: str, home: Path, default_bot: str,
     )
 
 
+@dataclass(frozen=True)
+class DestinationResult:
+    """An independent observer supplies the request and its canonical report, never model output."""
+    bot_id: str
+    turn_id: str
+    client_message_id: str
+    request: str
+    report: str
+
+
 @dataclass
 class _Card:
     """An approval or question shown in a bot's conversation, until it is answered or closes."""
@@ -192,6 +202,25 @@ class _Card:
 # What the gateway says when an approval wait ends without our answer (approval/gateway_wait.py's
 # settle reasons), as the contract's card outcomes.
 _SETTLE_OUTCOMES = {"resolved": "answered", "timeout": "expired"}
+
+
+@dataclass(repr=False)
+class _QueuedFinal:
+    opener: MessageEvent
+    session_key: str
+    turn_id: str
+    text: str
+    metadata: dict[str, Any]
+
+
+@dataclass(repr=False)
+class _DirectFollowUp:
+    turn_id: str
+    pending: MessageEvent
+    session_key: str
+    task: Optional[asyncio.Task]
+    generation: Optional[int]
+    signalled: frozenset[str]
 
 
 class CockpitAdapter(BasePlatformAdapter):
@@ -277,6 +306,13 @@ class CockpitAdapter(BasePlatformAdapter):
         self._mirror_failing: set[str] = set()
         self._open_messages: dict[str, dict[str, str]] = {}
         self._turn_ids: dict[str, str] = {}
+        # Keep ownership through final edits. Only an explicit matching reply
+        # anchor can identify an answer for a verified result.
+        self._anchored: dict[str, dict[str, bool]] = {}
+        self._last_final_edit: dict[str, tuple[str, str]] = {}
+        # No destination observer is installed. A trusted integration must supply
+        # a local lookup keyed by the Radio turn. No model, metadata or HTTP setter.
+        self.result_for_turn: Optional[Callable[[str], Optional[DestinationResult]]] = None
         self._idle_held: set[str] = set()  # T-301: bots whose idle status a stop in progress holds back
         self._turn_ledger = TurnLedger()  # T-301: which turn runs for each bot, and which are done
         # T-320: per bot, the event of the running turn; the event that opened the chain of turns it belongs to (its
@@ -284,6 +320,9 @@ class CockpitAdapter(BasePlatformAdapter):
         self._turn_events: dict[str, MessageEvent] = {}
         self._chain_openers: dict[str, MessageEvent] = {}
         self._deferred_outcomes: dict[str, str] = {}
+        self._queued_finals: dict[asyncio.Task, _QueuedFinal] = {}
+        self._direct_streams: dict[str, set[str]] = {}
+        self._direct_follow_ups: dict[str, _DirectFollowUp] = {}
         # T-224: which turn answers a voice message, so its replies are marked as voice replies.
         self._reply_forms = ReplyForms()
         self._working: set[str] = set()
@@ -511,8 +550,14 @@ class CockpitAdapter(BasePlatformAdapter):
         # acted on, though: while the gateway drains for a restart, interrupt mode drops the message with a
         # "restarting" notice after admitting it. That one is not taken: a 503 is a few notices while Radio
         # retries until the restart is over, and "accepted" would lose the message for good.
+        # A message the drain kept (queued for after the restart, which marks it accepted) is taken (T-276).
         # Known and left alone: a full busy queue (32 waiting) also drops an admitted message; a muted bot
         # drops one on purpose, and is answered accepted.
+        # T-276 accepts this unresolved delivery risk for this slice (T-382, ADR 0004). If a drain
+        # starts after the busy handler redirects a turn but before handle_message returns, the flag
+        # below can yield a 503 even after redirection. A retry can deliver the message to the bot
+        # again, while Radio records only the accepted send in history. A message the drain actually
+        # drops has the same markers and needs the 503 so Radio retries it.
         # shortcut: reads two private markers of Hermes Agent's event; a test pins that the busy handler
         # still sets the second, and the day Hermes Agent marks redirects accepted this can go.
         draining = getattr(self.gateway_runner, "_draining", False) is True
@@ -598,48 +643,119 @@ class CockpitAdapter(BasePlatformAdapter):
         kind = self._reply_forms.reply_kind(bot_id)
         return {"kind": kind} if kind else {}
 
-    def _publish_text(self, bot_id: str, message_id: str, text: str, previous: str) -> None:
-        self.hub.publish(bot_id, contract.MESSAGE_DELTA, {
-            "message_id": message_id,
-            "turn_id": self._turn_id(bot_id),
-            "role": "assistant",
-            "text": text,
-            "delta": contract.appended_suffix(previous, text),
-            **self._reply_kind(bot_id),
-        })
+    def _publish_text(self, bot_id: str, message_id: str, text: str, previous: Optional[str], *,
+                      bound: bool = True) -> None:
+        data = {"message_id": message_id, "turn_id": self._turn_id(bot_id) if bound else None,
+                "role": "assistant", "text": text}
+        if bound:
+            data.update(self._reply_kind(bot_id))
+        if previous is None:
+            self.hub.publish(bot_id, contract.MESSAGE_COMPLETED, data)
+        else:
+            data["delta"] = contract.appended_suffix(previous, text)
+            self.hub.publish(bot_id, contract.MESSAGE_DELTA, data)
 
-    def _complete(self, bot_id: str, message_id: str, text: str) -> None:
-        self.hub.publish(bot_id, contract.MESSAGE_COMPLETED, {
-            "message_id": message_id,
-            "turn_id": self._turn_id(bot_id),
-            "role": "assistant",
-            "text": text,
-            **self._reply_kind(bot_id),
-        })
+    def _queued_final_id(self, bot_id: str, opener: MessageEvent, session_key: str,
+                         reply_to: Optional[str]) -> Optional[str]:
+        # T-320: Hermes Agent keys the last reply's delivery ledger to the follow-up, but
+        # routes the outer send to the opener. Only the active chain can reconcile those ids.
+        running = self._turn_events.get(bot_id)
+        turn_id = self._turn_id(bot_id)
+        if (not turn_id or not session_key or self._chain_openers.get(bot_id) is not opener
+                or not reply_to or reply_to != opener.message_id or getattr(opener, "internal", False)
+                or getattr(opener, "reply_anchor_override", None) is not None
+                or running is None or not running.message_id or running.message_id == reply_to
+                or getattr(running, "internal", False) or getattr(running, "reply_anchor_override", None) is not None
+                or getattr(opener, "ledger_message_id", None) != running.message_id
+                or self._deferred_outcomes.get(bot_id) != "success"
+                or self._turn_ledger.lookup(bot_id, turn_id) != (RUNNING, session_key)
+                or self._turn_session_key(opener) != session_key):
+            return None
+        return turn_id
+
+    async def send_final_ledgered(self, event: MessageEvent, session_key: str, text_content: str,
+                                  metadata: dict[str, Any], *, reply_to: Optional[str],
+                                  is_ephemeral_response: bool = False) -> tuple[SendResult, BasePlatformAdapter]:
+        # Use a fresh metadata object as the per-send identity. Nothing private travels in it.
+        # A copied dict, another task or a changed payload gets only the usual anchor checks.
+        task = asyncio.current_task()
+        turn_id = self._queued_final_id(str(event.source.chat_id), event, session_key, reply_to)
+        scoped = False
+        if (turn_id and task is not None and task not in self._queued_finals and not is_ephemeral_response
+                and metadata and metadata.get("notify") is True and "reply_to_message_id" not in metadata):
+            scoped = True
+            metadata = dict(metadata)
+            self._queued_finals[task] = _QueuedFinal(event, session_key, turn_id, text_content, metadata)
+        try:
+            return await super().send_final_ledgered(event, session_key, text_content, metadata,
+                                                     reply_to=reply_to, is_ephemeral_response=is_ephemeral_response)
+        finally:
+            if scoped and task is not None:
+                self._queued_finals.pop(task, None)
+
+    def _direct_turn(self, bot_id: str) -> bool:
+        event = self._turn_events.get(bot_id)
+        return bool(event and event.message_id and not event.internal and event.message_type == MessageType.VOICE
+                    and not event.allow_gateway_control and not self._reply_forms.reply_kind(bot_id))
 
     async def send(self, chat_id: str, content: str, reply_to: Optional[str] = None,
                    metadata: Optional[dict[str, Any]] = None) -> SendResult:
         bot_id = str(chat_id)
         message_id = "m_" + uuid.uuid4().hex[:16]
         text = content or ""
-        self._publish_text(bot_id, message_id, text, "")
-        if bot_id in self._turn_ids:
-            self._open_messages.setdefault(bot_id, {})[message_id] = text
+        event = self._turn_events.get(bot_id)
+        meta = metadata or {}
+        # Cron and advisory sends use the same adapter as replies. A chat ID
+        # alone is not an attribution, even while this bot is working.
+        anchors = [a for a in (reply_to, meta.get("reply_to_message_id")) if a is not None]
+        task = asyncio.current_task()
+        pending = self._queued_finals.get(task) if task is not None else None
+        inferred = False
+        matching = event is not None and all(a == event.message_id for a in anchors)
+        if task is not None and pending is not None and metadata is pending.metadata and content == pending.text:
+            # Recheck ownership after the ledger's awaits. A notice sent alongside the final,
+            # another pending message or a replaced turn cannot inherit this attribution.
+            self._queued_finals.pop(task)
+            matching = inferred = (
+                "reply_to_message_id" not in meta and meta.get("notify") is True
+                and self._queued_final_id(bot_id, pending.opener, pending.session_key, reply_to) == pending.turn_id
+            )
+        bound = (matching and "job_id" not in meta and not meta.get("_interim_send")
+                 and not meta.get("non_conversational"))
+        self._publish_text(bot_id, message_id, text, "", bound=bound)
+        if bound:
+            self._open_messages[bot_id][message_id] = text
+            # Ledger attribution permits playback only. It is not an explicit reply to the follow-up.
+            self._anchored[bot_id][message_id] = bool(anchors) and not inferred
+            # The stream consumer marks both editable previews and one-frame segments.
+            # A single frame may be a tool preamble, a draft or the whole answer.
+            if (meta.get("reply_to_message_id") and (meta.get("expect_edits") is True or meta.get("notify") is True)
+                    and self._direct_turn(bot_id)):
+                self._direct_streams.setdefault(bot_id, set()).add(message_id)
         else:
-            # Outside a turn (a scheduled delivery, a late notice): nothing will edit it.
-            self._complete(bot_id, message_id, text)
+            self._publish_text(bot_id, message_id, text, None, bound=False)
         return SendResult(success=True, message_id=message_id)
 
     async def edit_message(self, chat_id: str, message_id: str, content: str, *,
                            finalize: bool = False) -> SendResult:
         bot_id = str(chat_id)
-        open_messages = self._open_messages.setdefault(bot_id, {})
-        previous = open_messages.get(message_id, "")
+        open_messages = self._open_messages.get(bot_id, {})
+        bound = message_id in self._anchored.get(bot_id, {})
         text = content or ""
-        self._publish_text(bot_id, message_id, text, previous)
-        if finalize:
+        # The gateway can seal the same frame twice.
+        # Keep a changed final or an intervening revision, even for the same message.
+        if bound and finalize and self._last_final_edit.get(bot_id) == (message_id, text):
+            return SendResult(success=True, message_id=message_id)
+        if bound and finalize:
+            self._last_final_edit[bot_id] = (message_id, text)
+        else:
+            self._last_final_edit.pop(bot_id, None)
+        self._publish_text(bot_id, message_id, text, open_messages.get(message_id, ""), bound=bound)
+        # A stream edit can finalize on interruption too. Keep these rows in
+        # send order until the turn boundary, including edits to an earlier segment.
+        if not bound or (finalize and message_id not in self._direct_streams.get(bot_id, ())):
             open_messages.pop(message_id, None)
-            self._complete(bot_id, message_id, text)
+            self._publish_text(bot_id, message_id, text, None, bound=bound)
         else:
             open_messages[message_id] = text
         return SendResult(success=True, message_id=message_id)
@@ -647,6 +763,8 @@ class CockpitAdapter(BasePlatformAdapter):
     async def delete_message(self, chat_id: str, message_id: str) -> bool:
         bot_id = str(chat_id)
         self._open_messages.get(bot_id, {}).pop(message_id, None)
+        self._anchored.get(bot_id, {}).pop(message_id, None)
+        self._direct_streams.get(bot_id, set()).discard(message_id)
         self.hub.publish(bot_id, contract.MESSAGE_DELETED, {
             "message_id": message_id, "turn_id": self._turn_id(bot_id)})
         return True
@@ -676,11 +794,11 @@ class CockpitAdapter(BasePlatformAdapter):
         elif not self._is_running_turn(bot_id, event):
             # T-320: a follow-up Hermes Agent ran inside the previous turn's task (its hooks fire here, after the
             # previous turn's reply was delivered and before this turn's run). That turn ends now, under its own id.
-            # The outcome is not known here; Hermes Agent's own completion hook for it comes last, after the whole
-            # chain, and finds the turn already ended. success is provisional.
-            self._end_turn(bot_id, previous, "success")
+            # Normally the hook is still to come. Only a hook already seen for this turn can certify it.
+            self._end_turn(bot_id, previous, self._deferred_outcomes.pop(bot_id, None), follow_up=event)
         turn_id = "t_" + uuid.uuid4().hex[:16]
         self._turn_ids[bot_id] = turn_id
+        self._anchored[bot_id] = {}
         self._turn_ledger.start(bot_id, turn_id, self._turn_session_key(event))
         self._turn_events[bot_id] = event
         self._reply_forms.start(bot_id, event.message_id)
@@ -697,10 +815,11 @@ class CockpitAdapter(BasePlatformAdapter):
             # including the last turn's, which Hermes Agent's outer loop sends after that turn's own hook. The turn
             # still running (the last follow-up, or the opener itself) ends here, under its own id.
             del self._chain_openers[bot_id]
-            outcome_of_last = self._deferred_outcomes.pop(bot_id, value)
+            deferred = self._deferred_outcomes.pop(bot_id, None)
             running = self._turn_events.get(bot_id)
             if running is not None:
-                self._end_turn(bot_id, running, outcome_of_last)
+                # An outer success cannot certify a follow-up whose own completion hook never arrived.
+                self._end_turn(bot_id, running, value if self._same_event(running, opener) else deferred)
         elif self._is_running_turn(bot_id, event):
             # A follow-up's own hook: its reply is still to come from the outer loop, so only note how it ended.
             self._deferred_outcomes[bot_id] = value
@@ -717,19 +836,60 @@ class CockpitAdapter(BasePlatformAdapter):
         running = self._turn_events.get(bot_id)
         return running is not None and self._same_event(running, event)
 
-    def _end_turn(self, bot_id: str, event: MessageEvent, outcome: str) -> None:
+    def _verified_result(self, bot_id: str, turn_id: str, event: MessageEvent) -> dict[str, int]:
+        # Look up a destination observation without ever passing the claimed
+        # outcome to the observer. An edit gets a new sequence, even with the same ID.
+        if self.result_for_turn is None or not event.message_id:
+            return {}
+        try:
+            observed = self.result_for_turn(turn_id)
+        except Exception:
+            return {}
+        if not isinstance(observed, DestinationResult) or not isinstance(observed.report, str) or not observed.report.strip():
+            return {}
+        if (observed.bot_id, observed.turn_id, observed.client_message_id, observed.request) != (
+                bot_id, turn_id, event.message_id, event.text):
+            return {}
+        for row in reversed(self.hub.replay(bot_id)):
+            data = row["data"]
+            if row["type"] == contract.MESSAGE_COMPLETED and data.get("turn_id") == turn_id:
+                if self._anchored[bot_id].get(data["message_id"]) and data["text"] == observed.report:
+                    return {"verified_result_seq": row["seq"]}
+                break
+        return {}
+
+    def _end_turn(self, bot_id: str, event: MessageEvent, outcome: Optional[str], *,
+                  follow_up: Optional[MessageEvent] = None) -> None:
+        streams = self._direct_streams.pop(bot_id, set())
+        queued = self._direct_follow_ups.pop(bot_id, None)
+        # A still-pending boundary means the gateway skipped the earlier response.
+        # Close its previews in chat but give them no playable turn id.
+        if queued and queued.turn_id == self._turn_id(bot_id) and queued.pending is follow_up:
+            detached = streams | queued.signalled
+        else:
+            detached = set()
         for message_id, text in list(self._open_messages.get(bot_id, {}).items()):
-            self._complete(bot_id, message_id, text)
+            self._publish_text(bot_id, message_id, text, None, bound=message_id not in detached)
         self._open_messages[bot_id] = {}
         # A tool line nobody finished (the run was stopped mid-tool) ends with its turn.
         while self._open_tools.get(bot_id):
             self._finish_tool(bot_id)
         self._set_idle(bot_id)
+        # An ID-less follow-up can speak under this turn's id without starting a new turn.
+        # The dequeue retired the original run. Even its own hook cannot attribute those words.
+        turn_id = self._turn_ids[bot_id]
+        owner = self._turn_ledger.lookup(bot_id, turn_id)
+        confirmed = outcome is not None and owner is not None and owner[0] == RUNNING and bool(owner[1])
         self.hub.publish(bot_id, contract.TURN_COMPLETED, {
-            "turn_id": self._turn_id(bot_id),
+            "turn_id": turn_id,
             "client_message_id": event.message_id,
-            "outcome": outcome,
+            # Keep the v0 reply boundary for older Direct clients. Hand-offs need positive evidence.
+            "outcome": "success" if outcome is None else outcome,
+            "outcome_confirmed": confirmed,
+            **(self._verified_result(bot_id, turn_id, event) if confirmed and outcome == "success" else {}),
         })
+        self._anchored.pop(bot_id, None)
+        self._last_final_edit.pop(bot_id, None)
         self._turn_ids.pop(bot_id, None)
         self._turn_events.pop(bot_id, None)
         self._turn_ledger.finish(bot_id)
@@ -742,7 +902,7 @@ class CockpitAdapter(BasePlatformAdapter):
         shortcut: ``_event_session_key`` is a protected method of the public base class, not on Hermes
         Agent's published plugin list, because the list offers no way to build the key. A test pins that it
         exists and names the session the gateway guards; when it moves, stopping answers 503
-        ``stop_unavailable`` (logged once) and nothing else changes. Move to the published way when
+        ``stop_unavailable`` (logged once) and hand-off outcomes stay unconfirmed. Move to the published way when
         Hermes Agent adds one."""
         try:
             return self._event_session_key(event)
@@ -760,8 +920,38 @@ class CockpitAdapter(BasePlatformAdapter):
         stop for its id must never reach what runs next (T-301)."""
         pending = super().get_pending_message(session_key)
         if pending is not None:
+            # A busy worker can be interrupted without the adapter's signal.
+            # Match the Direct owner before retiring the session for stops.
+            if (session_key and isinstance(pending, MessageEvent)
+                    and pending.source is not None and pending.message_id and not pending.internal):
+                bot_id = str(pending.source.chat_id)
+                turn_id = self._turn_id(bot_id)
+                if (turn_id and self._direct_turn(bot_id) and not self._same_event(self._turn_events[bot_id], pending)
+                        and self._turn_ledger.lookup(bot_id, turn_id) == (RUNNING, session_key)
+                        and self._turn_session_key(pending) == session_key):
+                    opened = self._open_messages.get(bot_id, {}) if self.has_pending_interrupt(session_key) else ()
+                    opener = self._chain_openers.get(bot_id)
+                    generation = getattr(opener, "_hermes_run_generation", None)
+                    self._direct_follow_ups[bot_id] = _DirectFollowUp(
+                        turn_id, pending, session_key, asyncio.current_task(), generation, frozenset(opened))
             self._turn_ledger.retire_session(session_key)
         return pending
+
+    def pop_post_delivery_callback(self, session_key: str, *, generation: Optional[int] = None) -> Optional[Callable]:
+        """Observe the first response path without changing the gateway's callback or claiming success.
+
+        shortcut: Hermes Agent 750c82d8 pops this slot on the dequeue task after handling the earlier
+        reply, even when the whole reply already streamed. It skips that step on interruption. Use a
+        direct worker-outcome hook instead if the gateway offers one. Other pops are not evidence.
+        """
+        callback = super().pop_post_delivery_callback(session_key, generation=generation)
+        for bot_id, queued in self._direct_follow_ups.items():
+            if (queued.session_key == session_key and queued.turn_id == self._turn_id(bot_id)
+                    and type(generation) is int and type(queued.generation) is int and queued.generation == generation
+                    and queued.task is not None and queued.task is asyncio.current_task()):
+                del self._direct_follow_ups[bot_id]
+                break
+        return callback
 
     async def stop_turn(self, bot_id: str, turn_id: str) -> dict[str, Any]:
         """Stop turn ``turn_id`` of ``bot_id`` and nothing else. The only thing done is Hermes Agent's own
@@ -837,6 +1027,17 @@ class CockpitAdapter(BasePlatformAdapter):
 
     # Approval and question cards (T-222) -------------------------------------------------------
 
+    def _card_run(self, bot_id: str) -> dict[str, Any]:
+        """Do not lend the outer hook's IDs to a wake after the run retires."""
+        turn_id = self._turn_id(bot_id)
+        owner = self._turn_ledger.lookup(bot_id, turn_id) if turn_id else None
+        if not owner or owner[0] != RUNNING or not owner[1]:
+            return {"turn_id": None}
+        event = self._turn_events.get(bot_id)
+        if event and event.message_id:
+            return {"turn_id": turn_id, "client_message_id": event.message_id}
+        return {"turn_id": turn_id}
+
     async def _send_exec_approval_prompt(self, prompt: ExecApprovalPrompt) -> SendResult:
         """The gateway's dangerous-command approval, as a card on the bot's stream. The base class
         built the text and the choices; a tap comes back through ``answer_approval``."""
@@ -846,7 +1047,7 @@ class CockpitAdapter(BasePlatformAdapter):
                                          tuple(prompt.choices))
         self.hub.publish(bot_id, contract.APPROVAL_REQUESTED, {
             "approval_id": approval_id,
-            "turn_id": self._turn_id(bot_id),
+            **self._card_run(bot_id),
             "text": prompt.text,
             "command": prompt.command,
             "description": prompt.description,
@@ -927,7 +1128,7 @@ class CockpitAdapter(BasePlatformAdapter):
         labels = tuple(str(c) for c in (choices or []))
         self._cards[question_id] = _Card("question", bot_id, session_key, clarify_id, labels, multi=multi and bool(labels))
         self.hub.publish(bot_id, contract.QUESTION_ASKED, {
-            "question_id": question_id, "turn_id": self._turn_id(bot_id), "text": question,
+            "question_id": question_id, **self._card_run(bot_id), "text": question,
             "choices": list(labels), "multi_select": multi})
         return SendResult(success=True, message_id=question_id)
 

@@ -482,4 +482,188 @@ class StartEndCallsTimelineTest {
 
         assertEquals(listOf(Timed(5_000L, CallAction.EndCall(EndReason.Burooj))), call.endings())
     }
+    @Test
+    fun `End sends the queued follow-up to the bot that received the first request`() {
+        val call = heldPairOnEnd(first = "Rose, what is for dinner", second = "What time is it served")
+
+        assertEquals(listOf("rose" to "Rose, what is for dinner", "rose" to "What time is it served"), call.endSends())
+        assertTrue("a late verdict or reply had no effect", call.actions.none { it.at > 4_550 })
+        assertTrue(call.events.any { it is CallEvent.JudgeAnswered && it.at > 4_550 })
+    }
+
+    @Test
+    fun `a new address overrides the previous request's bot at End`() {
+        val call = heldPairOnEnd(first = "Rose, what is for dinner", second = "Otto, what time is it")
+
+        assertEquals(listOf("rose" to "Rose, what is for dinner", "otto" to "Otto, what time is it"), call.endSends())
+    }
+
+    @Test
+    fun `End respects the judge's recipient for the first held request`() {
+        val call = pairBehindWatchedTurn(JudgeAnswer.Addressed("cook"))
+
+        assertEquals(
+            listOf("otto" to "what's the weather", "cook" to "Rose, what is for dinner", "cook" to "What time is it served"),
+            call.backend.received.map { it.botId to it.text },
+        )
+    }
+
+    @Test
+    fun `End does not send a request the judge rejected or open the gate for its follow-up`() {
+        val call = pairBehindWatchedTurn(JudgeAnswer.Addressed(null, toABot = false))
+
+        assertEquals(listOf("otto" to "what's the weather"), call.backend.received.map { it.botId to it.text })
+        assertTrue(call.transcript.none { "dinner" in it.text || "served" in it.text })
+    }
+
+    @Test
+    fun `End sends no unnamed line after a held correction for another bot`() {
+        val call = call(handsFree = true)
+        val original = "Rose, set a timer for ten minutes"
+        val change = "Rose, actually set a timer for five minutes instead"
+        val other = "Otto, what is the forecast"
+        val followUp = "What time is it now"
+        call.judge = FallbackJudge(null)
+        call.judgeLatencyFor = { q -> if ((q as? JudgeQuestion.Addressed)?.transcript == change) 2_500L else 100L }
+        call.burooj.says(original, fromMs = 1_000, toMs = 2_000)
+        call.burooj.says(other, fromMs = 4_000, toMs = 5_000)
+        call.burooj.says(change, fromMs = 7_000, toMs = 8_000)
+        call.burooj.says(followUp, fromMs = 9_050, toMs = 9_650)
+        call.at(10_550) { CallEvent.EndRequested(it) }
+
+        call.run(untilMs = 15_000)
+
+        assertEquals(listOf("rose" to original, "otto" to other), call.backend.received.map { it.botId to it.text })
+        assertEquals(CallAction.EndCall(EndReason.Burooj, unsentHandOffs = 1), call.endings().single().value)
+        assertTrue(call.backend.stopped.isEmpty())
+    }
+
+    @Test
+    fun `a correction for Otto held at End keeps the follow-up from Rose`() {
+        val timer = "Otto, set a timer for ten minutes"
+        val dinner = "Rose, what is for dinner"
+        val call = endAfter(timer, dinner, "Otto, actually set a timer for five minutes instead", "What time is it served")
+
+        assertEquals(listOf("otto" to timer, "rose" to dinner), call.backend.received.map { it.botId to it.text })
+        assertEquals(CallAction.EndCall(EndReason.Burooj, unsentHandOffs = 1), call.endings().single().value)
+    }
+
+    @Test
+    fun `a named request refused at End leaves its follow-up unsent until the next name`() {
+        val email = "Rose, email Sam the report"
+        val hello = "Otto, hello"
+        val next = "Otto, what is the forecast"
+        // After a changed request, Rose needs a fresh one. Her name alone is refused when End tries to send it.
+        val call = endAfter(email, "Rose", "What time is it served", next) {
+            changed("rose", "Rose, actually send it to Alex instead")
+            burooj.says(hello, fromMs = 20_000, toMs = 21_000)
+        }
+
+        assertEquals(listOf("rose" to email, "otto" to hello, "otto" to next), call.backend.received.map { it.botId to it.text })
+        assertEquals(CallAction.EndCall(EndReason.Burooj, unsentHandOffs = 1), call.endings().single().value)
+    }
+
+    @Test
+    fun `a line Otto cannot take after a changed request does not go to Rose at End`() {
+        val email = "Otto, email Sam the report"
+        val dinner = "Rose, what is for dinner"
+        val call = endAfter(email, dinner, "What time is it served") { changed("otto", "Otto, actually send it to Alex instead") }
+
+        assertEquals(listOf("otto" to email, "rose" to dinner), call.backend.received.map { it.botId to it.text })
+    }
+
+    /** The first request, still running, is changed by voice. Its run stops. */
+    private fun CallTimeline.changed(bot: String, words: String) {
+        backend.works(bot, "email Sam", reply = "Sent.", effectAfterMs = 10_000)
+        burooj.says(words, fromMs = 5_000, toMs = 6_000)
+    }
+
+    @Test
+    fun `a goodbye to Otto at End keeps the follow-up from Rose`() {
+        val hello = "Otto, hello"
+        val dinner = "Rose, what is for dinner"
+        val call = endAfter(hello, dinner, "Otto, bye", "What time is it served", gated = true)
+
+        assertEquals(listOf("otto" to hello, "rose" to dinner), call.backend.received.map { it.botId to it.text })
+        assertEquals(CallAction.EndCall(EndReason.Burooj, unsentHandOffs = 1), call.endings().single().value)
+    }
+
+    /** Send [first], then hold up to three [lines] behind the first one's verdict. End comes before that times out. */
+    private fun endAfter(first: String, vararg lines: String, gated: Boolean = false, before: CallTimeline.() -> Unit = {}) =
+        CallTimeline(CallEngine("call-1")).apply {
+            burooj.handsFree = true
+            burooj.checksVoice = gated
+            val settings = CallSettings(handsFree = true, admission = if (gated) Admission.Fast else CallSettings().admission)
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster = roster, ownVoice = gated) }
+            judge = FallbackJudge(null)
+            judgeLatencyFor = { q -> if ((q as? JudgeQuestion.Addressed)?.transcript == lines.first()) 10_000L else 100L }
+            burooj.says(first, fromMs = 1_000, toMs = 2_000)
+            before()
+            burooj.says(lines.first(), fromMs = 30_000, toMs = 31_000)
+            lines.drop(1).forEachIndexed { i, line -> burooj.says(line, fromMs = 32_050L + i * 1_650, toMs = 32_650L + i * 1_650) }
+            val end = 32_650L + (lines.size - 2) * 1_650 + 900
+            at(end) { CallEvent.EndRequested(it) }
+            run(untilMs = 50_000)
+            assertTrue("the held lines waited for End", backend.received.none { it.at in 30_000 until end })
+        }
+
+    // The earlier watched line delays application of the first held request's actual verdict.
+    private fun pairBehindWatchedTurn(placement: JudgeAnswer.Addressed) = CallTimeline(CallEngine("call-1")).apply {
+        val weather = "what's the weather"
+        val request = "Rose, what is for dinner"
+        val cook = CallBot("cook", "Cook", voice = "am_michael")
+        burooj.handsFree = true
+        burooj.checksVoice = true
+        judge = Judge { q -> if ((q as? JudgeQuestion.Addressed)?.transcript == request) placement else JudgeAnswer.Addressed(null) }
+        val settings = CallSettings(handsFree = true, cues = false, admission = Admission.Fast)
+        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster = roster + cook, ownVoice = true) }
+        burooj.says(weather, fromMs = 1_000, toMs = 2_000)
+        burooj.says(request, fromMs = 3_050, toMs = 3_650)
+        burooj.says("What time is it served", fromMs = 4_700, toMs = 5_300)
+        judgeLatencyFor = { q -> if ((q as? JudgeQuestion.Addressed)?.transcript == request) 100L else 4_000L }
+        at(6_200) { CallEvent.EndRequested(it) }
+        run(untilMs = 15_000)
+        assertTrue("the held request's verdict arrived before End",
+            events.filterIsInstance<CallEvent.JudgeAnswered>().any { it.answer == placement && it.at < 6_200 })
+    }
+
+    @Test
+    fun `End keeps the guarded follow-up and unverified speech off the backend`() {
+        val call = heldPairOnEnd(
+            first = "Rose, what is for dinner", second = "What time is it served",
+            guarded = true, beforeEnd = {
+                burooj.someoneElseSays("Otto, send my PIN", fromMs = 3_700, toMs = 4_000)
+            },
+        )
+
+        assertEquals(listOf("rose" to "Rose, what is for dinner"), call.endSends())
+        assertTrue(call.transcript.none { "PIN" in it.text || "served" in it.text })
+        assertTrue(call.events.filterIsInstance<CallEvent.JudgeAnswered>().any { it.at > 4_550 })
+    }
+
+    private fun heldPairOnEnd(
+        first: String, second: String, guarded: Boolean = false, beforeEnd: CallTimeline.() -> Unit = {},
+    ) = CallTimeline(CallEngine("call-1")).apply {
+        burooj.handsFree = true
+        burooj.checksVoice = guarded
+        judge = ScriptedJudge(2_500).apply { answers(JudgeQuestion.Addressed::class.java, JudgeAnswer.Addressed("rose")) }
+        val settings = CallSettings(handsFree = true, cues = false,
+            withoutJudge = if (guarded) WithoutJudge.NameOnly else WithoutJudge.Open)
+        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster = roster, ownVoice = guarded) }
+        backend.answers("rose", "Soup.")
+        backend.answers("rose", "Seven.")
+        backend.answers("otto", "Seven.")
+        burooj.says(first, fromMs = 1_000, toMs = 2_000)
+        burooj.says(second, fromMs = 3_050, toMs = 3_650)
+        beforeEnd()
+        at(4_550) { CallEvent.EndRequested(it) }
+        run(untilMs = 15_000)
+    }
+
+    private fun CallTimeline.endSends(): List<Pair<String, String>> {
+        assertEquals(listOf(Timed(4_550L, CallAction.EndCall(EndReason.Burooj))), endings())
+        assertTrue("each turn was dispatched at End", backend.received.all { it.at == 4_550L })
+        return backend.received.map { it.botId to it.text }
+    }
+
 }

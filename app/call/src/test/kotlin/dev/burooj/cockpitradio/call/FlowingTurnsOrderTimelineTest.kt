@@ -32,7 +32,7 @@ class FlowingTurnsOrderTimelineTest {
         judgeLatencyFor = { q -> if ((q as? JudgeQuestion.Addressed)?.transcript == door) slowMs else fastMs }
         burooj.handsFree = true
         burooj.checksVoice = true
-        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, gateQuietMs = 10_000), roster = roster, ownVoice = true) }
+        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, gateQuietMs = 10_000, admission = Admission.Fast), roster = roster, ownVoice = true) }
         ticks(untilMs = 60_000)
     }
 
@@ -196,8 +196,7 @@ class FlowingTurnsOrderTimelineTest {
         call.run(untilMs = 20_000)
 
         val mark = call.actions.mapNotNull { (it.value as? CallAction.MarkFeltOff)?.mark }.single()
-        assertTrue("the mark's window holds no line meant for the room: ${mark.transcript.map { it.text }}",
-            mark.transcript.none { it.text == door })
+        assertTrue("the mark holds no line meant for the room", door !in mark.toString())
     }
 
     @Test
@@ -247,7 +246,7 @@ class FlowingTurnsOrderTimelineTest {
         val call = CallTimeline(CallEngine("call-1")).apply {
             judge = FallbackJudge(LineJudge())
             burooj.handsFree = true
-            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true), roster = roster) }
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, admission = Admission.Fast), roster = roster) }
             ticks(untilMs = 220_000)
         }
         val story = "and then the fox ran on ".repeat(130).trim()

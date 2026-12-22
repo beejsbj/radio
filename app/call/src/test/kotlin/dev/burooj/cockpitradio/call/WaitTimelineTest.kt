@@ -42,6 +42,21 @@ class WaitTimelineTest {
         }
     }
 
+    @Test fun `a warning tone cannot lend its start time to an earlier unplayed cue`() {
+        val clock = WaitClock()
+        clock.saw(CallEvent.Tick(1_000), listOf(
+            CallAction.SendVoiceTurn(otto, "what time is it", "request"),
+            CallAction.PlayCue(Cue.HeardYou),
+        ))
+        clock.saw(CallEvent.Tick(1_300), listOf(CallAction.PlayCue(Cue.DeliveryUncertain)))
+        clock.saw(CallEvent.CueSounding(1_340, true, tone = true), emptyList())
+        val turn = TurnTiming("request", "otto", 900, 1_000, 1_000, null, TimingOutcome.NoAnswer)
+        val action = clock.saw(CallEvent.Tick(2_000), listOf(CallAction.RecordTiming(turn))).single()
+        val timing = (action as CallAction.RecordTiming).timing
+        assertEquals(listOf(HeardCue(Cue.HeardYou, 1_000, null), HeardCue(Cue.DeliveryUncertain, 1_300, 1_340)), timing.cues)
+        assertNull(timing.firstAudioAt)
+    }
+
     // Criterion 1: a pause, a cue, spoken progress, a delayed answer and a playback stall.
     @Test
     fun `the wait runs from the last spoken word to the answer's own first audio, with cues, progress and a stall beside it`() {
@@ -123,7 +138,6 @@ class WaitTimelineTest {
         call.burooj.says("how's it going", fromMs = 1_000, toMs = 2_000)
         call.burooj.says("Radio, that felt off", fromMs = 3_500, toMs = 4_300)
         call.at(3_900) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
-        // Marks more than 5 s apart: closer ones are the same mark heard twice (FeltOff.SAME_MARK_MS).
         call.at(6_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(started = true)) }
         call.burooj.says("Radio, that felt off", fromMs = 9_100, toMs = 9_900)
         call.at(9_500) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
@@ -139,6 +153,30 @@ class WaitTimelineTest {
         assertEquals(List(3) { "call-1-live-1" }, call.marks.map { it.turnId })
         assertEquals(List(3) { CallMode.Live }, call.marks.map { it.mode })
         assertEquals("only the turn reached the live voice", listOf("how's it going"), call.liveVoice.received.map { it.second })
+    }
+
+    // Merge of main into #45 (Opus on #57): a live turn the call hands off, or asks about handing off (T-226), is still
+    // the live turn a mark is about, as a plain one is.
+    @Test
+    fun `a mark while waiting on a live turn that starts or asks about a hand-off names that live turn`() {
+        for (said in listOf("Otto, add milk to the list", "add milk to the list")) {
+            val call = CallTimeline(CallEngine("call-1")).apply {
+                judge = rulesJudge
+                burooj.handsFree = true
+                burooj.checksVoice = true
+                at(0) { CallEvent.CallStarted(it, otto, CallMode.Live, handsFree, roster = listOf(otto), ownVoice = true) }
+            }
+            call.liveVoice.ignores()
+            call.burooj.says(said, fromMs = 1_000, toMs = 2_000)
+            call.burooj.says("Radio, that felt off", fromMs = 3_500, toMs = 4_300)
+            call.at(3_900) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+
+            call.run(untilMs = 8_000)
+
+            assertEquals(said, listOf(said), call.liveVoice.received.map { it.second })
+            assertEquals(said, listOf("call-1-live-1"), call.marks.map { it.turnId })
+            assertEquals(said, listOf(MarkMoment.Waiting), call.marks.map { it.during })
+        }
     }
 
     // T-351 (CodeRabbit on #43): the mode is the one the call was in when the marker was said, not when its
@@ -432,7 +470,7 @@ class WaitTimelineTest {
             judgeLatencyFor = { 2_500 }
             burooj.handsFree = true
             burooj.checksVoice = true
-            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, gateQuietMs = 10_000), roster = listOf(otto), ownVoice = true) }
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, gateQuietMs = 10_000, admission = Admission.Fast), roster = listOf(otto), ownVoice = true) }
             ticks(untilMs = 30_000)
         }
         call.backend.answers("otto", "Sure.", afterMs = 1_200)
@@ -549,5 +587,20 @@ class WaitTimelineTest {
         assertTrue("the second answer was in before the first's end was handled ($botDone vs $firstEnded)",
             botDone > firstEnded && botDone < firstEnded + 1_000)
         assertTrue("asked to play at ${second.speakAt}, before its bot finished at $botDone", second.speakAt!! >= botDone)
+    }
+
+    @Test fun transcriptThenHitAcrossFirstAudioPlacesOneMarkInPlayback() {
+        val call = handsFreeCall()
+        call.burooj.says("Synthetic question", fromMs = 1_000, toMs = 2_000)
+        call.backend.answers("otto", reply, afterMs = 6_000)
+        call.burooj.says("Radio, that felt off", fromMs = 7_000, toMs = 8_000)
+        // Transcript at 8,550. First audio at 8,870. The late hit changes which wait was marked.
+        call.at(9_000) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+        call.run()
+        assertEquals(8_870L, call.timings.single().firstAudioAt)
+        val mark = call.marks.single()
+        assertEquals(9_000L, mark.at)
+        assertEquals("call-1-turn-1", mark.turnId)
+        assertEquals(MarkMoment.Playing, mark.during)
     }
 }
