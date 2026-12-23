@@ -1,7 +1,7 @@
 <resources>
     <!-- App name, shown by Android in the launcher and in the share menu: not translated -->
-    <string name="app_name" translatable="false">Android Remote Control MCP</string>
-    <string name="share_target_label" translatable="false">Android Remote Control MCP</string>
+    <string name="app_name" translatable="false">Radio</string>
+    <string name="share_target_label" translatable="false">Radio</string>
 
     <!-- Android Settings, Accessibility: the description of this app's accessibility service -->
     <string name="accessibility_service_description">Provides remote control capabilities via MCP. Allows introspecting UI elements and performing actions on the device.</string>
