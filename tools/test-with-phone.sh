@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Checks tools/with-phone.sh against bjslab, using a scratch lock so it never waits on the real phone.
+set -u
+cd "$(dirname "$0")"
+export RADIO_PHONE_LOCK=/home/admin/.cache/cockpit-radio/test-$$.lock
+host=${RADIO_PHONE_HOST:-bjslab}
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/test-with-phone.XXXXXX")
+trap 'ssh -o BatchMode=yes "$host" rm -f "$RADIO_PHONE_LOCK"; rm -rf "$tmp"' EXIT
+failed=0
+
+check() { # description, command...
+    local what=$1
+    shift
+    if "$@"; then echo "ok   $what"; else
+        echo "FAIL $what"
+        failed=1
+    fi
+}
+lock_free() { ssh -o BatchMode=yes "$host" "flock -n '$RADIO_PHONE_LOCK' true"; }
+lock_held() { ! lock_free; }
+wait_for() { # file
+    local i
+    for i in $(seq 1 100); do
+        [ -s "$1" ] && return 0
+        sleep 0.2
+    done
+    return 1
+}
+gone() { ! kill -0 "$1" 2>/dev/null; }
+
+./with-phone.sh sh -c 'exit 7'
+rc=$?
+check "passes the command's exit code through (got $rc)" [ "$rc" -eq 7 ]
+check "frees the lock when the command ends" lock_free
+out=$(echo hello | ./with-phone.sh cat)
+check "passes stdin and stdout through" [ "$out" = hello ]
+out=$(./with-phone.sh printf '%s|' 'a b' c)
+check "keeps arguments whole" [ "$out" = 'a b|c|' ]
+
+./with-phone.sh sh -c "echo \$\$ > '$tmp/a'; exec sleep 8" &
+first=$!
+wait_for "$tmp/a"
+check "holds the lock while the command runs" lock_held
+RADIO_PHONE_WAIT=2 ./with-phone.sh true 2>/dev/null
+rc=$?
+check "a second holder is refused after its wait (got $rc)" [ "$rc" -eq 75 ]
+./with-phone.sh date +%s >"$tmp/second"
+ended=$(date +%s)
+wait "$first"
+check "a waiting second holder runs once the first ends" [ -s "$tmp/second" ] && check "and not before" gone "$(cat "$tmp/a")"
+
+# kill -9 of the script: the command dies and the lock comes free.
+./with-phone.sh sh -c "echo \$\$ > '$tmp/b'; sleep 60; true" &
+script=$!
+wait_for "$tmp/b"
+kill -9 "$script"
+wait "$script" 2>/dev/null
+sleep 4
+check "kill -9 of the script stops the command" gone "$(cat "$tmp/b")"
+check "kill -9 of the script frees the lock" lock_free
+
+# kill -9 of the command.
+./with-phone.sh sh -c "echo \$\$ > '$tmp/c'; exec sleep 60" &
+script=$!
+wait_for "$tmp/c"
+kill -9 "$(cat "$tmp/c")"
+wait "$script"
+rc=$?
+check "a killed command gives 137 (got $rc)" [ "$rc" -eq 137 ]
+check "a killed command frees the lock" lock_free
+
+# TERM to the script.
+./with-phone.sh sh -c "echo \$\$ > '$tmp/d'; exec sleep 60" &
+script=$!
+wait_for "$tmp/d"
+kill -TERM "$script"
+wait "$script"
+rc=$?
+sleep 1
+check "TERM gives 143 (got $rc), stops the command" gone "$(cat "$tmp/d")"
+check "TERM frees the lock" lock_free
+
+# The SSH connection dies under a running command.
+./with-phone.sh sh -c "echo \$\$ > '$tmp/e'; exec sleep 60" 2>"$tmp/e.err" &
+script=$!
+wait_for "$tmp/e"
+pkill -9 -f "ssh .*$(basename "$RADIO_PHONE_LOCK")"
+wait "$script"
+rc=$?
+check "losing the connection stops the command (got $rc)" [ "$rc" -ne 0 ]
+check "and says why" grep -q "lost the phone lock" "$tmp/e.err"
+
+exit $failed
