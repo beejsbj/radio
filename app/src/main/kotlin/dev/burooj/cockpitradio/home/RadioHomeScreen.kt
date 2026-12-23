@@ -254,6 +254,7 @@ private fun PortraitLayout(
 
         ConversationArea(
             entries = state.entries,
+            modeReady = state.selectedMode?.ready == true,
             compact = false,
             modifier =
                 Modifier
@@ -351,6 +352,7 @@ private fun LandscapeLayout(
 
             ConversationArea(
                 entries = state.entries,
+                modeReady = state.selectedMode?.ready == true,
                 compact = true,
                 modifier =
                     Modifier
@@ -551,6 +553,7 @@ private fun BotRow(
 @Composable
 private fun ConversationArea(
     entries: List<ConversationEntry>,
+    modeReady: Boolean,
     compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -568,13 +571,23 @@ private fun ConversationArea(
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = stringResource(R.string.radio_empty_title),
+                    text =
+                        if (modeReady) {
+                            stringResource(R.string.radio_empty_title)
+                        } else {
+                            stringResource(R.string.radio_modes_title)
+                        },
                     style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = stringResource(R.string.radio_empty_body),
+                    text =
+                        if (modeReady) {
+                            stringResource(R.string.radio_empty_body)
+                        } else {
+                            stringResource(R.string.radio_empty_pick_body)
+                        },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -710,7 +723,6 @@ private fun StatusStrip(
     val color =
         when {
             state.phase == RadioPhase.ERROR -> MaterialTheme.colorScheme.error
-            state.selectedMode?.ready == false -> MaterialTheme.colorScheme.error
             state.selectedMode?.costsMoney == true && !state.sessionOpen -> LocalRadioAccents.current.live
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         }
@@ -825,8 +837,7 @@ private fun TalkOrbButton(
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, fillColor.copy(alpha = 0.25f)),
+        color = Color.Transparent,
         modifier =
             Modifier
                 .size(size.coerceAtLeast(48.dp))
@@ -836,7 +847,7 @@ private fun TalkOrbButton(
             phase = state.phase,
             fillColor = fillColor,
             eyeColor = eyeColor,
-            modifier = Modifier.padding(4.dp),
+            modifier = Modifier.padding(2.dp),
         )
     }
 }

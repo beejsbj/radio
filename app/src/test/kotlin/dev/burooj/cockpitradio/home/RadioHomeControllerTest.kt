@@ -77,13 +77,31 @@ class RadioHomeControllerTest {
             val tools = FakePhoneTools(questions, listOf(FakeTool("open_app")), backgroundScope)
             val engineOne =
                 FakeEngine(id = "fake-text", label = "Fake text", scope = backgroundScope) {
-                    val call = dev.burooj.cockpitradio.contract.ToolCall("one-call", "open_app", kotlinx.serialization.json.JsonObject(emptyMap()))
+                    val call =
+                        dev.burooj.cockpitradio.contract.ToolCall(
+                            "one-call",
+                            "open_app",
+                            kotlinx.serialization.json
+                                .JsonObject(emptyMap()),
+                        )
                     start.tools.call(call).collect {}
                     reply("One opened it.", aloud = false)
                 }
             val engineTwo =
-                FakeEngine(id = "fake-live", label = "Fake live", audio = AudioUse.STREAMS, costsMoney = true, scope = backgroundScope) {
-                    val call = dev.burooj.cockpitradio.contract.ToolCall("two-call", "open_app", kotlinx.serialization.json.JsonObject(emptyMap()))
+                FakeEngine(
+                    id = "fake-live",
+                    label = "Fake live",
+                    audio = AudioUse.STREAMS,
+                    costsMoney = true,
+                    scope = backgroundScope,
+                ) {
+                    val call =
+                        dev.burooj.cockpitradio.contract.ToolCall(
+                            "two-call",
+                            "open_app",
+                            kotlinx.serialization.json
+                                .JsonObject(emptyMap()),
+                        )
                     start.tools.call(call).collect {}
                     reply("Two opened it.", aloud = false)
                 }
@@ -106,7 +124,10 @@ class RadioHomeControllerTest {
             controller.sendTyped("open the clock")
             runCurrent()
             assertEquals(1, tools.acted.size)
-            assertTrue(controller.uiState.value.entries.any { it.text == "One opened it." })
+            assertTrue(
+                controller.uiState.value.entries
+                    .any { it.text == "One opened it." },
+            )
 
             // Switch to second (paid) fake engine: never auto-opens until user acts.
             controller.selectMode("fake-live")
@@ -118,7 +139,10 @@ class RadioHomeControllerTest {
             controller.sendTyped("open the clock")
             runCurrent()
             assertEquals(2, tools.acted.size)
-            assertTrue(controller.uiState.value.entries.any { it.text == "Two opened it." })
+            assertTrue(
+                controller.uiState.value.entries
+                    .any { it.text == "Two opened it." },
+            )
 
             // Reloading from disk brings the conversation back immediately offline.
             val reloaded = conversationStore.load()

@@ -210,22 +210,27 @@ fun VoiceWaveBars(
             RadioPhase.ERROR -> MaterialTheme.colorScheme.error
             RadioPhase.LISTENING, RadioPhase.SPEAKING -> MaterialTheme.colorScheme.primary
             RadioPhase.THINKING -> MaterialTheme.colorScheme.onSurfaceVariant
-            else -> MaterialTheme.colorScheme.outlineVariant
+            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
         }
 
     Row(
         modifier = modifier.height(maxBarHeight),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.Start),
     ) {
         repeat(barCount) { index ->
             val wave =
                 when {
                     active -> 0.25f + 0.75f * abs(sin(progress + index * 0.55f))
                     thinking -> 0.28f + 0.22f * abs(sin(progress + index * 0.4f))
-                    else -> 0.2f
+                    else -> 0.22f
                 }
-            val barAlpha = if (thinking) 0.45f + 0.45f * abs(sin(progress + index * 0.35f)) else 1f
+            val barColor =
+                if (thinking) {
+                    activeColor.copy(alpha = 0.4f + 0.45f * abs(sin(progress + index * 0.35f)))
+                } else {
+                    activeColor
+                }
             Canvas(
                 modifier =
                     Modifier
@@ -233,7 +238,7 @@ fun VoiceWaveBars(
                         .height(maxBarHeight * wave),
             ) {
                 drawRoundRect(
-                    color = activeColor.copy(alpha = barAlpha),
+                    color = barColor,
                     size = size,
                     cornerRadius = CornerRadius(size.width, size.width),
                 )

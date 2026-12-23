@@ -29,6 +29,7 @@
     <string name="radio_voice_unavailable" translatable="false">Voice isn\'t ready yet. Type below to talk.</string>
     <string name="radio_empty_title" translatable="false">Ready when you are</string>
     <string name="radio_empty_body" translatable="false">Tap Talk or type below.</string>
+    <string name="radio_empty_pick_body" translatable="false">Tap the mode above to switch.</string>
     <string name="radio_question_answer_hint" translatable="false">Type your answer</string>
     <string name="radio_question_secret_hint" translatable="false">Enter secret answer</string>
     <string name="radio_question_submit" translatable="false">Answer</string>
