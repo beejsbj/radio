@@ -15,13 +15,15 @@ class VoiceDebugReceiver : BroadcastReceiver() {
     ) {
         when (intent.action) {
             ACTION_DOWNLOAD -> VoiceDebugHarness.startDownload(context, intent.getBooleanExtra("allow_metered", false))
-            ACTION_START ->
+            ACTION_START -> {
+                SpeechLevel.defaultMaxGain = intent.getFloatExtra("max_gain", 30f)
                 VoiceDebugHarness.startRoundTrip(
                     context,
                     writeReport = intent.getBooleanExtra("write_report", false),
                     useVoiceComm = intent.getBooleanExtra("use_voice_comm", false),
                     replyMode = intent.getStringExtra("reply_mode") ?: "echo",
                 )
+            }
             ACTION_SPEAK -> VoiceDebugHarness.speakOnce(context, intent.getStringExtra("text") ?: "Hello from Radio.")
             ACTION_STOP -> VoiceDebugHarness.stop(context)
         }
