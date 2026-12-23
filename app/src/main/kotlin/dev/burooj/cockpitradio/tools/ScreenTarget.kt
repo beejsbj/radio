@@ -67,7 +67,7 @@ internal data class ScreenTarget(
                     window.tree
                         .all()
                         .filter { it.editable && !it.isPassword }
-                        .mapNotNull { it.text },
+                        .mapNotNull { field -> field.text.takeIf { it != field.hintText } },
             )
         }
 

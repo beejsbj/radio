@@ -22,6 +22,7 @@ import dev.burooj.cockpitradio.contract.Tool
 import dev.burooj.cockpitradio.contract.ToolCall
 import dev.burooj.cockpitradio.contract.ToolEvent
 import dev.burooj.cockpitradio.contract.ToolResult
+import io.modelcontextprotocol.kotlin.sdk.server.RegisteredTool
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
@@ -169,9 +170,7 @@ class ToolCatalogue
             var last = registered
             allowed.filterNotNull().collect { now ->
                 if (now != last) {
-                    val fresh = emptyServer().also { register(it, now) }.tools
-                    server.removeTools((server.tools.keys - fresh.keys).toList())
-                    server.addTools(fresh.values.toList())
+                    server.replaceTools(emptyServer().also { register(it, now) }.tools)
                     last = now
                 }
             }
@@ -225,3 +224,10 @@ class ToolCatalogue
             return JsonObject(whole + mapOf("properties" to rest, "required" to needed))
         }
     }
+
+/** Touches only the tools that differ, so the others stay callable throughout. The SDK throws on a name it already has. */
+internal fun Server.replaceTools(fresh: Map<String, RegisteredTool>) {
+    val stale = tools.filter { (name, old) -> old.tool != fresh[name]?.tool }.keys
+    removeTools(stale.toList())
+    addTools((fresh - tools.keys).values.toList())
+}
