@@ -232,4 +232,31 @@ class RadioHomeControllerTest {
             runCurrent()
             assertNull(controller.uiState.value.question)
         }
+
+    @Test
+    fun `a tap silences Radio while it still speaks a reply the engine has finished`() =
+        runTest {
+            val questions = Questions()
+            val voiceOut = FakeVoiceOut(instant = false)
+            val controller =
+                RadioHomeController(
+                    engines = setOf(FakeEngine(id = "command", label = "Command", scope = backgroundScope) { reply("A long answer.") }),
+                    tools = FakePhoneTools(questions, emptyList(), backgroundScope),
+                    questions = questions,
+                    voiceIn = FakeVoiceIn(),
+                    voiceOut = voiceOut,
+                    store = store(),
+                    prefs = MemoryEnginePrefs(),
+                    scope = backgroundScope,
+                )
+            controller.sendTyped("tell me")
+            runCurrent()
+            assertEquals("A long answer.", controller.uiState.value.entries.last().text)
+            assertEquals(RadioPhase.SPEAKING, controller.uiState.value.phase)
+
+            controller.onTalkTapped()
+            runCurrent()
+            assertEquals(RadioPhase.IDLE, controller.uiState.value.phase)
+            assertTrue(controller.uiState.value.sessionOpen)
+        }
 }
