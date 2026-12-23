@@ -11,19 +11,23 @@ import dev.burooj.cockpitradio.contract.DataCollector
 import dev.burooj.cockpitradio.contract.Engine
 import dev.burooj.cockpitradio.contract.EngineEvent
 import dev.burooj.cockpitradio.contract.Input
+import dev.burooj.cockpitradio.contract.ToolCall
 import dev.burooj.cockpitradio.contract.ToolResult
 import dev.burooj.cockpitradio.contract.Worker
 import dev.burooj.cockpitradio.contract.fakes.FakeCollector
 import dev.burooj.cockpitradio.contract.fakes.FakeEngine
 import dev.burooj.cockpitradio.contract.fakes.FakeSession
 import dev.burooj.cockpitradio.contract.fakes.FakeWorker
+import dev.burooj.cockpitradio.contract.result
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.util.UUID
 import javax.inject.Singleton
 
 private val KNOWN_CLOCK_PACKAGES =
@@ -54,7 +58,7 @@ object FakeLiveEngineModule {
                         when {
                             "open the clock" in lower || lower == "open clock" -> openClock()
                             "battery" in lower -> {
-                                val result = useTool("get_battery")
+                                val result = callUniqueTool("get_battery")
                                 val msg =
                                     when (result) {
                                         is ToolResult.Done -> "Live battery: ${result.text}"
@@ -85,7 +89,7 @@ object FakeLiveEngineModule {
 
 private suspend fun FakeSession.openClock() {
     val packageId = findClockPackage()
-    val result = useTool("open_app", buildJsonObject { put("package_id", packageId) })
+    val result = callUniqueTool("open_app", buildJsonObject { put("package_id", packageId) })
     val msg =
         when (result) {
             is ToolResult.Done -> "Live opened the clock ($packageId)."
@@ -97,7 +101,7 @@ private suspend fun FakeSession.openClock() {
 }
 
 private suspend fun FakeSession.findClockPackage(): String {
-    val found = useTool("list_apps", buildJsonObject { put("name_query", "clock") })
+    val found = callUniqueTool("list_apps", buildJsonObject { put("name_query", "clock") })
     if (found is ToolResult.Done) {
         val packages =
             runCatching {
@@ -110,4 +114,14 @@ private suspend fun FakeSession.findClockPackage(): String {
         packages.firstOrNull()?.let { return it }
     }
     return KNOWN_CLOCK_PACKAGES.first()
+}
+
+private suspend fun FakeSession.callUniqueTool(
+    name: String,
+    args: JsonObject = JsonObject(emptyMap()),
+): ToolResult {
+    // Unique IDs avoid colliding with ToolCatalogue's persistent ActionJournal across sessions/restarts.
+    val call = ToolCall("fake-live-${UUID.randomUUID()}", name, args)
+    emit(EngineEvent.ToolStarted(call, jobId = null))
+    return start.tools.result(call).also { emit(EngineEvent.ToolFinished(call.callId, it)) }
 }

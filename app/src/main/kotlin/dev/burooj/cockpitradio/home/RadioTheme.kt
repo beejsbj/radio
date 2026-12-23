@@ -4,9 +4,7 @@ package dev.burooj.cockpitradio.home
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.MaterialExpressiveTheme
-import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -151,16 +149,14 @@ private val RadioTypography =
         )
     }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun RadioTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
     CompositionLocalProvider(LocalRadioAccents provides if (darkTheme) DarkAccents else LightAccents) {
-        MaterialExpressiveTheme(
+        MaterialTheme(
             colorScheme = if (darkTheme) RadioDarkColorScheme else RadioLightColorScheme,
-            motionScheme = MotionScheme.expressive(),
             shapes = RadioShapes,
             typography = RadioTypography,
             content = content,

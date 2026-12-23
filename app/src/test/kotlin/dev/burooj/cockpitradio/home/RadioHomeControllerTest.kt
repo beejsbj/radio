@@ -77,12 +77,14 @@ class RadioHomeControllerTest {
             val tools = FakePhoneTools(questions, listOf(FakeTool("open_app")), backgroundScope)
             val engineOne =
                 FakeEngine(id = "fake-text", label = "Fake text", scope = backgroundScope) {
-                    useTool("open_app")
+                    val call = dev.burooj.cockpitradio.contract.ToolCall("one-call", "open_app", kotlinx.serialization.json.JsonObject(emptyMap()))
+                    start.tools.call(call).collect {}
                     reply("One opened it.", aloud = false)
                 }
             val engineTwo =
                 FakeEngine(id = "fake-live", label = "Fake live", audio = AudioUse.STREAMS, costsMoney = true, scope = backgroundScope) {
-                    useTool("open_app")
+                    val call = dev.burooj.cockpitradio.contract.ToolCall("two-call", "open_app", kotlinx.serialization.json.JsonObject(emptyMap()))
+                    start.tools.call(call).collect {}
                     reply("Two opened it.", aloud = false)
                 }
             val prefs = MemoryEnginePrefs()
@@ -131,10 +133,12 @@ class RadioHomeControllerTest {
             val voiceIn = FakeVoiceIn()
             val voiceOut = FakeVoiceOut()
             val engine =
-                FakeEngine(id = "command", label = "Command", scope = backgroundScope) {
-                    emit(EngineEvent.ReplyText("r1", "First ", aloud = true))
-                    emit(EngineEvent.ReplyText("r1", "second.", aloud = true))
-                    emit(EngineEvent.ReplyEnded("r1"))
+                FakeEngine(id = "command", label = "Command", scope = backgroundScope) { input ->
+                    if (input is dev.burooj.cockpitradio.contract.Input.Words && input.final) {
+                        emit(EngineEvent.ReplyText("r1", "First ", aloud = true))
+                        emit(EngineEvent.ReplyText("r1", "second.", aloud = true))
+                        emit(EngineEvent.ReplyEnded("r1"))
+                    }
                 }
             val controller =
                 RadioHomeController(

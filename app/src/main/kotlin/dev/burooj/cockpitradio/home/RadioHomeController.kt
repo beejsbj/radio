@@ -79,6 +79,7 @@ class RadioHomeController(
 
     private var activeSession: EngineSession? = null
     private var activeEngine: Engine? = null
+    private var activeSessionTag: String = ""
     private var sessionJob: Job? = null
     private var voiceInJob: Job? = null
     private var activeReplyId: String? = null
@@ -353,13 +354,15 @@ class RadioHomeController(
                     botId = state.selectedBotId,
                 ),
             )
+        val sessionTag = newId("s")
         activeEngine = engine
         activeSession = session
+        activeSessionTag = sessionTag
         _uiState.update { it.copy(sessionOpen = true, notice = null, muted = false) }
         sessionJob?.cancel()
         sessionJob =
             scope.launch {
-                session.events.collect { event -> handleEngineEvent(engine.id, event) }
+                session.events.collect { event -> handleEngineEvent(engine.id, sessionTag, event) }
             }
         return session
     }
@@ -392,7 +395,7 @@ class RadioHomeController(
                                 if (event.final && event.text.isNotBlank()) {
                                     val entry =
                                         ConversationEntry(
-                                            id = event.turnId,
+                                            id = "$activeSessionTag:${event.turnId}",
                                             role = EntryRole.HIM,
                                             text = event.text,
                                             engineId = activeEngine?.id,
@@ -431,6 +434,7 @@ class RadioHomeController(
 
     private fun handleEngineEvent(
         engineId: String,
+        sessionTag: String,
         event: EngineEvent,
     ) {
         when (event) {
@@ -446,14 +450,15 @@ class RadioHomeController(
                 // Heard always replaces earlier text.
                 _uiState.update { it.copy(heard = event.text) }
                 if (event.final && event.text.isNotBlank()) {
-                    upsertOrAppendHeard(engineId, event.turnId, event.text)
+                    upsertOrAppendHeard(engineId, "$sessionTag:${event.turnId}", event.text)
                 }
             }
 
             is EngineEvent.ReplyText -> {
-                // ReplyText always appends to previous pieces for the same replyId.
-                activeReplyId = event.replyId
-                appendReplyPiece(engineId, event.replyId, event.piece)
+                // ReplyText always appends to previous pieces for the same replyId within this session.
+                val entryId = "$sessionTag:${event.replyId}"
+                activeReplyId = entryId
+                appendReplyPiece(engineId, entryId, event.piece)
                 if (event.aloud) {
                     val voice =
                         _uiState.value.bots
@@ -470,8 +475,9 @@ class RadioHomeController(
             }
 
             is EngineEvent.ReplyEnded -> {
+                val entryId = "$sessionTag:${event.replyId}"
                 voiceOut?.end(event.replyId)
-                if (activeReplyId == event.replyId) activeReplyId = null
+                if (activeReplyId == entryId) activeReplyId = null
                 store.save(_uiState.value.entries)
                 _uiState.update { state ->
                     val nextPhase =
@@ -499,11 +505,13 @@ class RadioHomeController(
             }
 
             is EngineEvent.Interrupted -> {
+                val entryId = "$sessionTag:${event.replyId}"
                 val stopped = event.heard ?: voiceOut?.stop()
-                if (stopped?.text != null) {
-                    replaceEntryText(event.replyId, stopped.text)
+                val heardText = stopped?.text
+                if (heardText != null) {
+                    replaceEntryText(entryId, heardText)
                 }
-                if (activeReplyId == event.replyId) activeReplyId = null
+                if (activeReplyId == entryId) activeReplyId = null
                 store.save(_uiState.value.entries)
                 _uiState.update { state ->
                     state.copy(
@@ -533,7 +541,7 @@ class RadioHomeController(
             }
 
             is EngineEvent.JobStarted -> {
-                _uiState.update { it.copy(doing = event.job.goal) }
+                _uiState.update { it.copy(doing = event.job.request) }
             }
 
             is EngineEvent.JobUpdate -> {

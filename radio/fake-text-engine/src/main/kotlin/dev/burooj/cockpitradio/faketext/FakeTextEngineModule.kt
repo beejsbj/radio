@@ -7,18 +7,24 @@ import dagger.hilt.components.SingletonComponent
 import dagger.multibindings.IntoSet
 import dev.burooj.cockpitradio.contract.Answer
 import dev.burooj.cockpitradio.contract.Engine
+import dev.burooj.cockpitradio.contract.EngineEvent
 import dev.burooj.cockpitradio.contract.Input
 import dev.burooj.cockpitradio.contract.Option
+import dev.burooj.cockpitradio.contract.ToolCall
 import dev.burooj.cockpitradio.contract.ToolResult
 import dev.burooj.cockpitradio.contract.fakes.FakeEngine
 import dev.burooj.cockpitradio.contract.fakes.FakeSession
+import dev.burooj.cockpitradio.contract.result
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.util.UUID
+import javax.inject.Singleton
 
 private val KNOWN_CLOCK_PACKAGES =
     listOf("com.sec.android.app.clockpackage", "com.google.android.deskclock", "com.android.deskclock")
@@ -28,7 +34,7 @@ private val KNOWN_CLOCK_PACKAGES =
 @InstallIn(SingletonComponent::class)
 object FakeTextEngineModule {
     @Provides
-    @javax.inject.Singleton
+    @Singleton
     @IntoSet
     fun engine(): Engine =
         FakeEngine(id = "fake-text", label = "Fake text") { input ->
@@ -47,7 +53,7 @@ private suspend fun FakeSession.runDemoText(
     when {
         "open the clock" in lower || lower == "open clock" -> openClock(aloud)
         "battery" in lower -> {
-            val result = useTool("get_battery")
+            val result = callUniqueTool("get_battery")
             val msg =
                 when (result) {
                     is ToolResult.Done -> "Battery: ${result.text}"
@@ -72,7 +78,7 @@ private suspend fun FakeSession.runDemoText(
 
 private suspend fun FakeSession.openClock(aloud: Boolean) {
     val packageId = findClockPackage()
-    val result = useTool("open_app", buildJsonObject { put("package_id", packageId) })
+    val result = callUniqueTool("open_app", buildJsonObject { put("package_id", packageId) })
     val msg =
         when (result) {
             is ToolResult.Done -> "Opened the clock ($packageId)."
@@ -84,7 +90,7 @@ private suspend fun FakeSession.openClock(aloud: Boolean) {
 }
 
 private suspend fun FakeSession.findClockPackage(): String {
-    val found = useTool("list_apps", buildJsonObject { put("name_query", "clock") })
+    val found = callUniqueTool("list_apps", buildJsonObject { put("name_query", "clock") })
     if (found is ToolResult.Done) {
         val packages =
             runCatching {
@@ -97,4 +103,14 @@ private suspend fun FakeSession.findClockPackage(): String {
         packages.firstOrNull()?.let { return it }
     }
     return KNOWN_CLOCK_PACKAGES.first()
+}
+
+private suspend fun FakeSession.callUniqueTool(
+    name: String,
+    args: JsonObject = JsonObject(emptyMap()),
+): ToolResult {
+    // Unique IDs avoid colliding with ToolCatalogue's persistent ActionJournal across sessions/restarts.
+    val call = ToolCall("fake-text-${UUID.randomUUID()}", name, args)
+    emit(EngineEvent.ToolStarted(call, jobId = null))
+    return start.tools.result(call).also { emit(EngineEvent.ToolFinished(call.callId, it)) }
 }
