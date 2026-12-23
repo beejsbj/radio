@@ -1,0 +1,187 @@
+package dev.burooj.cockpitradio.voice
+
+import dev.burooj.cockpitradio.contract.AudioFrame
+import dev.burooj.cockpitradio.contract.Failure
+import dev.burooj.cockpitradio.contract.VoiceOutEvent
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class RadioVoiceOutTest {
+    private class FakeBackend(
+        private val holdSpeak: CompletableDeferred<Failure?>? = null,
+    ) : SpeakerBackend {
+        val spoken = mutableListOf<Triple<String, String?, Float>>()
+        val pcmPlayed = mutableListOf<Int>()
+        val volumes = mutableListOf<Float>()
+        var stops = 0
+
+        override suspend fun speak(
+            utteranceId: String,
+            text: String,
+            voice: String?,
+            volume: Float,
+            onFirstSound: () -> Unit,
+            onWordsHeard: (String) -> Unit,
+        ): Failure? {
+            spoken += Triple(text, voice, volume)
+            onFirstSound()
+            val words = text.split(" ")
+            if (holdSpeak != null) {
+                onWordsHeard(words.take(2).joinToString(" "))
+                return holdSpeak.await()
+            }
+            onWordsHeard(text)
+            return null
+        }
+
+        override suspend fun playPcm(
+            utteranceId: String,
+            frame: AudioFrame,
+            volume: Float,
+            onFirstSound: () -> Unit,
+        ): Failure? {
+            pcmPlayed += frame.samples.size
+            onFirstSound()
+            return null
+        }
+
+        override fun setVolume(volume: Float) {
+            volumes += volume
+        }
+
+        override fun stopNow() {
+            stops++
+            holdSpeak?.complete(null)
+        }
+    }
+
+    private fun newOut(
+        scope: TestScope,
+        backend: SpeakerBackend,
+        now: () -> Long = { 100L },
+    ) = RadioVoiceOut(
+        backend = backend,
+        scope = scope.backgroundScope,
+        clockMs = now,
+    )
+
+    @Test
+    fun `say and end emits Started then Finished in FIFO order`() =
+        runTest(StandardTestDispatcher()) {
+            val backend = FakeBackend()
+            val out = newOut(this, backend)
+
+            out.say("r1", "Hello there.", voice = "v1")
+            out.end("r1")
+            out.say("r2", "Second reply.")
+            out.end("r2")
+            advanceUntilIdle()
+
+            val events = out.events.take(4).toList()
+            assertEquals(
+                listOf(
+                    VoiceOutEvent.Started("r1"),
+                    VoiceOutEvent.Finished("r1"),
+                    VoiceOutEvent.Started("r2"),
+                    VoiceOutEvent.Finished("r2"),
+                ),
+                events,
+            )
+            assertEquals("Hello there.", backend.spoken[0].first)
+            assertEquals("v1", backend.spoken[0].second)
+            assertEquals("Second reply.", backend.spoken[1].first)
+        }
+
+    @Test
+    fun `stop silences playing reply, returns heard words, and ignores late pieces`() =
+        runTest(StandardTestDispatcher()) {
+            val hold = CompletableDeferred<Failure?>()
+            var clock = 1_000L
+            val backend = FakeBackend(holdSpeak = hold)
+            val out = newOut(this, backend, now = { clock })
+
+            out.say("r1", "One two three four five.")
+            val started = out.events.first()
+            assertEquals(VoiceOutEvent.Started("r1"), started)
+
+            clock = 1_450L
+            val heard = out.stop()
+            assertEquals("r1", heard?.replyId)
+            assertEquals("One two", heard?.text)
+            assertEquals(450L, heard?.ms)
+            assertEquals(1, backend.stops)
+
+            val stoppedEvent = out.events.first()
+            assertTrue(stoppedEvent is VoiceOutEvent.Stopped)
+            assertEquals(heard, (stoppedEvent as VoiceOutEvent.Stopped).heard)
+
+            // Late pieces for the stopped reply must be ignored.
+            out.say("r1", "Late piece.")
+            out.end("r1")
+            advanceUntilIdle()
+            assertEquals(1, backend.spoken.size)
+        }
+
+    @Test
+    fun `stop returns null when nothing is queued or playing`() =
+        runTest(StandardTestDispatcher()) {
+            val out = newOut(this, FakeBackend())
+            assertNull(out.stop())
+        }
+
+    @Test
+    fun `fade and restore adjust volume`() =
+        runTest(StandardTestDispatcher()) {
+            val backend = FakeBackend()
+            val out = newOut(this, backend)
+            out.fade()
+            out.restore()
+            assertEquals(listOf(RadioVoiceOut.DUCKED_VOLUME, RadioVoiceOut.FULL_VOLUME), backend.volumes)
+        }
+
+    @Test
+    fun `play emits Started and Finished and returns null text on stop`() =
+        runTest(StandardTestDispatcher()) {
+            val backend = FakeBackend()
+            val out = newOut(this, backend)
+            out.play("p1", AudioFrame(ShortArray(1600), 16_000))
+            out.end("p1")
+            advanceUntilIdle()
+            val events = out.events.take(2).toList()
+            assertEquals(listOf(VoiceOutEvent.Started("p1"), VoiceOutEvent.Finished("p1")), events)
+            assertEquals(listOf(1600), backend.pcmPlayed)
+        }
+
+    @Test
+    fun `backend failure emits Failed event`() =
+        runTest(StandardTestDispatcher()) {
+            val err = Failure(Failure.Kind.NOT_FOUND, "No voice.")
+            val backend = FakeBackend(holdSpeak = CompletableDeferred(err))
+            val out = newOut(this, backend)
+
+            val collected = mutableListOf<VoiceOutEvent>()
+            val collector = launch { out.events.take(2).toList(collected) }
+
+            out.say("r1", "Hello world.")
+            out.end("r1")
+            advanceUntilIdle()
+            collector.join()
+
+            assertEquals(VoiceOutEvent.Started("r1"), collected[0])
+            assertTrue(collected[1] is VoiceOutEvent.Failed)
+            assertEquals(err, (collected[1] as VoiceOutEvent.Failed).failure)
+        }
+}

@@ -84,6 +84,9 @@ version-catalog-update = "1.1.1"
 onnxruntime = "1.29.0"
 libphonenumber = "9.0.38"
 
+# Radio speech recognition (soniqo/speech-android v0.0.29)
+soniqoSpeech = "0.0.29"
+
 [libraries]
 # AndroidX Core
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "core-ktx" }
@@ -220,6 +223,7 @@ javax-inject = { group = "javax.inject", name = "javax.inject", version = "1" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }

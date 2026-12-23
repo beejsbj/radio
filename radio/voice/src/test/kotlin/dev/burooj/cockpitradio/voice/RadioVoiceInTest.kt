@@ -1,0 +1,264 @@
+package dev.burooj.cockpitradio.voice
+
+import android.content.ContextWrapper
+import audio.soniqo.speech.PipelineState
+import audio.soniqo.speech.SpeechConfig
+import audio.soniqo.speech.SpeechEvent
+import audio.soniqo.speech.SpeechPipeline
+import dev.burooj.cockpitradio.contract.Failure
+import dev.burooj.cockpitradio.contract.VoiceInEvent
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class RadioVoiceInTest {
+    private class FakePipeline : SpeechPipeline {
+        private val _events = MutableSharedFlow<SpeechEvent>(extraBufferCapacity = 32)
+        override val events: SharedFlow<SpeechEvent> = _events.asSharedFlow()
+        override val state: PipelineState = PipelineState.Listening
+        override val nnapiFallbackReason: String? = null
+        var startCalls = 0
+        var cancelCalls = 0
+        var closeCalls = 0
+
+        override fun start() {
+            startCalls++
+        }
+
+        override fun stop() = Unit
+
+        override fun cancelCurrentTurn() {
+            cancelCalls++
+        }
+
+        override fun pushAudio(samples: FloatArray) = Unit
+
+        override fun resumeListening() = Unit
+
+        override fun close() {
+            closeCalls++
+        }
+
+        suspend fun emit(event: SpeechEvent) = _events.emit(event)
+    }
+
+    private class FakeCapture(
+        private val framesToEmit: List<ShortArray> = emptyList(),
+    ) : AudioCaptureSource {
+        var closed = false
+
+        override fun open(
+            sampleRate: Int,
+            frameSize: Int,
+        ): AudioCaptureSession =
+            object : AudioCaptureSession {
+                private var idx = 0
+
+                override fun read(buffer: ShortArray): Int {
+                    if (idx < framesToEmit.size) {
+                        val src = framesToEmit[idx++]
+                        src.copyInto(buffer, endIndex = minOf(src.size, buffer.size))
+                        return minOf(src.size, buffer.size)
+                    }
+                    Thread.sleep(20)
+                    return 0
+                }
+
+                override fun close() {
+                    closed = true
+                }
+            }
+    }
+
+    private class FakeModelPlatform(
+        var ready: Boolean = true,
+        var net: ModelNetwork = ModelNetwork.Unmetered,
+        var bytes: Long = 100_000_000L,
+    ) : ModelPlatform {
+        override fun isReady(context: android.content.Context): Boolean = ready
+
+        override fun modelDir(context: android.content.Context): String = "/fake/models"
+
+        override fun bytesToFetch(context: android.content.Context): Long = if (ready) 0L else bytes
+
+        override fun network(context: android.content.Context): ModelNetwork = net
+
+        override fun networkChanges(context: android.content.Context): Flow<ModelNetwork> = MutableSharedFlow()
+
+        override suspend fun ensure(
+            context: android.content.Context,
+            onPercent: (Int) -> Unit,
+        ): String = "/fake/models"
+    }
+
+    private fun fakeContext() = ContextWrapper(null)
+
+    @Test
+    fun `missing mic permission emits Failed with NOT_ALLOWED and ends`() =
+        runTest(StandardTestDispatcher()) {
+            val voiceIn =
+                RadioVoiceIn(
+                    context = fakeContext(),
+                    hasMicPermission = { false },
+                    serviceControl = {},
+                )
+            val events = voiceIn.listen(words = true).toList()
+            assertEquals(1, events.size)
+            val failed = events.single() as VoiceInEvent.Failed
+            assertEquals(Failure.Kind.NOT_ALLOWED, failed.failure.kind)
+        }
+
+    @Test
+    fun `3 second pause mid-sentence stays in one turn`() =
+        runTest(StandardTestDispatcher()) {
+            val pipeline = FakePipeline()
+            val capture = FakeCapture()
+            val scorer =
+                object : TurnScorer {
+                    var nextP = 0.2f
+
+                    override fun completeProbability(audio: FloatArray): Float = nextP
+
+                    override fun close() = Unit
+                }
+            val store = SpeechModelStore(backgroundScope, FakeModelPlatform(ready = true))
+            val serviceStates = mutableListOf<Boolean>()
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val voiceIn =
+                RadioVoiceIn(
+                    context = fakeContext(),
+                    modelStore = store,
+                    captureSource = capture,
+                    buildPipeline = { _: SpeechConfig -> pipeline },
+                    loadTurnScorer = { scorer },
+                    hasMicPermission = { true },
+                    serviceControl = { serviceStates += it },
+                    clockMs = { testScheduler.currentTime },
+                    ioDispatcher = dispatcher,
+                    inferenceDispatcher = dispatcher,
+                )
+
+            val received = mutableListOf<VoiceInEvent>()
+            val job = launch { voiceIn.listen(words = true).collect { received += it } }
+            advanceUntilIdle()
+            assertTrue(voiceIn.modelsLoaded)
+            assertEquals(listOf(true), serviceStates)
+
+            // First half of sentence, followed by a 3-second pause.
+            pipeline.emit(SpeechEvent.SpeechStarted)
+            advanceUntilIdle()
+            pipeline.emit(SpeechEvent.PartialTranscription("Remind me to buy", 0.9f))
+            advanceUntilIdle()
+            pipeline.emit(SpeechEvent.SpeechEnded)
+            pipeline.emit(SpeechEvent.TranscriptionCompleted("Remind me to buy", 0.95f, 80f))
+            advanceTimeBy(3_000L)
+            advanceUntilIdle()
+
+            // Must NOT have committed yet!
+            assertFalse(received.any { it is VoiceInEvent.Heard && it.final }, "3 s pause must not split the turn: $received")
+
+            // Resume after 3 s and finish.
+            scorer.nextP = 0.92f
+            pipeline.emit(SpeechEvent.SpeechStarted)
+            pipeline.emit(SpeechEvent.TranscriptionCompleted("milk and eggs tomorrow.", 0.96f, 90f))
+            advanceTimeBy(1_000L)
+            advanceUntilIdle()
+
+            val startedEvents = received.filterIsInstance<VoiceInEvent.SpeechStarted>()
+            val finalEvents = received.filterIsInstance<VoiceInEvent.Heard>().filter { it.final }
+            assertEquals(1, startedEvents.size, "only one SpeechStarted for the whole turn")
+            assertEquals(1, finalEvents.size, "exactly one final Heard")
+            assertEquals(startedEvents.single().turnId, finalEvents.single().turnId)
+            assertEquals("Remind me to buy milk and eggs tomorrow.", finalEvents.single().text)
+
+            // Stopping collection closes mic and service, but keeps models loaded!
+            job.cancel()
+            advanceUntilIdle()
+            assertTrue(voiceIn.modelsLoaded, "models must stay loaded after stopping listen")
+            assertEquals(0, pipeline.closeCalls)
+            assertEquals(listOf(true, false), serviceStates)
+        }
+
+    @Test
+    fun `noise only turn still emits exactly one empty final Heard`() =
+        runTest(StandardTestDispatcher()) {
+            val pipeline = FakePipeline()
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val store = SpeechModelStore(backgroundScope, FakeModelPlatform(ready = true))
+            val voiceIn =
+                RadioVoiceIn(
+                    context = fakeContext(),
+                    modelStore = store,
+                    captureSource = FakeCapture(),
+                    buildPipeline = { pipeline },
+                    loadTurnScorer = { null },
+                    hasMicPermission = { true },
+                    serviceControl = {},
+                    clockMs = { testScheduler.currentTime },
+                    ioDispatcher = dispatcher,
+                    inferenceDispatcher = dispatcher,
+                )
+
+            val received = mutableListOf<VoiceInEvent>()
+            val job = launch { voiceIn.listen(words = true).collect { received += it } }
+            advanceUntilIdle()
+
+            pipeline.emit(SpeechEvent.SpeechStarted)
+            pipeline.emit(SpeechEvent.SpeechEnded)
+            pipeline.emit(SpeechEvent.TranscriptionCompleted("", 0f, 10f))
+            advanceTimeBy(1_000L)
+            advanceUntilIdle()
+
+            val starts = received.filterIsInstance<VoiceInEvent.SpeechStarted>()
+            val finals = received.filterIsInstance<VoiceInEvent.Heard>().filter { it.final }
+            assertEquals(1, starts.size)
+            assertEquals(1, finals.size)
+            assertEquals("", finals.single().text)
+            assertEquals(starts.single().turnId, finals.single().turnId)
+            job.cancel()
+        }
+
+    @Test
+    fun `words false skips model loading and emits Audio frames`() =
+        runTest(StandardTestDispatcher()) {
+            var builtPipeline = false
+            val capture = FakeCapture(framesToEmit = listOf(ShortArray(512) { 100 }))
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val store = SpeechModelStore(backgroundScope, FakeModelPlatform(ready = false))
+            val voiceIn =
+                RadioVoiceIn(
+                    context = fakeContext(),
+                    modelStore = store,
+                    captureSource = capture,
+                    buildPipeline = {
+                        builtPipeline = true
+                        FakePipeline()
+                    },
+                    loadTurnScorer = { null },
+                    hasMicPermission = { true },
+                    serviceControl = {},
+                    ioDispatcher = dispatcher,
+                    inferenceDispatcher = dispatcher,
+                )
+
+            val first = voiceIn.listen(words = false, audio = true).first()
+            assertTrue(first is VoiceInEvent.Audio)
+            assertFalse(builtPipeline)
+            assertEquals(16_000, (first as VoiceInEvent.Audio).frame.sampleRate)
+            assertEquals(512, first.frame.samples.size)
+        }
+}
