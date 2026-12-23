@@ -43,5 +43,10 @@
             android:exported="true"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity
+            android:name=".SendActivity"
+            android:exported="true"
+            android:launchMode="singleTop" />
+
     </application>
 </manifest>

@@ -239,6 +239,10 @@
             android:name=".services.shell.approval.ElevationApprovalReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name="dev.burooj.cockpitradio.tools.QuestionAnswerReceiver"
+            android:exported="false" />
+
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
