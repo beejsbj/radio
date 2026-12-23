@@ -32,10 +32,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Build
@@ -149,9 +151,9 @@ fun RadioHomeContent(
                 Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .imePadding(),
+                    .navigationBarsPadding(),
         ) {
+            // Each layout pads for the keyboard itself: opening it must not swap the layout and drop focus.
             val isLandscape = maxWidth > maxHeight || maxHeight < 480.dp
             if (isLandscape) {
                 LandscapeLayout(
@@ -223,6 +225,7 @@ private fun PortraitLayout(
         modifier =
             Modifier
                 .fillMaxSize()
+                .imePadding()
                 .padding(horizontal = 16.dp),
     ) {
         RadioTopBar(
@@ -314,6 +317,7 @@ private fun LandscapeLayout(
         modifier =
             Modifier
                 .fillMaxSize()
+                .imePadding()
                 .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -716,8 +720,8 @@ private fun StatusStrip(
             ?.statusText
     val line =
         when {
-            state.doing != null -> state.doing
             state.heard.isNotBlank() && state.phase == RadioPhase.LISTENING -> state.heard
+            state.doing != null -> state.doing
             state.toolOutput.isNotBlank() -> state.toolOutput
             state.notice != null -> state.notice
             activeModelLine != null -> activeModelLine
@@ -1091,6 +1095,7 @@ private fun ModePickerSheet(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),

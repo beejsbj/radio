@@ -2,6 +2,7 @@ package dev.burooj.cockpitradio.home
 
 import dev.burooj.cockpitradio.contract.Answer
 import dev.burooj.cockpitradio.contract.AudioUse
+import dev.burooj.cockpitradio.contract.Bot
 import dev.burooj.cockpitradio.contract.EngineEvent
 import dev.burooj.cockpitradio.contract.Option
 import dev.burooj.cockpitradio.contract.Questions
@@ -258,5 +259,91 @@ class RadioHomeControllerTest {
             runCurrent()
             assertEquals(RadioPhase.IDLE, controller.uiState.value.phase)
             assertTrue(controller.uiState.value.sessionOpen)
+        }
+
+    @Test
+    fun `cutting off a reply keeps it on screen but tells the next session only what he heard`() =
+        runTest {
+            val questions = Questions()
+            val voiceOut = FakeVoiceOut(instant = false)
+            val engine = FakeEngine(id = "command", label = "Command", scope = backgroundScope) { reply("One two three four.") }
+            val store = store()
+            val controller =
+                RadioHomeController(
+                    engines = setOf(engine),
+                    tools = FakePhoneTools(questions, emptyList(), backgroundScope),
+                    questions = questions,
+                    voiceIn = FakeVoiceIn(),
+                    voiceOut = voiceOut,
+                    store = store,
+                    prefs = MemoryEnginePrefs(),
+                    scope = backgroundScope,
+                )
+            controller.sendTyped("count")
+            runCurrent()
+            voiceOut.wordsHeard = 2
+            controller.endSession()
+            runCurrent()
+            assertEquals("One two three four.", controller.uiState.value.entries.last().text)
+            assertEquals("One two", store.load().toSaidHistory().last().text)
+
+            // The fake engine numbers replies from 1 again: the voice must still say the new one.
+            controller.sendTyped("again")
+            runCurrent()
+            assertEquals(RadioPhase.SPEAKING, controller.uiState.value.phase)
+            assertEquals(2, voiceOut.said.size)
+            voiceOut.finish()
+            runCurrent()
+            assertEquals(RadioPhase.IDLE, controller.uiState.value.phase)
+        }
+
+    @Test
+    fun `picking the current mode again keeps the chosen bot`() =
+        runTest {
+            val questions = Questions()
+            val bots = listOf("a", "b").map { Bot(id = it, name = it) }
+            val engine = FakeEngine(id = "direct", label = "Direct", bots = bots, scope = backgroundScope) { reply("ok") }
+            val controller =
+                RadioHomeController(
+                    engines = setOf(engine),
+                    tools = FakePhoneTools(questions, emptyList(), backgroundScope),
+                    questions = questions,
+                    voiceIn = null,
+                    voiceOut = null,
+                    store = store(),
+                    prefs = MemoryEnginePrefs("direct"),
+                    scope = backgroundScope,
+                )
+            controller.selectBot("b")
+            controller.sendTyped("hello")
+            runCurrent()
+            controller.selectMode("direct")
+            assertEquals("b", controller.uiState.value.selectedBotId)
+            assertTrue(controller.uiState.value.sessionOpen)
+        }
+
+    @Test
+    fun `a conversation that can't be saved says so, and a lost tool result isn't shown as running`() =
+        runTest {
+            val questions = Questions()
+            val blocked = File(tempDir, "blocked").apply { writeText("not a folder") }
+            val controller =
+                RadioHomeController(
+                    engines = setOf(FakeEngine(id = "command", label = "Command", scope = backgroundScope) { }),
+                    tools = FakePhoneTools(questions, emptyList(), backgroundScope),
+                    questions = questions,
+                    voiceIn = null,
+                    voiceOut = null,
+                    store = ConversationStore(File(blocked, "conversation.json")),
+                    prefs = MemoryEnginePrefs(),
+                    scope = backgroundScope,
+                )
+            controller.sendTyped("hello")
+            controller.endSession()
+            assertEquals("Couldn't save this conversation on the phone.", controller.uiState.value.notice)
+
+            val store = store()
+            store.save(listOf(ConversationEntry("t", EntryRole.TOOL, "open_app", status = STATUS_RUNNING)))
+            assertEquals(STATUS_UNKNOWN, store.load().single().status)
         }
 }

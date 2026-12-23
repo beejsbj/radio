@@ -7,6 +7,10 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 private const val MAX_STORED_ENTRIES = 200
+const val STATUS_RUNNING = "Running"
+
+/** Radio closed before the tool reported back, so it can't say how it went. */
+const val STATUS_UNKNOWN = "Result not seen"
 
 @Serializable
 enum class EntryRole {
@@ -24,6 +28,8 @@ data class ConversationEntry(
     val engineId: String? = null,
     val toolName: String? = null,
     val status: String? = null,
+    /** For a reply cut off while it was spoken: the part he heard. Null when nothing cut it off. */
+    val heard: String? = null,
     val timestampMs: Long = 0L,
 )
 
@@ -45,11 +51,14 @@ class ConversationStore(
         synchronized(lock) {
             if (!file.isFile) return emptyList()
             runCatching {
-                json.decodeFromString<List<ConversationEntry>>(file.readText()).takeLast(MAX_STORED_ENTRIES)
+                json
+                    .decodeFromString<List<ConversationEntry>>(file.readText())
+                    .takeLast(MAX_STORED_ENTRIES)
+                    .map { if (it.status == STATUS_RUNNING) it.copy(status = STATUS_UNKNOWN) else it }
             }.getOrDefault(emptyList())
         }
 
-    fun save(entries: List<ConversationEntry>) =
+    fun save(entries: List<ConversationEntry>): Result<Unit> =
         synchronized(lock) {
             runCatching {
                 file.parentFile?.mkdirs()
@@ -60,6 +69,7 @@ class ConversationStore(
                     file.writeText(json.encodeToString(trimmed))
                     tmp.delete()
                 }
+                Unit
             }
         }
 }
@@ -68,7 +78,7 @@ fun List<ConversationEntry>.toSaidHistory(): List<Said> =
     mapNotNull { entry ->
         when (entry.role) {
             EntryRole.HIM -> Said(Said.Who.HIM, entry.text)
-            EntryRole.RADIO -> if (entry.text.isNotBlank()) Said(Said.Who.RADIO, entry.text) else null
+            EntryRole.RADIO -> (entry.heard ?: entry.text).takeIf { it.isNotBlank() }?.let { Said(Said.Who.RADIO, it) }
             EntryRole.TOOL, EntryRole.ERROR -> null
         }
     }
