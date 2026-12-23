@@ -107,18 +107,19 @@ object TermuxRemoteScript {
     }
 
     /**
-     * `RUN_COMMAND` script to start Termux's `sshd` if it is not already running.
-     * Generates host keys if missing. Does not touch any existing `sshd_config` or boot scripts.
+     * `RUN_COMMAND` script to start an `sshd` that only this phone can reach. Runs when nothing answers on [port].
+     *
+     * It doesn't look for a running `sshd` first: one bound to the Wi-Fi address keeps running after Wi-Fi drops, but
+     * no longer accepts connections. If the loopback port is taken after all, the new one exits by itself.
+     * Generates host keys if missing. Does not touch any existing `sshd_config`, `sshd` or boot scripts.
      */
-    fun buildStartSshdScript(): String =
+    fun buildStartSshdScript(port: Int): String =
         """
         if command -v sshd >/dev/null 2>&1; then
-          if ! pgrep -x sshd >/dev/null 2>&1; then
-            if [ ! -f "${'$'}PREFIX/etc/ssh/ssh_host_ed25519_key" ]; then
-              ssh-keygen -A >/dev/null 2>&1 || true
-            fi
-            sshd
+          if [ ! -f "${'$'}PREFIX/etc/ssh/ssh_host_ed25519_key" ]; then
+            ssh-keygen -A >/dev/null 2>&1 || true
           fi
+          "${'$'}(command -v sshd)" -o ListenAddress=127.0.0.1:$port -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no
         fi
         """.trimIndent()
 

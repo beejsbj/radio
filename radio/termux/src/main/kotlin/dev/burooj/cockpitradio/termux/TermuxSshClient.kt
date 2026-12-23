@@ -369,7 +369,7 @@ class TermuxSshClient(
                         TermuxDiagnostics.sshdUnreachable(config.port, first.attemptedHosts, setupStatus),
                     )
                 }
-                val launch = launcher.runCommand(TermuxRemoteScript.buildStartSshdScript())
+                val launch = launcher.runCommand(TermuxRemoteScript.buildStartSshdScript(config.port))
                 if (launch is TermuxRunCommandResult.Failed) {
                     throw TermuxSetupException(
                         TermuxDiagnostics.sshdUnreachable(
