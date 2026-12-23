@@ -29,6 +29,7 @@ from .providers import (
 from .secrets import SecretSpec, SecretStore, default_provider_specs
 from .spend import (
     LIVE_ESTIMATE_USD_PER_MIN,
+    LIVE_MIN_SESSION_CHARGE_USD,
     REALTIME_SECRET_ESTIMATE_USD,
     Reservation,
     SpendLimitExceeded,
@@ -347,7 +348,7 @@ class ModelService:
                 continue
 
             spec = self._spec_for(name)
-            key = self.secrets.get(spec)
+            key = self.secrets.get_cached(spec)
             if not key:
                 attempts.append({"provider": name, "outcome": "no_key", "reason": "no key configured"})
                 continue
@@ -359,7 +360,17 @@ class ModelService:
             slice_timeout = min(per_provider_timeout, remaining_budget)
 
             reserved_est = estimate_decision_cost(name, approx_bytes, input_tokens=None)
-            reservation = self.state.reserve("decision", name, reserved_est)
+            try:
+                reservation = self.state.reserve("decision", name, reserved_est)
+            except SpendLimitExceeded as exc:
+                if provider is not None:
+                    raise
+                attempts.append({
+                    "provider": name,
+                    "outcome": "spend_limit_reached",
+                    "reason": f"{exc.category} spending limit reached",
+                })
+                continue
             started = self._monotonic()
             try:
                 result = adapter.decide(
@@ -373,7 +384,7 @@ class ModelService:
             except ProviderError as exc:
                 ms = round((self._monotonic() - started) * 1000)
                 if exc.code == "bad_key":
-                    self.secrets.get(spec, refresh=True)
+                    self.secrets.refresh_in_background(spec.bws_project)
                 # Release ONLY on a definite refusal (4xx excluding 408, or no_credit).
                 if exc.definite_refusal:
                     self.state.settle(reservation, 0.0, count_call=False)
@@ -425,9 +436,9 @@ class ModelService:
         return "unconfirmed"
 
     def recover_open_sessions(self) -> list[dict[str, Any]]:
-        """Hang up and settle any live sessions left open in the persisted state file on startup."""
+        """Hang up open live sessions and settle orphaned reservations left by a dead process."""
         recovered: list[dict[str, Any]] = []
-        key = self.secrets.get(self._spec_for("openai-live"))
+        key = self.secrets.get_cached(self._spec_for("openai-live"))
         for reservation in self.state.open_session_reservations():
             sid = reservation.session_id
             if not sid:
@@ -445,6 +456,21 @@ class ModelService:
                 charged = self.state.settle(reservation, reservation.amount_usd, count_call=True)
             logger.warning("live_session startup recovery outcome=%s charged_usd=%.6f", outcome, charged)
             recovered.append({"session_id": sid, "upstream_outcome": outcome, "charged_usd": charged})
+
+        for orphan in self.state.orphaned_reservations_without_session():
+            charged = self.state.settle(orphan, orphan.amount_usd, count_call=True)
+            logger.warning(
+                "reservation startup recovery category=%s provider=%s charged_usd=%.6f",
+                orphan.category,
+                orphan.provider,
+                charged,
+            )
+            recovered.append({
+                "session_id": None,
+                "reservation_id": orphan.id,
+                "upstream_outcome": "orphan_settled",
+                "charged_usd": charged,
+            })
         return recovered
 
     def create_live_session(
@@ -463,7 +489,7 @@ class ModelService:
             raise ValidationError("sdp must be a valid WebRTC SDP offer starting with v=0")
 
         spec = self._spec_for("openai-live")
-        key = self.secrets.get(spec)
+        key = self.secrets.get_cached(spec)
         if not key:
             raise NoProviderAvailable("openai-live has no key configured", [], status=503)
 
@@ -477,8 +503,9 @@ class ModelService:
         remaining = self.state.remaining("live")
         rate_per_s = self.live_rate_usd_per_min / 60.0
         max_affordable_s = int(math.floor(remaining / rate_per_s)) if rate_per_s > 0 else self.max_live_session_s
-        if max_affordable_s < 15:
-            raise SpendLimitExceeded("live", remaining, reserve_live_amount(60, rate_per_min=self.live_rate_usd_per_min))
+        if max_affordable_s < 15 or remaining + 1e-9 < LIVE_MIN_SESSION_CHARGE_USD:
+            required = max(LIVE_MIN_SESSION_CHARGE_USD, reserve_live_amount(60, rate_per_min=self.live_rate_usd_per_min))
+            raise SpendLimitExceeded("live", remaining, required)
 
         effective_s = min(requested_s, self.max_live_session_s, max_affordable_s)
         reserve_usd = min(remaining, reserve_live_amount(effective_s, rate_per_min=self.live_rate_usd_per_min))
@@ -528,7 +555,7 @@ class ModelService:
         )
         self._record_outcome("openai-live", None, ms)
 
-        delay = float(effective_s) if _timer_seconds_override is None else float(_timer_seconds_override)
+        delay = max(0.0, expires_at - self._clock()) if _timer_seconds_override is None else float(_timer_seconds_override)
         timer = threading.Timer(delay, self._auto_hangup, args=(created.session_id,))
         timer.daemon = True
         session = _ActiveLiveSession(
@@ -607,7 +634,7 @@ class ModelService:
         if timer_to_cancel is not None:
             timer_to_cancel.cancel()
 
-        key = self.secrets.get(self._spec_for("openai-live"))
+        key = self.secrets.get_cached(self._spec_for("openai-live"))
         outcome = self._try_hangup(key, session_id)
         duration_s = max(0.0, self._clock() - started_at)
 
@@ -687,7 +714,7 @@ class ModelService:
             raise ValidationError(f"only configured model {self.realtime_provider.model!r} is allowed")
 
         spec = self._spec_for("openai-realtime")
-        key = self.secrets.get(spec)
+        key = self.secrets.get_cached(spec)
         if not key:
             raise NoProviderAvailable("openai-realtime has no key configured", [], status=503)
 
@@ -737,7 +764,8 @@ class ModelService:
         }
 
     def close(self) -> None:
-        """Attempt to hang up any active GPT-Live sessions and cancel timers on shutdown."""
+        """Stop background key refresh, cancel timers, and attempt to close active GPT-Live sessions."""
+        self.secrets.stop_background_refresh()
         with self._sessions_lock:
             active_ids = [sid for sid, s in self._sessions.items() if not s.ended and not s.settled]
         for sid in active_ids:

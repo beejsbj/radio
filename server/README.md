@@ -213,7 +213,7 @@ Keep machine-local settings (bind addresses, Bitwarden project IDs, client key f
 }
 ```
 
-Deploy with systemd user unit (`server/systemd/radio-model-service.service`):
+Deploy or update with systemd user unit (`server/systemd/radio-model-service.service`):
 
 ```sh
 mkdir -p ~/.local/share/radio-model-service ~/.config/systemd/user
@@ -221,6 +221,14 @@ cp -r server/radio_model_service ~/.local/share/radio-model-service/
 cp server/systemd/radio-model-service.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now radio-model-service.service
+# When updating code or config on an already-running service, restart it:
+systemctl --user restart radio-model-service.service
+```
+
+To revoke a client key, remove or replace its line in `/home/admin/.config/radio-model-service/client-keys` (and delete or rotate the matching Bitwarden entry if configured, e.g. `RADIO_MODEL_S10_TEST_KEY`), then run:
+
+```sh
+systemctl --user restart radio-model-service.service
 ```
 
 ## Running tests

@@ -376,6 +376,119 @@ class TestService(unittest.TestCase):
         self.assertEqual([a["outcome"] for a in ctx.exception.attempts], ["timeout", "no_time"])
         self.assertEqual(p2.calls, 0)
 
+    def test_paid_budget_spent_falls_through_to_free_words_only_but_explicit_402(self) -> None:
+        # Item 1
+        p_paid = FakeDecisionAdapter("gemini-paid")
+        p_free = FakeDecisionAdapter("gemini-free", trains_on_input=True)
+        state = StateStore(live_limit_usd=10.0, decision_limit_usd=0.001, total_limit_usd=10.001)
+        spent = state.reserve("decision", "gemini-paid", 0.001)
+        state.settle(spent, 0.001)
+        svc = self._make_service(
+            {"GEMINI_API_KEY": "k1", "DECIDE_GEMINI_API_KEY": "k3"},
+            decision_providers={"gemini-paid": p_paid, "gemini-free": p_free},
+            state=state,
+            allow_training=True,
+        )
+        q = [Question("cmd", "predicate", "Is this a command?", screen_derived=False)]
+        res = svc.decide(q, text="Open clock", words_only=True)
+        self.assertEqual(res["provider"], "gemini-free")
+        self.assertEqual(res["attempts"][0]["outcome"], "spend_limit_reached")
+        with self.assertRaises(SpendLimitExceeded):
+            svc.decide(q, text="Open clock", provider="gemini-paid", words_only=True)
+
+    def test_bad_key_refresh_does_not_block_decision(self) -> None:
+        # Item 2
+        started = threading.Event()
+        release = threading.Event()
+
+        def slow_bws(_cmd, _timeout):
+            started.set()
+            release.wait(timeout=2.0)
+            return '[{"key": "GEMINI_API_KEY", "value": "rotated"}]'
+
+        store = SecretStore(
+            environ={},
+            bws_projects={"hermes": "p1"},
+            bws_runner=lambda _c, _t: '[{"key": "GEMINI_API_KEY", "value": "initial"}]',
+        )
+        store.preload_projects()
+        store._bws_runner = slow_bws
+
+        p_bad = FakeDecisionAdapter(
+            "gemini-paid",
+            behavior=lambda _k, _q, _t, _to: (_ for _ in ()).throw(
+                ProviderError("bad_key", "HTTP 401", status=401, definite_refusal=True)
+            ),
+        )
+        svc = ModelService(
+            secrets=store,
+            state=StateStore(live_limit_usd=10.0, decision_limit_usd=1.0, total_limit_usd=11.0),
+            decision_providers={"gemini-paid": p_bad},
+            secret_specs={"gemini-paid": SecretSpec(bws_project="hermes", bws_key="GEMINI_API_KEY")},
+            decision_chain=("gemini-paid",),
+        )
+        t0 = time.monotonic()
+        with self.assertRaises(NoProviderAvailable):
+            svc.decide([Question("ok", "predicate", "?", screen_derived=False)], text="hi")
+        elapsed = time.monotonic() - t0
+        self.assertLess(elapsed, 0.5, "decision blocked waiting on BWS refresh")
+        self.assertTrue(started.wait(timeout=1.0))
+        release.set()
+
+    def test_orphan_without_session_id_settled_but_live_probe_kept(self) -> None:
+        # Item 4
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "state.json"
+            state = StateStore(path, live_limit_usd=5.0, decision_limit_usd=1.0, total_limit_usd=6.0)
+            dead_res = state.reserve("live", "openai-live", 0.30)
+            alive_res = state.reserve("decision", "jev", 0.15)
+            # Mark dead_res with a nonexistent PID and alive_res with a still-running child PID (via parent).
+            import json
+            raw = json.loads(path.read_text("utf-8"))
+            raw["reservations"][dead_res.id]["pid"] = 999999999
+            raw["reservations"][alive_res.id]["pid"] = 1  # init/launchd is always alive, different from our PID
+            path.write_text(json.dumps(raw), encoding="utf-8")
+
+            svc = self._make_service(
+                {"COCKPIT_LIVE_OPENAI_KEY": "oa"},
+                decision_providers={},
+                state=StateStore(path, live_limit_usd=5.0, decision_limit_usd=1.0, total_limit_usd=6.0),
+            )
+            recovered = svc.recover_open_sessions()
+            ids = [r.get("reservation_id") for r in recovered]
+            self.assertIn(dead_res.id, ids)
+            self.assertNotIn(alive_res.id, ids)
+            snap = svc.spend_snapshot()
+            self.assertAlmostEqual(snap["live"]["spent_usd"], 0.30)
+            self.assertAlmostEqual(snap["decision"]["reserved_usd"], 0.15)
+
+    def test_live_refuses_balance_below_minimum_charge(self) -> None:
+        # Item 5: at $0.10/min, $0.04 allows 24 s (>= 15 s) but is below LIVE_MIN_SESSION_CHARGE_USD ($0.05).
+        state = StateStore(live_limit_usd=0.04, decision_limit_usd=1.0, total_limit_usd=1.04)
+        svc = self._make_service({"COCKPIT_LIVE_OPENAI_KEY": "oa"}, decision_providers={}, state=state)
+        with self.assertRaises(SpendLimitExceeded):
+            svc.create_live_session("v=0\r\noffer\r\n", max_seconds=60)
+
+    def test_live_timer_delay_uses_remaining_lifetime_after_create(self) -> None:
+        # Item 6
+        now = [1700000000.0]
+
+        class _SlowCreateLive(FakeLiveProvider):
+            def create_webrtc_session(self, key, sdp_offer, **kwargs):
+                now[0] += 14.95  # creation itself consumed 14.95 s of the 15 s window
+                return super().create_webrtc_session(key, sdp_offer, **kwargs)
+
+        live = _SlowCreateLive()
+        svc = self._make_service(
+            {"COCKPIT_LIVE_OPENAI_KEY": "oa"},
+            decision_providers={},
+            live_provider=live,
+            clock=lambda: now[0],
+        )
+        svc.create_live_session("v=0\r\noffer\r\n", max_seconds=15)
+        self.assertTrue(live.hangup_event.wait(timeout=1.0), "timer did not account for time spent creating session")
+        svc.close()
+
 
 if __name__ == "__main__":
     unittest.main()

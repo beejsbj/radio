@@ -57,6 +57,9 @@ class SecretStore:
         self._clock = clock
         self._lock = threading.Lock()
         self._project_cache: dict[str, tuple[float, dict[str, str]]] = {}
+        self._refreshing: set[str] = set()
+        self._stop_refresh = threading.Event()
+        self._refresh_thread: threading.Thread | None = None
 
     def _fetch_project(self, project_name: str, *, refresh: bool = False) -> dict[str, str]:
         project_id = self._bws_projects.get(project_name)
@@ -92,6 +95,68 @@ class SecretStore:
         logger.info("bws loaded project=%s key_count=%d", project_name, len(parsed))
         return parsed
 
+    def preload_projects(self) -> None:
+        """Load all configured BWS projects synchronously once at startup."""
+        for project_name in list(self._bws_projects):
+            self._fetch_project(project_name, refresh=True)
+
+    def refresh_in_background(self, project_name: str | None) -> None:
+        """Trigger a non-blocking refresh of one BWS project (at most one thread per project)."""
+        if not project_name or project_name not in self._bws_projects:
+            return
+        with self._lock:
+            if project_name in self._refreshing:
+                return
+            self._refreshing.add(project_name)
+
+        def worker() -> None:
+            try:
+                self._fetch_project(project_name, refresh=True)
+            finally:
+                with self._lock:
+                    self._refreshing.discard(project_name)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def start_background_refresh(self, interval_s: float | None = None) -> None:
+        """Periodically refresh configured BWS projects without blocking request threads."""
+        period = self._cache_ttl_s if interval_s is None else float(interval_s)
+        if not self._bws_projects or period <= 0:
+            return
+        with self._lock:
+            if self._refresh_thread is not None and self._refresh_thread.is_alive():
+                return
+            self._stop_refresh.clear()
+
+            def loop() -> None:
+                while not self._stop_refresh.wait(period):
+                    for project_name in list(self._bws_projects):
+                        if self._stop_refresh.is_set():
+                            return
+                        self._fetch_project(project_name, refresh=True)
+
+            t = threading.Thread(target=loop, daemon=True)
+            self._refresh_thread = t
+            t.start()
+
+    def stop_background_refresh(self) -> None:
+        self._stop_refresh.set()
+
+    def get_cached(self, spec: SecretSpec) -> str | None:
+        """Return env var or already-cached BWS value without ever calling Bitwarden."""
+        for env_name in spec.env_vars:
+            value = self._environ.get(env_name, "").strip()
+            if value:
+                return value
+        if spec.bws_project and spec.bws_key:
+            with self._lock:
+                cached = self._project_cache.get(spec.bws_project)
+                if cached:
+                    value = cached[1].get(spec.bws_key)
+                    if value:
+                        return value
+        return None
+
     def get(self, spec: SecretSpec, *, refresh: bool = False) -> str | None:
         for env_name in spec.env_vars:
             value = self._environ.get(env_name, "").strip()
@@ -105,7 +170,7 @@ class SecretStore:
         return None
 
     def has_key(self, spec: SecretSpec) -> bool:
-        return bool(self.get(spec))
+        return bool(self.get_cached(spec))
 
     def load_client_keys(self, *, refresh: bool = False) -> dict[str, str]:
         """Return {client_name: secret_value} for authorized Radio clients."""

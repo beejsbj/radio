@@ -12,6 +12,7 @@ import ipaddress
 import json
 import logging
 import re
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Mapping
@@ -25,6 +26,8 @@ logger = logging.getLogger("radio_model_service.http")
 
 MAX_BODY_BYTES = 2_000_000
 MAX_SDP_BYTES = 256_000
+DEFAULT_CONNECTION_TIMEOUT_S = 10.0
+DEFAULT_MAX_WORKERS = 16
 _HANGUP_RE = re.compile(r"^/v1/live/sessions/([A-Za-z0-9_.:-]{1,128})/hangup$")
 _PRIVATE_NETWORKS = (
     ipaddress.ip_network("10.0.0.0/8"),
@@ -84,13 +87,44 @@ class RadioHTTPServer(ThreadingHTTPServer):
         client_keys_loader: Callable[[], dict[str, str]],
         *,
         allow_public_bind: bool = False,
+        max_workers: int = DEFAULT_MAX_WORKERS,
+        connection_timeout_s: float = DEFAULT_CONNECTION_TIMEOUT_S,
     ) -> None:
         host = server_address[0]
         if not allow_public_bind and not is_private_bind_host(host):
             raise ValueError(f"refusing to bind non-private host: {host!r}")
         self.service = service
         self._client_keys_loader = client_keys_loader
+        self.connection_timeout_s = float(connection_timeout_s)
+        self._worker_slots = threading.BoundedSemaphore(max(1, int(max_workers)))
         super().__init__(server_address, RadioRequestHandler)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self._worker_slots.acquire(blocking=False):
+            try:
+                body = b'{"error": {"code": "busy", "message": "too many concurrent requests"}}'
+                resp = (
+                    b"HTTP/1.1 503 Service Unavailable\r\n"
+                    b"Content-Type: application/json\r\n"
+                    b"Cache-Control: no-store\r\n"
+                    b"Connection: close\r\n"
+                    b"Content-Length: " + str(len(body)).encode("ascii") + b"\r\n\r\n" + body
+                )
+                request.settimeout(1.0)
+                request.sendall(resp)
+            except OSError:
+                pass
+            finally:
+                self.shutdown_request(request)
+            return
+        t = threading.Thread(target=self.process_request_thread, args=(request, client_address), daemon=True)
+        t.start()
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._worker_slots.release()
 
     def authenticate(self, presented: str) -> str | None:
         if not presented:
@@ -105,6 +139,11 @@ class RadioHTTPServer(ThreadingHTTPServer):
 
 class RadioRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+
+    def setup(self) -> None:
+        server: RadioHTTPServer = self.server  # type: ignore[assignment]
+        self.timeout = server.connection_timeout_s
+        super().setup()
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         # Suppress stdlib request logging (it writes raw request lines and query strings to stderr).

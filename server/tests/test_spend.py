@@ -24,6 +24,20 @@ class TestSpend(unittest.TestCase):
         self.assertLessEqual(DEFAULT_LIVE_LIMIT_USD, 10.0)
         self.assertEqual(DEFAULT_DECISION_LIMIT_USD, 1.0)
 
+    def test_existing_parent_dir_permissions_not_changed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            existing = Path(tmp) / "shared"
+            existing.mkdir(mode=0o755)
+            existing.chmod(0o755)
+            store = StateStore(existing / "state.json")
+            res = store.reserve("decision", "jev", 0.01)
+            store.settle(res, 0.01)
+            self.assertEqual(stat.S_IMODE(existing.stat().st_mode), 0o755)
+
+            created = Path(tmp) / "new-private"
+            StateStore(created / "state.json")
+            self.assertEqual(stat.S_IMODE(created.stat().st_mode), 0o700)
+
     def test_spend_sessions_and_provider_state_survive_restart(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "state.json"

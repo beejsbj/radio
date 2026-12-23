@@ -51,17 +51,17 @@ DEFAULT_LIVE_TIMEOUT_S = 20.0
 MAX_ERROR_READ_BYTES = 8192
 MAX_RESPONSE_BYTES = 512 * 1024
 
-# OpenAI reports credit_balance_exhausted on exhausted prepaid balances.
-CREDIT_WORDS = (
+# Exact error.code / error.type values that indicate an exhausted balance or credit limit.
+EXACT_CREDIT_CODES = frozenset({
     "credit_balance_exhausted",
     "insufficient_quota",
     "billing_hard_limit_reached",
     "billing_not_active",
+    "spend_limit_exceeded",
     "spend_limit",
     "payment_required",
     "out_of_credit",
-    "no credit",
-)
+})
 
 # Gemini Decisions API requires question keys matching [A-Za-z0-9_-]{1,64}.
 _GEMINI_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -94,10 +94,9 @@ class ProviderError(RuntimeError):
 
 
 def classify_http_error(status: int, raw_body: str) -> ProviderError:
-    """Classify an HTTP error without ever echoing raw_body."""
+    """Classify an HTTP error using exact code/type fields or HTTP 402; never echoes raw_body."""
     code_text = ""
     type_text = ""
-    message_text = ""
     try:
         payload = json.loads(raw_body) if raw_body else {}
     except ValueError:
@@ -107,19 +106,16 @@ def classify_http_error(status: int, raw_body: str) -> ProviderError:
         if isinstance(err, Mapping):
             code_text = str(err.get("code") or "")
             type_text = str(err.get("type") or "")
-            message_text = str(err.get("message") or "")
-        elif isinstance(err, str):
-            message_text = err
-        else:
+        elif not isinstance(err, str):
             code_text = str(payload.get("code") or "")
             type_text = str(payload.get("type") or "")
-            message_text = str(payload.get("message") or "")
-    combined = f"{code_text} {type_text} {message_text}".lower()
 
-    for word in CREDIT_WORDS:
-        if word in combined:
-            label = "credit_balance_exhausted" if "credit_balance_exhausted" in combined else word
-            return ProviderError("no_credit", label, status=status, definite_refusal=True)
+    code_norm = code_text.strip().lower()
+    type_norm = type_text.strip().lower()
+    if code_norm in EXACT_CREDIT_CODES:
+        return ProviderError("no_credit", code_norm, status=status, definite_refusal=True)
+    if type_norm in EXACT_CREDIT_CODES:
+        return ProviderError("no_credit", type_norm, status=status, definite_refusal=True)
     if status == 402:
         return ProviderError("no_credit", "HTTP 402 payment required", status=status, definite_refusal=True)
     if status in (401, 403):

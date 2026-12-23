@@ -153,6 +153,14 @@ class TestProviders(unittest.TestCase):
         self.assertFalse(classify_http_error(500, "{}").definite_refusal)
         self.assertFalse(classify_http_error(503, "{}").definite_refusal)
 
+        # Item 7: message substrings must NOT trigger no_credit; exact code/type or HTTP 402 must.
+        msg_only = json.dumps({
+            "error": {"code": "server_error", "type": "api_error", "message": "credit_balance_exhausted payment_required"}
+        })
+        self.assertNotEqual(classify_http_error(400, msg_only).code, "no_credit")
+        self.assertEqual(classify_http_error(400, json.dumps({"error": {"code": "insufficient_quota"}})).code, "no_credit")
+        self.assertEqual(classify_http_error(402, "{}").code, "no_credit")
+
     def test_gemini_success_usage_and_single_refusal(self) -> None:
         def handler(path, body, headers):
             self.assertEqual(path, "/v1beta/decisions")

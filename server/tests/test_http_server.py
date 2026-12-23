@@ -7,6 +7,7 @@ import io
 import json
 import logging
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -213,6 +214,69 @@ class TestHTTPServer(unittest.TestCase):
             svc.close()
             server.shutdown()
             server.server_close()
+
+    def test_connection_timeout_and_worker_cap(self) -> None:
+        # Item 3
+        import socket
+
+        svc = ModelService(secrets=SecretStore(environ={}), state=StateStore())
+        server = RadioHTTPServer(
+            ("127.0.0.1", 0),
+            svc,
+            lambda: {},
+            max_workers=1,
+            connection_timeout_s=0.25,
+        )
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        port = server.server_address[1]
+        try:
+            # First client opens a socket and sends nothing (holds the single worker slot until timeout).
+            s1 = socket.create_connection(("127.0.0.1", port), timeout=1.0)
+            time.sleep(0.05)
+            # Second client gets 503 immediately while the worker slot is full.
+            s2 = socket.create_connection(("127.0.0.1", port), timeout=1.0)
+            s2.sendall(b"GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            resp2 = s2.recv(4096).decode("iso-8859-1", "replace")
+            s2.close()
+            self.assertIn("503 Service Unavailable", resp2)
+
+            # Wait past the 0.25 s connection timeout; slot must be freed without closing s1 from here.
+            time.sleep(0.4)
+            s1.close()
+            status, body, _ = _request(f"http://127.0.0.1:{port}/healthz")
+            self.assertEqual(status, 200)
+            self.assertTrue(body["ok"])
+        finally:
+            svc.close()
+            server.shutdown()
+            server.server_close()
+
+    def test_probe_does_not_replay_after_ambiguous_http_failure(self) -> None:
+        # Item 8
+        import tempfile
+        import unittest.mock as mock
+        from pathlib import Path
+        from radio_model_service import __main__ as cli
+
+        with tempfile.TemporaryDirectory() as tmp:
+            kf = Path(tmp) / "keys"
+            kf.write_text("s10=k\n", encoding="utf-8")
+            kf.chmod(0o600)
+            cfg = Path(tmp) / "config.json"
+            cfg.write_text(json.dumps({"client_keys_file": str(kf), "state_path": str(Path(tmp) / "state.json")}), encoding="utf-8")
+
+            with mock.patch.object(cli, "_probe_via_http", side_effect=urllib.error.URLError(TimeoutError("lost response"))), \
+                 mock.patch.object(ModelService, "decide") as decide_mock:
+                rc = cli.main(["--config", str(cfg), "probe", "jev"])
+                self.assertEqual(rc, 1)
+                decide_mock.assert_not_called()
+
+            with mock.patch.object(cli, "_probe_via_http", side_effect=urllib.error.URLError(ConnectionRefusedError("refused"))), \
+                 mock.patch.object(ModelService, "decide", return_value={"model": "m", "ms": 1, "answers": []}) as decide_mock:
+                rc = cli.main(["--config", str(cfg), "probe", "jev"])
+                self.assertEqual(rc, 0)
+                decide_mock.assert_called_once()
 
 
 if __name__ == "__main__":

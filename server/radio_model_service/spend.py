@@ -68,6 +68,30 @@ class Reservation:
     session_id: str | None = None
     deadline_at: float | None = None
     started_at: float | None = None
+    pid: int | None = None
+
+
+def _ensure_parent_dir(parent: Path) -> None:
+    """Create parent directory if missing and apply 0700 only to a directory we create."""
+    if parent.exists():
+        return
+    parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(parent, 0o700)
+    except OSError:
+        pass
+
+
+def _pid_is_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def utc_now_iso(ts: float | None = None) -> str:
@@ -155,11 +179,7 @@ class StateStore:
         if self._lock_path is None:
             yield
             return
-        self._lock_path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            os.chmod(self._lock_path.parent, 0o700)
-        except OSError:
-            pass
+        _ensure_parent_dir(self._lock_path.parent)
         fd = os.open(str(self._lock_path), os.O_CREAT | os.O_RDWR, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
@@ -210,6 +230,9 @@ class StateStore:
             started_at = v.get("started_at")
             if started_at is not None:
                 started_at = _validate_non_negative_number(started_at, "reservation.started_at")
+            pid = v.get("pid")
+            if pid is not None and (type(pid) is not int or pid <= 0):
+                raise CorruptStateError(f"corrupt state file at {self.path}: invalid reservation pid")
             reservations[str(k)] = {
                 "category": cat,
                 "provider": str(v.get("provider", "")),
@@ -218,6 +241,7 @@ class StateStore:
                 "session_id": session_id,
                 "deadline_at": deadline_at,
                 "started_at": started_at,
+                "pid": pid,
             }
 
         providers_raw = data.get("providers", {})
@@ -247,11 +271,7 @@ class StateStore:
         self._state["updated_at"] = utc_now_iso(self._clock())
         if self.path is None:
             return
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            os.chmod(self.path.parent, 0o700)
-        except OSError:
-            pass
+        _ensure_parent_dir(self.path.parent)
         payload = json.dumps(self._state, indent=2, sort_keys=True) + "\n"
         fd, tmp_name = tempfile.mkstemp(prefix=".state-", suffix=".tmp", dir=str(self.path.parent))
         try:
@@ -322,6 +342,7 @@ class StateStore:
                     raise SpendLimitExceeded("total", total_remaining, amount)
 
                 res_id = uuid.uuid4().hex
+                owner_pid = os.getpid()
                 self._state["reservations"][res_id] = {
                     "category": category,
                     "provider": provider,
@@ -330,6 +351,7 @@ class StateStore:
                     "session_id": session_id,
                     "deadline_at": deadline_at,
                     "started_at": started_at,
+                    "pid": owner_pid,
                 }
                 self._save_locked()
                 return Reservation(
@@ -340,6 +362,7 @@ class StateStore:
                     session_id=session_id,
                     deadline_at=deadline_at,
                     started_at=started_at,
+                    pid=owner_pid,
                 )
 
     def attach_session(
@@ -389,8 +412,38 @@ class StateStore:
                                 session_id=sid,
                                 deadline_at=entry.get("deadline_at"),
                                 started_at=entry.get("started_at"),
+                                pid=entry.get("pid"),
                             )
                         )
+                return out
+
+    def orphaned_reservations_without_session(self) -> list[Reservation]:
+        """Reservations with no session_id whose owning process is dead or unknown."""
+        my_pid = os.getpid()
+        with self._lock:
+            with self._file_lock(exclusive=False):
+                if self.path is not None:
+                    self._load_locked()
+                out: list[Reservation] = []
+                for res_id, entry in self._state["reservations"].items():
+                    if entry.get("session_id"):
+                        continue
+                    owner_pid = entry.get("pid")
+                    # Keep reservations held by another live process (e.g., an active probe).
+                    if isinstance(owner_pid, int) and owner_pid != my_pid and _pid_is_alive(owner_pid):
+                        continue
+                    out.append(
+                        Reservation(
+                            id=res_id,
+                            category=str(entry["category"]),
+                            provider=str(entry.get("provider", "")),
+                            amount_usd=float(entry["amount_usd"]),
+                            session_id=None,
+                            deadline_at=entry.get("deadline_at"),
+                            started_at=entry.get("started_at"),
+                            pid=owner_pid,
+                        )
+                    )
                 return out
 
     def settle(self, reservation: Reservation, actual_usd: float, *, count_call: bool = True) -> float:

@@ -173,6 +173,8 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         logging.getLogger("radio_model_service").error("%s", exc)
         return 2
 
+    service.secrets.preload_projects()
+    service.secrets.start_background_refresh()
     service.recover_open_sessions()
     listeners = _parse_listen_list(cfg, args)
     allow_public = bool(args.allow_public_bind or cfg.get("allow_public_bind", False))
@@ -215,7 +217,8 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 
 def _cmd_status(args: argparse.Namespace) -> int:
     cfg = _load_config(Path(args.config) if args.config else DEFAULT_CONFIG_PATH)
-    service, _ = _build_service(cfg, state_path=Path(args.state) if args.state else None)
+    service, store = _build_service(cfg, state_path=Path(args.state) if args.state else None)
+    store.preload_projects()
     print(json.dumps({"providers": service.status_snapshot()["providers"], "spend": service.spend_snapshot()}, indent=2))
     return 0
 
@@ -257,13 +260,19 @@ def _cmd_probe(args: argparse.Namespace) -> int:
         key = next(iter(client_keys.values()))
         try:
             ok, status, payload = _probe_via_http(url, target, key)
-        except (urllib.error.URLError, OSError, ValueError):
-            ok = None
+        except urllib.error.URLError as exc:
+            if not isinstance(exc.reason, ConnectionRefusedError):
+                print(json.dumps({"provider": target, "ok": False, "error": "ambiguous_http_failure"}, indent=2))
+                return 1
+        except (OSError, ValueError):
+            print(json.dumps({"provider": target, "ok": False, "error": "ambiguous_http_failure"}, indent=2))
+            return 1
         else:
             print(json.dumps({"provider": target, "ok": ok, "http_status": status, "result": payload}, indent=2))
             return 0 if ok else 1
 
-    # Fallback when service is stopped: StateStore serializes via flock and reloads before mutating.
+    # Fallback only when connection was refused (service is stopped) or --direct was passed.
+    store.preload_projects()
     q = [Question(name="is_greeting", kind="predicate", instructions="Is the text a greeting?", screen_derived=False)]
     try:
         result = service.decide(q, text="Hello there.", provider=target, words_only=True, timeout_s=10.0)
