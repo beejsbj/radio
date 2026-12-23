@@ -193,8 +193,8 @@ def default_provider_specs() -> dict[str, SecretSpec]:
             bws_key="TYPESAFE_API_KEY",
         ),
         "openai": SecretSpec(
-            env_vars=("COCKPIT_LIVE_OPENAI_KEY", "VOICE_TOOLS_OPENAI_KEY", "OPENAI_API_KEY"),
+            env_vars=("COCKPIT_LIVE_OPENAI_KEY",),
             bws_project="infrastructure",
-            bws_key="KARAKEEP_OPENAI_API_KEY",
+            bws_key="RADIO_OPENAI_API_KEY",
         ),
     }

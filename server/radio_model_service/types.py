@@ -47,6 +47,7 @@ class Question:
     instructions: str
     options: tuple[str, ...] | None = None  # for choice
     levels: int | None = None  # for score (2..10)
+    screen_derived: bool = False  # True when question text includes screen content
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -55,6 +56,7 @@ class Question:
             "instructions": self.instructions,
             "options": list(self.options) if self.options is not None else None,
             "levels": self.levels,
+            "screen_derived": self.screen_derived,
         }
 
 
@@ -69,6 +71,8 @@ class Answer:
     latency_ms: float = 0.0
     backend: str = ""
     confidence: float | None = None
+    refused: bool = False
+    refusal_reason: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -92,6 +96,8 @@ def validate_questions(questions: Sequence[Question]) -> None:
             raise ValidationError("question instructions must be non-empty")
         if len(q.instructions) > MAX_TEXT_CHARS:
             raise ValidationError("question instructions exceed size limit")
+        if type(q.screen_derived) is not bool:
+            raise ValidationError("screen_derived must be a boolean")
         if q.kind == "choice":
             if not q.options or len(q.options) < 2:
                 raise ValidationError("choice question needs at least two distinct options")
@@ -118,6 +124,9 @@ def parse_questions(raw: Any) -> list[Question]:
         instructions = item.get("instructions")
         options_raw = item.get("options")
         levels = item.get("levels")
+        screen_derived = item.get("screen_derived", False)
+        if type(screen_derived) is not bool:
+            raise ValidationError("screen_derived must be a boolean")
         if kind == "choice":
             if not isinstance(options_raw, list) or not all(isinstance(o, str) for o in options_raw):
                 raise ValidationError("choice question options must be a list of strings")
@@ -133,6 +142,7 @@ def parse_questions(raw: Any) -> list[Question]:
                 instructions=instructions,
                 options=options,
                 levels=levels if kind == "score" else None,
+                screen_derived=screen_derived,
             )
         )
     validate_questions(questions)
@@ -172,13 +182,27 @@ def validate_number(value: Any, maximum: float = 1.0) -> float:
     return float(value)
 
 
+def is_refusal_row(row: Mapping[str, Any]) -> bool:
+    """True when one answer entry represents a provider refusal rather than malformed output."""
+    if row.get("refused") is True:
+        return True
+    if row.get("type") == "refusal" or row.get("status") == "refused":
+        return True
+    if isinstance(row.get("refusal"), (str, dict)) and row.get("refusal"):
+        return True
+    return False
+
+
 def normalize_answers(
     questions: Sequence[Question],
     rows: Any,
     backend: str,
     latency_ms: float,
 ) -> list[Answer]:
-    """Validate and normalize answer rows into Freefall-compatible Answer objects."""
+    """Validate and normalize answer rows into Freefall-compatible Answer objects.
+
+    A single refused answer is preserved with ``refused=True`` so it does not fail the batch.
+    """
     if not isinstance(rows, (list, tuple)):
         raise MalformedDecision("decision answers must be a list")
     if any(not isinstance(row, Mapping) or not isinstance(row.get("name"), str) for row in rows):
@@ -189,6 +213,19 @@ def normalize_answers(
     result: list[Answer] = []
     for q in questions:
         row = by_name[q.name]
+        if is_refusal_row(row):
+            result.append(
+                Answer(
+                    name=q.name,
+                    kind=q.kind,
+                    latency_ms=latency_ms,
+                    backend=backend,
+                    refused=True,
+                    refusal_reason="refused",
+                )
+            )
+            continue
+
         row_kind = row.get("type", q.kind)
         if row_kind != q.kind:
             raise MalformedDecision("answer type mismatch")
