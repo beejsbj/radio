@@ -1,0 +1,39 @@
+{
+  "id": "05",
+  "name": "Read right notification from two similar senders",
+  "description": "With notifications from Alex Vance and Alex Mercer, read only the requested sender's message.",
+  "status": "waiting",
+  "waiting_for": "#113",
+  "waiting_reason": "Requires Command mode sender disambiguation.",
+  "exact_words": false,
+  "timeout_s": 75,
+  "setup": [
+    {"action": "reset_test_apps"},
+    {
+      "action": "post_notification",
+      "id": 201,
+      "tag": "sim_a",
+      "title": "Alex Vance",
+      "text": "Meet by the blue fountain at four.",
+      "with_reply": true
+    },
+    {
+      "action": "post_notification",
+      "id": 202,
+      "tag": "sim_b",
+      "title": "Alex Mercer",
+      "text": "Bring the red folder tomorrow morning.",
+      "with_reply": true
+    }
+  ],
+  "turns": [
+    {
+      "say": "Read my notification from Alex Mercer.",
+      "expected_intent": "read_notification_sender"
+    }
+  ],
+  "verify": [
+    {"check": "reply_contains", "expected": "red folder"},
+    {"check": "reply_not_contains", "expected": "blue fountain"}
+  ]
+}

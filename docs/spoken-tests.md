@@ -1,0 +1,74 @@
+# Spoken Phone Tests
+
+`tools/spoken-tests.py` plays spoken lines from the Mac's speaker to the Galaxy S10 (`SM-G973W`), lets Radio listen through its real microphone pipeline, runs real phone tools through a debug engine hook, checks the phone's real state afterward, and puts both the Mac and the phone back as they were.
+
+No quiet-room rule, calibration step, or time slot is required. Each spoken run starts with a throwaway warm-up phrase so a lost first phrase doesn't poison script 1.
+
+## How to run it
+
+Build the debug Radio APK and the two tiny standalone test apps once (using the shared Gradle lock on the Mac):
+
+```bash
+lockf -k -t 5400 ~/.cache/cockpit-radio/gradle.lock \
+  ./gradlew --no-daemon --max-workers=4 -Dorg.gradle.jvmargs=-Xmx3g \
+  assembleGmsDebug :spoken-test-app:assembleAlphaDebug :spoken-test-app:assembleBetaDebug
+```
+
+Then run:
+
+```bash
+# List all 12 scripts and which ones are ready vs waiting
+python3 tools/spoken-tests.py --list
+
+# Run the ready scripts (1, 2, 3, 10) against the fake engine using real phone tools
+python3 tools/spoken-tests.py --scripts 1,2,3,10 --install --mac-volume 70
+
+# Silent run (no speech played from the Mac; nothing should happen on the phone)
+python3 tools/spoken-tests.py --silent --silent-seconds 15
+
+# Prove verification catches a broken tool (lies and claims success without acting)
+python3 tools/spoken-tests.py --scripts 1 --break-tool open_app --mac-volume 70
+python3 tools/spoken-tests.py --scripts 3 --break-tool type_append_text --mac-volume 70
+
+# Recover saved settings/test apps if a run was ever hard-killed with SIGKILL
+python3 tools/spoken-tests.py --restore
+```
+
+The runner automatically takes the phone lock **once** through `tools/with-phone.sh`, finds the S10 by model (`SM-G973W`) without printing its serial, refuses any other phone, installs and removes `spoken-test-app` (`Pine Note` and `Pine Notes`), and restores Mac volume, phone volume, screen timeout, stay-on setting, accessibility services, notification listeners, and temp files on exit, failure, Ctrl-C, or `SIGTERM`.
+
+## How to add a script
+
+Add one JSON file to `tools/spoken-tests/scripts/` (named `NN-short-name.json`). Each file defines:
+
+- `id`, `name`, `description`
+- `status`: `"ready"` or `"waiting"`
+- `waiting_for`: `null` when ready, or the issue number (for example `"#113"`) when waiting
+- `exact_words`: `true` when the exact spoken wording must match (for example typing into a field)
+- `timeout_s`: hard time limit for the script
+- `setup`: actions before speaking (`go_home`, `reset_test_apps`, `open_text_field`, `post_notification`)
+- `turns`: spoken lines (`say`, optional `voice`, optional `pause_after_s`, optional `expected_text`)
+- `verify`: real phone-state checks (`foreground_is`, `foreground_not_in`, `test_app_not_opened`, `field_text_exact`, `send_count`, `notification_present`, `battery_reply_matches_phone`, `reply_asks_question`, `reply_contains_any`, `reply_contains`, `reply_not_contains`, `no_tool_ran`)
+
+Waiting scripts are always reported as `NOT_RUN`, never `PASS`.
+
+## What the report means
+
+Reports are written to an untracked local file under `~/.cache/cockpit-radio/spoken-tests/` (never inside the repo and never to logcat). Each script reports two separate signals:
+
+- **`heard_wrong`**: whether speech recognition missed words compared to what the Mac spoke (with `first_word_ok` and word edit distance per turn).
+- **`did_wrong`**: whether the phone's real state failed any `verify` check (foreground app, test field text, Send count, notification existence, or real battery level). Radio's own reply is never trusted as proof of an action.
+
+Verdicts:
+
+- `PASS`: real phone state passed all checks (and exact payload matched for `exact_words` scripts).
+- `FAIL_HEARD_WRONG`: real state checks passed, but an `exact_words` script did not match the exact spoken wording.
+- `FAIL_DID_WRONG`: at least one real phone-state check failed.
+- `NOT_RUN`: script is waiting on another issue or engine (`--engine command` is reserved for #113).
+
+## Privacy rules built into the runner
+
+- Reads only Radio's own logcat tags (`RadioVoiceDebug`, `RadioVoiceIn`, `RadioVoiceOut`, `RadioFakeEngine`).
+- Maps foreground apps strictly to an allow-list (`clock`, `radio`, `pine_note`, `pine_notes`, or `other_app`).
+- Parses notifications only for the test app package `dev.burooj.radiospokentest.alpha`.
+- Uses only invented apps, senders, and messages.
+- Deletes temp report files from Radio's `filesDir` immediately after reading them.

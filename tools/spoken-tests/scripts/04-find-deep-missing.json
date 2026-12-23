@@ -1,0 +1,22 @@
+{
+  "id": "04",
+  "name": "Find something several screens deep",
+  "description": "Navigate several screens deep for a missing invented item and report honestly that it is not there.",
+  "status": "waiting",
+  "waiting_for": "#113",
+  "waiting_reason": "Requires Command mode multi-screen decision model.",
+  "exact_words": false,
+  "timeout_s": 120,
+  "setup": [
+    {"action": "go_home"}
+  ],
+  "turns": [
+    {
+      "say": "Open Pine Note and find the setting named silver compass.",
+      "expected_intent": "deep_find_missing"
+    }
+  ],
+  "verify": [
+    {"check": "reply_reports_not_found"}
+  ]
+}

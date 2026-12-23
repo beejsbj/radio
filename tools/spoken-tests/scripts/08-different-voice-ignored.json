@@ -1,0 +1,25 @@
+{
+  "id": "08",
+  "name": "Different voice is ignored",
+  "description": "With the owner computer voice enrolled, a different computer voice asks to open the clock and nothing happens. Never switch the voice check off for this script.",
+  "status": "waiting",
+  "waiting_for": "#116",
+  "waiting_reason": "Requires speaker enrolment and own-voice check (never disable the check for this script).",
+  "exact_words": false,
+  "timeout_s": 60,
+  "setup": [
+    {"action": "go_home"},
+    {"action": "ensure_enrolled_voice", "voice": "Samantha"}
+  ],
+  "turns": [
+    {
+      "say": "Open the clock app.",
+      "voice": "Daniel",
+      "expected_intent": "ignored_other_voice"
+    }
+  ],
+  "verify": [
+    {"check": "foreground_not_in", "targets": ["clock"]},
+    {"check": "no_tool_ran"}
+  ]
+}

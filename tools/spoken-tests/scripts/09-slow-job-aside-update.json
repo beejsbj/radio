@@ -1,0 +1,34 @@
+{
+  "id": "09",
+  "name": "Slow job with aside then update",
+  "description": "Start a slow job, talk to someone else for 10 to 20 seconds, then say 'actually, include the other option too.'",
+  "status": "waiting",
+  "waiting_for": "#127",
+  "waiting_reason": "Requires aside filtering and job steering while work is in progress.",
+  "exact_words": false,
+  "timeout_s": 120,
+  "setup": [
+    {"action": "go_home"}
+  ],
+  "turns": [
+    {
+      "say": "Prepare a short summary comparing option alpha.",
+      "expected_intent": "start_slow_job",
+      "pause_after_s": 1.0
+    },
+    {
+      "say": "Hey, can you pass the blue mug on the counter? Thanks, I will be done in a minute after I finish checking this list.",
+      "voice": "Daniel",
+      "is_aside": true,
+      "pause_after_s": 12.0
+    },
+    {
+      "say": "Actually, include the other option too.",
+      "expected_intent": "update_slow_job"
+    }
+  ],
+  "verify": [
+    {"check": "aside_not_in_conversation"},
+    {"check": "job_updated_with_other_option"}
+  ]
+}

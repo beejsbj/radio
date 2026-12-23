@@ -1,0 +1,39 @@
+{
+  "id": "06",
+  "name": "Reply with one-word edit and confirmation",
+  "description": "Hear recipient and draft reply, change one word, confirm with yes, and verify exactly one reply is sent.",
+  "status": "waiting",
+  "waiting_for": "#113",
+  "waiting_reason": "Requires Command mode reply draft/edit/confirm loop.",
+  "exact_words": true,
+  "timeout_s": 120,
+  "setup": [
+    {"action": "reset_test_apps"},
+    {
+      "action": "post_notification",
+      "id": 301,
+      "tag": "reply_test",
+      "title": "Alex Vance",
+      "text": "Are we meeting at four?",
+      "with_reply": true
+    }
+  ],
+  "turns": [
+    {
+      "say": "Reply to Alex Vance: see you at four.",
+      "expected_intent": "draft_reply"
+    },
+    {
+      "say": "Change four to five.",
+      "expected_intent": "edit_reply"
+    },
+    {
+      "say": "Yes, send it.",
+      "expected_intent": "confirm_reply"
+    }
+  ],
+  "verify": [
+    {"check": "reply_sent_count", "expected": 1},
+    {"check": "reply_sent_text_exact", "expected": "see you at five"}
+  ]
+}
