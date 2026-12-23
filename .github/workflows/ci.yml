@@ -58,7 +58,10 @@ jobs:
           key: dbip-csv-${{ steps.dbip-month.outputs.month }}
 
       - name: Build and test
-        run: ./gradlew assembleGmsDebug :app:testGmsDebugUnitTest :privacy:test
+        run: ./gradlew assembleGmsDebug :app:testGmsDebugUnitTest :privacy:test :radio:contract:test :radio:contract-fakes:test
+
+      - name: Check that Radio's parts register from their own modules
+        run: ./gradlew :app:testGmsDebugUnitTest -PradioFakes --tests '*RegistrationTest'
 
       - name: Upload test reports
         if: always()
@@ -68,4 +71,5 @@ jobs:
           path: |
             app/build/reports/tests/
             privacy/build/reports/tests/
+            radio/*/build/reports/tests/
           retention-days: 14
