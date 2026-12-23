@@ -58,8 +58,23 @@ class TermuxOutputBuffer(
         require(fromOffset in 0..total) { "offset $fromOffset is outside 0..$total" }
         val tailFirst = total - tailLength
         val gap = tailFirst > headLength
-        val start = if (gap && fromOffset >= headLength && fromOffset < tailFirst) tailFirst else fromOffset
-        val regionEnd = if (gap && start < headLength) headLength.toLong() else total
+        // On overflow, trim incomplete UTF-8 at both retention boundaries so neither head end
+        // nor tail start produces replacement characters, and advance the cursor across dropped bytes.
+        val validHeadEnd = if (gap) completeUtf8PrefixLength(copyRange(0L, headLength.toLong())) else headLength
+        val validTailStart =
+            if (gap) {
+                val tailPrefixLen = minOf(tailLength, FOUR_BYTES)
+                tailFirst + leadingUtf8ContinuationCount(copyRange(tailFirst, tailFirst + tailPrefixLen))
+            } else {
+                tailFirst
+            }
+        val start =
+            if (gap && fromOffset >= validHeadEnd && fromOffset < validTailStart) {
+                validTailStart
+            } else {
+                fromOffset
+            }
+        val regionEnd = if (gap && start < validHeadEnd) validHeadEnd.toLong() else total
         val end = minOf(regionEnd, start + maxBytes)
         val bytes = copyRange(start, end)
         val trim = end < regionEnd || (end == total && growing)
@@ -131,6 +146,12 @@ internal fun completeUtf8PrefixLength(bytes: ByteArray): Int {
     while (lead >= 0 && bytes.size - lead < FOUR_BYTES && isUtf8Continuation(bytes[lead])) lead--
     if (lead < 0) return bytes.size
     return if (lead + utf8SequenceLength(bytes[lead]) > bytes.size) lead else bytes.size
+}
+
+private fun leadingUtf8ContinuationCount(bytes: ByteArray): Int {
+    var i = 0
+    while (i < bytes.size && isUtf8Continuation(bytes[i])) i++
+    return i
 }
 
 private fun isUtf8Continuation(byte: Byte): Boolean = (byte.toInt() and CONTINUATION_MASK) == CONTINUATION_BITS

@@ -221,6 +221,14 @@ class TermuxSshIntegrationTest {
             val p2 = client.readFile("nested/dir/greeting.txt", p1.nextOffsetBytes, 4096)
             assertEquals(replaced, p1.content + p2.content)
             assertFalse(p2.hasMore)
+
+            // Reject maxBytes=1 when the next byte starts a multi-byte UTF-8 character.
+            client.writeFile("multi.txt", "é", append = false, createParents = false)
+            assertThrows(TermuxException::class.java) {
+                runBlocking {
+                    client.readFile("multi.txt", 0L, 1)
+                }
+            }
         }
 
     @Test

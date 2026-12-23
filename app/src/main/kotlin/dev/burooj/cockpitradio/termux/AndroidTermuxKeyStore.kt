@@ -34,7 +34,9 @@ class AndroidTermuxKeyStore
         override fun loadPrivateKeyOpenSsh(): ByteArray? =
             synchronized(fileLock) {
                 if (!privateKeyFile.isFile) return null
-                return runCatching { decrypt(privateKeyFile.readBytes()) }.getOrNull()
+                // Propagate read/decryption errors instead of returning null, so a transient failure
+                // never causes loadOrCreateKeyPair() to overwrite a working SSH identity.
+                decrypt(privateKeyFile.readBytes())
             }
 
         override fun loadPublicKeyOpenSsh(): String? =

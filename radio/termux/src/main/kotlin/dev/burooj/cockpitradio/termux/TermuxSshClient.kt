@@ -9,6 +9,7 @@ import com.jcraft.jsch.SftpATTRS
 import com.jcraft.jsch.SftpException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -153,10 +154,14 @@ class TermuxSshClient(
                         while (!channel.isClosed && isActive && !killSignal.get()) {
                             delay(EOF_POLL_MS)
                         }
-                        if (killSignal.get() || !isActive) {
-                            runKillSequence(boundSession, channel, token, closed)
-                        }
                     } finally {
+                        // Kill remote process group and disconnect channel BEFORE waiting on blocked
+                        // InputStream.read() jobs, so cancellation of delay() never hangs on quiet commands.
+                        if (killSignal.get() || !isActive) {
+                            withContext(NonCancellable) {
+                                runKillSequence(boundSession, channel, token, closed)
+                            }
+                        }
                         outJob.join()
                         errJob.join()
                     }
@@ -166,7 +171,15 @@ class TermuxSshClient(
                     TermuxExecOutcome(exitCode = null, killed = true)
                 } else {
                     val exit = channel.exitStatus
-                    TermuxExecOutcome(exitCode = if (exit >= 0) exit else null, killed = false)
+                    if (exit >= 0) {
+                        TermuxExecOutcome(exitCode = exit, killed = false)
+                    } else {
+                        TermuxExecOutcome(
+                            exitCode = null,
+                            killed = false,
+                            failure = "SSH command closed without reporting an exit status",
+                        )
+                    }
                 }
             } catch (e: CancellationException) {
                 killSignal.set(true)
@@ -226,6 +239,11 @@ class TermuxSshClient(
                 val endOffset = offsetBytes + slice.size
                 val hasMoreRaw = endOffset < total
                 val safeLen = if (hasMoreRaw) completeUtf8PrefixLength(slice) else slice.size
+                if (hasMoreRaw && safeLen == 0) {
+                    throw TermuxException(
+                        "maxBytes ($maxBytes) is too small to read the next UTF-8 character at offset $offsetBytes",
+                    )
+                }
                 val nextOffset = offsetBytes + safeLen
                 TermuxFileReadResult(
                     path = resolved,
@@ -637,15 +655,8 @@ class TermuxSshClient(
         tempPath: String,
         targetPath: String,
     ) {
-        try {
-            sftp.rename(tempPath, targetPath)
-        } catch (_: SftpException) {
-            // SFTP v3 servers without posix-rename@openssh.com reject rename onto an existing file.
-            if (exists(sftp, targetPath)) {
-                sftp.rm(targetPath)
-            }
-            sftp.rename(tempPath, targetPath)
-        }
+        // Never delete the existing target file on rename failure — propagate the error intact.
+        sftp.rename(tempPath, targetPath)
     }
 
     private fun parseOctalMode(mode: String): Int {

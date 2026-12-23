@@ -60,15 +60,29 @@ class TermuxProcessManager(
         @Volatile
         var job: Job? = null
 
+        val waiterLock = Any()
+
         @Volatile
         var waiter: CompletableDeferred<Unit> = CompletableDeferred()
 
         fun notifyChange() {
-            version.incrementAndGet()
-            val current = waiter
-            waiter = CompletableDeferred()
-            current.complete(Unit)
+            val completed =
+                synchronized(waiterLock) {
+                    version.incrementAndGet()
+                    val current = waiter
+                    waiter = CompletableDeferred()
+                    current
+                }
+            completed.complete(Unit)
         }
+
+        fun waiterIfStillEmpty(
+            offset: Long,
+            expectedState: TermuxProcessState,
+        ): CompletableDeferred<Unit>? =
+            synchronized(waiterLock) {
+                if (state == expectedState && buffer.totalBytes() == offset) waiter else null
+            }
 
         fun snapshot(): TermuxProcessSnapshot =
             TermuxProcessSnapshot(
@@ -138,12 +152,12 @@ class TermuxProcessManager(
                 "offset $offset is outside 0..${entry.buffer.totalBytes()} for process_id $processId",
             )
         }
-        if (waitMs > 0L && entry.state == TermuxProcessState.RUNNING && entry.buffer.totalBytes() == offset) {
+        if (waitMs > 0L) {
             val deadline = clockMs() + waitMs
-            while (entry.state == TermuxProcessState.RUNNING && entry.buffer.totalBytes() == offset) {
+            while (true) {
+                val signal = entry.waiterIfStillEmpty(offset, TermuxProcessState.RUNNING) ?: break
                 val remaining = deadline - clockMs()
                 if (remaining <= 0L) break
-                val signal = entry.waiter
                 withTimeoutOrNull(remaining) { signal.await() }
             }
         }
@@ -236,6 +250,12 @@ class TermuxProcessManager(
                 }
             }
         entry.job = job
+        // Guarantee terminal finalization even if cancelled before the coroutine's first dispatch.
+        job.invokeOnCompletion { cause ->
+            if (cause != null) {
+                finish(entry, TermuxProcessState.KILLED, null, null)
+            }
+        }
         return entry
     }
 
@@ -263,10 +283,11 @@ class TermuxProcessManager(
     ) {
         synchronized(lock) {
             if (entry.endedAtMs != null) return
-            entry.state = state
             entry.exitCode = exitCode
             entry.failure = failure
             entry.endedAtMs = clockMs()
+            // Publish terminal state after metadata so lock-free readers never observe null metadata.
+            entry.state = state
             pruneFinishedLocked()
         }
         entry.notifyChange()
@@ -291,8 +312,11 @@ class TermuxProcessManager(
         offset: Long,
         maxBytes: Int,
     ): TermuxProcessPage {
-        val growing = entry.state == TermuxProcessState.RUNNING
+        // Capture coherent snapshot before reading the buffer so a terminal state is never paired
+        // with an earlier output chunk that omitted the final bytes.
+        val snap = synchronized(lock) { entry.snapshot() }
+        val growing = snap.state == TermuxProcessState.RUNNING
         val chunk = entry.buffer.read(offset, maxBytes, growing)
-        return TermuxProcessPage(entry.snapshot(), chunk)
+        return TermuxProcessPage(snap, chunk)
     }
 }

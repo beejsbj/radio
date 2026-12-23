@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.termux
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -46,5 +47,34 @@ class TermuxOutputBufferTest {
         val p3 = buf.read(fromOffset = p2.nextOffset, maxBytes = 100, growing = false)
         assertEquals("🚀cd", p3.text)
         assertTrue(p3.nextOffset == buf.totalBytes())
+    }
+
+    @Test
+    fun `trims incomplete UTF-8 at both head and tail boundaries on overflow`() {
+        // Head cuts inside 'é' (4 + 2 + 4 + 4 = 14 bytes; head=5, tail=5 starts at final 'b' + '🚀').
+        val buf = TermuxOutputBuffer(capacityBytes = 10)
+        buf.append("aaaaébbbb🚀".toByteArray(Charsets.UTF_8))
+
+        val head = buf.read(fromOffset = 0, maxBytes = 100, growing = false)
+        assertEquals("aaaa", head.text)
+        assertEquals(4L, head.nextOffset)
+        assertFalse(head.text.contains('\uFFFD'))
+
+        val tail = buf.read(fromOffset = head.nextOffset, maxBytes = 100, growing = false)
+        assertFalse(tail.text.contains('\uFFFD'))
+        assertEquals("b🚀", tail.text)
+        assertEquals(5L, tail.droppedBytes)
+        assertEquals(buf.totalBytes(), tail.nextOffset)
+
+        // Tail starts on a continuation byte of 'é' (5 + 10 = 15 bytes; tail=5 skips 1 continuation byte).
+        val contBuf = TermuxOutputBuffer(capacityBytes = 10)
+        contBuf.append("aaaaaééééé".toByteArray(Charsets.UTF_8))
+        val h2 = contBuf.read(fromOffset = 0, maxBytes = 100, growing = false)
+        assertEquals("aaaaa", h2.text)
+        val t2 = contBuf.read(fromOffset = h2.nextOffset, maxBytes = 100, growing = false)
+        assertEquals("éé", t2.text)
+        assertFalse(t2.text.contains('\uFFFD'))
+        assertEquals(6L, t2.droppedBytes)
+        assertEquals(contBuf.totalBytes(), t2.nextOffset)
     }
 }

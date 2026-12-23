@@ -87,7 +87,7 @@ object TermuxRemoteScript {
                     kill -TERM "${'$'}pid" 2>/dev/null || true
                   fi
                   sleep 0.2 2>/dev/null || sleep 1 2>/dev/null || true
-                  if kill -0 "${'$'}pid" 2>/dev/null; then
+                  if kill -0 -- "-${'$'}pid" 2>/dev/null || kill -0 "${'$'}pid" 2>/dev/null; then
                     if ! kill -KILL -- "-${'$'}pid" 2>/dev/null; then
                       command -v pkill >/dev/null 2>&1 && pkill -KILL -P "${'$'}pid" 2>/dev/null || true
                       kill -KILL "${'$'}pid" 2>/dev/null || true
@@ -131,6 +131,9 @@ object TermuxRemoteScript {
             touch "${'$'}HOME/.ssh/authorized_keys" && chmod 600 "${'$'}HOME/.ssh/authorized_keys"
             key=$quoted
             if ! grep -Fqx -- "${'$'}key" "${'$'}HOME/.ssh/authorized_keys"; then
+              if [ -s "${'$'}HOME/.ssh/authorized_keys" ] && [ -n "${'$'}(tail -c 1 "${'$'}HOME/.ssh/authorized_keys")" ]; then
+                printf '\n' >> "${'$'}HOME/.ssh/authorized_keys"
+              fi
               printf '%s\n' "${'$'}key" >> "${'$'}HOME/.ssh/authorized_keys"
             fi
             """.trimIndent()
