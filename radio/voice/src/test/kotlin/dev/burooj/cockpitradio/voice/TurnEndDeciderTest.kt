@@ -74,4 +74,11 @@ class TurnEndDeciderTest {
         assertEquals("world", TurnEndDecider.joinStretches("", "world"))
         assertEquals("hello", TurnEndDecider.joinStretches("hello", "   "))
     }
+
+    @Test
+    fun `a request that ends on on is answered without a long wait`() {
+        val decision = TurnEndDecider.decide("turn the flashlight on", 0.9f)
+        assertEquals(TurnEndDecider.Reason.COMPLETE_CONFIDENT, decision.reason)
+        assertEquals(TurnEndDecider.DANGLING_TEXT_WAIT_MS, TurnEndDecider.decide("remind me to", 0.9f).waitMoreMs)
+    }
 }
