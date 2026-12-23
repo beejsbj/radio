@@ -24,12 +24,15 @@ class TestTypes(unittest.TestCase):
                 "kind": "choice",
                 "instructions": "Which app?",
                 "options": ["clock", "notes"],
+                "screen_derived": True,
             },
             {"name": "risk", "kind": "score", "instructions": "Risk level?", "levels": 5},
         ]
         qs = parse_questions(raw)
         self.assertEqual([q.name for q in qs], ["addressed_to_agent", "target", "risk"])
         self.assertEqual(qs[1].options, ("clock", "notes"))
+        self.assertTrue(qs[1].screen_derived)
+        self.assertFalse(qs[0].screen_derived)
         self.assertEqual(qs[2].levels, 5)
 
     def test_rejects_bad_questions(self) -> None:
@@ -42,13 +45,14 @@ class TestTypes(unittest.TestCase):
             [{"name": "q1", "kind": "score", "instructions": "x", "levels": 1}],
             [{"name": "q1", "kind": "score", "instructions": "x", "levels": 11}],
             [{"name": "q1", "kind": "predicate", "instructions": "x"}, {"name": "q1", "kind": "predicate", "instructions": "y"}],
+            [{"name": "q1", "kind": "predicate", "instructions": "x", "screen_derived": "yes"}],
         ]
         for case in bad_cases:
             with self.subTest(case=case):
                 with self.assertRaises(ValidationError):
                     parse_questions(case)
 
-    def test_normalize_answers_valid(self) -> None:
+    def test_normalize_answers_valid_and_single_refusal(self) -> None:
         qs = [
             Question(name="ok", kind="predicate", instructions="ok?"),
             Question(name="pick", kind="choice", instructions="pick?", options=("a", "b")),
@@ -56,12 +60,14 @@ class TestTypes(unittest.TestCase):
         ]
         rows = [
             {"name": "ok", "type": "predicate", "probability": 0.75, "confidence": 0.9},
-            {"name": "pick", "type": "choice", "choice": "b", "probabilities": {"a": 0.2, "b": 0.8}},
+            {"name": "pick", "type": "refusal"},
             {"name": "risk", "type": "score", "score": 2.5},
         ]
         ans = normalize_answers(qs, rows, "fake", 12.3)
         self.assertEqual(ans[0].probability, 0.75)
-        self.assertEqual(ans[1].choice, "b")
+        self.assertFalse(ans[0].refused)
+        self.assertTrue(ans[1].refused)
+        self.assertIsNone(ans[1].choice)
         self.assertEqual(ans[2].score, 2.5)
         self.assertEqual(ans[0].backend, "fake")
 

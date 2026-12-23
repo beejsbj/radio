@@ -1,4 +1,4 @@
-"""Tests for SecretStore resolution and BWS caching without leaking secret values."""
+"""Tests for SecretStore resolution and dedicated Radio OpenAI key policy."""
 
 from __future__ import annotations
 
@@ -8,10 +8,20 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from radio_model_service.secrets import SecretSpec, SecretStore
+from radio_model_service.secrets import SecretSpec, SecretStore, default_provider_specs
 
 
 class TestSecrets(unittest.TestCase):
+    def test_openai_spec_has_no_shared_or_generic_fallback(self) -> None:
+        spec = default_provider_specs()["openai"]
+        self.assertEqual(spec.env_vars, ("COCKPIT_LIVE_OPENAI_KEY",))
+        self.assertEqual(spec.bws_key, "RADIO_OPENAI_API_KEY")
+        store = SecretStore(
+            environ={"OPENAI_API_KEY": "generic-ignored", "VOICE_TOOLS_OPENAI_KEY": "shared-ignored"},
+            bws_projects={},
+        )
+        self.assertIsNone(store.get(spec))
+
     def test_env_wins_over_bws_and_bws_is_cached(self) -> None:
         calls = 0
 
@@ -40,22 +50,16 @@ class TestSecrets(unittest.TestCase):
         self.assertEqual(store.get(or_spec), "or-canary-secret-123")
         self.assertEqual(calls, 1)
 
-        # Refresh forces a reload.
         self.assertEqual(store.get(or_spec, refresh=True), "or-canary-secret-123")
         self.assertEqual(calls, 2)
 
     def test_bws_failure_never_logs_secret_or_stdout(self) -> None:
-        def failing_bws(cmd, timeout_s):
-            raise RuntimeError("boom canary-secret-xyz")
-
         store = SecretStore(
             environ={},
             bws_projects={"infra": "proj-1"},
-            bws_runner=failing_bws,
+            bws_runner=lambda _c, _t: "not-json canary-secret-xyz",
         )
         with self.assertLogs("radio_model_service.secrets", level=logging.WARNING) as captured:
-            # RuntimeError isn't swallowed, wait - simulate ValueError from invalid JSON containing secret.
-            store._bws_runner = lambda _c, _t: "not-json canary-secret-xyz"
             self.assertIsNone(store.get(SecretSpec(bws_project="infra", bws_key="K")))
         joined = "\n".join(captured.output)
         self.assertNotIn("canary-secret-xyz", joined)

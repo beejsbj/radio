@@ -1,7 +1,9 @@
-"""End-to-end HTTP server tests: auth refusal, private bind guard, and log privacy."""
+"""End-to-end HTTP server tests: auth refusal, private bind guard, and log/stderr privacy."""
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import logging
 import threading
@@ -25,7 +27,7 @@ class _FakeAdapter:
     def __init__(self, fail_with: ProviderError | None = None):
         self.fail_with = fail_with
 
-    def decide(self, key, questions, *, text="", images=(), state=None, timeout_s=10.0):
+    def decide(self, key, questions, *, text="", images=(), state=None, timeout_s=2.0):
         if self.fail_with:
             raise self.fail_with
         return DecisionResult(
@@ -88,7 +90,7 @@ class TestHTTPServer(unittest.TestCase):
         with self.assertRaises(ValueError):
             RadioHTTPServer(("0.0.0.0", 0), svc, lambda: {})
 
-    def test_auth_required_and_logs_contain_no_keys_or_words(self) -> None:
+    def test_auth_required_and_logs_and_stderr_contain_no_keys_or_words(self) -> None:
         client_key = "RADIO_CANARY_CLIENT_KEY_9876"
         gem_key = "GEMINI_CANARY_PROVIDER_KEY_6543"
         oa_key = "OPENAI_CANARY_PROVIDER_KEY_3210"
@@ -96,12 +98,12 @@ class TestHTTPServer(unittest.TestCase):
         sdp_word = "CANARY_SDP_SECRET_OFFER"
 
         svc = ModelService(
-            secrets=SecretStore(environ={"GEMINI_API_KEY": gem_key, "OPENAI_API_KEY": oa_key}),
-            state=StateStore(live_limit_usd=10.0, decision_limit_usd=5.0, total_limit_usd=15.0),
+            secrets=SecretStore(environ={"GEMINI_API_KEY": gem_key, "COCKPIT_LIVE_OPENAI_KEY": oa_key}),
+            state=StateStore(live_limit_usd=10.0, decision_limit_usd=1.0, total_limit_usd=11.0),
             decision_providers={"gemini-paid": _FakeAdapter()},
             secret_specs={
                 "gemini-paid": SecretSpec(env_vars=("GEMINI_API_KEY",)),
-                "openai": SecretSpec(env_vars=("OPENAI_API_KEY",)),
+                "openai": SecretSpec(env_vars=("COCKPIT_LIVE_OPENAI_KEY",)),
             },
             decision_chain=("gemini-paid",),
             live_provider=_FakeLive(),
@@ -112,15 +114,14 @@ class TestHTTPServer(unittest.TestCase):
         t.start()
         base = f"http://127.0.0.1:{server.server_address[1]}"
         auth = {"Authorization": f"Bearer {client_key}"}
+        stderr_buf = io.StringIO()
 
         try:
-            with self.assertLogs("radio_model_service", level=logging.INFO) as captured:
-                # Health check is open and exposes no secrets.
+            with contextlib.redirect_stderr(stderr_buf), self.assertLogs("radio_model_service", level=logging.INFO) as captured:
                 status, data, _ = _request(f"{base}/healthz")
                 self.assertEqual(status, 200)
                 self.assertTrue(data["ok"])
 
-                # Missing and wrong client keys are refused on every /v1 route.
                 for path, method in (
                     ("/v1/providers", "GET"),
                     ("/v1/spend", "GET"),
@@ -139,13 +140,13 @@ class TestHTTPServer(unittest.TestCase):
                     self.assertEqual(s1, 401, path)
                     self.assertEqual(s2, 401, path)
 
-                # Valid decision request succeeds and returns no-store header.
                 s, body, hdrs = _request(
                     f"{base}/v1/decisions?leak={prompt_word}",
                     method="POST",
                     headers=auth,
                     body={
                         "text": f"Please remember {prompt_word}",
+                        "words_only": True,
                         "questions": [{"name": "is_note", "kind": "predicate", "instructions": f"Mentions {prompt_word}?"}],
                     },
                 )
@@ -154,7 +155,6 @@ class TestHTTPServer(unittest.TestCase):
                 self.assertEqual(body["provider"], "gemini-paid")
                 self.assertEqual(body["answers"][0]["probability"], 0.9)
 
-                # Live session + hangup.
                 s, live_body, _ = _request(
                     f"{base}/v1/live/sessions",
                     method="POST",
@@ -164,16 +164,22 @@ class TestHTTPServer(unittest.TestCase):
                 self.assertEqual(s, 201)
                 self.assertEqual(live_body["session"]["id"], "sess_http_1")
 
-                s, hang_body, _ = _request(
-                    f"{base}/v1/live/sessions/sess_http_1/hangup",
-                    method="POST",
-                    headers=auth,
-                    body={},
-                )
+                # First and second hangups must return quickly without deadlock.
+                s, hang_body, _ = _request(f"{base}/v1/live/sessions/sess_http_1/hangup", method="POST", headers=auth, body={})
                 self.assertEqual(s, 200)
                 self.assertTrue(hang_body["ended"])
+                s, hang_body2, _ = _request(f"{base}/v1/live/sessions/sess_http_1/hangup", method="POST", headers=auth, body={})
+                self.assertEqual(s, 200)
+                self.assertEqual(hang_body2["upstream_outcome"], "already_ended")
 
-                # Realtime secret.
+                # Realtime enforces fixed 60 s TTL and configured model.
+                s, _, _ = _request(
+                    f"{base}/v1/realtime/client_secrets",
+                    method="POST",
+                    headers=auth,
+                    body={"ttl_seconds": 300},
+                )
+                self.assertEqual(s, 400)
                 s, rt_body, rt_hdrs = _request(
                     f"{base}/v1/realtime/client_secrets",
                     method="POST",
@@ -184,7 +190,6 @@ class TestHTTPServer(unittest.TestCase):
                 self.assertEqual(rt_hdrs.get("Cache-Control"), "no-store")
                 self.assertEqual(rt_body["credential"], "ek_CANARY_EPHEMERAL_SECRET")
 
-                # Status and spend.
                 s, prov_body, _ = _request(f"{base}/v1/providers", headers=auth)
                 self.assertEqual(s, 200)
                 self.assertEqual(prov_body["providers"]["gemini-paid"]["state"], "ready")
@@ -192,7 +197,7 @@ class TestHTTPServer(unittest.TestCase):
                 self.assertEqual(s, 200)
                 self.assertGreater(spend_body["total"]["spent_usd"], 0.0)
 
-            all_logs = "\n".join(captured.output)
+            combined_output = "\n".join(captured.output) + "\n" + stderr_buf.getvalue()
             for forbidden in (
                 client_key,
                 "WRONG_CANARY_KEY",
@@ -203,7 +208,7 @@ class TestHTTPServer(unittest.TestCase):
                 "ek_CANARY_EPHEMERAL_SECRET",
                 "SECRET_ANSWER",
             ):
-                self.assertNotIn(forbidden, all_logs)
+                self.assertNotIn(forbidden, combined_output)
         finally:
             svc.close()
             server.shutdown()

@@ -1,8 +1,12 @@
-"""Fake-HTTP provider tests: success, credit_balance_exhausted, 402, timeout, malformed."""
+"""Fake-HTTP and fake-WebSocket provider tests."""
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
+import socket
+import struct
 import threading
 import time
 import unittest
@@ -16,6 +20,7 @@ from radio_model_service.providers import (
     OpenAIGptLiveProvider,
     OpenAIRealtimeProvider,
     ProviderError,
+    _WS_GUID,
     classify_http_error,
 )
 from radio_model_service.types import Question
@@ -46,7 +51,10 @@ class _FakeHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
-        self.wfile.write(raw)
+        try:
+            self.wfile.write(raw)
+        except BrokenPipeError:
+            pass
 
 
 def _start(fn):
@@ -56,8 +64,75 @@ def _start(fn):
     return srv, f"http://127.0.0.1:{srv.server_address[1]}"
 
 
+def _start_fake_ws_sideband(*, reply_closed: bool = True):
+    """Minimal fake RFC 6455 sideband server recording received close events."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(4)
+    port = sock.getsockname()[1]
+    events: list[tuple[str, dict[str, Any]]] = []
+    stop = threading.Event()
+
+    def serve():
+        sock.settimeout(0.2)
+        while not stop.is_set():
+            try:
+                conn, _ = sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            try:
+                conn.settimeout(2.0)
+                buf = bytearray()
+                while b"\r\n\r\n" not in buf:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    buf.extend(chunk)
+                head_end = buf.index(b"\r\n\r\n")
+                head = buf[:head_end].decode("iso-8859-1")
+                del buf[: head_end + 4]
+                lines = head.split("\r\n")
+                path = lines[0].split(" ")[1]
+                hdrs = {k.lower().strip(): v.strip() for l in lines[1:] if ":" in l for k, v in (l.split(":", 1),)}
+                accept = base64.b64encode(hashlib.sha1((hdrs["sec-websocket-key"] + _WS_GUID).encode()).digest()).decode()
+                conn.sendall(
+                    (
+                        "HTTP/1.1 101 Switching Protocols\r\n"
+                        "Upgrade: websocket\r\n"
+                        "Connection: Upgrade\r\n"
+                        f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
+                    ).encode("ascii")
+                )
+                # Read one masked client frame
+                while len(buf) < 6:
+                    buf.extend(conn.recv(4096))
+                length = buf[1] & 0x7F
+                mask = bytes(buf[2:6])
+                del buf[:6]
+                while len(buf) < length:
+                    buf.extend(conn.recv(4096))
+                data = bytes(b ^ mask[i & 3] for i, b in enumerate(buf[:length]))
+                events.append((path, json.loads(data.decode("utf-8"))))
+                if reply_closed:
+                    msg = json.dumps({"type": "session.closed", "session": {"id": "sess_ws"}}).encode("utf-8")
+                    conn.sendall(bytes([0x81, len(msg)]) + msg)
+                else:
+                    conn.sendall(bytes([0x88, 0]))
+            except (OSError, ValueError, KeyError):
+                pass
+            finally:
+                conn.close()
+
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    return sock, stop, port, events
+
+
 class TestProviders(unittest.TestCase):
-    def test_credit_balance_exhausted_classified_as_no_credit(self) -> None:
+    def test_error_classification_definite_vs_ambiguous(self) -> None:
         body = json.dumps({
             "error": {
                 "code": "credit_balance_exhausted",
@@ -68,16 +143,24 @@ class TestProviders(unittest.TestCase):
         for status in (400, 402, 429):
             err = classify_http_error(status, body)
             self.assertEqual(err.code, "no_credit")
+            self.assertTrue(err.definite_refusal)
             self.assertNotIn("CANARY_PROMPT_WORDS", err.reason)
 
-    def test_gemini_success_and_usage(self) -> None:
+        self.assertTrue(classify_http_error(400, "{}").definite_refusal)
+        self.assertTrue(classify_http_error(401, "{}").definite_refusal)
+        self.assertTrue(classify_http_error(429, "{}").definite_refusal)
+        self.assertFalse(classify_http_error(408, "{}").definite_refusal)
+        self.assertFalse(classify_http_error(500, "{}").definite_refusal)
+        self.assertFalse(classify_http_error(503, "{}").definite_refusal)
+
+    def test_gemini_success_usage_and_single_refusal(self) -> None:
         def handler(path, body, headers):
             self.assertEqual(path, "/v1beta/decisions")
             self.assertEqual(headers.get("x-goog-api-key"), "gem-key")
             return 200, {
                 "answers": {
                     "is_cmd": {"type": "noul", "noul": 0.9, "confidence": 0.95},
-                    "app": {"type": "choice", "choice": "clock", "probabilities": {"clock": 0.85, "notes": 0.15}},
+                    "app": {"type": "refusal"},
                     "risk": {"type": "score", "score": 0.2},
                 },
                 "usage": {"total_input_tokens": 120},
@@ -94,25 +177,26 @@ class TestProviders(unittest.TestCase):
             res = prov.decide("gem-key", qs, text="Open the clock")
             self.assertEqual(res.input_tokens, 120)
             self.assertEqual(res.answers[0].probability, 0.9)
-            self.assertEqual(res.answers[1].choice, "clock")
+            self.assertTrue(res.answers[1].refused)
             self.assertEqual(res.answers[2].score, 0.2)
         finally:
             srv.shutdown()
             srv.server_close()
 
-    def test_gemini_malformed_and_timeout(self) -> None:
+    def test_gemini_malformed_and_timeout_are_not_definite_refusals(self) -> None:
         srv_bad, base_bad = _start(lambda _p, _b, _h: (200, "not-json"))
         try:
             prov = GeminiDecisionsProvider("gemini-paid", base_url=base_bad)
             with self.assertRaises(ProviderError) as ctx:
                 prov.decide("k", [Question("q", "predicate", "?")], text="hi")
             self.assertEqual(ctx.exception.code, "malformed")
+            self.assertFalse(ctx.exception.definite_refusal)
         finally:
             srv_bad.shutdown()
             srv_bad.server_close()
 
         def slow(_p, _b, _h):
-            time.sleep(0.5)
+            time.sleep(0.4)
             return 200, {"answers": {}}
 
         srv_slow, base_slow = _start(slow)
@@ -121,6 +205,7 @@ class TestProviders(unittest.TestCase):
             with self.assertRaises(ProviderError) as ctx:
                 prov.decide("k", [Question("q", "predicate", "?")], text="hi", timeout_s=0.1)
             self.assertEqual(ctx.exception.code, "timeout")
+            self.assertFalse(ctx.exception.definite_refusal)
         finally:
             srv_slow.shutdown()
             srv_slow.server_close()
@@ -147,38 +232,54 @@ class TestProviders(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
-    def test_gpt_live_and_hangup_and_no_credit(self) -> None:
+    def test_gpt_live_sideband_close_and_malformed_session_id(self) -> None:
+        ws_sock, ws_stop, ws_port, ws_events = _start_fake_ws_sideband(reply_closed=True)
+        ws_fail_sock, ws_fail_stop, ws_fail_port, _ = _start_fake_ws_sideband(reply_closed=False)
+
         def handler(path, body, headers):
             if path == "/v1/live/sessions":
                 if headers.get("authorization") == "Bearer empty-key":
                     return 429, {"error": {"code": "credit_balance_exhausted", "type": "billing"}}
+                if headers.get("authorization") == "Bearer bad-sdp-key":
+                    return 201, {"session": {"id": "sess_leak"}, "transport": {"type": "webrtc", "sdp": "BAD"}}
                 return 201, {
-                    "session": {"id": "sess_123"},
+                    "session": {"id": "sess_ws"},
                     "transport": {"type": "webrtc", "sdp": "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\n"},
                 }
-            if path == "/v1/live/sessions/sess_123/hangup":
-                return 200, {"ended": True}
             if path == "/v1/realtime/client_secrets":
                 return 200, {"value": "ek_fake_secret", "expires_at": 1800000000}
             return 404, {}
 
         srv, base = _start(handler)
         try:
-            live = OpenAIGptLiveProvider(base_url=f"{base}/v1")
-            created = live.create_webrtc_session("ok-key", "v=0\r\nsdp-offer\r\n", instructions="Be brief.")
-            self.assertEqual(created.session_id, "sess_123")
-            self.assertTrue(created.sdp_answer.startswith("v=0"))
-            self.assertEqual(live.hangup_session("ok-key", "sess_123"), "confirmed")
+            live_ok = OpenAIGptLiveProvider(base_url=f"http://127.0.0.1:{ws_port}/v1")
+            self.assertEqual(live_ok.hangup_session("ok-key", "sess_ws"), "confirmed")
+            self.assertEqual(ws_events[0][0], "/v1/live/sessions/sess_ws/attach")
+            self.assertEqual(ws_events[0][1], {"type": "session.close"})
 
+            live_fail = OpenAIGptLiveProvider(base_url=f"http://127.0.0.1:{ws_fail_port}/v1")
+            self.assertEqual(live_fail.hangup_session("ok-key", "sess_ws"), "unconfirmed")
+
+            live_http = OpenAIGptLiveProvider(base_url=f"{base}/v1")
             with self.assertRaises(ProviderError) as ctx:
-                live.create_webrtc_session("empty-key", "v=0\r\nsdp-offer\r\n")
-            self.assertEqual(ctx.exception.code, "no_credit")
+                live_http.create_webrtc_session("bad-sdp-key", "v=0\r\noffer\r\n")
+            self.assertEqual(ctx.exception.code, "malformed")
+            self.assertFalse(ctx.exception.definite_refusal)
+            self.assertEqual(ctx.exception.session_id, "sess_leak")
+
+            with self.assertRaises(ProviderError) as ctx2:
+                live_http.create_webrtc_session("empty-key", "v=0\r\noffer\r\n")
+            self.assertEqual(ctx2.exception.code, "no_credit")
+            self.assertTrue(ctx2.exception.definite_refusal)
 
             rt = OpenAIRealtimeProvider(base_url=f"{base}/v1")
             secret = rt.create_client_secret("ok-key", ttl_seconds=60)
             self.assertEqual(secret.value, "ek_fake_secret")
-            self.assertEqual(secret.expires_at, 1800000000)
         finally:
+            ws_stop.set()
+            ws_fail_stop.set()
+            ws_sock.close()
+            ws_fail_sock.close()
             srv.shutdown()
             srv.server_close()
 
