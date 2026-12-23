@@ -62,7 +62,7 @@ jobs:
           key: dbip-csv-${{ steps.dbip-month.outputs.month }}
 
       - name: Build and test
-        run: ./gradlew assembleGmsDebug :app:testGmsDebugUnitTest :privacy:test :radio:contract:test :radio:contract-fakes:test :radio:speech:testDebugUnitTest :radio:voice:testDebugUnitTest
+        run: ./gradlew assembleGmsDebug :app:testGmsDebugUnitTest :privacy:test :radio:contract:test :radio:contract-fakes:test :radio:speech:testDebugUnitTest :radio:voice:testDebugUnitTest :radio:termux:test
 
       - name: Check that Radio's parts register from their own modules
         run: ./gradlew :app:testGmsDebugUnitTest -PradioFakes --tests '*RegistrationTest'

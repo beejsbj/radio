@@ -40,6 +40,10 @@ slf4j-android = "1.7.36"
 # Certificate generation
 bouncy-castle = "1.86"
 
+# Termux SSH client (and JVM test server)
+jsch = "2.28.9"
+apache-sshd = "2.21.0"
+
 # Free E2E tunnel client (raw OkHttp: HTTP/2 duplex control stream)
 okhttp = "5.5.0"
 
@@ -144,6 +148,11 @@ ktor-server-test-host = { group = "io.ktor", name = "ktor-server-test-host", ver
 # Certificate generation (Bouncy Castle for self-signed cert with SAN support)
 bouncy-castle-pkix = { group = "org.bouncycastle", name = "bcpkix-jdk18on", version.ref = "bouncy-castle" }
 bouncy-castle-prov = { group = "org.bouncycastle", name = "bcprov-jdk18on", version.ref = "bouncy-castle" }
+
+# Termux SSH client (and JVM test server)
+jsch = { group = "com.github.mwiede", name = "jsch", version.ref = "jsch" }
+apache-sshd-core = { group = "org.apache.sshd", name = "sshd-core", version.ref = "apache-sshd" }
+apache-sshd-sftp = { group = "org.apache.sshd", name = "sshd-sftp", version.ref = "apache-sshd" }
 
 # Free E2E tunnel client
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }

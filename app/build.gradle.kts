@@ -497,6 +497,7 @@ dependencies {
 
     // Radio. An engine, worker or data collector registers itself once its module is listed here.
     implementation(project(":radio:contract"))
+    implementation(project(":radio:termux"))
     implementation(project(":radio:voice"))
     if (radioFakes) {
         debugImplementation(project(":radio:fake-text-engine"))
