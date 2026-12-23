@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import com.danielealbano.androidremotecontrolmcp.data.model.ServerConfig
 import com.danielealbano.androidremotecontrolmcp.data.model.ServerLogEntry
 import com.danielealbano.androidremotecontrolmcp.data.model.ToolPermissionsConfig
 import com.danielealbano.androidremotecontrolmcp.testutil.RecordingServerLogRepository
@@ -82,7 +83,7 @@ class SettingsRepositoryLoggingTest {
         testScope.runTest {
             repository.updatePort(9090)
             advanceUntilIdle()
-            assertEquals("Port changed 8080 → 9090", settingsMessages().single())
+            assertEquals("Port changed ${ServerConfig.DEFAULT_PORT} → 9090", settingsMessages().single())
         }
 
     @Test

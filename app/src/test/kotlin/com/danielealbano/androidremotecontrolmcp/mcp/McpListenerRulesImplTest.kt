@@ -192,7 +192,7 @@ class McpListenerRulesImplTest {
                 assertNull(check.specificAddressError)
                 assertEquals(
                     "With HTTPS on, the tunnel needs a plain HTTP listener of its own: " +
-                        "choose a tunnel port other than the server port (8080)",
+                        "choose a tunnel port other than the server port (${ServerConfig.DEFAULT_PORT})",
                     check.tunnelPortError?.message,
                 )
                 assertEquals(check.tunnelPortError, check.startProblem)
@@ -204,7 +204,7 @@ class McpListenerRulesImplTest {
             val problem = rules.check(tunnel(BindingAddress.LOCALHOST, https = true)).tunnelPortError
 
             assertEquals(SettingProblem.Reason.TUNNEL_PORT_NEEDS_OWN_LISTENER, problem?.reason)
-            assertEquals(listOf(8080), problem?.args)
+            assertEquals(listOf(ServerConfig.DEFAULT_PORT), problem?.args)
             assertEquals(problem?.message, EnglishStrings.format(problem!!.toUiText()))
         }
 

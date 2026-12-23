@@ -12,7 +12,7 @@ class FallbackBaseUrlTest {
 
     @Test
     fun `a specific IP is the host, an IPv6 one in brackets`() {
-        assertEquals("http://192.168.1.20:8080", fallbackBaseUrl(specific(" 192.168.1.20 "), "10.0.0.9"))
+        assertEquals("http://192.168.1.20:${ServerConfig.DEFAULT_PORT}", fallbackBaseUrl(specific(" 192.168.1.20 "), "10.0.0.9"))
         assertEquals(
             "https://[2001:db8::20]:8443",
             fallbackBaseUrl(specific("2001:db8::20").copy(httpsEnabled = true, port = 8443), "10.0.0.9"),
@@ -23,8 +23,8 @@ class FallbackBaseUrlTest {
     fun `otherwise the device's address, or the binding address without one`() {
         val network = ServerConfig(bindingAddress = BindingAddress.NETWORK)
 
-        assertEquals("http://10.0.0.9:8080", fallbackBaseUrl(network, "10.0.0.9"))
-        assertEquals("http://0.0.0.0:8080", fallbackBaseUrl(network, null))
-        assertEquals("http://127.0.0.1:8080", fallbackBaseUrl(null, null))
+        assertEquals("http://10.0.0.9:${ServerConfig.DEFAULT_PORT}", fallbackBaseUrl(network, "10.0.0.9"))
+        assertEquals("http://0.0.0.0:${ServerConfig.DEFAULT_PORT}", fallbackBaseUrl(network, null))
+        assertEquals("http://127.0.0.1:${ServerConfig.DEFAULT_PORT}", fallbackBaseUrl(null, null))
     }
 }
