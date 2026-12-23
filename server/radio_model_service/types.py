@@ -47,7 +47,7 @@ class Question:
     instructions: str
     options: tuple[str, ...] | None = None  # for choice
     levels: int | None = None  # for score (2..10)
-    screen_derived: bool = False  # True when question text includes screen content
+    screen_derived: bool = True  # The client must say False before a question may reach the free tier
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -124,7 +124,7 @@ def parse_questions(raw: Any) -> list[Question]:
         instructions = item.get("instructions")
         options_raw = item.get("options")
         levels = item.get("levels")
-        screen_derived = item.get("screen_derived", False)
+        screen_derived = item.get("screen_derived", True)
         if type(screen_derived) is not bool:
             raise ValidationError("screen_derived must be a boolean")
         if kind == "choice":

@@ -13,7 +13,7 @@ from radio_model_service.providers import DecisionResult, LiveSessionResult, Pro
 from radio_model_service.secrets import SecretSpec, SecretStore
 from radio_model_service.service import ModelService, NoProviderAvailable
 from radio_model_service.spend import SpendLimitExceeded, StateStore
-from radio_model_service.types import Answer, ImageInput, Question, ValidationError
+from radio_model_service.types import Answer, ImageInput, Question, ValidationError, parse_questions
 
 
 class FakeDecisionAdapter:
@@ -187,6 +187,24 @@ class TestService(unittest.TestCase):
         self.assertAlmostEqual(svc.spend_snapshot()["live"]["spent_usd"], 0.20)
         svc.close()
 
+    def test_deadline_still_closes_session_after_a_failed_manual_hangup(self) -> None:
+        now = [1700000000.0]
+        live = FakeLiveProvider(hangup_outcome="unconfirmed")
+        svc = self._make_service(
+            {"COCKPIT_LIVE_OPENAI_KEY": "oa"}, decision_providers={}, live_provider=live, clock=lambda: now[0]
+        )
+        created = svc.create_live_session("v=0\r\noffer\r\n", max_seconds=15)
+        now[0] += 14.7  # the deadline is 0.3 s away when the hangup fails
+        svc.hangup_live_session(created["session"]["id"])
+        live.hangup_outcome = "confirmed"
+        live.hung_up.clear()
+        live.hangup_event.clear()
+        self.assertTrue(live.hangup_event.wait(timeout=3), "deadline was lost after a failed hangup")
+        time.sleep(0.05)
+        self.assertEqual(svc.spend_snapshot()["active_live_sessions"], 0)
+        self.assertAlmostEqual(svc.spend_snapshot()["live"]["reserved_usd"], 0.0)
+        svc.close()
+
     def test_real_auto_hangup_timer_fires(self) -> None:
         live = FakeLiveProvider(hangup_outcome="confirmed")
         svc = self._make_service({"COCKPIT_LIVE_OPENAI_KEY": "oa"}, decision_providers={}, live_provider=live)
@@ -251,8 +269,9 @@ class TestService(unittest.TestCase):
             decision_providers={"gemini-free": p_free},
             allow_training=True,
         )
-        q_clean = [Question("cmd", "predicate", "Is this a command?")]
+        q_clean = [Question("cmd", "predicate", "Is this a command?", screen_derived=False)]
         q_screen = [Question("btn", "predicate", "Tap screen button?", screen_derived=True)]
+        q_unsaid = parse_questions([{"name": "btn", "kind": "choice", "instructions": "Which?", "options": ["Pay Sam", "Back"]}])
         img = [ImageInput(data=base64.b64encode(b"screen").decode("ascii"), mime_type="image/jpeg")]
 
         # 1. words_only=False -> skipped
@@ -267,6 +286,9 @@ class TestService(unittest.TestCase):
         # 4. screen_derived question -> skipped
         with self.assertRaises(NoProviderAvailable):
             svc.decide(q_screen, text="Open clock", words_only=True)
+        # 4b. a question that doesn't say where its text came from -> skipped
+        with self.assertRaises(NoProviderAvailable):
+            svc.decide(q_unsaid, text="Open clock", words_only=True)
         self.assertEqual(p_free.calls, 0)
 
         # 5. clean words_only=True -> allowed, images=() and state=None passed

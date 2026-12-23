@@ -32,7 +32,7 @@ class TestTypes(unittest.TestCase):
         self.assertEqual([q.name for q in qs], ["addressed_to_agent", "target", "risk"])
         self.assertEqual(qs[1].options, ("clock", "notes"))
         self.assertTrue(qs[1].screen_derived)
-        self.assertFalse(qs[0].screen_derived)
+        self.assertTrue(qs[0].screen_derived)  # unsaid counts as screen content
         self.assertEqual(qs[2].levels, 5)
 
     def test_rejects_bad_questions(self) -> None:

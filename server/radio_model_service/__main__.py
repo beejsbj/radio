@@ -225,7 +225,7 @@ def _probe_via_http(url: str, target: str, key: str) -> tuple[bool, int, dict[st
         "text": "Hello there.",
         "words_only": True,
         "provider": target,
-        "questions": [{"name": "is_greeting", "kind": "predicate", "instructions": "Is the text a greeting?"}],
+        "questions": [{"name": "is_greeting", "kind": "predicate", "instructions": "Is the text a greeting?", "screen_derived": False}],
         "timeout_s": 10.0,
     }).encode("utf-8")
     req = urllib.request.Request(
@@ -264,7 +264,7 @@ def _cmd_probe(args: argparse.Namespace) -> int:
             return 0 if ok else 1
 
     # Fallback when service is stopped: StateStore serializes via flock and reloads before mutating.
-    q = [Question(name="is_greeting", kind="predicate", instructions="Is the text a greeting?")]
+    q = [Question(name="is_greeting", kind="predicate", instructions="Is the text a greeting?", screen_derived=False)]
     try:
         result = service.decide(q, text="Hello there.", provider=target, words_only=True, timeout_s=10.0)
     except NoProviderAvailable as exc:

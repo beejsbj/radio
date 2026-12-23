@@ -654,6 +654,11 @@ class ModelService:
             if session is not None:
                 session.closing = False
                 session.ended = False
+                # The deadline timer was cancelled above (or fired while closing), so set it again.
+                delay = max(0.0, session.expires_at - self._clock())
+                session.timer = threading.Timer(delay, self._auto_hangup, args=(session_id,))
+                session.timer.daemon = True
+                session.timer.start()
         logger.warning("live_session hangup outcome=unconfirmed reservation_kept_usd=%.6f", reservation.amount_usd)
         return {
             "session_id": session_id,

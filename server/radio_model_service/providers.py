@@ -769,7 +769,7 @@ class OpenAIGptLiveProvider:
         session_obj = reply.get("session") if isinstance(reply.get("session"), Mapping) else {}
         transport_obj = reply.get("transport") if isinstance(reply.get("transport"), Mapping) else {}
         session_id = str(session_obj.get("id") or "").strip()
-        sdp_answer = str(transport_obj.get("sdp") or "").strip()
+        sdp_answer = str(transport_obj.get("sdp") or "")  # unchanged: WebRTC needs the final line break
         if not session_id or not sdp_answer.startswith("v=0"):
             raise ProviderError(
                 "malformed",

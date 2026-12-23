@@ -261,6 +261,8 @@ class TestProviders(unittest.TestCase):
             self.assertEqual(live_fail.hangup_session("ok-key", "sess_ws"), "unconfirmed")
 
             live_http = OpenAIGptLiveProvider(base_url=f"{base}/v1")
+            answer = live_http.create_webrtc_session("ok-key", "v=0\r\noffer\r\n").sdp_answer
+            self.assertTrue(answer.endswith("\r\n"))
             with self.assertRaises(ProviderError) as ctx:
                 live_http.create_webrtc_session("bad-sdp-key", "v=0\r\noffer\r\n")
             self.assertEqual(ctx.exception.code, "malformed")
