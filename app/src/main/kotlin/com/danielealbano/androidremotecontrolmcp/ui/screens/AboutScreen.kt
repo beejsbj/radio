@@ -78,6 +78,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.danielealbano.androidremotecontrolmcp.BuildConfig
 import com.danielealbano.androidremotecontrolmcp.R
+import com.danielealbano.androidremotecontrolmcp.services.update.UpdateCheckScheduler
 import com.danielealbano.androidremotecontrolmcp.ui.components.TopBarTitle
 import com.danielealbano.androidremotecontrolmcp.ui.components.rememberChangedSinceShown
 import com.danielealbano.androidremotecontrolmcp.ui.viewmodels.UpdateCheckUiState
@@ -146,18 +147,20 @@ fun AboutScreen(
             HorizontalDivider()
             Spacer(Modifier.height(16.dp))
 
-            // Updates section
-            UpdateSettingsSection(
-                viewModel = updateViewModel,
-                onOpenUrl = { url ->
-                    // No-op if the device has no browser to handle ACTION_VIEW (never crash).
-                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                },
-            )
+            // Updates section (hidden in Radio, see UpdateCheckScheduler.ENABLED)
+            if (UpdateCheckScheduler.ENABLED) {
+                UpdateSettingsSection(
+                    viewModel = updateViewModel,
+                    onOpenUrl = { url ->
+                        // No-op if the device has no browser to handle ACTION_VIEW (never crash).
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                    },
+                )
 
-            Spacer(Modifier.height(24.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(24.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(16.dp))
+            }
 
             // Author section
             Text(

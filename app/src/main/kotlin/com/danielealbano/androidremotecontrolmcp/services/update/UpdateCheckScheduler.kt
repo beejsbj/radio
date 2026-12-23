@@ -13,6 +13,9 @@ import java.util.concurrent.TimeUnit
 
 /** Enqueues the periodic and on-open [UpdateCheckWorker] runs via WorkManager. */
 object UpdateCheckScheduler {
+    // Radio takes no updates from upstream's releases: nothing is scheduled and About hides the section.
+    const val ENABLED = false
+
     private const val PERIODIC_WORK_NAME = "update_check_periodic"
     private const val ON_OPEN_WORK_NAME = "update_check_on_open"
     private const val INTERVAL_HOURS = 2L
@@ -23,6 +26,7 @@ object UpdateCheckScheduler {
      * (KEEP would pin the old interval forever).
      */
     fun schedulePeriodic(context: Context) {
+        if (!ENABLED) return
         val request =
             PeriodicWorkRequestBuilder<UpdateCheckWorker>(INTERVAL_HOURS, TimeUnit.HOURS)
                 .setConstraints(networkConstraints())
@@ -41,6 +45,7 @@ object UpdateCheckScheduler {
      * time-based throttle so completed on-open checks cannot spam the GitHub API.
      */
     fun checkOnOpen(context: Context) {
+        if (!ENABLED) return
         val request =
             OneTimeWorkRequestBuilder<UpdateCheckWorker>()
                 .setConstraints(networkConstraints())
