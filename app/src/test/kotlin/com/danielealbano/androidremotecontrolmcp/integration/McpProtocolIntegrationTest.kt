@@ -35,7 +35,7 @@ class McpProtocolIntegrationTest {
         }
 
     @Test
-    fun `listTools returns all 97 registered tools`() =
+    fun `listTools returns all 104 registered tools`() =
         runTest {
             McpIntegrationTestHelper.withTestApplication { client, _ ->
                 val result = client.listTools()
@@ -135,7 +135,7 @@ class McpProtocolIntegrationTest {
         }
 
     companion object {
-        private const val EXPECTED_TOOL_COUNT = 97
+        private const val EXPECTED_TOOL_COUNT = 104
 
         private val EXPECTED_TOOL_NAMES =
             setOf(
@@ -219,6 +219,13 @@ class McpProtocolIntegrationTest {
                 "android_shell_output",
                 "android_shell_kill",
                 "android_shell_list",
+                "android_termux_exec",
+                "android_termux_start",
+                "android_termux_output",
+                "android_termux_kill",
+                "android_termux_list",
+                "android_termux_read_file",
+                "android_termux_write_file",
                 // Contacts tools
                 "android_list_contact_accounts",
                 "android_search_contacts",

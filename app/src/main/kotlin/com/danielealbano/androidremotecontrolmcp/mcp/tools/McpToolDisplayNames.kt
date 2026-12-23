@@ -299,6 +299,26 @@ internal val ALL_TOOL_CATEGORIES: List<ToolCategory> =
             ),
         ),
         ToolCategory(
+            R.string.mcp_tools_category_termux,
+            listOf(
+                ToolEntry("termux_exec", R.string.mcp_tool_termux_exec, R.string.tool_call_action_termux_exec),
+                ToolEntry("termux_start", R.string.mcp_tool_termux_start, R.string.tool_call_action_termux_start),
+                ToolEntry("termux_output", R.string.mcp_tool_termux_output, R.string.tool_call_action_termux_output),
+                ToolEntry("termux_kill", R.string.mcp_tool_termux_kill, R.string.tool_call_action_termux_kill),
+                ToolEntry("termux_list", R.string.mcp_tool_termux_list, R.string.tool_call_action_termux_list),
+                ToolEntry(
+                    "termux_read_file",
+                    R.string.mcp_tool_termux_read_file,
+                    R.string.tool_call_action_termux_read_file,
+                ),
+                ToolEntry(
+                    "termux_write_file",
+                    R.string.mcp_tool_termux_write_file,
+                    R.string.tool_call_action_termux_write_file,
+                ),
+            ),
+        ),
+        ToolCategory(
             R.string.mcp_tools_category_contacts,
             listOf(
                 ToolEntry(

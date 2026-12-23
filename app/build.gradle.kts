@@ -485,6 +485,9 @@ dependencies {
     implementation(project(":privacy"))
     implementation(libs.onnxruntime.android)
 
+    // Radio: Termux over SSH client module.
+    implementation(project(":radio:termux"))
+
     // Unit Testing
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter.api)

@@ -58,7 +58,7 @@ jobs:
           key: dbip-csv-${{ steps.dbip-month.outputs.month }}
 
       - name: Build and test
-        run: ./gradlew assembleGmsDebug :app:testGmsDebugUnitTest :privacy:test
+        run: ./gradlew assembleGmsDebug :app:testGmsDebugUnitTest :privacy:test :radio:termux:test
 
       - name: Upload test reports
         if: always()
@@ -68,4 +68,5 @@ jobs:
           path: |
             app/build/reports/tests/
             privacy/build/reports/tests/
+            radio/termux/build/reports/tests/
           retention-days: 14

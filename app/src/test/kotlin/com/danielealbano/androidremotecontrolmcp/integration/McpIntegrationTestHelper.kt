@@ -110,6 +110,8 @@ import com.danielealbano.androidremotecontrolmcp.services.storage.FileOperationP
 import com.danielealbano.androidremotecontrolmcp.services.storage.StorageLocationProvider
 import com.danielealbano.androidremotecontrolmcp.testutil.RecordingServerLogRepository
 import com.danielealbano.androidremotecontrolmcp.testutil.readNodesOf
+import dev.burooj.cockpitradio.termux.TermuxToolContext
+import dev.burooj.cockpitradio.termux.registerTermuxTools
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
 import io.ktor.server.routing.routing
@@ -424,6 +426,7 @@ object McpIntegrationTestHelper {
             perms,
         )
         registerShellTools(registrar, deps.shellToolContext, toolNamePrefix, perms)
+        registerTermuxTools(registrar, deps.termuxToolContext, toolNamePrefix, perms)
         registerPersonalDataTools(registrar, deps, toolNamePrefix, perms)
     }
 
@@ -766,6 +769,8 @@ data class MockDependencies(
     val serverActivity: ServerActivity = ServerActivity.NONE,
     val shellToolContext: ShellToolContext =
         ShellToolContext(mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), "/scratch"),
+    val termuxToolContext: TermuxToolContext =
+        TermuxToolContext(mockk(relaxed = true), mockk(relaxed = true)),
     val contactsManager: ContactsManager = mockk(),
     val callsManager: CallsManager = mockk(),
     val smsProvider: SmsProvider = mockk(),
