@@ -33,7 +33,7 @@ object CommandModule {
                     CommandTouchHook.currentPackageProvider?.invoke() == context.packageName
             },
         ).also {
-            CommandTouchHook.arbiter = it
+            CommandTouchHook.attachArbiter(it)
         }
 
     @Provides

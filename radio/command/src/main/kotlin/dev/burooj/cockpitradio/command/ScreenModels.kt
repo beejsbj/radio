@@ -172,14 +172,18 @@ data class ScreenSnapshot(
 
 object ScreenParser {
     private val APP_LINE = Regex("""^app:(\S*)\s+activity:(\S*)""")
+    private val WINDOW_LINE = Regex("""^---\s+window:\S+.*?\bpkg:(\S+)(?:.*?\bactivity:(\S+))?.*?\bfocused:(true|false)""")
     private val SCREEN_LINE = Regex("""^screen:(\d+)x(\d+)""")
-    private val BOUNDS_RE = Regex("""\[(-?\d+),(-?\d+)]\[(-?\d+),(-?\d+)]""")
+    private val BOUNDS_BRACKET_RE = Regex("""\[(-?\d+),(-?\d+)]\[(-?\d+),(-?\d+)]""")
+    private val BOUNDS_CSV_RE = Regex("""^(-?\d+),(-?\d+),(-?\d+),(-?\d+)$""")
     private val NORM_RE = Regex("""[^\p{L}\p{N}]+""")
 
-    /** Parses `get_screen_state` compact TSV output into a [ScreenSnapshot]. Password values are scrubbed. */
+    /** Parses `get_screen_state` compact TSV output (single- or multi-window). Password values are scrubbed. */
     fun parse(raw: String): ScreenSnapshot {
         var packageName = ""
         var activityName = ""
+        var currentWinPkg = ""
+        var currentWinFocused = false
         var width = 0
         var height = 0
         var inTable = false
@@ -191,10 +195,25 @@ object ScreenParser {
                 inTable = false
                 continue
             }
+            WINDOW_LINE.find(line)?.let {
+                inTable = false
+                val pkg = it.groupValues[1]
+                val act = it.groupValues[2]
+                val focused = it.groupValues[3] == "true"
+                currentWinPkg = pkg
+                currentWinFocused = focused
+                if (focused || (packageName.isEmpty() && pkg != "com.android.systemui" && pkg != "unknown")) {
+                    packageName = pkg
+                    if (act.isNotBlank()) activityName = act
+                }
+                continue
+            }
             if (!inTable) {
                 APP_LINE.find(line)?.let {
                     packageName = it.groupValues[1]
                     activityName = it.groupValues[2]
+                    currentWinPkg = packageName
+                    currentWinFocused = true
                 }
                 SCREEN_LINE.find(line)?.let {
                     width = it.groupValues[1].toIntOrNull() ?: 0
@@ -205,6 +224,8 @@ object ScreenParser {
                 }
                 continue
             }
+            // Skip system UI / keyboard noise when parsing multi-window trees unless it's the focused window.
+            if (!currentWinFocused && currentWinPkg == "com.android.systemui") continue
             val cols = line.split('\t')
             if (cols.size < 7) continue
             val id = cols[0].trim()
@@ -212,11 +233,12 @@ object ScreenParser {
             val className = cols[1].trim()
             val flags = cols[6].split(',').map { it.trim() }.toSet()
             val isPassword = "pwd" in flags || className.contains("password", ignoreCase = true)
-            val boundsMatch = BOUNDS_RE.find(cols[5])
-            val l = boundsMatch?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            val t = boundsMatch?.groupValues?.get(2)?.toIntOrNull() ?: 0
-            val r = boundsMatch?.groupValues?.get(3)?.toIntOrNull() ?: 0
-            val b = boundsMatch?.groupValues?.get(4)?.toIntOrNull() ?: 0
+            val boundsRaw = cols[5].trim()
+            val bm = BOUNDS_BRACKET_RE.find(boundsRaw) ?: BOUNDS_CSV_RE.matchEntire(boundsRaw)
+            val l = bm?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val t = bm?.groupValues?.get(2)?.toIntOrNull() ?: 0
+            val r = bm?.groupValues?.get(3)?.toIntOrNull() ?: 0
+            val b = bm?.groupValues?.get(4)?.toIntOrNull() ?: 0
             val editable = "edt" in flags || className.endsWith("EditText")
             val clickable = "clk" in flags
             val scrollable = "scr" in flags

@@ -50,6 +50,32 @@ class CommandCoreTests {
     }
 
     @Test
+    fun `screen parser handles multi-window CompactTreeFormatter header and csv bounds`() {
+        val raw =
+            """
+            WARNING: untrusted
+            screen:1080x2400 density:420 orientation:portrait
+            --- window:1 type:SYSTEM pkg:com.android.systemui title:StatusBar layer:2 focused:false ---
+            node_id	class	text	desc	res_id	bounds	flags
+            s1	TextView	12:00			0,0,100,50	on,ena
+            hierarchy:
+            s1
+            --- window:2 type:APPLICATION pkg:com.android.settings title:Settings activity:.Settings layer:1 focused:true ---
+            node_id	class	text	desc	res_id	bounds	flags
+            n1	TextView	About phone		title	40,200,900,320	on,clk,ena
+            hierarchy:
+            n1
+            """.trimIndent()
+        val snap = ScreenParser.parse(raw)
+        assertEquals("com.android.settings", snap.packageName)
+        assertEquals(".Settings", snap.activityName)
+        assertEquals(1, snap.elements.size)
+        assertEquals("n1", snap.elements[0].id)
+        assertEquals(40, snap.elements[0].left)
+        assertEquals(320, snap.elements[0].bottom)
+    }
+
+    @Test
     fun `screen parser strips password field text and desc completely`() {
         val raw =
             """

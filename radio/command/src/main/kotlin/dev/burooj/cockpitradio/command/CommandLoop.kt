@@ -258,6 +258,7 @@ class CommandLoop(
                             if (res is ToolResult.Cancelled) return@withTimeoutOrNull LoopOutcome.Cancelled
                             val settled = settle(snapshot, cfg.settleTimeoutMs)
                             lastActionChanged = settled != null && !snapshot.samePage(settled)
+                            if (!lastActionChanged) excluded += "press_back"
                             noProgressStreak = if (lastActionChanged) 0 else noProgressStreak + 1
                             if (noProgressStreak >= cfg.maxNoProgressSteps) {
                                 return@withTimeoutOrNull LoopOutcome.Stuck(

@@ -513,8 +513,15 @@ private class CommandSession(
         askDepth: Int,
     ) {
         progress(jobId, "Thinking")
-        val apps = fetchApps()
-        val intent = providers.decideIntent(IntentRequest(utterance = text, apps = apps))
+        // Explicit "type <words> into <field>" goes straight to the screen loop so models can't misclassify it as too_big.
+        val explicitTyped = OnDeviceRulesProvider.extractQuotedOrTypedText(text)
+        val apps = if (explicitTyped != null) emptyList() else fetchApps()
+        val intent =
+            if (explicitTyped != null) {
+                IntentDecision(IntentDecision.Kind.SCREEN_TASK, textToType = explicitTyped)
+            } else {
+                providers.decideIntent(IntentRequest(utterance = text, apps = apps))
+            }
         when (intent.kind) {
             IntentDecision.Kind.TOO_BIG -> {
                 val handed = handover?.handOver(WorkRequest(jobId, text, start.before))
