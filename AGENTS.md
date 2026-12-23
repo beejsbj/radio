@@ -15,7 +15,7 @@ Radio is Burooj talking to his phone. The plan is in the [issues](https://github
 - Hold the phone lock for every phone step. On bjslab: `flock -o -w 1800 /home/admin/.cache/cockpit-radio/phone.lock <command>`. From the Mac: `tools/with-phone.sh <command>`, which takes the same lock. Install, test and tidy up inside one lock. Do long thinking outside it.
 - Another branch's build may be on the phone. Install yours with `adb install -r -d`. Never uninstall Radio. For a fresh install, use an emulator, or run `adb shell pm clear dev.burooj.cockpitradio` on the S10 inside the lock. Never do that on the S23+.
 - The S10 has no Tailscale. It reaches test services on bjslab through `adb reverse` or the home network.
-- Use invented data and test credentials. Never copy a personal device key. Exceptions: the one question to a real bot in the Direct mode issue, and the final check and removal issues, which connect to the real Hermes, T3 Code and archive with a key issued for that phone.
+- Use invented data and test credentials. Never copy a personal device key. Exceptions: the one question to a real bot in the Direct mode issue, and the final check and removal issues, which connect to the real Hermes and archive with a key issued for that phone.
 - Speak to it in whatever the room sounds like, at any hour. Report results, not questions.
 
 ## Builds
