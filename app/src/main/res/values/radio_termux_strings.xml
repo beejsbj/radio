@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mcp_tools_category_termux" translatable="false">Termux</string>
+    <string name="mcp_tool_termux_exec" translatable="false">Termux Exec</string>
+    <string name="mcp_tool_termux_start" translatable="false">Termux Start</string>
+    <string name="mcp_tool_termux_output" translatable="false">Termux Output</string>
+    <string name="mcp_tool_termux_kill" translatable="false">Termux Kill</string>
+    <string name="mcp_tool_termux_list" translatable="false">Termux List</string>
+    <string name="mcp_tool_termux_read_file" translatable="false">Termux Read File</string>
+    <string name="mcp_tool_termux_write_file" translatable="false">Termux Write File</string>
+    <string name="tool_call_action_termux_exec" translatable="false">Running a Termux command</string>
+    <string name="tool_call_action_termux_start" translatable="false">Starting a Termux command</string>
+    <string name="tool_call_action_termux_output" translatable="false">Reading Termux output</string>
+    <string name="tool_call_action_termux_kill" translatable="false">Stopping a Termux command</string>
+    <string name="tool_call_action_termux_list" translatable="false">Listing Termux processes</string>
+    <string name="tool_call_action_termux_read_file" translatable="false">Reading a Termux file</string>
+    <string name="tool_call_action_termux_write_file" translatable="false">Writing a Termux file</string>
+</resources>

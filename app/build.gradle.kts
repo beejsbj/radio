@@ -495,12 +495,14 @@ dependencies {
 
     // Radio. An engine, worker or data collector registers itself once its module is listed here.
     implementation(project(":radio:contract"))
+    implementation(project(":radio:termux"))
     if (radioFakes) {
         debugImplementation(project(":radio:fake-text-engine"))
         debugImplementation(project(":radio:fake-live-engine"))
     }
 
     // Unit Testing
+    testImplementation(project(":radio:contract-fakes"))
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)

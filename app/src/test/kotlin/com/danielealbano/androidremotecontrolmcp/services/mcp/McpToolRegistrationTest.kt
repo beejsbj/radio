@@ -77,6 +77,7 @@ class McpToolRegistrationTest {
                 deps.shellToolContext.settingsRepository,
                 mockk<ShellScratchDirectory> { every { path() } returns File("/scratch") },
             ),
+            deps.termuxToolContext,
             ContactsToolDeps(deps.contactsManager, deps.idempotencyStore, deps.privacyModeManager),
             McpIntegrationTestHelper.callsToolDeps(deps),
             McpIntegrationTestHelper.smsToolDeps(deps),
