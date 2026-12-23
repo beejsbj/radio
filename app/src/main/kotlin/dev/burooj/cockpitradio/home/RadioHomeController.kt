@@ -86,6 +86,8 @@ class RadioHomeController(
     private var activeReplyId: String? = null
     private var activeTurnEntryId: String? = null
     private var currentVoiceTurnId: String? = null
+    private var lastTurnWasSpoken: Boolean = false
+    private var lastSpokenQuestionId: String? = null
 
     /** Replies given to [voiceOut] that he hasn't heard to the end. The engine is often done long before the voice. */
     private val speaking = mutableSetOf<String>()
@@ -100,6 +102,19 @@ class RadioHomeController(
         scope.launch {
             questions.current.collect { question ->
                 _uiState.update { it.copy(question = question) }
+                // A2: Speak each new question once when the turn was spoken (never secret questions).
+                if (question != null && lastTurnWasSpoken && !question.secret && question.id != lastSpokenQuestionId) {
+                    lastSpokenQuestionId = question.id
+                    val replyId = newId("q")
+                    val spoken = question.text
+                    if (voiceOut != null) {
+                        speaking += replyId
+                        voiceOut.say(replyId, spoken, null)
+                        voiceOut.end(replyId)
+                    }
+                } else if (question == null) {
+                    lastSpokenQuestionId = null
+                }
             }
         }
         val availabilityFlows = engines.map { it.availability }
@@ -240,6 +255,7 @@ class RadioHomeController(
     fun sendTyped(rawText: String) {
         val text = rawText.trim()
         if (text.isEmpty()) return
+        lastTurnWasSpoken = false
         val session = ensureSessionOpen() ?: return
         val turnId = newId("turn")
         val entry =
@@ -404,6 +420,7 @@ class RadioHomeController(
                                 // Once final, the words are in the conversation; don't show them twice.
                                 _uiState.update { it.copy(heard = if (event.final) "" else event.text) }
                                 if (event.final && event.text.isNotBlank()) {
+                                    lastTurnWasSpoken = true
                                     val entry =
                                         ConversationEntry(
                                             id = "$activeSessionTag:${event.turnId}",

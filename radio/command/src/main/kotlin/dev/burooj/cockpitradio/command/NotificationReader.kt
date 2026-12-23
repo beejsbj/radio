@@ -1,5 +1,7 @@
 package dev.burooj.cockpitradio.command
 
+import dev.burooj.cockpitradio.contract.Answer
+import dev.burooj.cockpitradio.contract.Option
 import dev.burooj.cockpitradio.contract.PhoneTools
 import dev.burooj.cockpitradio.contract.Questions
 import dev.burooj.cockpitradio.contract.ToolCall
@@ -23,12 +25,14 @@ import java.util.UUID
 
 sealed interface NotificationReadResult {
     data class ReadAloud(
-        val item: NotificationItem,
+        val items: List<NotificationItem>,
         val spokenText: String,
     ) : NotificationReadResult
 
+    /** B15: No headset connected -> show notification text silently on screen and speak only one short sentence. */
     data class NoHeadset(
-        val message: String,
+        val displayText: String,
+        val spokenNotice: String,
     ) : NotificationReadResult
 
     data class StoppedHeadsetRemoved(
@@ -66,37 +70,46 @@ sealed interface NotificationReplyResult {
 /**
  * Lists notifications via [PhoneTools], picks the best match among similar ones,
  * enforces headset-only aloud reading (never moves to speaker on disconnect),
- * and requires YES before calling `notification_reply`.
+ * and lets `PhoneTools` (`ToolRunner` + `PhoneJudge`) ask YES once before `notification_reply` (A3).
  */
 class NotificationReader(
     private val tools: PhoneTools,
     private val questions: Questions,
     private val headsetState: HeadsetState,
     private val speechStopHook: SpeechStopHook? = null,
+    private val onActiveCall: (String?) -> Unit = {},
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
     suspend fun listNotifications(limit: Int = 20): List<NotificationItem> {
+        val callId = "cmd-notif-${UUID.randomUUID().toString().take(8)}"
+        onActiveCall(callId)
         val res =
-            tools.result(
-                ToolCall(
-                    callId = "cmd-notif-${UUID.randomUUID().toString().take(8)}",
-                    name = "notification_list",
-                    args = buildJsonObject { put("limit", limit) },
-                ),
-            )
+            try {
+                tools.result(
+                    ToolCall(
+                        callId = callId,
+                        name = "notification_list",
+                        args = buildJsonObject { put("limit", limit) },
+                    ),
+                )
+            } finally {
+                onActiveCall(null)
+            }
         if (res !is ToolResult.Done) return emptyList()
         return parseNotifications(res.text)
     }
 
-    /** Picks the matching notification from [items] based on [query]. */
+    /** Picks the matching notification(s) from [items] based on [query]. */
     fun pickNotification(
         query: String?,
         items: List<NotificationItem>,
     ): NotificationPick {
         if (items.isEmpty()) return NotificationPick.None
         if (query.isNullOrBlank()) {
-            return if (items.size == 1) NotificationPick.Single(items.first()) else NotificationPick.Multiple(items.take(3))
+            // B15: "Read my notifications" goes through the latest 5 instead of asking which.
+            val latest = items.sortedByDescending { it.timestamp }.take(MAX_BATCH_READ)
+            return if (latest.size == 1) NotificationPick.Single(latest.first()) else NotificationPick.Batch(latest)
         }
         val q = normalizeLabel(query)
         val qTokens = q.split(' ').filter { it.length > 1 }.toSet()
@@ -133,8 +146,8 @@ class NotificationReader(
     }
 
     /**
-     * Reads the matching notification aloud ONLY when a headset is connected.
-     * If no headset is connected, refuses to emit aloud content.
+     * Reads matching notification(s) aloud ONLY when a headset is connected.
+     * When no headset is connected, returns the text to display silently plus one short spoken notice (B15).
      */
     suspend fun readMatching(
         query: String?,
@@ -144,7 +157,7 @@ class NotificationReader(
         if (items.isEmpty()) {
             return NotificationReadResult.NotFound("You have no notifications right now.")
         }
-        val picked =
+        val selected: List<NotificationItem> =
             when (val pick = pickNotification(query, items)) {
                 is NotificationPick.None -> {
                     return NotificationReadResult.NotFound(
@@ -160,19 +173,25 @@ class NotificationReader(
                     )
                 }
 
-                is NotificationPick.Single -> pick.item
+                is NotificationPick.Single -> listOf(pick.item)
+                is NotificationPick.Batch -> pick.items
+            }
+
+        val fullText =
+            selected.joinToString("\n") { item ->
+                val body = item.bigText.ifBlank { item.text }.ifBlank { "No text." }
+                val sender = item.title.ifBlank { item.appName }
+                "From $sender: $body"
             }
 
         if (!headsetState.connected.value) {
-            return NotificationReadResult.NoHeadset("I only read notifications aloud on a headset. Connect a headset first.")
+            return NotificationReadResult.NoHeadset(
+                displayText = fullText,
+                spokenNotice = "No headset connected, so I'm showing it on screen.",
+            )
         }
 
-        val body = picked.bigText.ifBlank { picked.text }.ifBlank { "No text." }
-        val sender = picked.title.ifBlank { picked.appName }
-        val fullText = "From $sender: $body"
-        val words = fullText.split(' ')
-
-        // Watch headset connection while streaming words; stop immediately on disconnect.
+        val words = fullText.replace('\n', ' ').split(' ').filter { it.isNotBlank() }
         var removed = false
         try {
             coroutineScope {
@@ -203,11 +222,17 @@ class NotificationReader(
             speechStopHook?.stopNow()
             NotificationReadResult.StoppedHeadsetRemoved("Headset disconnected, so I stopped reading.")
         } else {
-            NotificationReadResult.ReadAloud(picked, fullText)
+            NotificationReadResult.ReadAloud(selected, fullText)
         }
     }
 
-    /** Replies to the matching notification ONLY after an explicit YES answer via [Questions]. */
+    /**
+     * Replies to the matching notification.
+     *
+     * A3: Does NOT call `questions.confirm(...)` itself because `PhoneTools` (`ToolRunner` + `PhoneJudge`)
+     * already asks once before executing `notification_reply`.
+     * A11: When multiple notifications match, asks which one with options and continues directly to reply.
+     */
     suspend fun replyWithConfirmation(
         targetQuery: String?,
         replyText: String,
@@ -218,8 +243,27 @@ class NotificationReader(
             when (pick) {
                 is NotificationPick.Single -> pick.item
                 is NotificationPick.Multiple -> {
-                    val names = pick.items.joinToString(" or ") { it.title.ifBlank { it.appName } }
-                    return NotificationReplyResult.Failed("I found more than one notification: $names. Which one?")
+                    val answer =
+                        questions.ask(
+                            text = "Which notification do you want to reply to?",
+                            options = pick.items.map { Option(it.notificationId, it.title.ifBlank { it.appName }) },
+                            freeText = false,
+                        )
+                    if (answer !is Answer.Picked) return NotificationReplyResult.Declined("Okay, I didn't send the reply.")
+                    pick.items.firstOrNull { it.notificationId == answer.optionId }
+                        ?: return NotificationReplyResult.Declined("Okay, I didn't send the reply.")
+                }
+
+                is NotificationPick.Batch -> {
+                    val answer =
+                        questions.ask(
+                            text = "Which notification do you want to reply to?",
+                            options = pick.items.take(3).map { Option(it.notificationId, it.title.ifBlank { it.appName }) },
+                            freeText = false,
+                        )
+                    if (answer !is Answer.Picked) return NotificationReplyResult.Declined("Okay, I didn't send the reply.")
+                    pick.items.firstOrNull { it.notificationId == answer.optionId }
+                        ?: return NotificationReplyResult.Declined("Okay, I didn't send the reply.")
                 }
 
                 is NotificationPick.None -> {
@@ -230,22 +274,24 @@ class NotificationReader(
             item.replyActionId
                 ?: return NotificationReplyResult.Failed("That notification doesn't allow a quick reply.")
         val sender = item.title.ifBlank { item.appName }
-        val confirmed = questions.confirm("Reply to $sender saying \"$replyText\"?")
-        if (!confirmed) {
-            return NotificationReplyResult.Declined("Okay, I didn't send the reply.")
-        }
+        val callId = "cmd-reply-${UUID.randomUUID().toString().take(8)}"
+        onActiveCall(callId)
         val res =
-            tools.result(
-                ToolCall(
-                    callId = "cmd-reply-${UUID.randomUUID().toString().take(8)}",
-                    name = "notification_reply",
-                    args =
-                        buildJsonObject {
-                            put("action_id", actionId)
-                            put("text", replyText)
-                        },
-                ),
-            )
+            try {
+                tools.result(
+                    ToolCall(
+                        callId = callId,
+                        name = "notification_reply",
+                        args =
+                            buildJsonObject {
+                                put("action_id", actionId)
+                                put("text", replyText)
+                            },
+                    ),
+                )
+            } finally {
+                onActiveCall(null)
+            }
         return when (res) {
             is ToolResult.Done -> NotificationReplyResult.Replied("Replied to $sender.")
             is ToolResult.Declined -> NotificationReplyResult.Declined("Okay, I didn't send the reply.")
@@ -290,6 +336,14 @@ class NotificationReader(
             val items: List<NotificationItem>,
         ) : NotificationPick
 
+        data class Batch(
+            val items: List<NotificationItem>,
+        ) : NotificationPick
+
         data object None : NotificationPick
+    }
+
+    companion object {
+        const val MAX_BATCH_READ = 5
     }
 }

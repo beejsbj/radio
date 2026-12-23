@@ -52,7 +52,7 @@ class CommandEngineTests {
         return CommandEngine(
             toolsProvider = { tools },
             questionsProvider = { questions },
-            providers = ProviderChain(listOf(OnDeviceRulesProvider())) { cfg },
+            providers = ProviderChain(listOf(OnDeviceRulesProvider()), configProvider = { cfg }),
             touchArbiter = arbiter,
             headsetState =
                 object : HeadsetState {
@@ -99,7 +99,7 @@ class CommandEngineTests {
             session.send(Input.Words("t1", "Open notes", final = true, spoken = true))
             val q = withTimeout(2_000) { questions.current.first { it != null }!! }
             assertTrue(opened.isEmpty())
-            assertTrue(replies.any { it.contains("Work Notes") && it.contains("Home Notes") })
+            assertTrue(q.text.contains("Work Notes") && q.text.contains("Home Notes"))
 
             // Answer using SpeechStarted flow.
             session.send(Input.SpeechStarted("t2"))

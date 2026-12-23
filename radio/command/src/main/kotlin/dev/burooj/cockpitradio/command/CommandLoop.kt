@@ -60,6 +60,7 @@ class CommandLoop(
     private val configProvider: () -> CommandConfig,
     private val onProgress: (String) -> Unit = {},
     private val onToolCall: (ToolCall, ToolResult) -> Unit = { _, _ -> },
+    private val onActiveCall: (String?) -> Unit = {},
 ) {
     suspend fun run(
         goal: String,
@@ -177,7 +178,9 @@ class CommandLoop(
                                 continue
                             }
                             val label = el.safeLabel.ifBlank { el.role }
-                            if (decision.isRisky) {
+                            // Note: PhoneTools/PhoneJudge already asks before send/buy/delete/reply labels.
+                            // Only confirm here if the model flagged a risk that PhoneJudge's word list might miss.
+                            if (decision.isRisky && !OnDeviceRulesProvider.isRiskyLabel(label)) {
                                 val ok = questions.confirm("Tap \"$label\" in ${appName(snapshot)}?")
                                 if (!ok) {
                                     return@withTimeoutOrNull LoopOutcome.Stuck("Cancelled before tapping \"$label\".", steps)
@@ -313,14 +316,20 @@ class CommandLoop(
     }
 
     private suspend fun observe(): ScreenSnapshot? {
+        val callId = "cmd-obs-${UUID.randomUUID().toString().take(8)}"
+        onActiveCall(callId)
         val res =
-            tools.result(
-                ToolCall(
-                    callId = "cmd-obs-${UUID.randomUUID().toString().take(8)}",
-                    name = "get_screen_state",
-                    args = buildJsonObject {},
-                ),
-            )
+            try {
+                tools.result(
+                    ToolCall(
+                        callId = callId,
+                        name = "get_screen_state",
+                        args = buildJsonObject {},
+                    ),
+                )
+            } finally {
+                onActiveCall(null)
+            }
         if (res !is ToolResult.Done) return null
         return ScreenParser.parse(res.text)
     }
@@ -353,12 +362,14 @@ class CommandLoop(
         holdMs: Long = TouchArbiter.HOLD_MS,
     ): ToolResult {
         val call = ToolCall("cmd-${UUID.randomUUID().toString().take(8)}", name, args)
+        onActiveCall(call.callId)
         touchArbiter.actionStarted(gesture)
         val res =
             try {
                 tools.result(call)
             } finally {
                 touchArbiter.actionEnded(gesture, holdMs)
+                onActiveCall(null)
             }
         onToolCall(call, res)
         return res

@@ -1,9 +1,11 @@
 package dev.burooj.cockpitradio.command
 
+import android.content.Context
 import android.os.SystemClock
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import dagger.multibindings.IntoSet
 import dev.burooj.cockpitradio.contract.Engine
@@ -19,8 +21,18 @@ import javax.inject.Singleton
 object CommandModule {
     @Provides
     @Singleton
-    fun touchArbiter(): TouchArbiter =
-        TouchArbiter(nowNs = { SystemClock.elapsedRealtimeNanos() }).also {
+    fun touchArbiter(
+        @ApplicationContext context: Context,
+        questions: Questions,
+    ): TouchArbiter =
+        TouchArbiter(
+            nowNs = { SystemClock.elapsedRealtimeNanos() },
+            // A4: Ignore touches while a question is open or when Radio's own window is in front.
+            shouldIgnoreTouch = {
+                questions.current.value != null ||
+                    CommandTouchHook.currentPackageProvider?.invoke() == context.packageName
+            },
+        ).also {
             CommandTouchHook.arbiter = it
         }
 
@@ -28,6 +40,10 @@ object CommandModule {
     @Singleton
     fun providerChain(settings: CommandSettings): ProviderChain =
         ProviderChain(ProviderChain.defaultProviders(settings::current), settings::current)
+
+    @Provides
+    @Singleton
+    fun feedbackCue(): FeedbackCue = CuePlayer()
 
     @Provides
     @Singleton
@@ -39,6 +55,7 @@ object CommandModule {
         headset: AndroidHeadsetMonitor,
         deviceActions: AndroidDeviceActions,
         settings: CommandSettings,
+        feedbackCue: FeedbackCue,
         voiceOut: Optional<VoiceOut>,
     ): CommandEngine {
         val stopHook =
@@ -56,6 +73,7 @@ object CommandModule {
             deviceActions = deviceActions,
             configProvider = settings::current,
             speechStopHook = stopHook,
+            feedbackCue = feedbackCue,
         )
     }
 

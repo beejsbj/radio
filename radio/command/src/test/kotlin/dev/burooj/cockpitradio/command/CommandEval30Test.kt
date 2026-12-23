@@ -23,9 +23,10 @@ class CommandEval30Test {
     @Test
     fun `evaluate 30 committed requests`() =
         runBlocking {
+            val evalResource = System.getenv("RADIO_EVAL_FILE")?.takeIf { it.isNotBlank() } ?: "/command_eval_30.json"
             val raw =
-                checkNotNull(javaClass.getResourceAsStream("/command_eval_30.json")) {
-                    "missing command_eval_30.json"
+                checkNotNull(javaClass.getResourceAsStream(evalResource)) {
+                    "missing $evalResource"
                 }.bufferedReader().use { it.readText() }
             val root = json.parseToJsonElement(raw).jsonObject
             val apps =
@@ -130,7 +131,9 @@ class CommandEval30Test {
             when {
                 instant is InstantCommand.Stop && expectedRoute == "stop" -> "right" to "stop"
                 instant is InstantCommand.SystemAction && expectedRoute == "instant_system" && instant.toolName == expectedTarget -> "right" to instant.toolName
-                instant is InstantCommand.Volume && expectedRoute == "instant_device" && expectedTarget.startsWith("volume") && instant.mode == "up" -> "right" to "volume_up"
+                instant is InstantCommand.Volume && expectedRoute == "instant_device" && expectedTarget == "volume_up" && instant.mode == "up" -> "right" to "volume_up"
+                instant is InstantCommand.Volume && expectedRoute == "instant_device" && expectedTarget == "volume_down" && instant.mode == "down" -> "right" to "volume_down"
+                instant is InstantCommand.Volume && expectedRoute == "instant_device" && expectedTarget.startsWith("volume:") && instant.mode == expectedTarget.removePrefix("volume:") -> "right" to "volume:${instant.mode}"
                 instant is InstantCommand.Volume && expectedRoute == "instant_device" && expectedTarget == "mute" && instant.mode == "mute" -> "right" to "mute"
                 instant is InstantCommand.Flashlight && expectedRoute == "instant_device" && ((instant.on && expectedTarget == "flashlight_on") || (!instant.on && expectedTarget == "flashlight_off")) -> "right" to expectedTarget
                 instant is InstantCommand.Battery && expectedRoute == "instant_tool" && expectedTarget == "get_battery" -> "right" to "get_battery"
@@ -159,7 +162,9 @@ class CommandEval30Test {
                         IntentDecision.Kind.ASK -> if (expectedRoute == "ask") "right" to "ask" else "asked" to "ask"
                         IntentDecision.Kind.OPEN_APP -> if (expectedRoute == "model_open_or_act" && d.targetPackage == expectedTarget) "right" to d.targetPackage.orEmpty() else "wrong" to d.targetPackage.orEmpty()
                         IntentDecision.Kind.SCREEN_TASK ->
-                            if (expectedRoute == "screen_step" && (expectedTarget.startsWith("navigate:") || (expectedTarget.startsWith("type:") && d.textToType == expectedTarget.removePrefix("type:")))) {
+                            if (expectedRoute == "screen_step" &&
+                                (expectedTarget.startsWith("navigate:") || expectedTarget.startsWith("tap:") || (expectedTarget.startsWith("type:") && d.textToType == expectedTarget.removePrefix("type:")))
+                            ) {
                                 "right" to "screen_task"
                             } else {
                                 "wrong" to "screen_task"

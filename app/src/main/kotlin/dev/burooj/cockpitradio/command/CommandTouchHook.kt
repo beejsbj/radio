@@ -1,15 +1,39 @@
 package dev.burooj.cockpitradio.command
 
+import android.content.Context
 import android.os.SystemClock
-import android.view.accessibility.AccessibilityEvent
+import android.view.WindowManager
 
 /**
- * Tiny bridge letting `McpAccessibilityService` and `ActionExecutorImpl` notify Command mode's
- * [TouchArbiter] without pulling Command dependencies into upstream classes.
+ * Tiny bridge letting `McpAccessibilityService` and `ActionExecutorImpl` connect to Command mode's
+ * [TouchArbiter] and [OutsideTouchOverlay] without pulling Command logic into upstream files.
  */
 object CommandTouchHook {
     @Volatile
     var arbiter: TouchArbiter? = null
+
+    @Volatile
+    var currentPackageProvider: (() -> String?)? = null
+
+    @Volatile
+    private var overlay: OutsideTouchOverlay? = null
+
+    fun onServiceConnected(
+        context: Context,
+        windowManager: WindowManager,
+        packageProvider: () -> String?,
+    ) {
+        currentPackageProvider = packageProvider
+        val target = arbiter ?: return
+        overlay?.stop()
+        overlay = OutsideTouchOverlay(context, windowManager, target).also { it.start() }
+    }
+
+    fun onServiceDestroyed() {
+        overlay?.stop()
+        overlay = null
+        currentPackageProvider = null
+    }
 
     fun actionStarted(gesture: Boolean) {
         arbiter?.actionStarted(gesture, SystemClock.elapsedRealtimeNanos())
@@ -17,24 +41,5 @@ object CommandTouchHook {
 
     fun actionEnded(gesture: Boolean) {
         arbiter?.actionEnded(gesture, tNs = SystemClock.elapsedRealtimeNanos())
-    }
-
-    fun onAccessibilityEvent(event: AccessibilityEvent) {
-        val target = arbiter ?: return
-        val kind =
-            when (event.eventType) {
-                AccessibilityEvent.TYPE_TOUCH_INTERACTION_START -> ArbiterUiEvent.TOUCH_START
-                AccessibilityEvent.TYPE_VIEW_CLICKED -> ArbiterUiEvent.CLICKED
-                AccessibilityEvent.TYPE_VIEW_LONG_CLICKED -> ArbiterUiEvent.LONG_CLICKED
-                AccessibilityEvent.TYPE_VIEW_SCROLLED -> ArbiterUiEvent.SCROLLED
-                else -> return
-            }
-        val ts =
-            TouchArbiter.eventTimeNs(
-                arrivalNs = SystemClock.elapsedRealtimeNanos(),
-                uptimeNowMs = SystemClock.uptimeMillis(),
-                eventTimeMs = event.eventTime,
-            )
-        target.onUiEvent(kind, ts)
     }
 }

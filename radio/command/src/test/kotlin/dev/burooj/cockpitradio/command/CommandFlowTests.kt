@@ -83,7 +83,15 @@ class CommandFlowTests {
             val reader = NotificationReader(tools, Questions(), headset)
             val res = reader.readMatching("Sam") { emitted += it }
             assertTrue(res is NotificationReadResult.NoHeadset)
+            assertTrue((res as NotificationReadResult.NoHeadset).displayText.contains("Sam"))
+            assertTrue(res.spokenNotice.contains("headset"))
             assertTrue(emitted.isEmpty())
+
+            // B15: Query null with multiple notifications reads the latest 5 without asking which.
+            val batchRes = reader.readMatching(null) { emitted += it }
+            assertTrue(batchRes is NotificationReadResult.NoHeadset)
+            assertTrue((batchRes as NotificationReadResult.NoHeadset).displayText.contains("Sam"))
+            assertTrue(batchRes.displayText.contains("Sara"))
         }
 
     @Test
@@ -120,7 +128,7 @@ class CommandFlowTests {
         }
 
     @Test
-    fun `notification reply requires explicit yes confirmation`() =
+    fun `notification reply delegates confirmation to PhoneTools without double-asking`() =
         runTest {
             val tools =
                 ScriptedTools { call ->
@@ -133,19 +141,19 @@ class CommandFlowTests {
                 }
             val reader = NotificationReader(tools, questions, headset)
 
-            // Decline first -> notification_reply must NOT be called.
-            val noJob = async { reader.replyWithConfirmation("Sam", "On my way") }
-            val qNo = questions.current.first { it != null }!!
-            questions.answer(qNo.id, Answer.Picked(Option.NO.id))
-            assertTrue(noJob.await() is NotificationReplyResult.Declined)
-            assertFalse(tools.calls.any { it.name == "notification_reply" })
-
-            // Confirm yes -> notification_reply IS called.
-            val yesJob = async { reader.replyWithConfirmation("Sam", "On my way") }
-            val qYes = questions.current.first { it != null }!!
-            questions.answer(qYes.id, Answer.Picked(Option.YES.id))
-            assertTrue(yesJob.await() is NotificationReplyResult.Replied)
+            // A3: NotificationReader must NOT ask a second question itself; PhoneTools/PhoneJudge asks once.
+            val res = reader.replyWithConfirmation("Sam", "On my way")
+            assertTrue(res is NotificationReplyResult.Replied)
+            assertEquals(null, questions.current.value)
             assertTrue(tools.calls.any { it.name == "notification_reply" })
+
+            // When PhoneTools returns Declined, reader reports Declined cleanly.
+            val decliningTools =
+                ScriptedTools { call ->
+                    if (call.name == "notification_list") ToolResult.Done(sampleNotifs) else ToolResult.Declined
+                }
+            val declinedRes = NotificationReader(decliningTools, questions, headset).replyWithConfirmation("Sam", "On my way")
+            assertTrue(declinedRes is NotificationReplyResult.Declined)
         }
 
     @Test
@@ -253,7 +261,7 @@ class CommandFlowTests {
                 CommandLoop(
                     tools = tools,
                     questions = Questions(),
-                    providers = ProviderChain(listOf(OnDeviceRulesProvider())) { cfg },
+                    providers = ProviderChain(listOf(OnDeviceRulesProvider()), configProvider = { cfg }),
                     touchArbiter = TouchArbiter(),
                     configProvider = { cfg },
                 )
@@ -274,7 +282,7 @@ class CommandFlowTests {
                 CommandLoop(
                     tools = stuckTools,
                     questions = Questions(),
-                    providers = ProviderChain(listOf(OnDeviceRulesProvider())) { cfg.copy(maxNoProgressSteps = 1) },
+                    providers = ProviderChain(listOf(OnDeviceRulesProvider()), configProvider = { cfg.copy(maxNoProgressSteps = 1) }),
                     touchArbiter = TouchArbiter(),
                     configProvider = { cfg.copy(maxNoProgressSteps = 1) },
                 )

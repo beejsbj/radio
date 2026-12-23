@@ -1,8 +1,17 @@
 package dev.burooj.cockpitradio.command
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 /**
  * Walks decision providers in order:
@@ -10,11 +19,25 @@ import kotlinx.coroutines.flow.asStateFlow
  *   -> local Mac (`local-ollama`)
  *   -> Google free tier (`gemini-free`, words only!)
  *   -> phone's own rules (`phone-rules`)
+ *
+ * Fixes:
+ * - A9: whole model service cools down together for 60 s on OFFLINE; NO_KEY/NO_CREDIT cool down 5 min.
+ * - A10: `activeModel` starts as `"Phone rules"` and only names a hosted/local model after it has
+ *   actually answered OR `GET /v1/providers` reported it `"ready"`.
  */
 class ProviderChain(
     private val providers: List<CommandDecisionProvider>,
     private val configProvider: () -> CommandConfig,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val httpClient: OkHttpClient = defaultProbeClient(),
 ) {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    @Volatile
+    private var modelServiceOfflineUntilMs: Long = 0L
+    private val providerCooldownUntilMs = HashMap<String, Long>()
+    private var lastConfigKey: String = ""
+
     private val healthById =
         LinkedHashMap<String, ProviderStatus>().apply {
             for (p in providers) {
@@ -23,10 +46,10 @@ class ProviderChain(
                     ProviderStatus(
                         id = p.id,
                         label = p.label,
-                        enabled = true,
+                        enabled = p.id in configProvider().enabledProviders,
                         isHosted = p.isHosted,
                         trainsOnInput = p.trainsOnInput,
-                        health = ProviderHealth.READY,
+                        health = if (p.id == ProviderIds.PHONE_RULES) ProviderHealth.READY else ProviderHealth.UNCHECKED,
                     ),
                 )
             }
@@ -35,18 +58,19 @@ class ProviderChain(
     private val _statuses = MutableStateFlow(healthById.values.toList())
     val statuses: StateFlow<List<ProviderStatus>> = _statuses.asStateFlow()
 
-    private val _activeModel = MutableStateFlow(defaultLabel())
+    // A10: Never claim a hosted/local model is active until it actually answered or /v1/providers confirmed ready.
+    private val _activeModel = MutableStateFlow(PHONE_RULES_LABEL)
     val activeModel: StateFlow<String> = _activeModel.asStateFlow()
-
-    private fun defaultLabel(): String {
-        val cfg = configProvider()
-        val first = providers.firstOrNull { it.id in cfg.enabledProviders } ?: providers.lastOrNull()
-        return first?.label ?: "Phone rules"
-    }
 
     fun refreshFromConfig() {
         val cfg = configProvider()
+        val cfgKey = "${cfg.modelServiceUrl}|${cfg.modelServiceKey.hashCode()}|${cfg.ollamaUrl}"
         synchronized(healthById) {
+            if (cfgKey != lastConfigKey) {
+                modelServiceOfflineUntilMs = 0L
+                providerCooldownUntilMs.clear()
+                lastConfigKey = cfgKey
+            }
             for (p in providers) {
                 val enabled = p.id in cfg.enabledProviders
                 val prev = healthById[p.id]
@@ -54,8 +78,9 @@ class ProviderChain(
                     when {
                         !enabled -> ProviderHealth.DISABLED
                         p.isHosted && cfg.keepScreenTextOffHosted && !p.trainsOnInput -> ProviderHealth.SKIPPED_PRIVACY
-                        prev?.health == ProviderHealth.DISABLED || prev?.health == ProviderHealth.SKIPPED_PRIVACY -> ProviderHealth.READY
-                        else -> prev?.health ?: ProviderHealth.READY
+                        p.id == ProviderIds.PHONE_RULES -> ProviderHealth.READY
+                        prev?.health == ProviderHealth.DISABLED || prev?.health == ProviderHealth.SKIPPED_PRIVACY -> ProviderHealth.UNCHECKED
+                        else -> prev?.health ?: ProviderHealth.UNCHECKED
                     }
                 healthById[p.id] =
                     ProviderStatus(
@@ -70,20 +95,101 @@ class ProviderChain(
                     )
             }
             _statuses.value = healthById.values.toList()
-            _activeModel.value =
-                healthById.values.firstOrNull { it.enabled && it.health == ProviderHealth.READY }?.label
-                    ?: "Phone rules"
+            recomputeActiveModel()
+        }
+    }
+
+    /** Calls `GET /v1/providers` so the screen immediately shows the real ready model (never a dead one). */
+    suspend fun probeModelService() {
+        val cfg = configProvider()
+        if (cfg.modelServiceKey.isBlank()) {
+            synchronized(healthById) {
+                for (p in providers.filter { it.id in ProviderIds.MODEL_SERVICE_IDS }) {
+                    markLocked(p, p.id in cfg.enabledProviders, ProviderHealth.NO_KEY, "no model service key", null)
+                }
+                _statuses.value = healthById.values.toList()
+                recomputeActiveModel()
+            }
+            return
+        }
+        val url = cfg.modelServiceUrl.trimEnd('/') + "/v1/providers"
+        val req =
+            Request
+                .Builder()
+                .url(url)
+                .header("Authorization", "Bearer ${cfg.modelServiceKey}")
+                .get()
+                .build()
+        val parsed =
+            withContext(Dispatchers.IO) {
+                try {
+                    httpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@withContext null
+                        runCatching { json.parseToJsonElement(resp.body.string()).jsonObject }.getOrNull()
+                    }
+                } catch (_: IOException) {
+                    null
+                }
+            }
+        val now = clockMs()
+        if (parsed == null) {
+            synchronized(healthById) {
+                modelServiceOfflineUntilMs = now + OFFLINE_COOLDOWN_MS
+                for (p in providers.filter { it.id in ProviderIds.MODEL_SERVICE_IDS }) {
+                    markLocked(p, p.id in cfg.enabledProviders, ProviderHealth.OFFLINE, "model service unreachable", null)
+                }
+                _statuses.value = healthById.values.toList()
+                recomputeActiveModel()
+            }
+            return
+        }
+        val provObj = parsed["providers"]?.jsonObject ?: return
+        synchronized(healthById) {
+            modelServiceOfflineUntilMs = 0L
+            for (p in providers.filter { it.id in ProviderIds.MODEL_SERVICE_IDS }) {
+                val entry = provObj[p.id]?.jsonObject ?: continue
+                val stateStr = entry["state"]?.jsonPrimitive?.content ?: ""
+                val reason = entry["reason"]?.jsonPrimitive?.content
+                val health =
+                    when (stateStr) {
+                        "ready" -> {
+                            providerCooldownUntilMs.remove(p.id)
+                            ProviderHealth.READY
+                        }
+                        "no_credit" -> {
+                            providerCooldownUntilMs[p.id] = now + AUTH_OR_CREDIT_COOLDOWN_MS
+                            ProviderHealth.NO_CREDIT
+                        }
+                        "no_key" -> {
+                            providerCooldownUntilMs[p.id] = now + AUTH_OR_CREDIT_COOLDOWN_MS
+                            ProviderHealth.NO_KEY
+                        }
+                        "failing" -> ProviderHealth.FAILING
+                        else -> ProviderHealth.UNCHECKED
+                    }
+                markLocked(
+                    p,
+                    enabled = p.id in cfg.enabledProviders,
+                    health = if (p.id in cfg.enabledProviders) health else ProviderHealth.DISABLED,
+                    reason = reason,
+                    latencyMs = null,
+                )
+            }
+            _statuses.value = healthById.values.toList()
+            recomputeActiveModel()
         }
     }
 
     suspend fun decideIntent(request: IntentRequest): IntentDecision {
         val cfg = configProvider()
+        val now = clockMs()
         val wantsScreenPrivacy = cfg.keepScreenTextOffHosted
         for (p in providers) {
             if (p.id !in cfg.enabledProviders) {
                 mark(p, enabled = false, health = ProviderHealth.DISABLED, reason = "off", latencyMs = null)
                 continue
             }
+            if (isOnCooldown(p.id, now)) continue
             if (p.isHosted && wantsScreenPrivacy && !request.wordsOnly && !p.trainsOnInput) {
                 mark(p, enabled = true, health = ProviderHealth.SKIPPED_PRIVACY, reason = "screen privacy on", latencyMs = null)
                 continue
@@ -91,13 +197,12 @@ class ProviderChain(
             val effectiveReq = if (p.trainsOnInput) request.copy(apps = emptyList(), wordsOnly = true) else request
             when (val res = p.decideIntent(effectiveReq)) {
                 is DecisionResult.Ok -> {
-                    mark(p, enabled = true, health = ProviderHealth.READY, reason = "ok", latencyMs = res.value.latencyMs)
-                    _activeModel.value = res.value.providerLabel
+                    recordSuccess(p, res.value.latencyMs, res.value.providerLabel)
                     return res.value
                 }
 
                 is DecisionResult.Unavailable -> {
-                    mark(p, enabled = true, health = res.health, reason = res.reason, latencyMs = null)
+                    recordFailure(p, res.health, res.reason, now)
                 }
             }
         }
@@ -108,11 +213,13 @@ class ProviderChain(
 
     suspend fun decideStep(request: StepRequest): StepDecision {
         val cfg = configProvider()
+        val now = clockMs()
         for (p in providers) {
             if (p.id !in cfg.enabledProviders) {
                 mark(p, enabled = false, health = ProviderHealth.DISABLED, reason = "off", latencyMs = null)
                 continue
             }
+            if (isOnCooldown(p.id, now)) continue
             if (!p.allowsScreenText) {
                 mark(p, enabled = true, health = ProviderHealth.SKIPPED_PRIVACY, reason = "words only", latencyMs = null)
                 continue
@@ -123,19 +230,70 @@ class ProviderChain(
             }
             when (val res = p.decideStep(request)) {
                 is DecisionResult.Ok -> {
-                    mark(p, enabled = true, health = ProviderHealth.READY, reason = "ok", latencyMs = res.value.latencyMs)
-                    _activeModel.value = res.value.providerLabel
+                    recordSuccess(p, res.value.latencyMs, res.value.providerLabel)
                     return res.value
                 }
 
                 is DecisionResult.Unavailable -> {
-                    mark(p, enabled = true, health = res.health, reason = res.reason, latencyMs = null)
+                    recordFailure(p, res.health, res.reason, now)
                 }
             }
         }
         return OnDeviceRulesProvider().decideStep(request).let { (it as DecisionResult.Ok).value }.also {
             _activeModel.value = it.providerLabel
         }
+    }
+
+    private fun isOnCooldown(
+        providerId: String,
+        now: Long,
+    ): Boolean {
+        if (providerId in ProviderIds.MODEL_SERVICE_IDS && now < modelServiceOfflineUntilMs) return true
+        val until = providerCooldownUntilMs[providerId] ?: return false
+        return now < until
+    }
+
+    private fun recordSuccess(
+        provider: CommandDecisionProvider,
+        latencyMs: Long,
+        label: String,
+    ) {
+        synchronized(healthById) {
+            if (provider.id in ProviderIds.MODEL_SERVICE_IDS) modelServiceOfflineUntilMs = 0L
+            providerCooldownUntilMs.remove(provider.id)
+            markLocked(provider, enabled = true, health = ProviderHealth.READY, reason = "ok", latencyMs = latencyMs)
+            _statuses.value = healthById.values.toList()
+            _activeModel.value = label
+        }
+    }
+
+    private fun recordFailure(
+        provider: CommandDecisionProvider,
+        health: ProviderHealth,
+        reason: String,
+        now: Long,
+    ) {
+        synchronized(healthById) {
+            if (health == ProviderHealth.OFFLINE) {
+                if (provider.id in ProviderIds.MODEL_SERVICE_IDS) {
+                    modelServiceOfflineUntilMs = now + OFFLINE_COOLDOWN_MS
+                } else {
+                    providerCooldownUntilMs[provider.id] = now + OFFLINE_COOLDOWN_MS
+                }
+            } else if (health == ProviderHealth.NO_KEY || health == ProviderHealth.NO_CREDIT) {
+                providerCooldownUntilMs[provider.id] = now + AUTH_OR_CREDIT_COOLDOWN_MS
+            }
+            markLocked(provider, enabled = true, health = health, reason = reason, latencyMs = null)
+            _statuses.value = healthById.values.toList()
+            recomputeActiveModel()
+        }
+    }
+
+    private fun recomputeActiveModel() {
+        _activeModel.value =
+            healthById.values.firstOrNull { it.enabled && it.health == ProviderHealth.READY && !it.trainsOnInput }?.label
+                ?: healthById.values.firstOrNull { it.enabled && it.health == ProviderHealth.READY }?.label
+                ?: PHONE_RULES_LABEL
     }
 
     private fun mark(
@@ -146,22 +304,37 @@ class ProviderChain(
         latencyMs: Long?,
     ) {
         synchronized(healthById) {
-            healthById[provider.id] =
-                ProviderStatus(
-                    id = provider.id,
-                    label = provider.label,
-                    enabled = enabled,
-                    isHosted = provider.isHosted,
-                    trainsOnInput = provider.trainsOnInput,
-                    health = health,
-                    reason = reason,
-                    lastLatencyMs = latencyMs ?: healthById[provider.id]?.lastLatencyMs,
-                )
+            markLocked(provider, enabled, health, reason, latencyMs)
             _statuses.value = healthById.values.toList()
+            recomputeActiveModel()
         }
     }
 
+    private fun markLocked(
+        provider: CommandDecisionProvider,
+        enabled: Boolean,
+        health: ProviderHealth,
+        reason: String?,
+        latencyMs: Long?,
+    ) {
+        healthById[provider.id] =
+            ProviderStatus(
+                id = provider.id,
+                label = provider.label,
+                enabled = enabled,
+                isHosted = provider.isHosted,
+                trainsOnInput = provider.trainsOnInput,
+                health = health,
+                reason = reason,
+                lastLatencyMs = latencyMs ?: healthById[provider.id]?.lastLatencyMs,
+            )
+    }
+
     companion object {
+        const val PHONE_RULES_LABEL = "Phone rules"
+        const val OFFLINE_COOLDOWN_MS = 60_000L
+        const val AUTH_OR_CREDIT_COOLDOWN_MS = 300_000L
+
         fun defaultProviders(configProvider: () -> CommandConfig): List<CommandDecisionProvider> =
             listOf(
                 ModelServiceProvider(ProviderIds.GEMINI_PAID, "Gemini Decision 2 (paid)", trainsOnInput = false, configProvider = configProvider),
@@ -172,5 +345,13 @@ class ProviderChain(
                 ModelServiceProvider(ProviderIds.GEMINI_FREE, "Gemini Decision 2 (free, words only)", trainsOnInput = true, configProvider = configProvider),
                 OnDeviceRulesProvider(),
             )
+
+        private fun defaultProbeClient(): OkHttpClient =
+            OkHttpClient
+                .Builder()
+                .connectTimeout(1_500L, TimeUnit.MILLISECONDS)
+                .readTimeout(2_000L, TimeUnit.MILLISECONDS)
+                .callTimeout(2_500L, TimeUnit.MILLISECONDS)
+                .build()
     }
 }

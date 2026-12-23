@@ -9,6 +9,9 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import dev.burooj.cockpitradio.home.RadioSessionHost
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Debug-only receiver gated by `android.permission.DUMP` (same pattern as `AdbConfigReceiver`).
@@ -53,12 +56,20 @@ class CommandDebugReceiver : BroadcastReceiver() {
                 }
                 deps.providers().refreshFromConfig()
                 val cfg = deps.settings().current()
-                Log.i(
-                    TAG,
-                    "configured active=${deps.providers().activeModel.value} " +
-                        "enabled=${cfg.enabledProviders.joinToString(",")} " +
-                        "privacy=${cfg.keepScreenTextOffHosted} hasKey=${cfg.modelServiceKey.isNotBlank()}",
-                )
+                val pending = goAsync()
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        deps.providers().probeModelService()
+                        Log.i(
+                            TAG,
+                            "configured active=${deps.providers().activeModel.value} " +
+                                "enabled=${cfg.enabledProviders.joinToString(",")} " +
+                                "privacy=${cfg.keepScreenTextOffHosted} hasKey=${cfg.modelServiceKey.isNotBlank()}",
+                        )
+                    } finally {
+                        pending.finish()
+                    }
+                }
             }
 
             ACTION_SEND -> {

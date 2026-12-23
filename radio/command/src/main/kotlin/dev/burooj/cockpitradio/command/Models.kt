@@ -13,6 +13,8 @@ object ProviderIds {
     const val GEMINI_FREE = "gemini-free"
     const val PHONE_RULES = "phone-rules"
 
+    val MODEL_SERVICE_IDS = setOf(GEMINI_PAID, JEV, OPENAI_DECISIONS, TYPESAFE_DIRECT, GEMINI_FREE)
+
     val DEFAULT_ORDER =
         listOf(
             GEMINI_PAID,
@@ -27,6 +29,7 @@ object ProviderIds {
 
 enum class ProviderHealth {
     READY,
+    UNCHECKED,
     DISABLED,
     NO_CREDIT,
     NO_KEY,
@@ -144,6 +147,13 @@ interface DeviceActions {
     fun adjustVolume(mode: String): Boolean
 
     fun setFlashlight(on: Boolean): Boolean
+}
+
+/** Short quiet sound cues for visible actions (so Radio stays quiet instead of narrating). */
+enum class CueKind { DONE, FAILED }
+
+interface FeedbackCue {
+    fun play(kind: CueKind)
 }
 
 /** Headset state for notification reading (wired, BT A2DP/SCO/BLE). */
