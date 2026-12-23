@@ -1,7 +1,10 @@
+import com.android.build.api.artifact.SingleArtifact
+import dev.burooj.cockpitradio.buildlogic.NativeLogPatch
 import org.gradle.process.ExecOperations
 import java.io.FileInputStream
 import java.time.YearMonth
 import java.util.Properties
+import java.util.zip.ZipFile
 import javax.inject.Inject
 
 plugins {
@@ -495,6 +498,7 @@ dependencies {
     // Radio. An engine, worker or data collector registers itself once its module is listed here.
     implementation(project(":radio:contract"))
     implementation(project(":radio:termux"))
+    implementation(project(":radio:voice"))
     if (radioFakes) {
         debugImplementation(project(":radio:fake-text-engine"))
         debugImplementation(project(":radio:fake-live-engine"))
@@ -547,6 +551,31 @@ androidComponents {
         // Registered as a generated assets source — the generation runs only for variants that package
         // assets (assemble/lint-vital), never for the unit-test path, which uses the committed fixture.
         variant.sources.assets?.addGeneratedSourceDirectory(generateLocationDb, GenerateLocationDbTask::outputDir)
+        val cap = variant.name.replaceFirstChar { it.uppercase() }
+        val verify =
+            tasks.register("verify${cap}SpeechLogPatched") {
+                val apkDir = variant.artifacts.get(SingleArtifact.APK)
+                inputs.dir(apkDir)
+                doLast {
+                    val apks = apkDir.get().asFile.walkTopDown().filter { it.isFile && it.extension == "apk" }.toList()
+                    check(apks.isNotEmpty()) { "no APK found in ${apkDir.get().asFile}" }
+                    for (apk in apks) {
+                        ZipFile(apk).use { zip ->
+                            val speechLibs =
+                                zip.entries().toList().filter { it.name.startsWith("lib/") && it.name.endsWith("/libspeech_android.so") }
+                            check(speechLibs.isNotEmpty()) { "${apk.name}: missing libspeech_android.so" }
+                            for (entry in speechLibs) {
+                                val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                                NativeLogPatch.requirePatched(bytes, "${apk.name}!${entry.name}")
+                            }
+                            val ortLibs =
+                                zip.entries().toList().filter { it.name.startsWith("lib/") && it.name.endsWith("/libonnxruntime.so") }
+                            check(ortLibs.isNotEmpty()) { "${apk.name}: missing libonnxruntime.so" }
+                        }
+                    }
+                }
+            }
+        tasks.matching { it.name == "assemble$cap" }.configureEach { dependsOn(verify) }
     }
 }
 

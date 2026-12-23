@@ -84,9 +84,13 @@ detekt = "2.0.0-alpha.5"
 gradle-versions = "0.61.0"
 version-catalog-update = "1.1.1"
 
-# Privacy Mode (on-device PII detection)
-onnxruntime = "1.29.0"
+# Privacy Mode (on-device PII detection) and Radio speech recognition.
+# Pinned to 1.27.0 so :privacy, Smart Turn, and prebuilt libspeech_android.so (VERS_1.27.0) share one runtime.
+onnxruntime = "1.27.0"
 libphonenumber = "9.0.38"
+
+# Radio speech recognition (soniqo/speech-android v0.0.29)
+soniqoSpeech = "0.0.29"
 
 [libraries]
 # AndroidX Core
@@ -229,6 +233,7 @@ javax-inject = { group = "javax.inject", name = "javax.inject", version = "1" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }

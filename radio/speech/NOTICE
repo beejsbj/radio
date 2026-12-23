@@ -1,0 +1,48 @@
+Cockpit Radio: soniqo speech-android SDK
+Copyright 2026 Soniqo (https://soniqo.audio)
+
+This directory contains the Kotlin SDK and JNI bridge source of soniqo/speech-android
+(https://github.com/soniqo/speech-android), tag v0.0.29, commit
+63a49400d825070b6e26ba4bd4b5e13aba98e407, licensed under the Apache License, Version 2.0
+(see LICENSE in this directory). The upstream repository ships no NOTICE file; this one records
+where the code came from, as section 4 of the license asks.
+
+The app packages soniqo's prebuilt native libraries from the published artifact
+audio.soniqo:speech:0.0.29 (Maven Central), built from the same tag and from speech-core
+(https://github.com/soniqo/speech-core, commit cc2a5a438ea1fbc2cbd14164eed635d6a3835b74,
+Apache-2.0). Those libraries bundle:
+  - ONNX Runtime (MIT), Copyright (c) Microsoft Corporation
+  - LiteRT (Apache-2.0), Copyright Google LLC, with TensorFlow Lite (Apache-2.0), XNNPACK
+    (BSD-3-Clause), Eigen (MPL-2.0), FlatBuffers (Apache-2.0), ruy (Apache-2.0), farmhash (MIT),
+    FP16 / pthreadpool / cpuinfo (BSD), Abseil (Apache-2.0)
+  - the LLVM libc++ runtime (Apache-2.0 with LLVM exception)
+See speech-core's THIRD-PARTY-NOTICES.md for the full list.
+
+Modification (Apache License 2.0, section 4(b)): Cockpit Radio changes the packaged libspeech_android.so.
+At build time it rewrites the 12 bytes of the format string text='%.60s' to text='%.0s' (followed by a
+space), four bytes in one place and the same file length, so that the library no longer writes the first 60
+characters of a transcript or reply to the device log. No other byte of any bundled native library is
+changed. See app/speech/UPSTREAM.md, "The prebuilt binary is modified".
+
+Models are not part of this repository. The app downloads them from Hugging Face on first use:
+  - Silero VAD v5 (soniqo/Silero-VAD-v5-ONNX): MIT, Copyright (c) Silero Team
+  - Parakeet realtime EOU 120M (soniqo/Parakeet-EOU-120M-ONNX-INT8, from
+    nvidia/parakeet_realtime_eou_120m-v1): CC-BY-4.0, NVIDIA Corporation
+  - Kokoro 82M (soniqo/Kokoro-82M-ONNX, from hexgrad/Kokoro-82M): Apache-2.0
+  - Supertonic 3 (soniqo/Supertonic-3-LiteRT, from Supertone/supertonic-3), downloaded only when a
+    call is set to speak with Supertonic: code MIT; model weights BigScience Open RAIL-M, which allows
+    commercial use and redistribution and carries use-based restrictions that must be passed on.
+    See docs/research/2026-12-13-voice-bakeoff.md.
+
+The own-voice gate (T-216), only once Burooj enrols his voice, downloads:
+  - ReDimNet2-B6 (soniqo/ReDimNet2-B6-ONNX-FP32 at e911e3f063899805f3d94ee5d1db53fff8e9f3e8, from
+    PalabraAI/redimnet2): MIT, Copyright (c) 2026 Palabra.ai. Its LICENSE is downloaded beside it.
+
+Hands-free calls (T-213) also use, outside this directory:
+  - Smart Turn v3.2 (soniqo/Smart-Turn-v3.2-ONNX at b48fdbe20772bcec1fef02f4a1a355236ef6359e, from
+    pipecat-ai/smart-turn-v3): BSD-2-Clause, Copyright (c) 2024-2025, Daily. Downloaded by
+    ModelManager on the phone.
+  - sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01 (k2-fsa/sherpa-onnx, from k2-fsa/icefall):
+    Apache-2.0. Graph inputs and outputs renamed and batch size fixed at 1 by
+    app/models/kws/build_bundle.py; weights unchanged. Pushed to the phone, not committed.
+  - ONNX Runtime 1.27.0 Java API (com.microsoft.onnxruntime:onnxruntime-android): MIT.
