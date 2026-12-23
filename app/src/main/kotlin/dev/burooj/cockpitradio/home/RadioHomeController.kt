@@ -9,6 +9,7 @@ import dev.burooj.cockpitradio.contract.EngineSession
 import dev.burooj.cockpitradio.contract.Input
 import dev.burooj.cockpitradio.contract.JobEvent
 import dev.burooj.cockpitradio.contract.PhoneTools
+import dev.burooj.cockpitradio.contract.Playback
 import dev.burooj.cockpitradio.contract.Question
 import dev.burooj.cockpitradio.contract.Questions
 import dev.burooj.cockpitradio.contract.SessionStart
@@ -142,6 +143,12 @@ class RadioHomeController(
     }
 
     private fun refreshModes() {
+        val before = _uiState.value
+        val botsNow = enginesById[before.selectedModeId]?.bots?.value.orEmpty()
+        if (before.sessionOpen && before.selectedBotId != null && botsNow.none { it.id == before.selectedBotId }) {
+            // The open session talks to a bot that is gone; never let the next message go to it unseen.
+            endSession()
+        }
         _uiState.update { state ->
             val modes = buildModeItems(engines)
             val selected = modes.firstOrNull { it.id == state.selectedModeId }
@@ -172,7 +179,7 @@ class RadioHomeController(
         _uiState.update {
             it.copy(
                 selectedModeId = modeId,
-                selectedBotId = target.bots.firstOrNull()?.id,
+                selectedBotId = if (it.selectedModeId == modeId) it.selectedBotId else target.bots.firstOrNull()?.id,
                 notice = notice,
                 doing = null,
                 spentUsd = null,
@@ -299,9 +306,8 @@ class RadioHomeController(
     }
 
     fun interrupt() {
-        val heard = voiceOut?.stop()
-        speaking.clear()
-        activeSession?.interrupt(heard)
+        val heard = silence()
+        activeSession?.interrupt(heard?.copy(replyId = heard.replyId.removePrefix("$activeSessionTag:")))
         _uiState.update {
             it.copy(
                 phase = if (voiceInJob != null && !it.muted) RadioPhase.LISTENING else RadioPhase.IDLE,
@@ -312,8 +318,7 @@ class RadioHomeController(
 
     fun endSession() {
         stopListening()
-        voiceOut?.stop()
-        speaking.clear()
+        silence()
         val session = activeSession
         activeSession = null
         activeEngine = null
@@ -333,7 +338,7 @@ class RadioHomeController(
                 toolOutput = "",
             )
         }
-        store.save(_uiState.value.entries)
+        persist()
     }
 
     fun clear() {
@@ -469,23 +474,24 @@ class RadioHomeController(
                         _uiState.value.bots
                             .firstOrNull { it.id == _uiState.value.selectedBotId }
                             ?.voice
-                    voiceOut?.say(event.replyId, event.piece, voice)
-                    if (voiceOut != null) speaking += event.replyId
+                    voiceOut?.say(entryId, event.piece, voice)
+                    if (voiceOut != null) speaking += entryId
                 }
                 _uiState.update { it.copy(phase = if (event.aloud) RadioPhase.SPEAKING else it.phase, doing = null) }
             }
 
             is EngineEvent.ReplyAudio -> {
-                voiceOut?.play(event.replyId, event.frame)
-                if (voiceOut != null) speaking += event.replyId
+                val entryId = "$sessionTag:${event.replyId}"
+                voiceOut?.play(entryId, event.frame)
+                if (voiceOut != null) speaking += entryId
                 _uiState.update { it.copy(phase = RadioPhase.SPEAKING, doing = null) }
             }
 
             is EngineEvent.ReplyEnded -> {
                 val entryId = "$sessionTag:${event.replyId}"
-                voiceOut?.end(event.replyId)
+                voiceOut?.end(entryId)
                 if (activeReplyId == entryId) activeReplyId = null
-                store.save(_uiState.value.entries)
+                persist()
                 _uiState.update { state ->
                     state.copy(phase = if (speaking.isEmpty()) state.atRest() else RadioPhase.SPEAKING, doing = null)
                 }
@@ -507,14 +513,10 @@ class RadioHomeController(
 
             is EngineEvent.Interrupted -> {
                 val entryId = "$sessionTag:${event.replyId}"
-                val stopped = event.heard ?: voiceOut?.stop()
-                speaking -= event.replyId
-                val heardText = stopped?.text
-                if (heardText != null) {
-                    replaceEntryText(entryId, heardText)
-                }
+                if (entryId in speaking) silence()
+                event.heard?.text?.let { noteHeard(entryId, it) }
                 if (activeReplyId == entryId) activeReplyId = null
-                store.save(_uiState.value.entries)
+                persist()
                 _uiState.update { state ->
                     state.copy(
                         phase = if (voiceInJob != null && !state.muted) RadioPhase.LISTENING else RadioPhase.IDLE,
@@ -531,7 +533,7 @@ class RadioHomeController(
                         text = event.call.name,
                         engineId = engineId,
                         toolName = event.call.name,
-                        status = "Running",
+                        status = STATUS_RUNNING,
                         timestampMs = clockMs(),
                     )
                 appendEntryAndPersist(entry)
@@ -572,8 +574,7 @@ class RadioHomeController(
 
             is EngineEvent.Closed -> {
                 stopListening()
-                voiceOut?.stop()
-                speaking.clear()
+                silence()
                 activeSession = null
                 activeEngine = null
                 sessionJob = null
@@ -590,7 +591,7 @@ class RadioHomeController(
                         )
                     appendEntryAndPersist(entry)
                 } else {
-                    store.save(_uiState.value.entries)
+                    persist()
                 }
                 _uiState.update {
                     it.copy(
@@ -624,7 +625,7 @@ class RadioHomeController(
                 }
             state.copy(entries = updated, doing = null)
         }
-        store.save(_uiState.value.entries)
+        persist()
     }
 
     private fun handleVoiceOut(event: VoiceOutEvent) {
@@ -682,7 +683,7 @@ class RadioHomeController(
                 }
             state.copy(entries = next)
         }
-        store.save(_uiState.value.entries)
+        persist()
     }
 
     private fun appendReplyPiece(
@@ -712,14 +713,23 @@ class RadioHomeController(
         }
     }
 
-    private fun replaceEntryText(
+    /** Stops the voice and remembers how much of the reply he heard. */
+    private fun silence(): Playback? {
+        val stopped = voiceOut?.stop()
+        speaking.clear()
+        stopped?.text?.let { noteHeard(stopped.replyId, it) }
+        return stopped
+    }
+
+    /** The screen keeps the whole reply; the engine is told only what he heard. */
+    private fun noteHeard(
         entryId: String,
         text: String,
     ) {
         _uiState.update { state ->
             val updated =
                 state.entries.map { entry ->
-                    if (entry.id == entryId) entry.copy(text = text) else entry
+                    if (entry.id == entryId) entry.copy(heard = text) else entry
                 }
             state.copy(entries = updated)
         }
@@ -727,7 +737,13 @@ class RadioHomeController(
 
     private fun appendEntryAndPersist(entry: ConversationEntry) {
         _uiState.update { state -> state.copy(entries = state.entries.filterNot { it.id == entry.id } + entry) }
-        store.save(_uiState.value.entries)
+        persist()
+    }
+
+    private fun persist() {
+        store.save(_uiState.value.entries).onFailure {
+            _uiState.update { state -> state.copy(notice = "Couldn't save this conversation on the phone.") }
+        }
     }
 
     private fun newId(prefix: String) = "$prefix-${UUID.randomUUID().toString().take(8)}"
