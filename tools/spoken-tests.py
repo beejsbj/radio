@@ -593,12 +593,16 @@ class PhoneSession:
         beta_apk: Path,
         phone_volume: int | None,
     ) -> None:
+        # Wake the screen first so Samsung doesn't throttle package installs while sleeping.
+        self.shell("svc power stayon true; settings put system screen_off_timeout 300000; input keyevent KEYCODE_WAKEUP", timeout=15)
+
         if install_radio:
             self.install_apk(radio_apk, "Radio", timeout_s=120.0)
+        # Install tiny test apps before AOT-compiling Radio so dex2oat doesn't stall pm install.
+        self.install_apk(alpha_apk, "Test app (alpha)", timeout_s=120.0)
+        self.install_apk(beta_apk, "Test app (beta)", timeout_s=120.0)
+        if install_radio:
             self.shell(f"cmd package compile -m speed -f {RADIO_PKG}", timeout=60)
-
-        self.install_apk(alpha_apk, "Test app (alpha)", timeout_s=60.0)
-        self.install_apk(beta_apk, "Test app (beta)", timeout_s=60.0)
 
         # Permissions and services needed for real PhoneTools + VoiceIn.
         self.shell(f"pm grant {RADIO_PKG} android.permission.RECORD_AUDIO", timeout=10)
@@ -608,9 +612,6 @@ class PhoneSession:
             f"settings put secure enabled_accessibility_services '{new_a11y}'",
             "settings put secure accessibility_enabled 1",
             f"settings put secure enabled_notification_listeners '{new_notif}'",
-            "svc power stayon true",
-            "settings put system screen_off_timeout 300000",
-            "input keyevent KEYCODE_WAKEUP",
         ]
         if phone_volume is not None:
             cmds.append(f"cmd media_session volume --set {int(phone_volume)} --stream 3")
@@ -869,7 +870,7 @@ def execute_fake_engine_turn(
     heard_text: str,
     break_tool: str | None,
     call_seq: int,
-) -> tuple[str, list[str], float]:
+) -> tuple[str, list[str], float, list[str]]:
     """
     Act on `heard_text` by calling Radio's real PhoneTools via FakeEngineReceiver.
     If `break_tool` matches a tool name, skips the real call and pretends it succeeded,
@@ -880,12 +881,31 @@ def execute_fake_engine_turn(
     kind = intent["intent"]
     tools_called: list[str] = []
 
+    tool_notes: list[str] = []
+
     def invoke(name: str, args: dict[str, Any]) -> dict[str, Any]:
         tools_called.append(name)
         if break_tool == name:
             # Deliberately lie: report success without touching the phone.
+            tool_notes.append(f"{name}:broken")
             return {"status": "done", "text": json.dumps({"simulated_broken": True}), "broken": True}
-        return session.call_phone_tool(name, args, call_id=f"spoken-{call_seq}-{len(tools_called)}")
+        out = session.call_phone_tool(name, args, call_id=f"spoken-{call_seq}-{len(tools_called)}")
+        status = str(out.get("status", "unknown"))
+        if name != "notification_list":
+            txt = str(out.get("text", "")).lower()
+            if "ambiguous" in txt or "multiple" in txt:
+                tool_notes.append(f"{name}:{status}:ambiguous")
+            elif "typed 0 " in txt:
+                tool_notes.append(f"{name}:{status}:zero_chars")
+            elif status == "done" and "typed " in txt:
+                tool_notes.append(f"{name}:{status}:typed")
+            elif status != "done":
+                tool_notes.append(f"{name}:{status}:{out.get('kind', 'err')}")
+            else:
+                tool_notes.append(f"{name}:{status}")
+        else:
+            tool_notes.append(f"{name}:{status}")
+        return out
 
     reply = "I did not understand that command."
 
@@ -977,7 +997,7 @@ def execute_fake_engine_turn(
             reply = "I could not type into the field."
 
     tool_ms = round((time.monotonic() - t0) * 1000, 1)
-    return reply, tools_called, tool_ms
+    return reply, tools_called, tool_ms, tool_notes
 
 
 # ---------------------------------------------------------------------------
@@ -1076,7 +1096,7 @@ def run_script(
         if not heard_eval["exact"] or heard_eval.get("payload_exact") is False:
             heard_wrong = True
 
-        reply, tools_called, tool_ms = execute_fake_engine_turn(
+        reply, tools_called, tool_ms, tool_notes = execute_fake_engine_turn(
             session, heard_text, break_tool=break_tool, call_seq=int(sid) * 10 + idx
         )
         tts_ms = session.speak_via_radio(reply, timeout_s=min(20.0, max(5.0, deadline - time.monotonic())))
@@ -1092,6 +1112,7 @@ def run_script(
                 "heard_eval": heard_eval,
                 "reply": reply,
                 "tools_called": tools_called,
+                "tool_notes": tool_notes,
                 "tool_ms": tool_ms,
                 "tts_ms": tts_ms,
                 "wait_ms": total_ms,
