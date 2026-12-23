@@ -23,6 +23,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
@@ -32,16 +33,10 @@ import javax.inject.Provider
 @DisplayName("TunnelManager")
 class TunnelManagerTest {
     private val mockCloudflareProvider = mockk<CloudflareTunnelProvider>(relaxed = true)
-    private val mockNgrokProvider = mockk<NgrokTunnelProvider>(relaxed = true)
 
     private val cloudflareFactory =
         mockk<Provider<CloudflareTunnelProvider>> {
             every { get() } returns mockCloudflareProvider
-        }
-
-    private val ngrokFactory =
-        mockk<Provider<NgrokTunnelProvider>> {
-            every { get() } returns mockNgrokProvider
         }
 
     private val mockArcProvider = mockk<ArcTunnelProvider>(relaxed = true)
@@ -58,7 +53,6 @@ class TunnelManagerTest {
     private fun createManager(): TunnelManager =
         TunnelManager(
             cloudflareTunnelProviderFactory = cloudflareFactory,
-            ngrokTunnelProviderFactory = ngrokFactory,
             arcTunnelProviderFactory = arcFactory,
             serverLogRepository = serverLog,
         )
@@ -76,30 +70,25 @@ class TunnelManagerTest {
                     )
                 every { mockCloudflareProvider.status } returns
                     MutableStateFlow(TunnelStatus.Disconnected)
-                coEvery { mockCloudflareProvider.start(8080, config) } just Runs
+                coEvery { mockCloudflareProvider.start(ServerConfig.DEFAULT_PORT, config) } just Runs
 
                 val manager = createManager()
                 manager.start(config, listenerHost)
 
-                coVerify { mockCloudflareProvider.start(8080, config) }
+                coVerify { mockCloudflareProvider.start(ServerConfig.DEFAULT_PORT, config) }
             }
 
         @Test
-        fun `start with tunnel enabled and ngrok provider starts ngrok tunnel`() =
+        fun `start with the removed ngrok provider reports an error and starts nothing`() =
             runTest {
-                val config =
-                    ServerConfig(
-                        tunnelEnabled = true,
-                        tunnelProvider = TunnelProviderType.NGROK,
-                    )
-                every { mockNgrokProvider.status } returns
-                    MutableStateFlow(TunnelStatus.Disconnected)
-                coEvery { mockNgrokProvider.start(8080, config) } just Runs
+                val config = ServerConfig(tunnelEnabled = true, tunnelProvider = TunnelProviderType.NGROK)
 
                 val manager = createManager()
                 manager.start(config, listenerHost)
 
-                coVerify { mockNgrokProvider.start(8080, config) }
+                assertTrue(manager.tunnelStatus.value is TunnelStatus.Error)
+                coVerify(exactly = 0) { mockCloudflareProvider.start(any(), any()) }
+                coVerify(exactly = 0) { mockArcProvider.start(any(), any()) }
             }
 
         @Test
@@ -111,7 +100,6 @@ class TunnelManagerTest {
                 manager.start(config, listenerHost)
 
                 coVerify(exactly = 0) { mockCloudflareProvider.start(any(), any()) }
-                coVerify(exactly = 0) { mockNgrokProvider.start(any(), any()) }
             }
 
         @Test
@@ -129,7 +117,6 @@ class TunnelManagerTest {
                 createManager().start(config, listenerHost)
 
                 coVerify { mockCloudflareProvider.start(49200, config) }
-                coVerify(exactly = 0) { mockNgrokProvider.start(any(), any()) }
             }
 
         @Test
@@ -142,7 +129,7 @@ class TunnelManagerTest {
 
                 coVerifyOrder {
                     mockArcProvider.bind(listenerHost)
-                    mockArcProvider.start(8080, config)
+                    mockArcProvider.start(ServerConfig.DEFAULT_PORT, config)
                 }
             }
 
@@ -160,25 +147,7 @@ class TunnelManagerTest {
                 createManager().start(config, listenerHost)
 
                 verify { mockArcProvider.bind(listenerHost) }
-                coVerify { mockArcProvider.start(8080, config) }
-            }
-
-        @Test
-        fun `start with NGROK and HTTPS enabled starts ngrok on the tunnel local port`() =
-            runTest {
-                val config =
-                    ServerConfig(
-                        tunnelEnabled = true,
-                        httpsEnabled = true,
-                        tunnelProvider = TunnelProviderType.NGROK,
-                        tunnelLocalPort = 49200,
-                    )
-                every { mockNgrokProvider.status } returns MutableStateFlow(TunnelStatus.Connecting)
-
-                createManager().start(config, listenerHost)
-
-                coVerify { mockNgrokProvider.start(49200, config) }
-                coVerify(exactly = 0) { mockArcProvider.start(any(), any()) }
+                coVerify { mockArcProvider.start(ServerConfig.DEFAULT_PORT, config) }
             }
 
         @Test
@@ -192,7 +161,7 @@ class TunnelManagerTest {
                         tunnelProvider = TunnelProviderType.CLOUDFLARE,
                     )
                 every { mockCloudflareProvider.status } returns providerStatus
-                coEvery { mockCloudflareProvider.start(8080, config) } just Runs
+                coEvery { mockCloudflareProvider.start(ServerConfig.DEFAULT_PORT, config) } just Runs
 
                 val manager = createManager()
                 manager.start(config, listenerHost)
@@ -234,7 +203,7 @@ class TunnelManagerTest {
                     )
                 every { mockCloudflareProvider.status } returns
                     MutableStateFlow(TunnelStatus.Disconnected)
-                coEvery { mockCloudflareProvider.start(8080, config) } just Runs
+                coEvery { mockCloudflareProvider.start(ServerConfig.DEFAULT_PORT, config) } just Runs
                 coEvery { mockCloudflareProvider.stop() } just Runs
 
                 val manager = createManager()
@@ -251,7 +220,7 @@ class TunnelManagerTest {
                 val providerStatus = MutableStateFlow<TunnelStatus>(TunnelStatus.Disconnected)
                 val config = ServerConfig(tunnelEnabled = true, tunnelProvider = TunnelProviderType.CLOUDFLARE)
                 every { mockCloudflareProvider.status } returns providerStatus
-                coEvery { mockCloudflareProvider.start(8080, config) } just Runs
+                coEvery { mockCloudflareProvider.start(ServerConfig.DEFAULT_PORT, config) } just Runs
                 coEvery { mockCloudflareProvider.stop() } coAnswers { awaitCancellation() }
                 val manager = createManager()
                 manager.start(config, listenerHost)
@@ -292,7 +261,7 @@ class TunnelManagerTest {
                     )
                 val providerStatus = MutableStateFlow<TunnelStatus>(TunnelStatus.Disconnected)
                 every { mockCloudflareProvider.status } returns providerStatus
-                coEvery { mockCloudflareProvider.start(8080, config) } just Runs
+                coEvery { mockCloudflareProvider.start(ServerConfig.DEFAULT_PORT, config) } just Runs
                 coEvery { mockCloudflareProvider.stop() } just Runs
 
                 val manager = createManager()

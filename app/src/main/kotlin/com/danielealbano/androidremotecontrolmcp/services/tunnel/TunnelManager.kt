@@ -33,7 +33,6 @@ class TunnelManager
     @Inject
     constructor(
         private val cloudflareTunnelProviderFactory: Provider<CloudflareTunnelProvider>,
-        private val ngrokTunnelProviderFactory: Provider<NgrokTunnelProvider>,
         private val arcTunnelProviderFactory: Provider<ArcTunnelProvider>,
         private val serverLogRepository: ServerLogRepository,
     ) {
@@ -60,7 +59,7 @@ class TunnelManager
                     when (config.tunnelProvider) {
                         TunnelProviderType.ARC_TUNNEL -> arcTunnelProviderFactory.get().also { it.bind(listenerHost) }
                         TunnelProviderType.CLOUDFLARE -> cloudflareTunnelProviderFactory.get()
-                        TunnelProviderType.NGROK -> ngrokTunnelProviderFactory.get()
+                        TunnelProviderType.NGROK -> return reportNgrokRemoved()
                     }
 
                 statusRelayJob =
@@ -80,6 +79,11 @@ class TunnelManager
                 }
                 activeProvider = provider
             }
+        }
+
+        // Radio removed ngrok. The enum value stays so upstream merges stay easy.
+        private fun reportNgrokRemoved() {
+            _tunnelStatus.value = TunnelStatus.Error("ngrok was removed from Radio")
         }
 
         suspend fun stop() {

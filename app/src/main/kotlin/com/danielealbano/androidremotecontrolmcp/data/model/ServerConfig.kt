@@ -101,7 +101,7 @@ data class ServerConfig(
 
     companion object {
         /** Default server port. */
-        const val DEFAULT_PORT = 8080
+        const val DEFAULT_PORT = 8473
 
         /** Default base address of the free E2E tunnel service. */
         const val DEFAULT_ARC_TUNNEL_BASE_ADDRESS = "arc-tunnel.io"

@@ -158,7 +158,7 @@ fun TunnelSettingsScreen(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Column(modifier = Modifier.selectableGroup()) {
-                TunnelProviderType.entries.forEach { provider ->
+                TunnelProviderType.entries.filter { it != TunnelProviderType.NGROK }.forEach { provider ->
                     Row(
                         modifier =
                             Modifier
@@ -258,7 +258,8 @@ fun TunnelSettingsScreen(
             }
 
             // ngrok-specific fields
-            AnimatedVisibility(visible = serverConfig.tunnelProvider == TunnelProviderType.NGROK) {
+            // Radio removed ngrok, so its fields never show.
+            AnimatedVisibility(visible = false) {
                 Column {
                     Spacer(modifier = Modifier.height(8.dp))
                     NgrokConfigFields(

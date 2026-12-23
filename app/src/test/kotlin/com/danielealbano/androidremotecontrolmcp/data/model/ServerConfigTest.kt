@@ -14,9 +14,9 @@ class ServerConfigTest {
     @DisplayName("default values")
     inner class DefaultValues {
         @Test
-        fun `default port is 8080`() {
+        fun `default port is 8473`() {
             val config = ServerConfig()
-            assertEquals(8080, config.port)
+            assertEquals(8473, config.port)
         }
 
         @Test
@@ -142,8 +142,8 @@ class ServerConfigTest {
     @DisplayName("companion constants")
     inner class CompanionConstants {
         @Test
-        fun `DEFAULT_PORT is 8080`() {
-            assertEquals(8080, ServerConfig.DEFAULT_PORT)
+        fun `DEFAULT_PORT is 8473`() {
+            assertEquals(8473, ServerConfig.DEFAULT_PORT)
         }
 
         @Test

@@ -195,6 +195,32 @@ gradle.taskGraph.whenReady {
     }
 }
 
+// Radio: the shared debug key lives outside this public repo. CI points this at a throwaway key.
+val radioDebugKeystore =
+    file(
+        (findProperty("radio.debugKeystore") as String?)
+            ?: System.getenv("RADIO_DEBUG_KEYSTORE")
+            ?: "${System.getProperty("user.home")}/.cockpit-radio/debug.keystore",
+    )
+
+val checkDebugKeystore by tasks.registering {
+    val keystore = radioDebugKeystore
+    doLast {
+        if (!keystore.isFile) {
+            throw GradleException(
+                "No debug signing key at $keystore.\n" +
+                    "Radio's debug builds all use one key kept outside the repo. Copy it from bjslab:\n" +
+                    "  mkdir -p ~/.cockpit-radio && ssh bjslab 'cat ~/.android/debug.keystore' " +
+                    "> ~/.cockpit-radio/debug.keystore && chmod 600 ~/.cockpit-radio/debug.keystore\n" +
+                    "or point -Pradio.debugKeystore=PATH (or RADIO_DEBUG_KEYSTORE) at another one.",
+            )
+        }
+    }
+}
+tasks.matching { it.name.startsWith("validateSigning") && it.name.contains("Debug") }.configureEach {
+    dependsOn(checkDebugKeystore)
+}
+
 ktlint {
     version.set("1.8.0")
 }
@@ -217,8 +243,8 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.danielealbano.androidremotecontrolmcp"
-        minSdk = 33
+        applicationId = "dev.burooj.cockpitradio"
+        minSdk = 31
         targetSdk = 34
         versionCode = versionCodeProp
         versionName = versionNameProp
@@ -231,6 +257,16 @@ android {
     productFlavors {
         create("gms") { dimension = "distribution" }
         create("foss") { dimension = "distribution" }
+    }
+
+    // Radio: every debug build is signed with the one shared key, so it installs over the Radio on the phone.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = radioDebugKeystore
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     // Release signing configuration (optional, uses keystore.properties if present)
@@ -408,12 +444,6 @@ dependencies {
     implementation(libs.bouncy.castle.pkix)
     implementation(libs.bouncy.castle.prov)
 
-    // ngrok tunnel (in-process, JNI-based) — built from source via vendor/ngrok-java submodule
-    // ngrok-java: API module (interfaces, builders, Session)
-    implementation(files("../vendor/ngrok-java/ngrok-java/target/ngrok-java-1.2.0-SNAPSHOT.jar"))
-    // ngrok-java-native: implementation classes (NativeSession, Runtime, etc.)
-    implementation(files("../vendor/ngrok-java/ngrok-java-native/target/ngrok-java-native-classes.jar"))
-
     // MCP SDK
     implementation(libs.mcp.kotlin.sdk.server)
     runtimeOnly(libs.slf4j.android)
@@ -475,13 +505,6 @@ dependencies {
     testImplementation(libs.okhttp.tls)
 }
 
-dependencies {
-    // ngrok-java host native library packaged as JAR for classpath-based loading.
-    // Runtime.load() uses Class.getResourceAsStream() to extract the .so/.dylib,
-    // so the native library must be inside a JAR on the classpath (not a loose directory).
-    testRuntimeOnly(files("../vendor/ngrok-java/ngrok-java-native/target/ngrok-java-native-host.jar"))
-}
-
 // Offline IP-geolocation database, generated at build time from the CURRENT month's DB-IP City Lite
 // (CC BY 4.0). The gzipped LDB1 asset is not committed (a generated artifact); it is produced into a
 // generated-assets directory and registered via androidComponents so AGP wires every consumer (asset
@@ -497,12 +520,12 @@ val generateLocationDb =
     }
 
 androidComponents {
-    // Per-flavor debug applicationId (`…mcp.gms.debug` / `…mcp.foss.debug`) so both debug builds coexist, while
-    // the release applicationId stays identical across flavors (`com.danielealbano.androidremotecontrolmcp`).
+    // Radio is the gms debug build, under the release ID so it installs over old Radio. foss debug gets a suffix
+    // so it can sit beside it.
     onVariants(selector().withBuildType("debug")) { variant ->
-        variant.applicationId.set(
-            "com.danielealbano.androidremotecontrolmcp.${variant.flavorName}.debug",
-        )
+        if (variant.flavorName != "gms") {
+            variant.applicationId.set("dev.burooj.cockpitradio.${variant.flavorName}.debug")
+        }
     }
     onVariants { variant ->
         // Registered as a generated assets source — the generation runs only for variants that package
@@ -532,13 +555,6 @@ tasks.withType<Test> {
             rootProject.fileTree("translations/glossary") { include("*.csv") },
         ).withPropertyName("translationFiles")
         .withPathSensitivity(PathSensitivity.RELATIVE)
-    // NgrokTunnelIntegrationTest is skipped without NGROK_AUTHTOKEN. The environment is not a task input, so without
-    // this a run without the token would be reused (UP-TO-DATE / FROM-CACHE) once the token is set, and the test would
-    // never run. Only whether the token is set is tracked, never its value.
-    inputs.property(
-        "ngrokAuthtokenSet",
-        providers.environmentVariable("NGROK_AUTHTOKEN").map { it.isNotEmpty() }.orElse(false),
-    )
     maxHeapSize = "3g"
     // Distribute tests across all available CPU cores for faster execution.
     maxParallelForks = (Runtime.getRuntime().availableProcessors()).coerceAtLeast(1)
