@@ -17,10 +17,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -77,6 +79,7 @@ class RadioVoiceIn(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val inferenceDispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
     private val onTurnStats: ((TurnStats) -> Unit)? = null,
+    private val ownVoiceAudible: () -> Boolean = { false },
 ) : VoiceIn {
     /** Non-sensitive timing/level metrics for diagnostics and proofs (no spoken words, no audio). */
     data class TurnStats(
@@ -232,7 +235,9 @@ class RadioVoiceIn(
                                 trySend(VoiceInEvent.Audio(AudioFrame(pcm16.copyOf(read), MicCapture.SAMPLE_RATE)))
                             }
                             if (words) {
-                                for (i in 0 until read) floatBuf[i] = pcm16[i] / 32768f
+                                // While Radio talks, recognition hears silence, so it never answers itself.
+                                val deaf = ownVoiceAudible()
+                                for (i in 0 until read) floatBuf[i] = if (deaf) 0f else pcm16[i] / 32768f
                                 val frame = if (read == floatBuf.size) floatBuf.copyOf() else floatBuf.copyOf(read)
                                 turnAudio.append(frame, read)
                                 nativeLock.read { pipeline?.pushAudio(frame) }
@@ -278,7 +283,7 @@ class RadioVoiceIn(
                 )
                 close()
             }
-        }
+        }.buffer(Channel.UNLIMITED) // a slow collector must never lose a final Heard
 
     private suspend fun ensureLoaded(): Failure? =
         loadMutex.withLock {

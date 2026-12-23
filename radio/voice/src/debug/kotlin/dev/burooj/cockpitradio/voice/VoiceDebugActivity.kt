@@ -103,15 +103,12 @@ internal object VoiceDebugHarness {
         val turns = JSONArray()
         val pendingReplyStart = mutableMapOf<String, Long>()
         val pendingTurnByReply = mutableMapOf<String, JSONObject>()
-        var isSpeaking = false
-        var suppressUntilMs = 0L
 
         outCollectJob =
             scope.launch {
                 voiceOut.events.collect { ev ->
                     when (ev) {
                         is VoiceOutEvent.Started -> {
-                            isSpeaking = true
                             val now = SystemClock.elapsedRealtime()
                             val submitted = pendingReplyStart.remove(ev.replyId)
                             val latencyMs = if (submitted != null) now - submitted else -1L
@@ -127,8 +124,6 @@ internal object VoiceDebugHarness {
                         }
 
                         is VoiceOutEvent.Finished -> {
-                            isSpeaking = false
-                            suppressUntilMs = SystemClock.elapsedRealtime() + 450L
                             val entry = pendingTurnByReply.remove(ev.replyId)
                             entry?.put("replyFinished", true)
                             Log.i(TAG, "reply finished id=${ev.replyId}")
@@ -136,15 +131,11 @@ internal object VoiceDebugHarness {
                         }
 
                         is VoiceOutEvent.Stopped -> {
-                            isSpeaking = false
-                            suppressUntilMs = SystemClock.elapsedRealtime() + 250L
                             pendingTurnByReply.remove(ev.heard.replyId)
                             Log.i(TAG, "reply stopped id=${ev.heard.replyId} ms=${ev.heard.ms}")
                         }
 
                         is VoiceOutEvent.Failed -> {
-                            isSpeaking = false
-                            suppressUntilMs = SystemClock.elapsedRealtime() + 250L
                             val entry = pendingTurnByReply.remove(ev.heard.replyId)
                             entry?.put("replyFailed", ev.failure.kind.name)
                             Log.w(TAG, "reply failed id=${ev.heard.replyId} kind=${ev.failure.kind}")
@@ -166,10 +157,8 @@ internal object VoiceDebugHarness {
                 previousJob?.cancelAndJoin()
                 Log.i(TAG, "round trip start useVoiceComm=$useVoiceComm")
                 voiceIn.listen(words = true, audio = false).collect { event ->
-                    val suppressed = isSpeaking || SystemClock.elapsedRealtime() < suppressUntilMs
                     when (event) {
                         is VoiceInEvent.SpeechStarted -> {
-                            if (suppressed) return@collect
                             currentTurnStartMs = SystemClock.elapsedRealtime()
                             partialCount = 0
                             currentTurnObj =
@@ -181,10 +170,6 @@ internal object VoiceDebugHarness {
                         }
 
                         is VoiceInEvent.Heard -> {
-                            if (suppressed) {
-                                if (event.final) currentTurnObj = null
-                                return@collect
-                            }
                             if (!event.final) {
                                 partialCount++
                             } else {
@@ -216,7 +201,6 @@ internal object VoiceDebugHarness {
                                             "short" -> "Got it."
                                             else -> "Got it: ${event.text}"
                                         }
-                                    isSpeaking = true
                                     pendingReplyStart[replyId] = now
                                     pendingTurnByReply[replyId] = obj
                                     voiceOut.say(replyId, replyText)

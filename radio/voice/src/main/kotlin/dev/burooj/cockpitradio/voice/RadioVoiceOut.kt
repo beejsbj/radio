@@ -75,8 +75,12 @@ class RadioVoiceOut(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
     private val replyTimeoutMs: Long = DEFAULT_REPLY_TIMEOUT_MS,
+    private val ownVoice: OwnVoice = OwnVoice(),
 ) : VoiceOut {
-    constructor(context: Context) : this(AndroidTtsBackend(context.applicationContext))
+    constructor(context: Context, ownVoice: OwnVoice = OwnVoice()) : this(
+        AndroidTtsBackend(context.applicationContext),
+        ownVoice = ownVoice,
+    )
 
     private sealed interface Segment {
         data class Text(
@@ -226,10 +230,8 @@ class RadioVoiceOut(
         var pendingVoice: String? = null
         var failure: Failure? = null
 
-        suspend fun flushPendingText(): Boolean {
-            val text = pendingText.toString()
-            pendingText.setLength(0)
-            if (text.isBlank()) return true
+        suspend fun speakChunk(text: String): Boolean {
+            if (synchronized(lock) { item.closed }) return true
             val uttId = "r-${item.replyId}-${utteranceIds.incrementAndGet()}"
             val vol = if (faded) DUCKED_VOLUME else FULL_VOLUME
             synchronized(lock) {
@@ -238,27 +240,30 @@ class RadioVoiceOut(
             }
             var speakFailure: Failure? = null
             val completed =
-                withTimeoutOrNull(replyTimeoutMs) {
-                    speakFailure =
-                        backend.speak(
-                            utteranceId = uttId,
-                            text = text,
-                            voice = pendingVoice,
-                            volume = vol,
-                            onFirstSound = { emitStartedIfNeeded(item) },
-                            onWordsHeard = { heard ->
-                                synchronized(lock) {
-                                    if (!item.closed) {
-                                        item.currentSegmentHeard = heard
-                                        item.heardText = TurnEndDecider.joinStretches(item.fullTextSoFar, heard)
+                ownVoice.during {
+                    withTimeoutOrNull(replyTimeoutMs) {
+                        speakFailure =
+                            backend.speak(
+                                utteranceId = uttId,
+                                text = text,
+                                voice = pendingVoice,
+                                volume = vol,
+                                onFirstSound = { emitStartedIfNeeded(item) },
+                                onWordsHeard = { heard ->
+                                    synchronized(lock) {
+                                        if (!item.closed) {
+                                            item.currentSegmentHeard = heard
+                                            item.heardText = TurnEndDecider.joinStretches(item.fullTextSoFar, heard)
+                                        }
                                     }
-                                }
-                            },
-                        )
-                    true
+                                },
+                            )
+                        true
+                    }
                 }
             val result =
                 if (completed == null) {
+                    backend.stopNow()
                     Failure(Failure.Kind.OTHER, "Speech playback timed out.")
                 } else {
                     speakFailure
@@ -274,6 +279,12 @@ class RadioVoiceOut(
                 item.currentSegmentHeard = ""
             }
             return true
+        }
+
+        suspend fun flushPendingText(): Boolean {
+            val text = pendingText.toString()
+            pendingText.setLength(0)
+            return speechChunks(text).all { speakChunk(it) }
         }
 
         while (true) {
@@ -306,18 +317,21 @@ class RadioVoiceOut(
                         val frameMs = segment.frame.samples.size * 1_000L / maxOf(segment.frame.sampleRate, 1)
                         var pcmFailure: Failure? = null
                         val completed =
-                            withTimeoutOrNull(maxOf(frameMs + 10_000L, replyTimeoutMs)) {
-                                pcmFailure =
-                                    backend.playPcm(
-                                        utteranceId = uttId,
-                                        frame = segment.frame,
-                                        volume = vol,
-                                        onFirstSound = { emitStartedIfNeeded(item) },
-                                    )
-                                true
+                            ownVoice.during {
+                                withTimeoutOrNull(maxOf(frameMs + 10_000L, replyTimeoutMs)) {
+                                                pcmFailure =
+                                        backend.playPcm(
+                                            utteranceId = uttId,
+                                            frame = segment.frame,
+                                            volume = vol,
+                                            onFirstSound = { emitStartedIfNeeded(item) },
+                                        )
+                                    true
+                                }
                             }
                         val result =
                             if (completed == null) {
+                                backend.stopNow()
                                 Failure(Failure.Kind.OTHER, "Audio playback timed out.")
                             } else {
                                 pcmFailure
@@ -355,6 +369,11 @@ class RadioVoiceOut(
     }
 
     private fun emitStartedIfNeeded(item: ReplyQueueItem) {
+        // stop() can land before the backend has anything to stop, for example while the voice loads.
+        if (synchronized(lock) { item.closed }) {
+            backend.stopNow()
+            return
+        }
         synchronized(lock) {
             if (item.closed || item.started || active !== item) return
             item.started = true
@@ -401,6 +420,25 @@ class RadioVoiceOut(
         const val DUCKED_VOLUME = 0.2f
         private const val DEFAULT_REPLY_TIMEOUT_MS = 120_000L
         private const val MAX_STOPPED_IDS = 256
+        private const val MAX_CHUNK_CHARS = 600
+
+        /** Splits long text at sentence ends, then spaces: Android refuses more than 4,000 characters. */
+        internal fun speechChunks(
+            text: String,
+            max: Int = MAX_CHUNK_CHARS,
+        ): List<String> {
+            val chunks = mutableListOf<String>()
+            var rest = text
+            while (rest.length > max) {
+                val head = rest.substring(0, max)
+                val sentence = head.indices.lastOrNull { it > 0 && head[it].isWhitespace() && head[it - 1] in ".!?" }
+                val cut = sentence ?: head.indexOfLast { it.isWhitespace() }.takeIf { it > 0 } ?: max
+                chunks += rest.substring(0, cut)
+                rest = rest.substring(cut)
+            }
+            chunks += rest
+            return chunks.filter { it.isNotBlank() }
+        }
     }
 }
 

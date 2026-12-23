@@ -22,6 +22,10 @@ import javax.inject.Singleton
 object VoiceModule {
     @Provides
     @Singleton
+    fun ownVoice(): OwnVoice = OwnVoice()
+
+    @Provides
+    @Singleton
     fun modelStore(): SpeechModelStore = SpeechModels.store
 
     @Provides
@@ -29,13 +33,15 @@ object VoiceModule {
     fun voiceIn(
         @ApplicationContext context: Context,
         modelStore: SpeechModelStore,
-    ): VoiceIn = RadioVoiceIn(context, modelStore)
+        ownVoice: OwnVoice,
+    ): VoiceIn = RadioVoiceIn(context, modelStore, ownVoiceAudible = ownVoice::audible)
 
     @Provides
     @Singleton
     fun voiceOut(
         @ApplicationContext context: Context,
-    ): VoiceOut = RadioVoiceOut(context)
+        ownVoice: OwnVoice,
+    ): VoiceOut = RadioVoiceOut(context, ownVoice)
 }
 
 @EntryPoint

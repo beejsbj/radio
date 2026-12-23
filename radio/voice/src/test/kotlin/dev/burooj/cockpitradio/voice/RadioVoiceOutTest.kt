@@ -184,4 +184,83 @@ class RadioVoiceOutTest {
             assertTrue(collected[1] is VoiceOutEvent.Failed)
             assertEquals(err, (collected[1] as VoiceOutEvent.Failed).failure)
         }
+
+    @Test
+    fun `stop while the voice is still loading keeps it silent`() =
+        runTest(StandardTestDispatcher()) {
+            val loading = CompletableDeferred<Unit>()
+            val played = CompletableDeferred<Failure?>()
+            var soundsStopped = 0
+            val backend =
+                object : SpeakerBackend {
+                    override suspend fun speak(
+                        utteranceId: String,
+                        text: String,
+                        voice: String?,
+                        volume: Float,
+                        onFirstSound: () -> Unit,
+                        onWordsHeard: (String) -> Unit,
+                    ): Failure? {
+                        loading.await()
+                        onFirstSound()
+                        return played.await()
+                    }
+
+                    override suspend fun playPcm(
+                        utteranceId: String,
+                        frame: AudioFrame,
+                        volume: Float,
+                        onFirstSound: () -> Unit,
+                    ): Failure? = null
+
+                    override fun setVolume(volume: Float) = Unit
+
+                    override fun stopNow() {
+                        if (loading.isCompleted) {
+                            soundsStopped++
+                            played.complete(null)
+                        }
+                    }
+                }
+            val out = newOut(this, backend)
+            out.say("r1", "This must never be heard.")
+            testScheduler.runCurrent()
+            out.stop()
+            loading.complete(Unit)
+            testScheduler.runCurrent()
+            assertEquals(1, soundsStopped)
+        }
+
+    @Test
+    fun `a long reply is spoken whole, in pieces Android accepts`() =
+        runTest(StandardTestDispatcher()) {
+            val backend = FakeBackend()
+            val out = newOut(this, backend)
+            val reply = (1..300).joinToString(" ") { "This is sentence number $it." }
+            out.say("r1", reply)
+            out.end("r1")
+            assertEquals(VoiceOutEvent.Finished("r1"), out.events.take(2).toList().last())
+            assertTrue(backend.spoken.size > 1)
+            assertTrue(backend.spoken.all { it.first.length <= 600 && it.first.trim().endsWith(".") })
+            assertEquals(reply, backend.spoken.joinToString(" ") { it.first.trim() })
+            assertEquals(1_300, RadioVoiceOut.speechChunks("x".repeat(1_300)).sumOf { it.length })
+        }
+
+    @Test
+    fun `Radio counts as audible while it talks and briefly after`() =
+        runTest(StandardTestDispatcher()) {
+            var clock = 0L
+            val own = OwnVoice { clock }
+            val hold = CompletableDeferred<Failure?>()
+            val out = RadioVoiceOut(FakeBackend(hold), backgroundScope, ownVoice = own)
+            assertEquals(false, own.audible())
+            out.say("r1", "Something fairly long to say.")
+            testScheduler.runCurrent()
+            assertEquals(true, own.audible())
+            out.stop()
+            testScheduler.runCurrent()
+            assertEquals(true, own.audible())
+            clock = OwnVoice.ROOM_TAIL_MS
+            assertEquals(false, own.audible())
+        }
 }

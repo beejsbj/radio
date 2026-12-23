@@ -47,7 +47,11 @@ class RadioVoiceInTest {
             cancelCalls++
         }
 
-        override fun pushAudio(samples: FloatArray) = Unit
+        val pushed = java.util.concurrent.CopyOnWriteArrayList<FloatArray>()
+
+        override fun pushAudio(samples: FloatArray) {
+            pushed += samples
+        }
 
         override fun resumeListening() = Unit
 
@@ -249,6 +253,37 @@ class RadioVoiceInTest {
             assertEquals("", finals.single().text)
             assertEquals(starts.single().turnId, finals.single().turnId)
             job.cancel()
+        }
+
+    @Test
+    fun `recognition hears silence while Radio itself is talking`() =
+        runTest(StandardTestDispatcher()) {
+            for (talking in listOf(true, false)) {
+                val pipeline = FakePipeline()
+                val voiceIn =
+                    RadioVoiceIn(
+                        context = fakeContext(),
+                        modelStore = SpeechModelStore(backgroundScope, FakeModelPlatform(ready = true)),
+                        captureSource = FakeCapture(framesToEmit = listOf(ShortArray(512) { 8_000 })),
+                        buildPipeline = { pipeline },
+                        loadTurnScorer = { null },
+                        hasMicPermission = { true },
+                        serviceControl = {},
+                        ioDispatcher = Dispatchers.IO,
+                        inferenceDispatcher = StandardTestDispatcher(testScheduler),
+                        ownVoiceAudible = { talking },
+                    )
+                val job = launch { voiceIn.listen(words = true).collect {} }
+                val deadline = System.currentTimeMillis() + 2_000L
+                while (pipeline.pushed.isEmpty() && System.currentTimeMillis() < deadline) {
+                    runCurrent()
+                    Thread.sleep(5)
+                }
+                assertEquals(512, pipeline.pushed.first().size)
+                assertEquals(talking, pipeline.pushed.first().all { it == 0f })
+                job.cancel()
+                advanceUntilIdle()
+            }
         }
 
     @Test
