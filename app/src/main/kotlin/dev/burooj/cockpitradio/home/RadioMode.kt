@@ -85,7 +85,7 @@ fun buildModeItems(engines: Set<Engine>): List<ModeItem> {
             .map { engine ->
                 val desc =
                     when {
-                        engine.costsMoney -> "Streaming voice · costs money"
+                        engine.costsMoney -> "Streaming voice"
                         engine.audio == AudioUse.WORDS -> "Words and phone tools"
                         engine.audio == AudioUse.STREAMS -> "Streaming audio"
                         else -> "Direct audio"

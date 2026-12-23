@@ -770,23 +770,20 @@ private fun VoiceDockCard(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(if (state.sessionOpen) 0.dp else 4.dp),
             ) {
-                Text(
-                    text =
-                        if (state.sessionOpen) {
-                            phaseLabel(state.phase)
-                        } else {
-                            stringResource(R.string.radio_talk)
-                        },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                )
+                if (!state.sessionOpen) {
+                    Text(
+                        text = stringResource(R.string.radio_talk),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                    )
+                }
                 VoiceWaveBars(
                     phase = state.phase,
-                    barCount = 12,
-                    maxBarHeight = 18.dp,
+                    barCount = if (state.sessionOpen) 7 else 12,
+                    maxBarHeight = if (state.sessionOpen) 22.dp else 18.dp,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -899,7 +896,7 @@ private fun EndButton(
                 disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                 disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             ),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
         modifier =
             modifier
                 .heightIn(min = 48.dp)
