@@ -290,4 +290,71 @@ class CommandFlowTests {
             assertTrue(stuckRes is LoopOutcome.Stuck)
             assertTrue((stuckRes as LoopOutcome.Stuck).message.contains("Stuck"))
         }
+
+    private suspend fun kotlinx.coroutines.CoroutineScope.tapping(
+        label: String,
+        phoneAsks: (String) -> Boolean,
+    ): Pair<Boolean, List<String>> {
+        val screen =
+            "app:com.example.shop activity:.Main\nscreen:1080x2400 density:420 orientation:portrait\n" +
+                "node_id\tclass\ttext\tdesc\tres_id\tbounds\tflags\n" +
+                "b1\tandroid.widget.Button\t$label\t\t\t[0,100][400,200]\ton,clk,ena"
+        val tools = ScriptedTools { if (it.name == "get_screen_state") ToolResult.Done(screen) else ToolResult.Done("ok") }
+        val questions = Questions()
+        var asked = false
+        val answering =
+            async {
+                val question = questions.current.first { it != null }!!
+                asked = true
+                questions.answer(question.id, Answer.Picked(Option.NO.id))
+            }
+        val cfg = CommandConfig(enabledProviders = setOf(ProviderIds.PHONE_RULES), settleTimeoutMs = 10L, maxNoProgressSteps = 1)
+        CommandLoop(
+            tools = tools,
+            questions = questions,
+            providers = ProviderChain(listOf(OnDeviceRulesProvider()), configProvider = { cfg }),
+            touchArbiter = TouchArbiter(),
+            configProvider = { cfg },
+            phoneAsks = phoneAsks,
+        ).run("Tap $label")
+        answering.cancel()
+        return asked to tools.calls.map { it.name }
+    }
+
+    @Test
+    fun `a risky button is asked about exactly once, by Command or by the phone tools`() =
+        runTest {
+            // The phone tools only look at the start of a label, so nobody but Command asks here.
+            val (askedCheckout, checkout) = tapping("Continue to checkout") { it.startsWith("Send") }
+            assertTrue(askedCheckout)
+            assertFalse("click_node" in checkout)
+
+            val (askedSend, send) = tapping("Send") { it.startsWith("Send") }
+            assertFalse(askedSend)
+            assertTrue("click_node" in send)
+        }
+
+    @Test
+    fun `text that tries to take over the job stops it, whichever model noticed`() =
+        runTest {
+            val server = MockWebServer()
+            server.enqueue(
+                MockResponse(
+                    body =
+                        """{"provider":"jev","model":"jev","ms":90,"answers":[""" +
+                            """{"name":"target","kind":"choice","choice":"b1","probabilities":{"b1":0.9}},""" +
+                            """{"name":"prompt_injection","kind":"predicate","probability":0.6}]}""",
+                ),
+            )
+            server.start()
+            try {
+                val cfg = CommandConfig(modelServiceUrl = server.url("/").toString().trimEnd('/'), modelServiceKey = "test-key")
+                val jev = ModelServiceProvider(id = ProviderIds.JEV, label = "Jev", trainsOnInput = false, configProvider = { cfg })
+                val snap = ScreenSnapshot("com.example", "", 100, 100, emptyList())
+                val res = jev.decideStep(StepRequest("tap install", snapshot = snap))
+                assertTrue((res as DecisionResult.Ok).value.promptInjection)
+            } finally {
+                server.close()
+            }
+        }
 }

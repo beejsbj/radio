@@ -64,6 +64,7 @@ class CommandEngine(
     private val speechStopHook: SpeechStopHook? = null,
     private val handover: LargerModelHandover? = null,
     private val feedbackCue: FeedbackCue? = null,
+    private val phoneAsks: (String) -> Boolean = { false },
 ) : Engine, Worker {
     override val id: String = ENGINE_ID
     override val label: String = "Command"
@@ -98,6 +99,7 @@ class CommandEngine(
             speechStopHook = speechStopHook,
             handover = handover,
             feedbackCue = feedbackCue,
+            phoneAsks = phoneAsks,
         )
 
     override fun run(request: WorkRequest): Flow<JobEvent> =
@@ -157,6 +159,7 @@ private class CommandSession(
     private val speechStopHook: SpeechStopHook?,
     private val handover: LargerModelHandover?,
     private val feedbackCue: FeedbackCue?,
+    private val phoneAsks: (String) -> Boolean,
 ) : EngineSession {
     // A6: Confine all job state to a single thread + token check on TouchArbiter.endJob.
     private val sessionDispatcher = Dispatchers.Default.limitedParallelism(1)
@@ -565,6 +568,7 @@ private class CommandSession(
                             emit(EngineEvent.ToolFinished(call.callId, res))
                         },
                         onActiveCall = { activeToolCallId = it },
+                        phoneAsks = phoneAsks,
                     )
                 when (val outcome = loop.run(goal = text, textToType = intent.textToType)) {
                     is LoopOutcome.Done -> showCue(outcome.message, CueKind.DONE)

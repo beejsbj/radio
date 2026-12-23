@@ -12,6 +12,7 @@ import dev.burooj.cockpitradio.contract.Engine
 import dev.burooj.cockpitradio.contract.PhoneTools
 import dev.burooj.cockpitradio.contract.Questions
 import dev.burooj.cockpitradio.contract.VoiceOut
+import dev.burooj.cockpitradio.tools.RiskyWords
 import dev.burooj.cockpitradio.contract.Worker
 import java.util.Optional
 import javax.inject.Singleton
@@ -74,6 +75,7 @@ object CommandModule {
             configProvider = settings::current,
             speechStopHook = stopHook,
             feedbackCue = feedbackCue,
+            phoneAsks = { RiskyWords.inLabel(it) },
         )
     }
 

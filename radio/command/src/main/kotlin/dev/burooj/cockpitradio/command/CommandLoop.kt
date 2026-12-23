@@ -61,6 +61,8 @@ class CommandLoop(
     private val onProgress: (String) -> Unit = {},
     private val onToolCall: (ToolCall, ToolResult) -> Unit = { _, _ -> },
     private val onActiveCall: (String?) -> Unit = {},
+    /** Whether the phone tools ask by themselves before tapping a button with this label. */
+    private val phoneAsks: (String) -> Boolean = { false },
 ) {
     suspend fun run(
         goal: String,
@@ -178,9 +180,7 @@ class CommandLoop(
                                 continue
                             }
                             val label = el.safeLabel.ifBlank { el.role }
-                            // Note: PhoneTools/PhoneJudge already asks before send/buy/delete/reply labels.
-                            // Only confirm here if the model flagged a risk that PhoneJudge's word list might miss.
-                            if (decision.isRisky && !OnDeviceRulesProvider.isRiskyLabel(label)) {
+                            if (decision.isRisky && !phoneAsks(label)) {
                                 val ok = questions.confirm("Tap \"$label\" in ${appName(snapshot)}?")
                                 if (!ok) {
                                     return@withTimeoutOrNull LoopOutcome.Stuck("Cancelled before tapping \"$label\".", steps)
