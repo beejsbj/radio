@@ -238,7 +238,12 @@ configurations.matching { it.name.startsWith("ktlint") }.configureEach {
     }
 }
 
+// Radio: -PradioFakes adds the fake engines to the debug build, for trying things before the real ones exist.
+val radioFakes = providers.gradleProperty("radioFakes").isPresent
+
 android {
+    if (radioFakes) sourceSets.getByName("testDebug").kotlin.directories.add("src/testRadioFakes/kotlin")
+
     namespace = "com.danielealbano.androidremotecontrolmcp"
     compileSdk = 37
 
@@ -323,6 +328,8 @@ android {
     lint {
         // QUERY_ALL_PACKAGES is required for app management tools (list/launch/force-stop)
         disable += "QueryAllPackagesPermission"
+        // Enforce API compatibility at minSdk 31 (Android 12) in CI.
+        error += "NewApi"
     }
 
     packaging {
@@ -485,8 +492,13 @@ dependencies {
     implementation(project(":privacy"))
     implementation(libs.onnxruntime.android)
 
-    // Radio: Termux over SSH client module.
+    // Radio. An engine, worker or data collector registers itself once its module is listed here.
+    implementation(project(":radio:contract"))
     implementation(project(":radio:termux"))
+    if (radioFakes) {
+        debugImplementation(project(":radio:fake-text-engine"))
+        debugImplementation(project(":radio:fake-live-engine"))
+    }
 
     // Unit Testing
     testImplementation(platform(libs.junit.bom))

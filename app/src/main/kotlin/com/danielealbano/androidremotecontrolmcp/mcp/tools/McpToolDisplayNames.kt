@@ -80,6 +80,7 @@ internal val ALL_TOOL_CATEGORIES: List<ToolCategory> =
                     R.string.mcp_tool_dismiss_keyboard,
                     R.string.tool_call_action_dismiss_keyboard,
                 ),
+                ToolEntry("get_battery", R.string.mcp_tool_get_battery, R.string.tool_call_action_get_battery),
             ),
         ),
         ToolCategory(

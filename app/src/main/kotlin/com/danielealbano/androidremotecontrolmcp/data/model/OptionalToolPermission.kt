@@ -1,5 +1,8 @@
 package com.danielealbano.androidremotecontrolmcp.data.model
 
+import android.os.Build
+import dev.burooj.cockpitradio.compat.Android12UnsupportedTools
+
 /** Optional Android permissions that gate MCP tools (whole category) or a single tool parameter (Plan 56). */
 enum class OptionalToolPermission {
     CAMERA,
@@ -184,6 +187,7 @@ object OptionalToolPermissions {
         granted: Set<OptionalToolPermission>,
         callingSupported: Boolean,
         messagingSupported: Boolean = true,
+        sdkInt: Int = Build.VERSION.SDK_INT,
     ): ToolPermissionsConfig {
         val missingParams = paramsMissingPermission(granted)
         val mergedParams =
@@ -193,7 +197,9 @@ object OptionalToolPermissions {
         val unsupported =
             (CALLING_TOOLS + "send_sms").filterNot { isToolSupported(it, callingSupported, messagingSupported) }
         return stored.copy(
-            disabledTools = stored.disabledTools + toolsMissingPermission(granted) + unsupported,
+            disabledTools =
+                stored.disabledTools + toolsMissingPermission(granted) + unsupported +
+                    Android12UnsupportedTools.disabledForDevice(sdkInt),
             disabledParams = mergedParams,
         )
     }

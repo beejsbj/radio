@@ -10,6 +10,8 @@ import android.net.Uri
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import dev.burooj.cockpitradio.compat.isNotificationPermissionGrantedCompat
+import dev.burooj.cockpitradio.compat.notifyIfPermittedCompat
 import com.danielealbano.androidremotecontrolmcp.McpApplication
 import com.danielealbano.androidremotecontrolmcp.R
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -34,18 +36,16 @@ class ArcTunnelServiceAlertsImpl
         @ApplicationContext private val context: Context,
     ) : ArcTunnelServiceAlerts {
         override fun canShow(): Boolean {
-            val permission = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
             val channel =
                 NotificationManagerCompat
                     .from(context)
                     .getNotificationChannel(McpApplication.ARC_TUNNEL_STATUS_CHANNEL_ID)
-            return permission == PackageManager.PERMISSION_GRANTED &&
+            return isNotificationPermissionGrantedCompat(context) &&
                 channel?.importance != NotificationManager.IMPORTANCE_NONE
         }
 
         override fun show(problem: ArcTunnelServiceProblem) {
-            val permission = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
-            if (permission != PackageManager.PERMISSION_GRANTED) return
+            if (!isNotificationPermissionGrantedCompat(context)) return
             val statusPage =
                 Intent(Intent.ACTION_VIEW, Uri.parse(ArcTunnelStatusPage.PAGE_URL))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -69,7 +69,7 @@ class ArcTunnelServiceAlertsImpl
                     .setAutoCancel(true)
                     .setContentIntent(pendingIntent)
                     .build()
-            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
+            notifyIfPermittedCompat(context, NOTIFICATION_ID, notification)
         }
 
         override fun clear() {

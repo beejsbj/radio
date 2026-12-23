@@ -47,6 +47,10 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 30 -dname "CN=CI throwaway"
           echo "RADIO_DEBUG_KEYSTORE=$RUNNER_TEMP/throwaway.keystore" >> "$GITHUB_ENV"
 
+      # Fails on any call that needs a newer Android than minSdk 31 without a version check.
+      - name: Lint for Android 12
+        run: ./gradlew :app:lintGmsDebug
+
       - name: Compute DB-IP month
         id: dbip-month
         run: echo "month=$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
@@ -58,7 +62,11 @@ jobs:
           key: dbip-csv-${{ steps.dbip-month.outputs.month }}
 
       - name: Build and test
-        run: ./gradlew assembleGmsDebug :app:testGmsDebugUnitTest :privacy:test :radio:termux:test
+      - name: Build and test
+        run: ./gradlew assembleGmsDebug :app:testGmsDebugUnitTest :privacy:test :radio:contract:test :radio:contract-fakes:test :radio:termux:test
+
+      - name: Check that Radio's parts register from their own modules
+        run: ./gradlew :app:testGmsDebugUnitTest -PradioFakes --tests '*RegistrationTest'
 
       - name: Upload test reports
         if: always()
@@ -68,5 +76,5 @@ jobs:
           path: |
             app/build/reports/tests/
             privacy/build/reports/tests/
-            radio/termux/build/reports/tests/
+            radio/*/build/reports/tests/
           retention-days: 14

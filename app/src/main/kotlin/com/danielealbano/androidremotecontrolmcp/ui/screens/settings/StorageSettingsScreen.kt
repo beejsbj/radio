@@ -64,6 +64,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.danielealbano.androidremotecontrolmcp.R
 import com.danielealbano.androidremotecontrolmcp.data.model.BuiltinAccessLevel
 import com.danielealbano.androidremotecontrolmcp.data.model.BuiltinStorageLocation
+import dev.burooj.cockpitradio.compat.requestMediaPermissionsCompat
 import com.danielealbano.androidremotecontrolmcp.data.model.StorageLocation
 import com.danielealbano.androidremotecontrolmcp.services.storage.StorageLocationProvider
 import com.danielealbano.androidremotecontrolmcp.ui.components.TopBarBackButton
@@ -756,11 +757,10 @@ internal fun builtinRequestPermissions(builtin: BuiltinStorageLocation?): List<S
             ?.mapNotNull { it.readMediaPermission }
             ?.distinct()
             .orEmpty()
-    return if (builtin?.collections?.any { it.isVisual } == true) {
-        readMediaPermissions + android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
-    } else {
-        readMediaPermissions
-    }
+    return requestMediaPermissionsCompat(
+        readMediaPermissions = readMediaPermissions,
+        includeVisualSelected = builtin?.collections?.any { it.isVisual } == true,
+    )
 }
 
 /** The grant button is disabled only when full access is already granted. */

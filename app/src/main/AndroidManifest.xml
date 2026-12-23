@@ -67,6 +67,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
 
     <!-- Media read access (optional — enables "all files" mode for built-in storage locations) -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
@@ -238,6 +241,10 @@
 
         <receiver
             android:name=".services.shell.approval.ElevationApprovalReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name="dev.burooj.cockpitradio.tools.QuestionAnswerReceiver"
             android:exported="false" />
 
         <provider

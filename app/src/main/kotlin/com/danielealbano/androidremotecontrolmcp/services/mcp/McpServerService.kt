@@ -56,6 +56,7 @@ import com.danielealbano.androidremotecontrolmcp.utils.UiText
 import com.danielealbano.androidremotecontrolmcp.utils.autoStopText
 import com.danielealbano.androidremotecontrolmcp.utils.uiText
 import dagger.hilt.android.AndroidEntryPoint
+import dev.burooj.cockpitradio.tools.ToolCatalogue
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
@@ -132,6 +133,8 @@ class McpServerService : Service() {
     @Inject lateinit var idempotencyStore: IdempotencyStore
 
     @Inject lateinit var inactivityTimer: InactivityTimer
+
+    @Inject lateinit var toolCatalogue: ToolCatalogue
 
     /** Config of the currently running server; used to build capability-link base URLs. */
     @Volatile
@@ -301,6 +304,7 @@ class McpServerService : Service() {
                 )
             // A start the teardown stopped waiting for must not turn the indicator on after its release
             currentCoroutineContext().ensureActive()
+            toolRegistration.gate = toolCatalogue.serverGate(startsServer = true)
             toolRegistration.registerAll(
                 sdkServer,
                 toolNamePrefix,
@@ -334,6 +338,14 @@ class McpServerService : Service() {
             val autoStopMinutes = config.autoStopAfterInactivityMinutes
             inactivityTimer.start(autoStopMinutes) { mainExecutor.execute { stopAfterInactivity(autoStopMinutes) } }
             mcpServer?.start()
+
+            // Radio: the tools follow the permissions without a restart
+            coroutineScope.launch {
+                toolRegistration.gate = toolCatalogue.serverGate(startsServer = false)
+                toolCatalogue.follow(sdkServer, effectivePerms) { server, perms ->
+                    toolRegistration.registerAll(server, toolNamePrefix, perms, config, currentBaseUrl)
+                }
+            }
 
             // Warm the geolocation DB off the request path so the first /authorize doesn't pay the
             // one-time gzip-inflate + mmap cost. Best-effort; a failure just leaves it lazy.
@@ -424,7 +436,7 @@ class McpServerService : Service() {
      * otherwise the URL of the main listener's address when bound to a specific IP, or else the device LAN URL
      * (`scheme://<device-ip>:<port>`).
      */
-    private val currentBaseUrl: () -> String = {
+    internal val currentBaseUrl: () -> String = {
         val tunnel = tunnelManager.tunnelStatus.value
         val tunnelUrl = (tunnel as? TunnelStatus.Connected)?.endpoints?.firstOrNull { it.valid }?.url
         tunnelUrl ?: fallbackBaseUrl(activeConfig, NetworkUtils.getDeviceIpAddress(applicationContext))
@@ -463,7 +475,7 @@ class McpServerService : Service() {
         approvalObserverJob = null
         OAuthApprovalNotifier.cancel(this)
         shellLifecycle.onServerStopping()
-        idempotencyStore.onServerStopping()
+        // Radio: the idempotency store stays open, because the app uses the tools without the server
 
         // Stop tunnel first (with ANR-safe timeout).
         // Worst-case blocking time: START_JOIN_TIMEOUT_MS (5s) + the stop flag write (2s) + TUNNEL_STOP_TIMEOUT_MS

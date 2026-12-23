@@ -1,6 +1,7 @@
 package com.danielealbano.androidremotecontrolmcp.ui
 
 import android.Manifest
+import dev.burooj.cockpitradio.compat.isAndroid12
 import android.net.ConnectivityManager
 import android.os.Bundle
 import android.os.Handler
@@ -135,6 +136,10 @@ class MainActivity : ComponentActivity() {
      * Requests the POST_NOTIFICATIONS runtime permission.
      */
     private fun requestNotificationPermission() {
+        if (isAndroid12()) {
+            viewModel.refreshPermissionStatus(this)
+            return
+        }
         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 

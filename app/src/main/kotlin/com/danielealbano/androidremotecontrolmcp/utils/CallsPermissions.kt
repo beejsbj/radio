@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
+import dev.burooj.cockpitradio.compat.hasCallingFeatureCompat
 
 /** The checks behind the Calls tools and the call events, next to [PermissionUtils]. */
 object CallsPermissions {
@@ -32,8 +33,5 @@ object CallsPermissions {
      * @param context Application context.
      * @return `true` on a device with calling, `false` otherwise.
      */
-    fun isCallingSupported(context: Context): Boolean {
-        val packageManager = context.packageManager
-        return packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_CALLING)
-    }
+    fun isCallingSupported(context: Context): Boolean = hasCallingFeatureCompat(context.packageManager)
 }

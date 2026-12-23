@@ -112,6 +112,7 @@ import com.danielealbano.androidremotecontrolmcp.testutil.RecordingServerLogRepo
 import com.danielealbano.androidremotecontrolmcp.testutil.readNodesOf
 import dev.burooj.cockpitradio.termux.TermuxToolContext
 import dev.burooj.cockpitradio.termux.registerTermuxTools
+import dev.burooj.cockpitradio.tools.registerBatteryTool
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
 import io.ktor.server.routing.routing
@@ -465,6 +466,7 @@ object McpIntegrationTestHelper {
             toolNamePrefix,
             perms,
         )
+        registerBatteryTool(registrar, mockk(relaxed = true), toolNamePrefix, perms)
     }
 
     fun smsToolDeps(deps: MockDependencies): SmsToolDeps =
