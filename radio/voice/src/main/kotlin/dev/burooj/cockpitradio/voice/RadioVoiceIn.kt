@@ -145,6 +145,12 @@ class RadioVoiceIn(
                 return@callbackFlow
             }
 
+            val serviceStopped = AtomicBoolean(false)
+            fun stopServiceOnce() {
+                if (serviceStopped.compareAndSet(false, true)) {
+                    serviceControl(false)
+                }
+            }
             serviceControl(true)
             var session: AudioCaptureSession? = null
             var micJob: Job? = null
@@ -238,22 +244,22 @@ class RadioVoiceIn(
                     }
 
                 awaitClose {
-                    micJob?.cancel()
+                    micJob.cancel()
                     eventJob?.cancel()
                     state.cancelPending()
-                    session?.close()
+                    session.close()
                     if (words) {
                         // Keep models resident for the next turn; only cancel any half-finished utterance.
                         nativeLock.write { pipeline?.let { runCatching { it.cancelCurrentTurn() } } }
                     }
-                    serviceControl(false)
+                    stopServiceOnce()
                     listening.set(false)
                 }
             } catch (e: CancellationException) {
                 micJob?.cancel()
                 eventJob?.cancel()
                 session?.close()
-                serviceControl(false)
+                stopServiceOnce()
                 listening.set(false)
                 throw e
             } catch (e: VirtualMachineError) {
@@ -263,7 +269,7 @@ class RadioVoiceIn(
                 micJob?.cancel()
                 eventJob?.cancel()
                 session?.close()
-                serviceControl(false)
+                stopServiceOnce()
                 listening.set(false)
                 trySend(
                     VoiceInEvent.Failed(
@@ -344,7 +350,7 @@ class RadioVoiceIn(
             } catch (e: VirtualMachineError) {
                 throw e
             } catch (e: Throwable) {
-                Log.e(TAG, "speech model load failed: ${e.javaClass.simpleName}")
+                Log.e(TAG, "speech model load failed: ${e.javaClass.simpleName}: ${e.message}")
                 Failure(Failure.Kind.OTHER, "Couldn't load the speech models: ${e.message ?: e.javaClass.simpleName}")
             }
         }

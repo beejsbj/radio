@@ -7,6 +7,7 @@ import audio.soniqo.speech.SpeechEvent
 import audio.soniqo.speech.SpeechPipeline
 import dev.burooj.cockpitradio.contract.Failure
 import dev.burooj.cockpitradio.contract.VoiceInEvent
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -18,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -59,6 +61,7 @@ class RadioVoiceInTest {
     private class FakeCapture(
         private val framesToEmit: List<ShortArray> = emptyList(),
     ) : AudioCaptureSource {
+        @Volatile
         var closed = false
 
         override fun open(
@@ -69,12 +72,13 @@ class RadioVoiceInTest {
                 private var idx = 0
 
                 override fun read(buffer: ShortArray): Int {
+                    if (closed) return -1
                     if (idx < framesToEmit.size) {
                         val src = framesToEmit[idx++]
                         src.copyInto(buffer, endIndex = minOf(src.size, buffer.size))
                         return minOf(src.size, buffer.size)
                     }
-                    Thread.sleep(20)
+                    Thread.sleep(10)
                     return 0
                 }
 
@@ -106,6 +110,17 @@ class RadioVoiceInTest {
     }
 
     private fun fakeContext() = ContextWrapper(null)
+
+    private fun awaitStarted(
+        pipeline: FakePipeline,
+        pump: () -> Unit,
+    ) {
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (pipeline.startCalls == 0 && System.currentTimeMillis() < deadline) {
+            pump()
+            Thread.sleep(5)
+        }
+    }
 
     @Test
     fun `missing mic permission emits Failed with NOT_ALLOWED and ends`() =
@@ -148,12 +163,14 @@ class RadioVoiceInTest {
                     hasMicPermission = { true },
                     serviceControl = { serviceStates += it },
                     clockMs = { testScheduler.currentTime },
-                    ioDispatcher = dispatcher,
+                    ioDispatcher = Dispatchers.IO,
                     inferenceDispatcher = dispatcher,
                 )
 
             val received = mutableListOf<VoiceInEvent>()
             val job = launch { voiceIn.listen(words = true).collect { received += it } }
+            runCurrent()
+            awaitStarted(pipeline) { runCurrent() }
             advanceUntilIdle()
             assertTrue(voiceIn.modelsLoaded)
             assertEquals(listOf(true), serviceStates)
@@ -166,7 +183,7 @@ class RadioVoiceInTest {
             pipeline.emit(SpeechEvent.SpeechEnded)
             pipeline.emit(SpeechEvent.TranscriptionCompleted("Remind me to buy", 0.95f, 80f))
             advanceTimeBy(3_000L)
-            advanceUntilIdle()
+            runCurrent()
 
             // Must NOT have committed yet!
             assertFalse(received.any { it is VoiceInEvent.Heard && it.final }, "3 s pause must not split the turn: $received")
@@ -176,7 +193,7 @@ class RadioVoiceInTest {
             pipeline.emit(SpeechEvent.SpeechStarted)
             pipeline.emit(SpeechEvent.TranscriptionCompleted("milk and eggs tomorrow.", 0.96f, 90f))
             advanceTimeBy(1_000L)
-            advanceUntilIdle()
+            runCurrent()
 
             val startedEvents = received.filterIsInstance<VoiceInEvent.SpeechStarted>()
             val finalEvents = received.filterIsInstance<VoiceInEvent.Heard>().filter { it.final }
@@ -209,12 +226,14 @@ class RadioVoiceInTest {
                     hasMicPermission = { true },
                     serviceControl = {},
                     clockMs = { testScheduler.currentTime },
-                    ioDispatcher = dispatcher,
+                    ioDispatcher = Dispatchers.IO,
                     inferenceDispatcher = dispatcher,
                 )
 
             val received = mutableListOf<VoiceInEvent>()
             val job = launch { voiceIn.listen(words = true).collect { received += it } }
+            runCurrent()
+            awaitStarted(pipeline) { runCurrent() }
             advanceUntilIdle()
 
             pipeline.emit(SpeechEvent.SpeechStarted)
@@ -251,7 +270,7 @@ class RadioVoiceInTest {
                     loadTurnScorer = { null },
                     hasMicPermission = { true },
                     serviceControl = {},
-                    ioDispatcher = dispatcher,
+                    ioDispatcher = Dispatchers.IO,
                     inferenceDispatcher = dispatcher,
                 )
 

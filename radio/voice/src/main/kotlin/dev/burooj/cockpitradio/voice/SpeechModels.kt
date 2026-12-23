@@ -159,7 +159,7 @@ class SpeechModelStore(
             _state.value = SpeechModelState.Downloading(0)
             try {
                 val dir =
-                    fetchWatchingNetwork(context.applicationContext) { p ->
+                    fetchWatchingNetwork(context.applicationContext ?: context) { p ->
                         val clamped = p.coerceIn(0, 100)
                         _percent.value = clamped
                         _state.value = SpeechModelState.Downloading(clamped)

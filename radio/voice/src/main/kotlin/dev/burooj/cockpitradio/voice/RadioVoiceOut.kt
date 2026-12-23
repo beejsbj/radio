@@ -236,24 +236,33 @@ class RadioVoiceOut(
                 item.currentSegmentText = text
                 item.currentSegmentHeard = ""
             }
-            val result =
+            var speakFailure: Failure? = null
+            val completed =
                 withTimeoutOrNull(replyTimeoutMs) {
-                    backend.speak(
-                        utteranceId = uttId,
-                        text = text,
-                        voice = pendingVoice,
-                        volume = vol,
-                        onFirstSound = { emitStartedIfNeeded(item) },
-                        onWordsHeard = { heard ->
-                            synchronized(lock) {
-                                if (!item.closed) {
-                                    item.currentSegmentHeard = heard
-                                    item.heardText = TurnEndDecider.joinStretches(item.fullTextSoFar, heard)
+                    speakFailure =
+                        backend.speak(
+                            utteranceId = uttId,
+                            text = text,
+                            voice = pendingVoice,
+                            volume = vol,
+                            onFirstSound = { emitStartedIfNeeded(item) },
+                            onWordsHeard = { heard ->
+                                synchronized(lock) {
+                                    if (!item.closed) {
+                                        item.currentSegmentHeard = heard
+                                        item.heardText = TurnEndDecider.joinStretches(item.fullTextSoFar, heard)
+                                    }
                                 }
-                            }
-                        },
-                    )
-                } ?: Failure(Failure.Kind.OTHER, "Speech playback timed out.")
+                            },
+                        )
+                    true
+                }
+            val result =
+                if (completed == null) {
+                    Failure(Failure.Kind.OTHER, "Speech playback timed out.")
+                } else {
+                    speakFailure
+                }
             if (result != null) {
                 failure = result
                 return false
@@ -295,15 +304,24 @@ class RadioVoiceOut(
                         val uttId = "p-${item.replyId}-${utteranceIds.incrementAndGet()}"
                         val vol = if (faded) DUCKED_VOLUME else FULL_VOLUME
                         val frameMs = segment.frame.samples.size * 1_000L / maxOf(segment.frame.sampleRate, 1)
-                        val result =
+                        var pcmFailure: Failure? = null
+                        val completed =
                             withTimeoutOrNull(maxOf(frameMs + 10_000L, replyTimeoutMs)) {
-                                backend.playPcm(
-                                    utteranceId = uttId,
-                                    frame = segment.frame,
-                                    volume = vol,
-                                    onFirstSound = { emitStartedIfNeeded(item) },
-                                )
-                            } ?: Failure(Failure.Kind.OTHER, "Audio playback timed out.")
+                                pcmFailure =
+                                    backend.playPcm(
+                                        utteranceId = uttId,
+                                        frame = segment.frame,
+                                        volume = vol,
+                                        onFirstSound = { emitStartedIfNeeded(item) },
+                                    )
+                                true
+                            }
+                        val result =
+                            if (completed == null) {
+                                Failure(Failure.Kind.OTHER, "Audio playback timed out.")
+                            } else {
+                                pcmFailure
+                            }
                         if (result != null) {
                             failure = result
                             break
@@ -415,6 +433,7 @@ class AndroidTtsBackend(
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private suspend fun ensureTts(): TextToSpeech? {
         val existing: TextToSpeech?
         val wait: CompletableDeferred<Boolean>
