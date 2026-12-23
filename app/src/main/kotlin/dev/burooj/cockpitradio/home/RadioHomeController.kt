@@ -253,7 +253,7 @@ class RadioHomeController(
         appendEntryAndPersist(entry)
         _uiState.update {
             it.copy(
-                heard = text,
+                heard = "",
                 doing = "Working",
                 notice = null,
                 phase = RadioPhase.THINKING,
@@ -401,7 +401,8 @@ class RadioHomeController(
 
                             is VoiceInEvent.Heard -> {
                                 // Heard always replaces earlier text for the turn.
-                                _uiState.update { it.copy(heard = event.text) }
+                                // Once final, the words are in the conversation; don't show them twice.
+                                _uiState.update { it.copy(heard = if (event.final) "" else event.text) }
                                 if (event.final && event.text.isNotBlank()) {
                                     val entry =
                                         ConversationEntry(
@@ -458,7 +459,8 @@ class RadioHomeController(
 
             is EngineEvent.Heard -> {
                 // Heard always replaces earlier text.
-                _uiState.update { it.copy(heard = event.text) }
+                // Once final, the words are in the conversation; don't show them twice.
+                _uiState.update { it.copy(heard = if (event.final) "" else event.text) }
                 if (event.final && event.text.isNotBlank()) {
                     upsertOrAppendHeard(engineId, "$sessionTag:${event.turnId}", event.text)
                 }
