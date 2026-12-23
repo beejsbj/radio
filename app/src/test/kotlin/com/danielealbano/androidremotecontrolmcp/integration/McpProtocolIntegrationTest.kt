@@ -167,6 +167,7 @@ class McpProtocolIntegrationTest {
                 "android_open_quick_settings",
                 "android_lock_screen",
                 "android_dismiss_keyboard",
+                "android_get_battery",
                 // Text input
                 "android_type_append_text",
                 "android_type_insert_text",

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="radio_asks" translatable="false">Radio asks</string>
+    <string name="radio_questions" translatable="false">Questions from Radio</string>
+    <string name="radio_ask_first" translatable="false">Ask before sending, buying or deleting</string>
+    <string name="radio_ask_first_about" translatable="false">Radio asks on the phone first, whoever wants it done.</string>
+    <string name="mcp_tool_get_battery" translatable="false">Get battery</string>
+    <string name="tool_call_action_get_battery" translatable="false">Reading the battery</string>
+</resources>

@@ -13,6 +13,7 @@ import com.danielealbano.androidremotecontrolmcp.startup.runFlavorStartupMigrati
 import com.danielealbano.androidremotecontrolmcp.utils.LanguageChangeCallback
 import com.jakewharton.processphoenix.ProcessPhoenix
 import dagger.hilt.android.HiltAndroidApp
+import dev.burooj.cockpitradio.tools.RadioStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -33,6 +34,9 @@ class McpApplication :
 
     @Inject
     lateinit var workerFactory: HiltWorkerFactory
+
+    @Inject
+    lateinit var radio: RadioStart
 
     // Android keeps channel names and descriptions in the language they were registered in
     private val channelLanguages = LanguageChangeCallback { context -> McpNotificationChannels.createAll(context) }
@@ -61,6 +65,7 @@ class McpApplication :
         runFlavorStartupMigrations(this)
         McpNotificationChannels.createAll(this)
         channelLanguages.register(this)
+        radio.start()
         ArcTunnelServiceAlertsImpl.clearLeftover(this)
         configureOsmdroid()
         appIconCache.preload()

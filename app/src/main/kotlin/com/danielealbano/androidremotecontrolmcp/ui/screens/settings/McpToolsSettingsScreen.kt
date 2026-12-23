@@ -52,6 +52,7 @@ import com.danielealbano.androidremotecontrolmcp.ui.components.TopBarBackButton
 import com.danielealbano.androidremotecontrolmcp.ui.components.TopBarTitle
 import com.danielealbano.androidremotecontrolmcp.ui.theme.WarningAmber
 import com.danielealbano.androidremotecontrolmcp.ui.viewmodels.MainViewModel
+import dev.burooj.cockpitradio.tools.AskFirstRow
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -123,6 +124,7 @@ fun McpToolsSettingsScreen(
             windowInsets = WindowInsets(0),
         )
         LazyColumn(modifier = Modifier.weight(1f)) {
+            item { AskFirstRow() }
             item {
                 Text(
                     text = stringResource(R.string.settings_mcp_tools_restart_note),
