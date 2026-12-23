@@ -6,6 +6,7 @@ import android.content.pm.PermissionInfo
 import com.danielealbano.androidremotecontrolmcp.ui.screens.AboutLinks
 import com.danielealbano.androidremotecontrolmcp.utils.Logger
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.burooj.cockpitradio.compat.getPackageInfoCompat
 import javax.inject.Inject
 
 /**
@@ -80,9 +81,9 @@ class IntentDenialExplainer
         private fun declaredPermissions(): Set<String> =
             try {
                 context.packageManager
-                    .getPackageInfo(
+                    .getPackageInfoCompat(
                         context.packageName,
-                        PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()),
+                        PackageManager.GET_PERMISSIONS,
                     ).requestedPermissions
                     .orEmpty()
                     .toSet()

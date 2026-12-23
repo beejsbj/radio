@@ -197,5 +197,5 @@ object RegisterLinks {
     ): String? = defaultPackage?.takeIf { it in browsers }
 
     /** Percent-encoding for a query value, with `%20` (not `+`) for a space. */
-    private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8).replace("+", "%20")
+    private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
 }

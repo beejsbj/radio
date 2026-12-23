@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import androidx.core.graphics.drawable.toBitmap
 import com.danielealbano.androidremotecontrolmcp.utils.Logger
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.burooj.cockpitradio.compat.queryIntentActivitiesCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -132,7 +133,7 @@ class AppIconCache
                     addCategory(android.content.Intent.CATEGORY_LAUNCHER)
                 }
             return pm
-                .queryIntentActivities(launchIntent, PackageManager.ResolveInfoFlags.of(0))
+                .queryIntentActivitiesCompat(launchIntent, 0)
                 .mapNotNull { resolveInfo ->
                     val pkgName = resolveInfo.activityInfo?.packageName ?: return@mapNotNull null
                     val label = resolveInfo.loadLabel(pm).toString()
