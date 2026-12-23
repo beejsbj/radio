@@ -217,6 +217,7 @@ class RadioVoiceIn(
                     launch(ioDispatcher) {
                         val pcm16 = ShortArray(MicCapture.FRAME_SIZE)
                         val floatBuf = FloatArray(MicCapture.FRAME_SIZE)
+                        val level = SpeechLevel()
                         var maxPeak = 0f
                         var sumRms = 0.0
                         var framesRead = 0L
@@ -249,6 +250,7 @@ class RadioVoiceIn(
                                 val deaf = ownVoiceAudible()
                                 for (i in 0 until read) floatBuf[i] = if (deaf) 0f else pcm16[i] / 32768f
                                 val frame = if (read == floatBuf.size) floatBuf.copyOf() else floatBuf.copyOf(read)
+                                level.raise(frame)
                                 turnAudio.append(frame, read)
                                 try {
                                     nativeLock.read { pipeline?.pushAudio(frame) }
