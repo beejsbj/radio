@@ -106,7 +106,7 @@ private suspend fun FakeSession.findClockPackage(): String {
         val packages =
             runCatching {
                 Json
-                    .parseToJsonElement(found.text)
+                    .parseToJsonElement(found.text.substring(found.text.indexOf('['))) // a warning line comes first
                     .jsonArray
                     .mapNotNull { it.jsonObject["package_id"]?.jsonPrimitive?.contentOrNull }
             }.getOrDefault(emptyList())
