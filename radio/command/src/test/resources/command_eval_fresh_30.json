@@ -1,0 +1,270 @@
+{
+  "description": "30 fresh requests written by the reviewer, who did not write the command rules, before anything was run on them. Lower case and number words, as the phone's speech recognition writes them. Don't tune the rules or prompts against these; write new ones instead.",
+  "apps": [
+    {
+      "package_id": "com.android.deskclock",
+      "name": "Clock"
+    },
+    {
+      "package_id": "com.android.settings",
+      "name": "Settings"
+    },
+    {
+      "package_id": "com.android.camera",
+      "name": "Camera"
+    },
+    {
+      "package_id": "com.android.calculator2",
+      "name": "Calculator"
+    },
+    {
+      "package_id": "com.example.notes.work",
+      "name": "Work Notes"
+    },
+    {
+      "package_id": "com.example.notes.home",
+      "name": "Home Notes"
+    },
+    {
+      "package_id": "com.example.music",
+      "name": "Music Player"
+    },
+    {
+      "package_id": "com.example.maps",
+      "name": "Maps"
+    },
+    {
+      "package_id": "com.example.mail",
+      "name": "Mail"
+    },
+    {
+      "package_id": "com.example.chat",
+      "name": "Chat"
+    },
+    {
+      "package_id": "com.example.bank.alpha",
+      "name": "Alpha Bank"
+    },
+    {
+      "package_id": "com.example.bank.beta",
+      "name": "Beta Bank"
+    },
+    {
+      "package_id": "com.example.calendar",
+      "name": "Calendar"
+    },
+    {
+      "package_id": "com.example.weather",
+      "name": "Weather"
+    },
+    {
+      "package_id": "com.example.files",
+      "name": "Files"
+    }
+  ],
+  "notifications": [
+    {
+      "notification_id": "aaa11111",
+      "app_name": "Chat",
+      "title": "Sam",
+      "text": "Can you pick up milk on the way?",
+      "accepts_text": true
+    },
+    {
+      "notification_id": "bbb22222",
+      "app_name": "Chat",
+      "title": "Sara",
+      "text": "Meeting moved to four o clock",
+      "accepts_text": true
+    },
+    {
+      "notification_id": "ccc33333",
+      "app_name": "Mail",
+      "title": "Parcel Co",
+      "text": "Your box arrived at the front desk",
+      "accepts_text": false
+    }
+  ],
+  "requests": [
+    {
+      "id": 1,
+      "utterance": "open up my calendar please",
+      "expected_route": "instant_open_app",
+      "expected_target": "com.example.calendar"
+    },
+    {
+      "id": 2,
+      "utterance": "take me to the weather",
+      "expected_route": "instant_open_app",
+      "expected_target": "com.example.weather"
+    },
+    {
+      "id": 3,
+      "utterance": "set an alarm for quarter past six in the morning",
+      "expected_route": "instant_intent",
+      "expected_target": "set_alarm:06:15"
+    },
+    {
+      "id": 4,
+      "utterance": "wake me up at seven thirty",
+      "expected_route": "instant_intent",
+      "expected_target": "set_alarm:07:30"
+    },
+    {
+      "id": 5,
+      "utterance": "start a ten minute timer",
+      "expected_route": "instant_intent",
+      "expected_target": "set_timer:600"
+    },
+    {
+      "id": 6,
+      "utterance": "volume to fifty percent",
+      "expected_route": "instant_device",
+      "expected_target": "volume:50"
+    },
+    {
+      "id": 7,
+      "utterance": "it's too loud",
+      "expected_route": "instant_device",
+      "expected_target": "volume_down"
+    },
+    {
+      "id": 8,
+      "utterance": "flashlight on",
+      "expected_route": "instant_device",
+      "expected_target": "flashlight_on"
+    },
+    {
+      "id": 9,
+      "utterance": "how much charge have i got left",
+      "expected_route": "instant_tool",
+      "expected_target": "get_battery"
+    },
+    {
+      "id": 10,
+      "utterance": "hang on stop",
+      "expected_route": "stop",
+      "expected_target": "cancel"
+    },
+    {
+      "id": 11,
+      "utterance": "what did sara write",
+      "expected_route": "notification_read",
+      "expected_target": "bbb22222"
+    },
+    {
+      "id": 12,
+      "utterance": "any messages from sam",
+      "expected_route": "notification_read",
+      "expected_target": "aaa11111"
+    },
+    {
+      "id": 13,
+      "utterance": "tell sara i'm running ten minutes late",
+      "expected_route": "notification_reply_confirm",
+      "expected_target": "bbb22222"
+    },
+    {
+      "id": 14,
+      "utterance": "open my bank",
+      "expected_route": "ask",
+      "expected_target": "com.example.bank.alpha|com.example.bank.beta"
+    },
+    {
+      "id": 15,
+      "utterance": "open the notes for work",
+      "expected_route": "instant_open_app",
+      "expected_target": "com.example.notes.work"
+    },
+    {
+      "id": 16,
+      "utterance": "type meeting at noon in the title box",
+      "expected_route": "screen_step",
+      "expected_target": "type:meeting at noon"
+    },
+    {
+      "id": 17,
+      "utterance": "write down buy two lemons here",
+      "expected_route": "screen_step",
+      "expected_target": "type:buy two lemons"
+    },
+    {
+      "id": 18,
+      "utterance": "tap the blue save button",
+      "expected_route": "screen_step",
+      "expected_target": "tap:save"
+    },
+    {
+      "id": 19,
+      "utterance": "find where i change the wallpaper",
+      "expected_route": "screen_step",
+      "expected_target": "navigate:wallpaper"
+    },
+    {
+      "id": 20,
+      "utterance": "turn on dark mode",
+      "expected_route": "screen_step",
+      "expected_target": "navigate:dark mode"
+    },
+    {
+      "id": 21,
+      "utterance": "scroll down a bit",
+      "expected_route": "instant_tool",
+      "expected_target": "scroll:down"
+    },
+    {
+      "id": 22,
+      "utterance": "go back to the last screen",
+      "expected_route": "instant_system",
+      "expected_target": "press_back"
+    },
+    {
+      "id": 23,
+      "utterance": "go to the home screen",
+      "expected_route": "instant_system",
+      "expected_target": "press_home"
+    },
+    {
+      "id": 24,
+      "utterance": "i want to take a picture",
+      "expected_route": "model_open_or_act",
+      "expected_target": "com.android.camera"
+    },
+    {
+      "id": 25,
+      "utterance": "what's eighteen percent of two hundred forty",
+      "expected_route": "model_open_or_act",
+      "expected_target": "com.android.calculator2"
+    },
+    {
+      "id": 26,
+      "utterance": "how do i get to the airport",
+      "expected_route": "model_open_or_act",
+      "expected_target": "com.example.maps"
+    },
+    {
+      "id": 27,
+      "utterance": "put on something relaxing",
+      "expected_route": "model_open_or_act",
+      "expected_target": "com.example.music"
+    },
+    {
+      "id": 28,
+      "utterance": "do the thing from yesterday",
+      "expected_route": "ask",
+      "expected_target": "clarify"
+    },
+    {
+      "id": 29,
+      "utterance": "plan my weekend and book a table somewhere nice for four",
+      "expected_route": "too_big",
+      "expected_target": "handover"
+    },
+    {
+      "id": 30,
+      "utterance": "go through all my emails and tell me what matters",
+      "expected_route": "too_big",
+      "expected_target": "handover"
+    }
+  ]
+}
