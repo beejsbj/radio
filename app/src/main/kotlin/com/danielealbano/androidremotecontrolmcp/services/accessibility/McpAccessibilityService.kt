@@ -11,6 +11,10 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import androidx.annotation.RequiresApi
+import dev.burooj.cockpitradio.compat.McpInputMethodCompat
+import dev.burooj.cockpitradio.compat.accessibilityServiceFlagsCompat
+import dev.burooj.cockpitradio.compat.clearFrameworkNodeCacheCompat
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -253,8 +257,9 @@ class McpAccessibilityService : AccessibilityService() {
         )
     }
 
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     override fun onCreateInputMethod(): InputMethod {
-        val method = McpInputMethod(this)
+        val method = McpInputMethodCompat(this)
         inputMethodInstance = method
         return method
     }
@@ -299,9 +304,12 @@ class McpAccessibilityService : AccessibilityService() {
                     AccessibilityEvent.TYPE_WINDOWS_CHANGED or
                     AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
                 feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
-                flags = AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
-                    AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
-                    AccessibilityServiceInfo.FLAG_INPUT_METHOD_EDITOR
+                flags =
+                    accessibilityServiceFlagsCompat(
+                        AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
+                            AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+                            AccessibilityServiceInfo.FLAG_INPUT_METHOD_EDITOR,
+                    )
                 notificationTimeout = NOTIFICATION_TIMEOUT_MS
             }
         if (serviceInfo == null) {
@@ -380,13 +388,8 @@ class McpAccessibilityService : AccessibilityService() {
      * clears the framework-side cache that backs [rootInActiveWindow]/[getWindows] traversal.
      */
     fun clearFrameworkNodeCache() {
-        // Radio: clearCache() is API 33. On Android 12 the framework cache stays, so a WebView read can be stale.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) clearCache()
+        clearFrameworkNodeCacheCompat(this)
     }
-
-    class McpInputMethod(
-        service: AccessibilityService,
-    ) : InputMethod(service)
 
     companion object {
         private const val TAG = "MCP:AccessibilityService"
@@ -419,7 +422,7 @@ class McpAccessibilityService : AccessibilityService() {
             private set
 
         @Volatile
-        var inputMethodInstance: McpInputMethod? = null
+        var inputMethodInstance: Any? = null
             private set
 
         /**

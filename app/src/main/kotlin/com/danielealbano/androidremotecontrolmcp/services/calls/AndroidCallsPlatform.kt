@@ -15,6 +15,8 @@ import android.telephony.TelephonyManager
 import androidx.annotation.RequiresPermission
 import com.danielealbano.androidremotecontrolmcp.di.IoDispatcher
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.burooj.cockpitradio.compat.getPhoneNumberCompat
+import dev.burooj.cockpitradio.compat.hasCallingFeatureCompat
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -42,7 +44,7 @@ class AndroidCallsPlatform
 
         override suspend fun callingSupported(): Boolean =
             withContext(ioDispatcher) {
-                context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_CALLING)
+                hasCallingFeatureCompat(context.packageManager)
             }
 
         @RequiresPermission(Manifest.permission.READ_PHONE_STATE)
@@ -66,7 +68,7 @@ class AndroidCallsPlatform
 
         @RequiresPermission(Manifest.permission.READ_PHONE_NUMBERS)
         override suspend fun phoneNumber(subscriptionId: Int): String =
-            withContext(ioDispatcher) { subscriptions.getPhoneNumber(subscriptionId) }
+            withContext(ioDispatcher) { getPhoneNumberCompat(subscriptions, telephony, subscriptionId) }
 
         @RequiresPermission(Manifest.permission.READ_PHONE_STATE)
         override suspend fun callState(subscriptionId: Int): Int =

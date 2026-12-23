@@ -58,7 +58,7 @@ jobs:
           key: dbip-csv-${{ steps.dbip-month.outputs.month }}
 
       - name: Build and test
-        run: ./gradlew assembleGmsDebug :app:testGmsDebugUnitTest :privacy:test
+        run: ./gradlew assembleGmsDebug :app:lintGmsDebug :app:testGmsDebugUnitTest :privacy:test
 
       - name: Upload test reports
         if: always()

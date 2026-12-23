@@ -10,6 +10,8 @@ import android.content.IntentFilter
 import android.net.Uri
 import android.telephony.SmsManager
 import androidx.annotation.RequiresPermission
+import dev.burooj.cockpitradio.compat.getParcelableExtraCompat
+import dev.burooj.cockpitradio.compat.registerReceiverNotExportedCompat
 import java.util.UUID
 
 /** A private action per submission and a different one-shot intent per part. */
@@ -27,7 +29,7 @@ internal class AndroidPreparedSms(
     @RequiresPermission(Manifest.permission.SEND_SMS)
     override fun submit(onSent: (SmsPartResult) -> Unit) {
         val listener = sentReceiver(onSent)
-        context.registerReceiver(listener, IntentFilter(action), Context.RECEIVER_NOT_EXPORTED)
+        registerReceiverNotExportedCompat(context, listener, IntentFilter(action))
         receiver = listener
         // Android fills in the sent result's uri and errorCode. Restrict mutable intents to this package.
         messages.indices.mapTo(sent) { callback(action, it, PendingIntent.FLAG_MUTABLE) }
@@ -65,7 +67,8 @@ internal class AndroidPreparedSms(
             ) {
                 if (intent.action != action) return
                 val index = intent.identifier?.toIntOrNull() ?: return
-                val uri = intent.getStringExtra("uri") ?: intent.getParcelableExtra("uri", Uri::class.java)?.toString()
+                val uri =
+                    intent.getStringExtra("uri") ?: getParcelableExtraCompat(intent, "uri", Uri::class.java)?.toString()
                 val code = intent.getIntExtra("errorCode", -1).takeIf { it >= 0 }
                 onSent(SmsPartResult(index, uri?.substringAfterLast('/')?.toLongOrNull(), smsFailure(resultCode, code)))
             }
