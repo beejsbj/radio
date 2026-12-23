@@ -10,14 +10,31 @@ import secrets as py_secrets
 import signal
 import sys
 import threading
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 
 from .http_server import RadioHTTPServer
-from .providers import GeminiDecisionsProvider, JevDecisionsProvider, OpenAIDecisionsProvider, OpenAIGptLiveProvider, OpenAIRealtimeProvider
+from .providers import (
+    DEFAULT_DECISION_TIMEOUT_S,
+    GeminiDecisionsProvider,
+    JevDecisionsProvider,
+    OpenAIDecisionsProvider,
+    OpenAIGptLiveProvider,
+    OpenAIRealtimeProvider,
+)
 from .secrets import DEFAULT_BWS_BIN, SecretStore, default_provider_specs
-from .service import DEFAULT_DECISION_CHAIN, DEFAULT_MAX_LIVE_SESSION_S, ModelService, NoProviderAvailable
+from .service import (
+    DEFAULT_DECISION_CHAIN,
+    DEFAULT_DECISION_DEADLINE_S,
+    DEFAULT_MAX_LIVE_SESSION_S,
+    DEFAULT_NO_CREDIT_COOLDOWN_S,
+    ModelService,
+    NoProviderAvailable,
+)
 from .spend import (
+    CorruptStateError,
     DEFAULT_DECISION_LIMIT_USD,
     DEFAULT_LIVE_LIMIT_USD,
     DEFAULT_TOTAL_LIMIT_USD,
@@ -114,7 +131,10 @@ def _build_service(cfg: dict[str, Any], *, state_path: Path | None = None) -> tu
         decision_providers=decision_providers,
         secret_specs=default_provider_specs(),
         decision_chain=[str(x) for x in chain],
-        allow_training=bool(cfg.get("allow_training", False)),
+        allow_training=bool(cfg.get("allow_training", True)),
+        decision_timeout_s=float(cfg.get("decision_timeout_s", DEFAULT_DECISION_TIMEOUT_S)),
+        decision_deadline_s=float(cfg.get("decision_deadline_s", DEFAULT_DECISION_DEADLINE_S)),
+        no_credit_cooldown_s=float(cfg.get("no_credit_cooldown_s", DEFAULT_NO_CREDIT_COOLDOWN_S)),
         live_provider=live_provider,
         realtime_provider=realtime_provider,
         live_rate_usd_per_min=float(cfg.get("live_rate_usd_per_min", LIVE_ESTIMATE_USD_PER_MIN)),
@@ -147,7 +167,13 @@ def _parse_listen_list(cfg: dict[str, Any], args: argparse.Namespace) -> list[tu
 
 def _cmd_serve(args: argparse.Namespace) -> int:
     cfg = _load_config(Path(args.config) if args.config else DEFAULT_CONFIG_PATH)
-    service, store = _build_service(cfg, state_path=Path(args.state) if args.state else None)
+    try:
+        service, store = _build_service(cfg, state_path=Path(args.state) if args.state else None)
+    except CorruptStateError as exc:
+        logging.getLogger("radio_model_service").error("%s", exc)
+        return 2
+
+    service.recover_open_sessions()
     listeners = _parse_listen_list(cfg, args)
     allow_public = bool(args.allow_public_bind or cfg.get("allow_public_bind", False))
 
@@ -194,21 +220,53 @@ def _cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
+def _probe_via_http(url: str, target: str, key: str) -> tuple[bool, int, dict[str, Any]]:
+    body = json.dumps({
+        "text": "Hello there.",
+        "words_only": True,
+        "provider": target,
+        "questions": [{"name": "is_greeting", "kind": "predicate", "instructions": "Is the text a greeting?"}],
+        "timeout_s": 10.0,
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        f"{url.rstrip('/')}/v1/decisions",
+        data=body,
+        method="POST",
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return True, int(resp.status), json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        try:
+            payload = json.loads(exc.read().decode("utf-8"))
+        finally:
+            exc.close()
+        return False, int(exc.code), payload
+
+
 def _cmd_probe(args: argparse.Namespace) -> int:
-    """Make at most one minimal synthetic call to a named provider and record its state."""
+    """Make at most one minimal synthetic words_only call for a provider (through running service when up)."""
     cfg = _load_config(Path(args.config) if args.config else DEFAULT_CONFIG_PATH)
-    service, _ = _build_service(cfg, state_path=Path(args.state) if args.state else None)
+    service, store = _build_service(cfg, state_path=Path(args.state) if args.state else None)
     target = args.provider
+
+    url = args.url or f"http://{DEFAULT_HOST}:{int(cfg.get('port') or DEFAULT_PORT)}"
+    client_keys = store.load_client_keys()
+    if client_keys and not args.direct:
+        key = next(iter(client_keys.values()))
+        try:
+            ok, status, payload = _probe_via_http(url, target, key)
+        except (urllib.error.URLError, OSError, ValueError):
+            ok = None
+        else:
+            print(json.dumps({"provider": target, "ok": ok, "http_status": status, "result": payload}, indent=2))
+            return 0 if ok else 1
+
+    # Fallback when service is stopped: StateStore serializes via flock and reloads before mutating.
     q = [Question(name="is_greeting", kind="predicate", instructions="Is the text a greeting?")]
     try:
-        result = service.decide(
-            q,
-            text="Hello there.",
-            provider=target,
-            allow_training=True,
-            override_training_guard=True,
-            timeout_s=15.0,
-        )
+        result = service.decide(q, text="Hello there.", provider=target, words_only=True, timeout_s=10.0)
     except NoProviderAvailable as exc:
         print(json.dumps({"provider": target, "ok": False, "attempts": exc.attempts}, indent=2))
         return 1
@@ -256,8 +314,10 @@ def main(argv: list[str] | None = None) -> int:
     p_status = sub.add_parser("status", help="Print provider states and spending totals")
     p_status.set_defaults(func=_cmd_status)
 
-    p_probe = sub.add_parser("probe", help="Run one synthetic decision call for a provider")
+    p_probe = sub.add_parser("probe", help="Run one synthetic words_only decision call for a provider")
     p_probe.add_argument("provider")
+    p_probe.add_argument("--url", default=None, help="Running service URL")
+    p_probe.add_argument("--direct", action="store_true", help="Call provider directly under state file lock")
     p_probe.set_defaults(func=_cmd_probe)
 
     p_gen = sub.add_parser("generate-key", help="Generate a client key into a mode-0600 file")

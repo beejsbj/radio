@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Mapping
 from urllib.parse import urlsplit
 
-from .service import ModelService, NoProviderAvailable
+from .service import ModelService, NoProviderAvailable, REALTIME_FIXED_TTL_S
 from .spend import SpendLimitExceeded
 from .types import ValidationError, parse_images, parse_questions
 
@@ -26,8 +26,6 @@ logger = logging.getLogger("radio_model_service.http")
 MAX_BODY_BYTES = 2_000_000
 MAX_SDP_BYTES = 256_000
 _HANGUP_RE = re.compile(r"^/v1/live/sessions/([A-Za-z0-9_.:-]{1,128})/hangup$")
-
-
 _PRIVATE_NETWORKS = (
     ipaddress.ip_network("10.0.0.0/8"),
     ipaddress.ip_network("172.16.0.0/12"),
@@ -109,7 +107,7 @@ class RadioRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-        # Suppress stdlib request logging (it can emit raw request lines and query strings).
+        # Suppress stdlib request logging (it writes raw request lines and query strings to stderr).
         return
 
     def _send_json(self, status: int, body: dict[str, Any]) -> None:
@@ -193,18 +191,32 @@ class RadioRequestHandler(BaseHTTPRequestHandler):
                 provider = body.get("provider")
                 if provider is not None and not isinstance(provider, str):
                     raise ValidationError("provider must be a string")
-                timeout_s = body.get("timeout_s", 10.0)
-                if type(timeout_s) not in (int, float) or not (0.2 <= float(timeout_s) <= 60.0):
+                words_only = body.get("words_only", False)
+                if type(words_only) is not bool:
+                    raise ValidationError("words_only must be a boolean")
+                timeout_s = body.get("timeout_s")
+                if timeout_s is not None and (
+                    isinstance(timeout_s, bool)
+                    or type(timeout_s) not in (int, float)
+                    or not (0.2 <= float(timeout_s) <= 60.0)
+                ):
                     raise ValidationError("timeout_s must be between 0.2 and 60")
-                allow_training = bool(body.get("allow_training", False))
+                deadline_s = body.get("deadline_s")
+                if deadline_s is not None and (
+                    isinstance(deadline_s, bool)
+                    or type(deadline_s) not in (int, float)
+                    or not (0.2 <= float(deadline_s) <= 60.0)
+                ):
+                    raise ValidationError("deadline_s must be between 0.2 and 60")
                 result = server.service.decide(
                     questions,
                     text=text,
                     images=images,
                     state=state,
                     provider=provider,
-                    timeout_s=float(timeout_s),
-                    allow_training=allow_training,
+                    words_only=words_only,
+                    timeout_s=float(timeout_s) if timeout_s is not None else None,
+                    deadline_s=float(deadline_s) if deadline_s is not None else None,
                 )
                 self._send_json(200, result)
                 return 200
@@ -250,7 +262,7 @@ class RadioRequestHandler(BaseHTTPRequestHandler):
                 model = body.get("model")
                 voice = body.get("voice")
                 instructions = body.get("instructions", "")
-                ttl_seconds = body.get("ttl_seconds", 60)
+                ttl_seconds = body.get("ttl_seconds", REALTIME_FIXED_TTL_S)
                 tools = body.get("tools")
                 tool_choice = body.get("tool_choice", "auto")
                 if not isinstance(instructions, str):

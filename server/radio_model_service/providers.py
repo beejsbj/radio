@@ -1,4 +1,4 @@
-"""Decision and live voice provider adapters using Python stdlib HTTP.
+"""Decision and live voice provider adapters using Python stdlib HTTP and WebSocket.
 
 Error messages and logs are strictly safe: they never include keys, URLs with secrets,
 prompt words, SDP payloads, or raw upstream response bodies.
@@ -6,22 +6,28 @@ prompt words, SDP payloads, or raw upstream response bodies.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import http.client
 import json
+import os
 import re
 import socket
+import ssl
+import struct
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from time import perf_counter
 from typing import Any, Mapping, Protocol, Sequence
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from .types import (
     Answer,
     ImageInput,
     MalformedDecision,
     Question,
+    is_refusal_row,
     normalize_answers,
     score_levels,
 )
@@ -40,7 +46,7 @@ REALTIME_DEFAULT_MODEL = "gpt-realtime-2.1"
 REALTIME_DEFAULT_VOICE = "marin"
 REALTIME_WS_URL = "wss://api.openai.com/v1/realtime"
 
-DEFAULT_DECISION_TIMEOUT_S = 10.0
+DEFAULT_DECISION_TIMEOUT_S = 2.0
 DEFAULT_LIVE_TIMEOUT_S = 20.0
 MAX_ERROR_READ_BYTES = 8192
 MAX_RESPONSE_BYTES = 512 * 1024
@@ -59,16 +65,32 @@ CREDIT_WORDS = (
 
 # Gemini Decisions API requires question keys matching [A-Za-z0-9_-]{1,64}.
 _GEMINI_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 
 class ProviderError(RuntimeError):
-    """Safe provider failure carrying a short classification code."""
+    """Safe provider failure carrying a short classification code.
 
-    def __init__(self, code: str, reason: str, *, status: int | None = None) -> None:
+    ``definite_refusal`` is True only when the provider clearly refused before running
+    or billing the request (4xx excluding 408 timeout, or no credit). Dropped connections,
+    timeouts, 5xx responses, and unreadable success bodies keep their reservation charged.
+    """
+
+    def __init__(
+        self,
+        code: str,
+        reason: str,
+        *,
+        status: int | None = None,
+        definite_refusal: bool = False,
+        session_id: str | None = None,
+    ) -> None:
         super().__init__(reason)
-        self.code = code  # no_key | no_credit | bad_key | rate_limited | timeout | unreachable | malformed | error
+        self.code = code
         self.reason = reason[:120]
         self.status = status
+        self.definite_refusal = definite_refusal
+        self.session_id = session_id
 
 
 def classify_http_error(status: int, raw_body: str) -> ProviderError:
@@ -97,18 +119,20 @@ def classify_http_error(status: int, raw_body: str) -> ProviderError:
     for word in CREDIT_WORDS:
         if word in combined:
             label = "credit_balance_exhausted" if "credit_balance_exhausted" in combined else word
-            return ProviderError("no_credit", label, status=status)
+            return ProviderError("no_credit", label, status=status, definite_refusal=True)
     if status == 402:
-        return ProviderError("no_credit", "HTTP 402 payment required", status=status)
+        return ProviderError("no_credit", "HTTP 402 payment required", status=status, definite_refusal=True)
     if status in (401, 403):
-        return ProviderError("bad_key", f"HTTP {status} auth rejected", status=status)
+        return ProviderError("bad_key", f"HTTP {status} auth rejected", status=status, definite_refusal=True)
     if status == 408:
-        return ProviderError("timeout", "HTTP 408 timeout", status=status)
+        return ProviderError("timeout", "HTTP 408 timeout", status=status, definite_refusal=False)
     if status == 429:
-        return ProviderError("rate_limited", "HTTP 429 rate limited", status=status)
+        return ProviderError("rate_limited", "HTTP 429 rate limited", status=status, definite_refusal=True)
     if status >= 500:
-        return ProviderError("unreachable", f"HTTP {status} upstream error", status=status)
-    return ProviderError("error", f"HTTP {status}", status=status)
+        return ProviderError("unreachable", f"HTTP {status} upstream error", status=status, definite_refusal=False)
+    if 400 <= status < 500:
+        return ProviderError("error", f"HTTP {status}", status=status, definite_refusal=True)
+    return ProviderError("error", f"HTTP {status}", status=status, definite_refusal=False)
 
 
 def _http_post_json(
@@ -133,27 +157,176 @@ def _http_post_json(
             err_body = exc.read(MAX_ERROR_READ_BYTES).decode("utf-8", "replace")
         except OSError:
             err_body = ""
+        finally:
+            exc.close()
         raise classify_http_error(int(exc.code), err_body) from None
     except (socket.timeout, TimeoutError):
-        raise ProviderError("timeout", "request timed out") from None
+        raise ProviderError("timeout", "request timed out", definite_refusal=False) from None
     except urllib.error.URLError as exc:
         if isinstance(exc.reason, (socket.timeout, TimeoutError)):
-            raise ProviderError("timeout", "request timed out") from None
-        raise ProviderError("unreachable", "upstream unreachable") from None
+            raise ProviderError("timeout", "request timed out", definite_refusal=False) from None
+        raise ProviderError("unreachable", "upstream unreachable", definite_refusal=False) from None
     except (OSError, http.client.HTTPException):
-        raise ProviderError("unreachable", "connection failed") from None
+        raise ProviderError("unreachable", "connection failed", definite_refusal=False) from None
 
     if len(raw) > MAX_RESPONSE_BYTES:
-        raise ProviderError("malformed", "response exceeded size limit")
+        raise ProviderError("malformed", "response exceeded size limit", definite_refusal=False)
     if not raw:
         return status, {}
     try:
         decoded = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
-        raise ProviderError("malformed", "invalid JSON response") from None
+        raise ProviderError("malformed", "invalid JSON response", definite_refusal=False) from None
     if not isinstance(decoded, dict):
-        raise ProviderError("malformed", "JSON response was not an object")
+        raise ProviderError("malformed", "JSON response was not an object", definite_refusal=False)
     return status, decoded
+
+
+# Minimal RFC 6455 WebSocket client for GPT-Live sideband session.close ------------------------
+
+
+def _ws_send_frame(sock: socket.socket, opcode: int, payload: bytes) -> None:
+    mask_key = os.urandom(4)
+    header = bytearray([0x80 | (opcode & 0x0F)])
+    length = len(payload)
+    if length < 126:
+        header.append(0x80 | length)
+    elif length < 65536:
+        header.append(0x80 | 126)
+        header.extend(struct.pack("!H", length))
+    else:
+        header.append(0x80 | 127)
+        header.extend(struct.pack("!Q", length))
+    header.extend(mask_key)
+    masked = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
+    sock.sendall(bytes(header) + masked)
+
+
+def _recv_exact(sock: socket.socket, buf: bytearray, n: int) -> bytes:
+    while len(buf) < n:
+        chunk = sock.recv(4096)
+        if not chunk:
+            raise OSError("unexpected EOF")
+        buf.extend(chunk)
+    out = bytes(buf[:n])
+    del buf[:n]
+    return out
+
+
+def _ws_read_frame(sock: socket.socket, buf: bytearray, *, max_bytes: int = 256 * 1024) -> tuple[int, bytes]:
+    b0, b1 = _recv_exact(sock, buf, 2)
+    opcode = b0 & 0x0F
+    masked = bool(b1 & 0x80)
+    length = b1 & 0x7F
+    if length == 126:
+        (length,) = struct.unpack("!H", _recv_exact(sock, buf, 2))
+    elif length == 127:
+        (length,) = struct.unpack("!Q", _recv_exact(sock, buf, 8))
+    if length > max_bytes:
+        raise OSError("frame too large")
+    mask_key = _recv_exact(sock, buf, 4) if masked else b""
+    payload = _recv_exact(sock, buf, length)
+    if masked:
+        payload = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
+    return opcode, payload
+
+
+def _ws_close_live_session(ws_url: str, key: str, timeout_s: float) -> bool:
+    """Attach to OpenAI's GPT-Live sideband WebSocket, send session.close, await session.closed."""
+    parsed = urlsplit(ws_url)
+    use_tls = parsed.scheme == "wss"
+    host = parsed.hostname
+    if not host:
+        return False
+    port = parsed.port or (443 if use_tls else 80)
+    path = parsed.path or "/"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+
+    ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
+    expected_accept = base64.b64encode(hashlib.sha1((ws_key + _WS_GUID).encode("ascii")).digest()).decode("ascii")
+    host_header = f"{host}:{port}" if parsed.port else host
+    handshake = (
+        f"GET {path} HTTP/1.1\r\n"
+        f"Host: {host_header}\r\n"
+        "Upgrade: websocket\r\n"
+        "Connection: Upgrade\r\n"
+        f"Sec-WebSocket-Key: {ws_key}\r\n"
+        "Sec-WebSocket-Version: 13\r\n"
+        f"Authorization: Bearer {key}\r\n"
+        "\r\n"
+    ).encode("ascii")
+
+    raw_sock: socket.socket | None = None
+    sock: socket.socket | None = None
+    try:
+        raw_sock = socket.create_connection((host, port), timeout=timeout_s)
+        if use_tls:
+            ctx = ssl.create_default_context()
+            sock = ctx.wrap_socket(raw_sock, server_hostname=host)
+        else:
+            sock = raw_sock
+        sock.settimeout(timeout_s)
+        sock.sendall(handshake)
+
+        buf = bytearray()
+        while b"\r\n\r\n" not in buf:
+            chunk = sock.recv(4096)
+            if not chunk or len(buf) > 16384:
+                return False
+            buf.extend(chunk)
+        head_end = buf.index(b"\r\n\r\n")
+        head_text = buf[:head_end].decode("iso-8859-1", "replace")
+        del buf[: head_end + 4]
+
+        lines = head_text.split("\r\n")
+        if not lines or " 101 " not in lines[0]:
+            return False
+        headers = {
+            k.strip().lower(): v.strip()
+            for line in lines[1:]
+            if ":" in line
+            for k, v in (line.split(":", 1),)
+        }
+        if headers.get("sec-websocket-accept") != expected_accept:
+            return False
+
+        _ws_send_frame(sock, 0x1, json.dumps({"type": "session.close"}).encode("utf-8"))
+        for _ in range(32):
+            opcode, payload = _ws_read_frame(sock, buf)
+            if opcode == 0x9:  # ping -> pong
+                _ws_send_frame(sock, 0xA, payload)
+                continue
+            if opcode == 0x8:  # close without session.closed
+                return False
+            if opcode == 0x1:
+                try:
+                    event = json.loads(payload.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError):
+                    continue
+                if isinstance(event, Mapping) and event.get("type") == "session.closed":
+                    try:
+                        _ws_send_frame(sock, 0x8, b"")
+                    except OSError:
+                        pass
+                    return True
+        return False
+    except (OSError, ssl.SSLError, ValueError):
+        return False
+    finally:
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+        elif raw_sock is not None:
+            try:
+                raw_sock.close()
+            except OSError:
+                pass
+
+
+# Decision providers ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -217,6 +390,9 @@ def _gemini_rows(questions: Sequence[Question], reply: Mapping[str, Any]) -> lis
         q = by_name.get(name)
         if q is None or not isinstance(row, Mapping):
             raise MalformedDecision("unexpected answer entry")
+        if is_refusal_row(row):
+            rows.append({"name": name, "refused": True})
+            continue
         kind = row.get("type")
         item: dict[str, Any] = {"name": name}
         if q.kind == "predicate":
@@ -290,7 +466,7 @@ class GeminiDecisionsProvider:
     ) -> DecisionResult:
         for q in questions:
             if not _GEMINI_KEY_RE.fullmatch(q.name):
-                raise ProviderError("error", "invalid question name")
+                raise ProviderError("error", "invalid question name", definite_refusal=True)
         blocks: list[dict[str, Any]] = []
         if text:
             blocks.append({"type": "text", "text": text + "\n"})
@@ -318,7 +494,7 @@ class GeminiDecisionsProvider:
             elapsed_ms = (perf_counter() - start) * 1000.0
             answers = normalize_answers(questions, rows, f"gemini-decision:{self.model}", elapsed_ms)
         except MalformedDecision as exc:
-            raise ProviderError("malformed", str(exc)) from None
+            raise ProviderError("malformed", str(exc), definite_refusal=False) from None
         return DecisionResult(
             answers=answers,
             model=self.model,
@@ -350,6 +526,9 @@ def _systemone_rows(reply: Mapping[str, Any]) -> list[dict[str, Any]]:
     for name, row in table.items():
         if not isinstance(row, Mapping):
             raise MalformedDecision("invalid answer entry")
+        if is_refusal_row(row):
+            rows.append({"name": name, "refused": True})
+            continue
         item = dict(row)
         item["name"] = name
         if item.get("type") == "noul":
@@ -431,7 +610,7 @@ class JevDecisionsProvider:
             elapsed_ms = (perf_counter() - start) * 1000.0
             answers = normalize_answers(questions, rows, backend, elapsed_ms)
         except MalformedDecision as exc:
-            raise ProviderError("malformed", str(exc)) from None
+            raise ProviderError("malformed", str(exc), definite_refusal=False) from None
         return DecisionResult(
             answers=answers,
             model=self.model,
@@ -501,7 +680,7 @@ class OpenAIDecisionsProvider:
             elapsed_ms = (perf_counter() - start) * 1000.0
             answers = normalize_answers(questions, reply.get("answers"), f"openai:{self.model}", elapsed_ms)
         except MalformedDecision as exc:
-            raise ProviderError("malformed", str(exc)) from None
+            raise ProviderError("malformed", str(exc), definite_refusal=False) from None
         return DecisionResult(
             answers=answers,
             model=self.model,
@@ -534,7 +713,7 @@ def _voice_param(voice: str) -> Any:
 
 
 class OpenAIGptLiveProvider:
-    """OpenAI GPT-Live WebRTC session exchange (POST /v1/live/sessions) and hangup."""
+    """OpenAI GPT-Live WebRTC session exchange (POST /v1/live/sessions) and sideband close."""
 
     name = "openai-live"
 
@@ -548,6 +727,12 @@ class OpenAIGptLiveProvider:
         self.model = model
         self.voice = voice
         self.base_url = base_url.rstrip("/")
+
+    def _sideband_url(self, session_id: str) -> str:
+        parsed = urlsplit(self.base_url)
+        ws_scheme = "wss" if parsed.scheme == "https" else "ws"
+        base_path = parsed.path.rstrip("/")
+        return f"{ws_scheme}://{parsed.netloc}{base_path}/live/sessions/{quote(session_id, safe='')}/attach"
 
     def create_webrtc_session(
         self,
@@ -586,7 +771,12 @@ class OpenAIGptLiveProvider:
         session_id = str(session_obj.get("id") or "").strip()
         sdp_answer = str(transport_obj.get("sdp") or "").strip()
         if not session_id or not sdp_answer.startswith("v=0"):
-            raise ProviderError("malformed", "invalid live session response")
+            raise ProviderError(
+                "malformed",
+                "invalid live session response",
+                definite_refusal=False,
+                session_id=session_id or None,
+            )
         return LiveSessionResult(
             session_id=session_id,
             sdp_answer=sdp_answer,
@@ -601,13 +791,15 @@ class OpenAIGptLiveProvider:
         *,
         timeout_s: float = 10.0,
     ) -> str:
-        """Best-effort hangup via POST /v1/live/sessions/{id}/hangup."""
-        url = f"{self.base_url}/live/sessions/{quote(session_id, safe='')}/hangup"
-        try:
-            _http_post_json(url, {}, {"Authorization": f"Bearer {key}"}, timeout_s)
-        except ProviderError:
-            return "unconfirmed"
-        return "confirmed"
+        """Close a WebRTC GPT-Live session via sideband WebSocket ``session.close``.
+
+        OpenAI's ``POST /v1/live/sessions/{id}/hangup`` documents ending SIP calls; for WebRTC
+        sessions, the sideband WebSocket (``/v1/live/sessions/{id}/attach``) accepts
+        ``{"type": "session.close"}`` and confirms with ``{"type": "session.closed"}``.
+        """
+        if _ws_close_live_session(self._sideband_url(session_id), key, timeout_s):
+            return "confirmed"
+        return "unconfirmed"
 
 
 class OpenAIRealtimeProvider:
@@ -666,7 +858,7 @@ class OpenAIRealtimeProvider:
         value = reply.get("value")
         expires_at = reply.get("expires_at")
         if not isinstance(value, str) or not value or type(expires_at) is not int:
-            raise ProviderError("malformed", "invalid realtime secret response")
+            raise ProviderError("malformed", "invalid realtime secret response", definite_refusal=False)
         return RealtimeSecretResult(
             value=value,
             expires_at=expires_at,
