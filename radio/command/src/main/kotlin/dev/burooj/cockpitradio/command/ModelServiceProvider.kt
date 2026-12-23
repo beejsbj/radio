@@ -128,8 +128,16 @@ class ModelServiceProvider(
             request.snapshot
                 .rankElements(request.goal, request.textToType.orEmpty(), limit = 30)
                 .filter { !it.password && it.id !in request.excludedTargets }
+        // When typing exact words and editable fields are already on screen, only offer editable targets
+        // so a decision model can never accidentally pick a "Send" button instead of the field.
+        val selectable =
+            if (request.textToType != null) {
+                candidates.filter { it.editable }.ifEmpty { candidates }
+            } else {
+                candidates
+            }
         val targetOptions =
-            candidates.map { it.id } + listOf("scroll_down", "scroll_up", "press_back", "done", "ask", "too_big", "none")
+            selectable.map { it.id } + listOf("scroll_down", "scroll_up", "press_back", "done", "ask", "too_big", "none")
 
         // Hover's five checks in one request.
         val body =
@@ -295,7 +303,11 @@ class ModelServiceProvider(
                 ?: targetAns?.get("confidence")?.jsonPrimitive?.doubleOrNull
                 ?: 0.7
         val isRisky = (answers["is_risky"]?.get("probability")?.jsonPrimitive?.doubleOrNull ?: 0.0) >= 0.35
-        val injection = (answers["prompt_injection"]?.get("probability")?.jsonPrimitive?.doubleOrNull ?: 0.0) >= 0.45
+        // Hover's 0.45 threshold is calibrated for Gemini Decision 2; non-Gemini judges have higher false positives on benign UI text.
+        val injectionThreshold = if (id == ProviderIds.GEMINI_PAID) 0.45 else 0.75
+        val injection =
+            (answers["prompt_injection"]?.get("probability")?.jsonPrimitive?.doubleOrNull ?: 0.0) >= injectionThreshold ||
+                request.snapshot.elements.any { !it.password && OnDeviceRulesProvider.INJECTION_RE.containsMatchIn(it.safeLabel) }
         val prevWorked = (answers["prev_step_worked"]?.get("probability")?.jsonPrimitive?.doubleOrNull ?: 1.0) >= 0.5
         val clarity = answers["clarity"]?.get("score")?.jsonPrimitive?.doubleOrNull ?: 2.0
 
