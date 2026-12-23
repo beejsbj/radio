@@ -16,9 +16,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.danielealbano.androidremotecontrolmcp.services.update.UpdateCheckScheduler
+import com.danielealbano.androidremotecontrolmcp.ui.navigation.TopLevelRoute
 import com.danielealbano.androidremotecontrolmcp.ui.screens.MainScreen
 import com.danielealbano.androidremotecontrolmcp.ui.theme.AndroidRemoteControlMcpTheme
 import com.danielealbano.androidremotecontrolmcp.ui.viewmodels.MainViewModel
+import dev.burooj.cockpitradio.home.RadioRoot
+import dev.burooj.cockpitradio.home.RadioTheme
 import com.danielealbano.androidremotecontrolmcp.utils.AppListPermissions
 import com.danielealbano.androidremotecontrolmcp.utils.CalendarPermissions
 import com.danielealbano.androidremotecontrolmcp.utils.CallsPermissions
@@ -94,18 +97,23 @@ class MainActivity : ComponentActivity() {
             }
 
         setContent {
-            AndroidRemoteControlMcpTheme {
-                MainScreen(
-                    onRequestNotificationPermission = ::requestNotificationPermission,
-                    onRequestCameraPermission = ::requestCameraPermission,
-                    onRequestMicrophonePermission = ::requestMicrophonePermission,
-                    onRequestLocationPermission = ::requestLocationPermission,
-                    onRequestContactsPermission = { requestPermissionGroup(PermissionUtils.CONTACTS_PERMISSIONS) },
-                    onRequestCallsPermission = { requestPermissionGroup(CallsPermissions.CALLS_PERMISSIONS) },
-                    onRequestSmsPermission = { requestPermissionGroup(SmsPermissions.SMS_PERMISSIONS) },
-                    onRequestCalendarPermission = { requestPermissionGroup(CalendarPermissions.CALENDAR_PERMISSIONS) },
-                    onRequestAppListPermission = ::requestAppListPermission,
-                )
+            RadioTheme {
+                RadioRoot {
+                    AndroidRemoteControlMcpTheme {
+                        MainScreen(
+                            onRequestNotificationPermission = ::requestNotificationPermission,
+                            onRequestCameraPermission = ::requestCameraPermission,
+                            onRequestMicrophonePermission = ::requestMicrophonePermission,
+                            onRequestLocationPermission = ::requestLocationPermission,
+                            onRequestContactsPermission = { requestPermissionGroup(PermissionUtils.CONTACTS_PERMISSIONS) },
+                            onRequestCallsPermission = { requestPermissionGroup(CallsPermissions.CALLS_PERMISSIONS) },
+                            onRequestSmsPermission = { requestPermissionGroup(SmsPermissions.SMS_PERMISSIONS) },
+                            onRequestCalendarPermission = { requestPermissionGroup(CalendarPermissions.CALENDAR_PERMISSIONS) },
+                            onRequestAppListPermission = ::requestAppListPermission,
+                            initialTab = TopLevelRoute.Settings.route,
+                        )
+                    }
+                }
             }
         }
     }

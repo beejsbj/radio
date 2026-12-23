@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="radio_talk" translatable="false">Talk</string>
+    <string name="radio_listening" translatable="false">Listening</string>
+    <string name="radio_thinking" translatable="false">Thinking</string>
+    <string name="radio_speaking" translatable="false">Speaking</string>
+    <string name="radio_muted" translatable="false">Muted</string>
+    <string name="radio_mute" translatable="false">Mute</string>
+    <string name="radio_unmute" translatable="false">Unmute</string>
+    <string name="radio_end" translatable="false">End</string>
+    <string name="radio_stop_speaking" translatable="false">Interrupt</string>
+    <string name="radio_send" translatable="false">Send</string>
+    <string name="radio_type_hint" translatable="false">Type to Radio</string>
+    <string name="radio_settings" translatable="false">Settings</string>
+    <string name="radio_back_to_radio" translatable="false">Radio</string>
+    <string name="radio_modes_title" translatable="false">How to talk</string>
+    <string name="radio_mode_command" translatable="false">Command</string>
+    <string name="radio_mode_command_desc" translatable="false">Does things quietly</string>
+    <string name="radio_mode_command_unavailable" translatable="false">Not connected yet</string>
+    <string name="radio_mode_live" translatable="false">Live</string>
+    <string name="radio_mode_live_desc" translatable="false">Natural conversation</string>
+    <string name="radio_mode_live_unavailable" translatable="false">Not set up yet (needs credit)</string>
+    <string name="radio_mode_direct" translatable="false">Direct</string>
+    <string name="radio_mode_direct_desc" translatable="false">One Hermes bot</string>
+    <string name="radio_mode_direct_unavailable" translatable="false">No Hermes bot connected</string>
+    <string name="radio_mode_costs_money" translatable="false">Costs money</string>
+    <string name="radio_mode_selected" translatable="false">Selected</string>
+    <string name="radio_mode_picker_cd" translatable="false">Mode: %1$s. Tap to switch</string>
+    <string name="radio_voice_unavailable" translatable="false">Voice isn\'t ready yet. Type below to talk.</string>
+    <string name="radio_empty_title" translatable="false">Ready when you are</string>
+    <string name="radio_empty_body" translatable="false">Tap Talk or type below.</string>
+    <string name="radio_empty_pick_body" translatable="false">Tap the mode above to switch.</string>
+    <string name="radio_question_answer_hint" translatable="false">Type your answer</string>
+    <string name="radio_question_secret_hint" translatable="false">Enter secret answer</string>
+    <string name="radio_question_submit" translatable="false">Answer</string>
+    <string name="radio_you" translatable="false">You</string>
+    <string name="radio_cost_format" translatable="false">$%.2f</string>
+    <string name="radio_live_tap_note" translatable="false">Picked by hand · starts when you talk</string>
+    <string name="radio_talk_cd_idle" translatable="false">Talk to Radio using %1$s</string>
+    <string name="radio_talk_cd_listening" translatable="false">Listening. Tap to pause or speak</string>
+    <string name="radio_talk_cd_speaking" translatable="false">Radio is speaking. Tap to interrupt</string>
+    <string name="radio_talk_cd_thinking" translatable="false">Radio is working. Tap to interrupt</string>
+    <string name="radio_talk_cd_muted" translatable="false">Muted. Tap to unmute</string>
+    <string name="radio_end_cd" translatable="false">End session</string>
+</resources>

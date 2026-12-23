@@ -47,12 +47,13 @@ fun MainScreen(
     onRequestSmsPermission: () -> Unit,
     onRequestCalendarPermission: () -> Unit,
     onRequestAppListPermission: () -> Unit,
+    initialTab: String = TopLevelRoute.Server.route,
     viewModel: MainViewModel = hiltViewModel(),
     updateViewModel: UpdateViewModel = hiltViewModel(),
     arcTunnelViewModel: ArcTunnelViewModel = hiltViewModel(),
     arcTunnelRenewalViewModel: ArcTunnelRenewalViewModel = hiltViewModel(),
 ) {
-    var selectedTabRoute by rememberSaveable { mutableStateOf(TopLevelRoute.Server.route) }
+    var selectedTabRoute by rememberSaveable { mutableStateOf(initialTab) }
     var pendingSettingsRoute by rememberSaveable { mutableStateOf<String?>(null) }
     val availableUpdate by updateViewModel.availableUpdate.collectAsStateWithLifecycle()
     val renewal by arcTunnelRenewalViewModel.renewal.collectAsStateWithLifecycle()
@@ -62,8 +63,8 @@ fun MainScreen(
     // Back on the Settings/About tab returns to the Server tab instead of leaving the app. The
     // settings NavHost registers its own back callback AFTER this one, so it wins while its back
     // stack is non-empty: back inside a settings sub-screen still pops to the settings index first.
-    BackHandler(enabled = selectedTabRoute != TopLevelRoute.Server.route) {
-        selectedTabRoute = TopLevelRoute.Server.route
+    BackHandler(enabled = selectedTabRoute != initialTab) {
+        selectedTabRoute = initialTab
     }
 
     Scaffold(
