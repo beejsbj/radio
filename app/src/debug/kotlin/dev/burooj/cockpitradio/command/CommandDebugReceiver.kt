@@ -1,0 +1,98 @@
+package dev.burooj.cockpitradio.command
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.util.Log
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
+import dev.burooj.cockpitradio.home.RadioSessionHost
+
+/**
+ * Debug-only receiver gated by `android.permission.DUMP` (same pattern as `AdbConfigReceiver`).
+ * Never logs keys or user messages.
+ */
+class CommandDebugReceiver : BroadcastReceiver() {
+    @EntryPoint
+    @InstallIn(SingletonComponent::class)
+    interface Deps {
+        fun settings(): CommandSettings
+
+        fun providers(): ProviderChain
+
+        fun host(): RadioSessionHost
+
+        fun arbiter(): TouchArbiter
+    }
+
+    override fun onReceive(
+        context: Context,
+        intent: Intent,
+    ) {
+        val deps = EntryPointAccessors.fromApplication(context.applicationContext, Deps::class.java)
+        when (intent.action) {
+            ACTION_CONFIGURE -> {
+                intent.getStringExtra("model_service_url")?.let { deps.settings().setModelServiceUrl(it) }
+                intent.getStringExtra("model_service_key")?.let { deps.settings().setModelServiceKey(it) }
+                intent.getStringExtra("ollama_url")?.let { deps.settings().setOllamaUrl(it) }
+                intent.getStringExtra("ollama_model")?.let { deps.settings().setOllamaModel(it) }
+                if (intent.hasExtra("keep_screen_text_off_hosted")) {
+                    deps.settings().setKeepScreenTextOffHosted(intent.getBooleanExtra("keep_screen_text_off_hosted", false))
+                }
+                intent.getStringExtra("enabled_providers")?.let { csv ->
+                    val ids = csv.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+                    deps.settings().setEnabledProviders(ids)
+                }
+                intent.getStringExtra("enable_provider")?.let { id ->
+                    deps.settings().setProviderEnabled(id, true)
+                }
+                intent.getStringExtra("disable_provider")?.let { id ->
+                    deps.settings().setProviderEnabled(id, false)
+                }
+                deps.providers().refreshFromConfig()
+                val cfg = deps.settings().current()
+                Log.i(
+                    TAG,
+                    "configured active=${deps.providers().activeModel.value} " +
+                        "enabled=${cfg.enabledProviders.joinToString(",")} " +
+                        "privacy=${cfg.keepScreenTextOffHosted} hasKey=${cfg.modelServiceKey.isNotBlank()}",
+                )
+            }
+
+            ACTION_SEND -> {
+                val text = intent.getStringExtra("text") ?: return
+                deps.host().sendTyped(text)
+                Log.i(TAG, "sent typed command len=${text.length}")
+            }
+
+            ACTION_STATUS -> {
+                val state = deps.host().uiState.value
+                val active = deps.providers().activeModel.value
+                val lastReply = state.entries.lastOrNull { it.role.name == "RADIO" }?.text.orEmpty()
+                val hasQ = state.question != null
+                Log.i(
+                    TAG,
+                    "status mode=${state.selectedModeId} phase=${state.phase} " +
+                        "activeModel=$active sessionOpen=${state.sessionOpen} hasQuestion=$hasQ " +
+                        "lastReplyLen=${lastReply.length} jobActive=${deps.arbiter().jobActive} " +
+                        "lastStopCause=${deps.arbiter().lastStopCause}",
+                )
+            }
+
+            ACTION_STOP -> {
+                deps.host().endSession()
+                Log.i(TAG, "stopped command session")
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "CommandDebug"
+        const val ACTION_CONFIGURE = "dev.burooj.cockpitradio.command.DEBUG_CONFIGURE"
+        const val ACTION_SEND = "dev.burooj.cockpitradio.command.DEBUG_SEND"
+        const val ACTION_STATUS = "dev.burooj.cockpitradio.command.DEBUG_STATUS"
+        const val ACTION_STOP = "dev.burooj.cockpitradio.command.DEBUG_STOP"
+    }
+}

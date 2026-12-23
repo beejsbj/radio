@@ -1,0 +1,199 @@
+package dev.burooj.cockpitradio.command
+
+import dev.burooj.cockpitradio.contract.WorkRequest
+import kotlinx.coroutines.flow.StateFlow
+
+/** Stable identifiers in fallback order: paid hosted -> local Mac -> free words-only -> phone rules. */
+object ProviderIds {
+    const val GEMINI_PAID = "gemini-paid"
+    const val JEV = "jev"
+    const val OPENAI_DECISIONS = "openai-decisions"
+    const val TYPESAFE_DIRECT = "typesafe-direct"
+    const val OLLAMA_LOCAL = "local-ollama"
+    const val GEMINI_FREE = "gemini-free"
+    const val PHONE_RULES = "phone-rules"
+
+    val DEFAULT_ORDER =
+        listOf(
+            GEMINI_PAID,
+            JEV,
+            OPENAI_DECISIONS,
+            TYPESAFE_DIRECT,
+            OLLAMA_LOCAL,
+            GEMINI_FREE,
+            PHONE_RULES,
+        )
+}
+
+enum class ProviderHealth {
+    READY,
+    DISABLED,
+    NO_CREDIT,
+    NO_KEY,
+    OFFLINE,
+    FAILING,
+    SKIPPED_PRIVACY,
+}
+
+data class ProviderStatus(
+    val id: String,
+    val label: String,
+    val enabled: Boolean,
+    val isHosted: Boolean,
+    val trainsOnInput: Boolean,
+    val health: ProviderHealth,
+    val reason: String? = null,
+    val lastLatencyMs: Long? = null,
+)
+
+enum class StepAction {
+    CLICK_NODE,
+    TYPE_TEXT,
+    SCROLL_DOWN,
+    SCROLL_UP,
+    PRESS_BACK,
+    PRESS_HOME,
+    PRESS_ENTER,
+    OPEN_APP,
+    WAIT,
+    DONE,
+    ASK,
+    TOO_BIG,
+    BLOCKED,
+}
+
+data class StepDecision(
+    val action: StepAction,
+    val targetNodeId: String? = null,
+    val targetPackage: String? = null,
+    val textToType: String? = null,
+    val question: String? = null,
+    val reason: String? = null,
+    val confidence: Double = 1.0,
+    val isRisky: Boolean = false,
+    val promptInjection: Boolean = false,
+    val clarityScore: Double = 2.0,
+    val prevStepWorked: Boolean = true,
+    val providerId: String = ProviderIds.PHONE_RULES,
+    val providerLabel: String = "Phone rules",
+    val latencyMs: Long = 0L,
+)
+
+data class IntentDecision(
+    val kind: Kind,
+    val targetPackage: String? = null,
+    val question: String? = null,
+    val textToType: String? = null,
+    val reason: String? = null,
+    val confidence: Double = 1.0,
+    val providerId: String = ProviderIds.PHONE_RULES,
+    val providerLabel: String = "Phone rules",
+    val latencyMs: Long = 0L,
+) {
+    enum class Kind {
+        OPEN_APP,
+        SCREEN_TASK,
+        ASK,
+        TOO_BIG,
+    }
+}
+
+sealed interface DecisionResult<out T> {
+    data class Ok<T>(
+        val value: T,
+    ) : DecisionResult<T>
+
+    data class Unavailable(
+        val health: ProviderHealth,
+        val reason: String,
+    ) : DecisionResult<Nothing>
+}
+
+data class StepRequest(
+    val goal: String,
+    val textToType: String? = null,
+    val snapshot: ScreenSnapshot,
+    val history: List<String> = emptyList(),
+    val excludedTargets: Set<String> = emptySet(),
+    val lastActionChangedScreen: Boolean = true,
+)
+
+data class IntentRequest(
+    val utterance: String,
+    val apps: List<InstalledApp> = emptyList(),
+    val wordsOnly: Boolean = false,
+)
+
+/** Common contract implemented by hosted model service providers, local Ollama, and phone rules. */
+interface CommandDecisionProvider {
+    val id: String
+    val label: String
+    val isHosted: Boolean
+    val trainsOnInput: Boolean
+
+    /** Returns true when this provider can accept screen-derived text (never true for training free-tier). */
+    val allowsScreenText: Boolean
+
+    suspend fun decideIntent(request: IntentRequest): DecisionResult<IntentDecision>
+
+    suspend fun decideStep(request: StepRequest): DecisionResult<StepDecision>
+}
+
+/** Platform hooks for instant commands that have no MCP tool yet (volume, torch). */
+interface DeviceActions {
+    fun adjustVolume(mode: String): Boolean
+
+    fun setFlashlight(on: Boolean): Boolean
+}
+
+/** Headset state for notification reading (wired, BT A2DP/SCO/BLE). */
+interface HeadsetState {
+    val connected: StateFlow<Boolean>
+}
+
+/** Seam for handing oversized jobs to a larger model or Hermes bot (#135). */
+interface LargerModelHandover {
+    suspend fun handOver(request: WorkRequest): HandoverOutcome?
+}
+
+data class HandoverOutcome(
+    val accepted: Boolean,
+    val message: String,
+)
+
+/** Optional voice-stop hook so headset disconnects silence speech immediately. */
+interface SpeechStopHook {
+    fun stopNow()
+}
+
+data class NotificationItem(
+    val notificationId: String,
+    val packageName: String,
+    val appName: String,
+    val title: String,
+    val text: String,
+    val bigText: String,
+    val timestamp: Long,
+    val replyActionId: String?,
+)
+
+data class CommandConfig(
+    val modelServiceUrl: String = DEFAULT_MODEL_SERVICE_URL,
+    val modelServiceKey: String = "",
+    val ollamaUrl: String = DEFAULT_OLLAMA_URL,
+    val ollamaModel: String = DEFAULT_OLLAMA_MODEL,
+    val keepScreenTextOffHosted: Boolean = false,
+    val enabledProviders: Set<String> = ProviderIds.DEFAULT_ORDER.toSet(),
+    val maxSteps: Int = 12,
+    val timeoutMs: Long = 60_000L,
+    val maxNoProgressSteps: Int = 3,
+    val settleTimeoutMs: Long = 1_500L,
+    val providerTimeoutMs: Long = 2_500L,
+    val ollamaTimeoutMs: Long = 15_000L,
+) {
+    companion object {
+        const val DEFAULT_MODEL_SERVICE_URL = "http://127.0.0.1:18644"
+        const val DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
+        const val DEFAULT_OLLAMA_MODEL = "qwen3.5:4b"
+    }
+}

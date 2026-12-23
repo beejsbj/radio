@@ -33,6 +33,12 @@
             android:name="dev.burooj.cockpitradio.debug.FakeEngineReceiver"
             android:exported="true"
             android:permission="android.permission.DUMP" />
+
+        <!-- Debug-only: configures and inspects Command mode. Gated on DUMP like the ones above. -->
+        <receiver
+            android:name="dev.burooj.cockpitradio.command.CommandDebugReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
     </application>
 
 </manifest>

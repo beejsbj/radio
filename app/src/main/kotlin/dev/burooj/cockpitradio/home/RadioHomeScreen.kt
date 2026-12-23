@@ -710,12 +710,17 @@ private fun StatusStrip(
     modifier: Modifier = Modifier,
     compact: Boolean = false,
 ) {
+    val activeModelLine =
+        state.selectedMode
+            ?.takeIf { it.ready && !it.statusText.isNullOrBlank() }
+            ?.statusText
     val line =
         when {
             state.doing != null -> state.doing
             state.heard.isNotBlank() && state.phase == RadioPhase.LISTENING -> state.heard
             state.toolOutput.isNotBlank() -> state.toolOutput
             state.notice != null -> state.notice
+            activeModelLine != null -> activeModelLine
             state.sessionOpen -> phaseLabel(state.phase)
             else -> null
         } ?: return

@@ -96,6 +96,7 @@ class McpAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        dev.burooj.cockpitradio.command.CommandTouchHook.onAccessibilityEvent(event)
 
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
