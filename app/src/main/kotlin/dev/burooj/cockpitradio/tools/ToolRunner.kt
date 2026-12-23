@@ -199,9 +199,11 @@ internal class ToolRunner(
         val request = run.request
         var saidYes = false
         when (val verdict = judge.judge(request.tool.name, request.arguments)) {
-            Verdict.Free -> Unit
+            Verdict.Free -> {}
 
-            is Verdict.Refuse -> return failure(Failure.Kind.NOT_ALLOWED, verdict.why)
+            is Verdict.Refuse -> {
+                return failure(Failure.Kind.NOT_ALLOWED, verdict.why)
+            }
 
             is Verdict.Ask -> {
                 request.missing()?.let { return failure(Failure.Kind.BAD_REQUEST, "Missing required parameter '$it'") }
@@ -314,14 +316,21 @@ internal class ToolRunner(
 
     /** Upstream answers normally for an SMS that failed or is still on its way, and only [ToolResult.Done] means sent. */
     private fun smsResult(text: String): ToolResult =
-        when (runCatching { Json.parseToJsonElement(text).jsonObject["status"]?.jsonPrimitive?.contentOrNull }.getOrNull()) {
+        when (
+            runCatching {
+                Json
+                    .parseToJsonElement(text)
+                    .jsonObject["status"]
+                    ?.jsonPrimitive
+                    ?.contentOrNull
+            }.getOrNull()
+        ) {
             "sent" -> ToolResult.Done(text)
             "failed" -> ToolResult.Failed(Failure(Failure.Kind.OTHER, "The SMS was not sent"))
             else -> ToolResult.Failed(Failure(Failure.Kind.UNCLEAR, "The SMS may still be on its way"))
         }
 
-    private fun ActionJournal.Entry.answerTo(request: Request) =
-        if (fingerprint == request.fingerprint) Outcome(result) else reused()
+    private fun ActionJournal.Entry.answerTo(request: Request) = if (fingerprint == request.fingerprint) Outcome(result) else reused()
 
     private fun reused() = failure(Failure.Kind.BAD_REQUEST, KEY_REUSED_MESSAGE)
 
@@ -363,9 +372,20 @@ internal fun Outcome.forClient(): CallToolResult {
     error?.let { throw it }
     raw?.let { return it }
     return when (val result = result) {
-        is ToolResult.Done -> McpToolUtils.textResult(result.text)
-        is ToolResult.Failed -> ToolRunner.errorResult(result.failure.message)
-        ToolResult.Declined -> ToolRunner.errorResult("Not done: the answer on the phone was no")
-        is ToolResult.Cancelled -> ToolRunner.errorResult("This call was cancelled" + if (result.mayHaveActed) ", and it may have happened" else "")
+        is ToolResult.Done -> {
+            McpToolUtils.textResult(result.text)
+        }
+
+        is ToolResult.Failed -> {
+            ToolRunner.errorResult(result.failure.message)
+        }
+
+        ToolResult.Declined -> {
+            ToolRunner.errorResult("Not done: the answer on the phone was no")
+        }
+
+        is ToolResult.Cancelled -> {
+            ToolRunner.errorResult("This call was cancelled" + if (result.mayHaveActed) ", and it may have happened" else "")
+        }
     }
 }

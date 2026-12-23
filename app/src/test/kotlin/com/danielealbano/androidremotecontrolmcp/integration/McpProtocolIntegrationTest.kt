@@ -35,7 +35,7 @@ class McpProtocolIntegrationTest {
         }
 
     @Test
-    fun `listTools returns all 97 registered tools`() =
+    fun `listTools returns all 98 registered tools`() =
         runTest {
             McpIntegrationTestHelper.withTestApplication { client, _ ->
                 val result = client.listTools()
@@ -135,7 +135,7 @@ class McpProtocolIntegrationTest {
         }
 
     companion object {
-        private const val EXPECTED_TOOL_COUNT = 97
+        private const val EXPECTED_TOOL_COUNT = 98
 
         private val EXPECTED_TOOL_NAMES =
             setOf(

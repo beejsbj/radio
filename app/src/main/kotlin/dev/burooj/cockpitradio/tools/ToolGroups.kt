@@ -46,5 +46,4 @@ private val GROUPS: Map<String, String> by lazy {
         .toMap() + MOVED
 }
 
-internal fun groupOf(tool: String): String =
-    if (tool.startsWith("shell_") || tool.startsWith("termux_")) SHELL else GROUPS[tool] ?: "other"
+internal fun groupOf(tool: String): String = if (tool.startsWith("shell_") || tool.startsWith("termux_")) SHELL else GROUPS[tool] ?: "other"

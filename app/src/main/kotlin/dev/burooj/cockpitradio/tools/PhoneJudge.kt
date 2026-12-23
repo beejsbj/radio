@@ -118,7 +118,11 @@ internal class PhoneJudge
             label: String? = target?.risk(),
         ): Verdict {
             if (target == null || label == null) return Verdict.Free
-            val message = target.typed.singleOrNull { it.isNotBlank() }?.let { "\n“${it.short()}”" }.orEmpty()
+            val message =
+                target.typed
+                    .singleOrNull { it.isNotBlank() }
+                    ?.let { "\n“${it.short()}”" }
+                    .orEmpty()
             return ask("Tap “${label.short()}” in ${appName(target.packageName)}?$message", target to label)
         }
 

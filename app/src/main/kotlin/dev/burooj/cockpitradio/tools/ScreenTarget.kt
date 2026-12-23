@@ -46,8 +46,7 @@ internal data class ScreenTarget(
         fun ofNode(
             windows: List<WindowData>,
             nodeId: String,
-        ): ScreenTarget? =
-            windows.firstNotNullOfOrNull { window -> window.tree.pathTo(nodeId)?.let { of(window, it) } }
+        ): ScreenTarget? = windows.firstNotNullOfOrNull { window -> window.tree.pathTo(nodeId)?.let { of(window, it) } }
 
         private fun of(
             window: WindowData,
@@ -74,8 +73,7 @@ internal data class ScreenTarget(
 
         private fun AccessibilityNodeData.takesTouch() = clickable || longClickable || editable
 
-        private fun AccessibilityNodeData.ownLabels() =
-            listOfNotNull(text, contentDescription).filter { it.isNotBlank() }
+        private fun AccessibilityNodeData.ownLabels() = listOfNotNull(text, contentDescription).filter { it.isNotBlank() }
 
         /** Its own words, or else those inside it read as one, so a chat row starts with the name and not the message. */
         private fun AccessibilityNodeData.labels(): List<String> =
