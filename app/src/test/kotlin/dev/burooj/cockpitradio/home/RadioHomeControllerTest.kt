@@ -190,6 +190,7 @@ class RadioHomeControllerTest {
 
             voiceIn.heard(turn, "open the clock", final = true)
             runCurrent()
+            assertEquals("", controller.uiState.value.heard)
             assertEquals(
                 "First second.",
                 controller.uiState.value.entries

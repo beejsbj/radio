@@ -49,7 +49,11 @@ class RadioVoiceInTest {
 
         val pushed = java.util.concurrent.CopyOnWriteArrayList<FloatArray>()
 
+        @Volatile
+        var pushFails = false
+
         override fun pushAudio(samples: FloatArray) {
+            if (pushFails) error("native recognizer failed")
             pushed += samples
         }
 
@@ -73,6 +77,10 @@ class RadioVoiceInTest {
             frameSize: Int,
         ): AudioCaptureSession =
             object : AudioCaptureSession {
+                init {
+                    closed = false
+                }
+
                 private var idx = 0
 
                 override fun read(buffer: ShortArray): Int {
@@ -139,6 +147,38 @@ class RadioVoiceInTest {
             assertEquals(1, events.size)
             val failed = events.single() as VoiceInEvent.Failed
             assertEquals(Failure.Kind.NOT_ALLOWED, failed.failure.kind)
+        }
+
+    @Test
+    fun `failing to start leaves Radio able to listen again`() =
+        runTest(StandardTestDispatcher()) {
+            val platform = FakeModelPlatform(ready = false, net = ModelNetwork.Mobile)
+            val serviceStates = mutableListOf<Boolean>()
+            var microphoneTried = false
+            val voiceIn =
+                RadioVoiceIn(
+                    context = fakeContext(),
+                    modelStore = SpeechModelStore(backgroundScope, platform),
+                    captureSource =
+                        object : AudioCaptureSource {
+                            override fun open(
+                                sampleRate: Int,
+                                frameSize: Int,
+                            ): AudioCaptureSession? = null.also { microphoneTried = true }
+                        },
+                    hasMicPermission = { true },
+                    serviceControl = { serviceStates += it },
+                )
+            repeat(2) {
+                val failed = voiceIn.listen(words = true).toList().single() as VoiceInEvent.Failed
+                assertEquals(Failure.Kind.OFFLINE, failed.failure.kind)
+            }
+            repeat(2) {
+                val failed = voiceIn.listen(words = false, audio = true).toList().single() as VoiceInEvent.Failed
+                assertEquals("The microphone is unavailable right now.", failed.failure.message)
+            }
+            assertTrue(microphoneTried)
+            assertEquals(listOf(true, false, true, false, true, false, true, false), serviceStates)
         }
 
     @Test
@@ -283,6 +323,44 @@ class RadioVoiceInTest {
                 assertEquals(talking, pipeline.pushed.first().all { it == 0f })
                 job.cancel()
                 advanceUntilIdle()
+            }
+        }
+
+    @Test
+    fun `failed recognition is reported and Radio can listen again`() =
+        runTest(StandardTestDispatcher()) {
+            for (pushFails in listOf(true, false)) {
+                val pipeline = FakePipeline()
+                val voiceIn =
+                    RadioVoiceIn(
+                        context = fakeContext(),
+                        modelStore = SpeechModelStore(backgroundScope, FakeModelPlatform(ready = true)),
+                        captureSource = FakeCapture(framesToEmit = listOf(ShortArray(512) { 100 })),
+                        buildPipeline = { pipeline },
+                        loadTurnScorer = { null },
+                        hasMicPermission = { true },
+                        serviceControl = {},
+                        ioDispatcher = Dispatchers.IO,
+                        inferenceDispatcher = StandardTestDispatcher(testScheduler),
+                    )
+                repeat(2) { round ->
+                    pipeline.pushFails = pushFails
+                    val received = mutableListOf<VoiceInEvent>()
+                    val job = launch { voiceIn.listen(words = true).collect { received += it } }
+                    val deadline = System.currentTimeMillis() + 2_000L
+                    while (job.isActive && System.currentTimeMillis() < deadline) {
+                        runCurrent()
+                        if (!pushFails && pipeline.startCalls > 0) {
+                            pipeline.emit(SpeechEvent.SpeechStarted)
+                            pipeline.emit(SpeechEvent.Error("native recognizer failed"))
+                        }
+                        Thread.sleep(5)
+                    }
+                    assertTrue(job.isCompleted, "round $round ends")
+                    val failure = (received.last() as VoiceInEvent.Failed).failure
+                    assertEquals("Couldn't make out the words. Try again.", failure.message)
+                    assertEquals(1, received.count { it is VoiceInEvent.Failed })
+                }
             }
         }
 

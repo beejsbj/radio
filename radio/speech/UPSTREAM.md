@@ -39,14 +39,14 @@ The Kotlin layer compiles from this copy. The native libraries (`libspeech_andro
 
 - The build fails unless the original string occurs **exactly once** in each `libspeech_android.so` it unpacks (`buildSrc/.../NativeLogPatch.kt`, tested by `src/test/kotlin/audio/soniqo/speech/NativeLogPatchTest.kt`), so an AAR upgrade that moves the string, doubles it or fixes it stops the build and someone looks again.
 - `:app:verify<Variant>SpeechLogPatched` reads each built APK back, scans every `lib/<abi>/libspeech_android.so`, and fails unless the original is absent and the patched string is present once. It runs after `package<Variant>`, so `assembleDebug` runs it.
-- This is the Apache-2.0 section 4(b) statement that the binary was changed. `NOTICE` says it too. Proof: `docs/proof/T-284/`.
-- `shortcut:` the patch stands in for building the native code from source. Upgrade path: build `speech-core` and the bridge from source (above), where `jni_bridge.cpp` already logs `text_len`, then delete the patch step in `build.gradle.kts`, `NativeLogPatch.kt`, its test, and the APK check in `app/app/build.gradle.kts`.
+- This is the Apache-2.0 section 4(b) statement that the binary was changed. `NOTICE` says it too.
+- `shortcut:` the patch stands in for building the native code from source. Upgrade path: build `speech-core` and the bridge from source (above), where `jni_bridge.cpp` already logs `text_len`, then delete the patch step in `build.gradle.kts`, `NativeLogPatch.kt`, its test, and the APK check in `app/build.gradle.kts`.
 
 To build the native code from source instead: add `speech-core` at the commit above, run soniqo's `setup.sh` (ONNX Runtime 1.27.0, LiteRT 2.4.1), install NDK `29.0.14206865` and CMake `4.1.2`, and restore upstream's `externalNativeBuild` block. That needs more memory than bjslab's 2 GiB job slot; use Daytona.
 
 ## Models
 
-Downloaded on the phone at the first call by `ModelManager.ensureModels` into the app's private files (`files/models`), about 330 MB: Silero VAD v5, Parakeet-EOU 120M INT8, and Kokoro 82M with its dictionaries and eight voices. The call screen asks before downloading on a metered network. Nothing is committed. To pre-load them without the phone's own download, push a filled `models` directory with `adb push` and `run-as`; `docs/proof/T-211/review-fixes/models-pushed.md` records how it was done for Burooj's phone and how to remove it. Licenses are in `NOTICE`.
+Downloaded on the phone at the first call by `ModelManager.ensureModels` into the app's private files (`files/models`), about 330 MB: Silero VAD v5, Parakeet-EOU 120M INT8, and Kokoro 82M with its dictionaries and eight voices. The call screen asks before downloading on a metered network. Nothing is committed. To pre-load them without the phone's own download, push a filled `models` directory with `adb push` and `run-as`. Licenses are in `NOTICE`.
 
 ## Updating
 

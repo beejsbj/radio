@@ -48,13 +48,14 @@ object TurnEndDecider {
     /**
      * Words that rarely end a complete English request — conjunctions, articles, prepositions,
      * fillers, dangling auxiliaries/pronouns (from Skysurf Ears.kt and hermes-vox SemanticEndpoint.kt).
+     * "on", "in" and "you" are left to Smart Turn: "turn the flashlight on" is a whole request.
      */
     private val DANGLING_WORDS =
         setOf(
             "and", "or", "but", "so", "because", "if", "then", "than", "that", "which", "who", "when",
             "while", "where", "the", "a", "an", "my", "your", "his", "her", "their", "our", "its",
-            "of", "to", "with", "in", "on", "at", "for", "from", "by", "about", "into", "like",
-            "um", "uh", "er", "erm", "hmm", "i", "we", "you", "they", "he", "she", "is", "are",
+            "of", "to", "with", "at", "for", "from", "by", "about", "into", "like",
+            "um", "uh", "er", "erm", "hmm", "i", "we", "they", "he", "she", "is", "are",
             "was", "were", "be", "been", "do", "does", "did", "have", "has", "had", "will", "would",
             "can", "could", "should", "not", "very", "just", "also", "some", "maybe", "saying", "called",
         )

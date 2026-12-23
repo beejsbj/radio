@@ -131,7 +131,7 @@ class RadioVoiceOutTest {
             // Late pieces for the stopped reply must be ignored.
             out.say("r1", "Late piece.")
             out.end("r1")
-            advanceUntilIdle()
+            testScheduler.runCurrent()
             assertEquals(1, backend.spoken.size)
         }
 
@@ -186,11 +186,12 @@ class RadioVoiceOutTest {
         }
 
     @Test
-    fun `stop while the voice is still loading keeps it silent`() =
+    fun `stop while the voice is still loading keeps it silent and lets Radio hear again`() =
         runTest(StandardTestDispatcher()) {
             val loading = CompletableDeferred<Unit>()
-            val played = CompletableDeferred<Failure?>()
-            var soundsStopped = 0
+            var sounded = false
+            var clock = 0L
+            val own = OwnVoice { clock }
             val backend =
                 object : SpeakerBackend {
                     override suspend fun speak(
@@ -202,8 +203,8 @@ class RadioVoiceOutTest {
                         onWordsHeard: (String) -> Unit,
                     ): Failure? {
                         loading.await()
-                        onFirstSound()
-                        return played.await()
+                        sounded = true
+                        return null
                     }
 
                     override suspend fun playPcm(
@@ -215,20 +216,19 @@ class RadioVoiceOutTest {
 
                     override fun setVolume(volume: Float) = Unit
 
-                    override fun stopNow() {
-                        if (loading.isCompleted) {
-                            soundsStopped++
-                            played.complete(null)
-                        }
-                    }
+                    override fun stopNow() = Unit
                 }
-            val out = newOut(this, backend)
+            val out = RadioVoiceOut(backend, backgroundScope, ownVoice = own)
             out.say("r1", "This must never be heard.")
             testScheduler.runCurrent()
+            assertTrue(own.audible())
             out.stop()
+            testScheduler.runCurrent()
+            clock = OwnVoice.ROOM_TAIL_MS
+            assertEquals(false, own.audible())
             loading.complete(Unit)
             testScheduler.runCurrent()
-            assertEquals(1, soundsStopped)
+            assertEquals(false, sounded)
         }
 
     @Test
