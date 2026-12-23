@@ -6,6 +6,8 @@ import android.os.Bundle
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.SurroundingText
+import dev.burooj.cockpitradio.compat.Android12TextInput
+import dev.burooj.cockpitradio.compat.isAndroid12
 import com.danielealbano.androidremotecontrolmcp.data.model.ToolPermissionsConfig
 import com.danielealbano.androidremotecontrolmcp.mcp.McpToolException
 import com.danielealbano.androidremotecontrolmcp.privacy.PlaceholderSubstitutor
@@ -717,6 +719,12 @@ class TypeAppendTextTool
             validateTextLength(text)
 
             val (typingSpeed, typingSpeedVariance) = extractTypingParams(arguments)
+            if (isAndroid12()) {
+                return Android12TextInput.appendText(
+                    target, text, treeParser, actionExecutor, accessibilityServiceProvider,
+                    nodeCache, privacyToolGate, targetResolver, typeOperationMutex,
+                )
+            }
 
             val (nodeId, field) =
                 typeOperationMutex.withLock {
@@ -845,6 +853,12 @@ class TypeInsertTextTool
             }
 
             val (typingSpeed, typingSpeedVariance) = extractTypingParams(arguments)
+            if (isAndroid12()) {
+                return Android12TextInput.insertText(
+                    target, text, offset, treeParser, actionExecutor, accessibilityServiceProvider,
+                    nodeCache, privacyToolGate, targetResolver, typeOperationMutex,
+                )
+            }
 
             val (nodeId, field) =
                 typeOperationMutex.withLock {
@@ -1019,6 +1033,12 @@ class TypeReplaceTextTool
             }
 
             val (typingSpeed, typingSpeedVariance) = extractTypingParams(arguments)
+            if (isAndroid12()) {
+                return Android12TextInput.replaceText(
+                    target, search, newText, treeParser, actionExecutor, accessibilityServiceProvider,
+                    nodeCache, privacyToolGate, targetResolver, typeOperationMutex,
+                )
+            }
 
             val (nodeId, field) =
                 typeOperationMutex.withLock {
@@ -1193,6 +1213,12 @@ class TypeClearTextTool
 
         suspend fun execute(arguments: JsonObject?): CallToolResult {
             val target = targetResolver.parse(arguments)
+            if (isAndroid12()) {
+                return Android12TextInput.clearText(
+                    target, treeParser, actionExecutor, accessibilityServiceProvider,
+                    nodeCache, privacyToolGate, targetResolver, typeOperationMutex,
+                )
+            }
 
             return when (val outcome = typeOperationMutex.withLock { clearLocked(target) }) {
                 is ClearOutcome.Ambiguous -> {

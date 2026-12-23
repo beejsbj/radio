@@ -16,6 +16,8 @@ import com.danielealbano.androidremotecontrolmcp.data.model.StorageBackend
 import com.danielealbano.androidremotecontrolmcp.data.model.StorageLocation
 import com.danielealbano.androidremotecontrolmcp.data.repository.SettingsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.burooj.cockpitradio.compat.hasVisualUserSelectedCompat
+import dev.burooj.cockpitradio.compat.readMediaPermissionCompat
 import javax.inject.Inject
 
 /**
@@ -256,7 +258,8 @@ class StorageLocationProviderImpl
             if (permissioned.isEmpty()) return BuiltinLocationName(entry, BuiltinReadAccess.OWNED_ONLY)
             val granted =
                 permissioned.filter { collection ->
-                    collection.readMediaPermission?.let(permissionChecker::hasPermission) == true
+                    readMediaPermissionCompat(collection.readMediaPermission)?.let(permissionChecker::hasPermission) ==
+                        true
                 }
             return when {
                 granted.size == permissioned.size -> {
@@ -287,7 +290,8 @@ class StorageLocationProviderImpl
             if (permissioned.isEmpty()) return BuiltinAccessLevel.OWNED_ONLY
             val granted =
                 permissioned.filter { collection ->
-                    collection.readMediaPermission?.let(permissionChecker::hasPermission) == true
+                    readMediaPermissionCompat(collection.readMediaPermission)?.let(permissionChecker::hasPermission) ==
+                        true
                 }
             return when {
                 granted.size == permissioned.size -> BuiltinAccessLevel.FULL
@@ -299,9 +303,7 @@ class StorageLocationProviderImpl
 
         private fun hasPartialVisualAccess(entry: BuiltinStorageLocation): Boolean =
             entry.collections.any { it.isVisual } &&
-                permissionChecker.hasPermission(
-                    android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
-                )
+                hasVisualUserSelectedCompat(permissionChecker::hasPermission)
 
         @Suppress("TooGenericExceptionCaught")
         private fun querySharedStorageAvailableBytes(): Long? =

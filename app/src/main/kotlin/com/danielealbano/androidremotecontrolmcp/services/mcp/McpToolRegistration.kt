@@ -32,6 +32,8 @@ import com.danielealbano.androidremotecontrolmcp.mcp.tools.registerUtilityTools
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.AccessibilityToolCallIndicator
 import com.danielealbano.androidremotecontrolmcp.utils.AppListPermissions
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.burooj.cockpitradio.tools.ToolGate
+import dev.burooj.cockpitradio.tools.registerBatteryTool
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import javax.inject.Inject
 
@@ -61,6 +63,9 @@ class McpToolRegistration
         @Volatile
         private var toolCallIndicator: ToolCallIndicator = ToolCallIndicator.NONE
 
+        /** Radio's gate in front of every tool of the next [registerAll]. */
+        internal var gate: ToolGate = ToolGate.None
+
         /** Turns the tool-call indicator off when the server stops or fails to start: its window must not stay. */
         fun releaseToolCallIndicator() = toolCallIndicator.setEnabled(false)
 
@@ -72,10 +77,11 @@ class McpToolRegistration
             config: ServerConfig,
             currentBaseUrl: () -> String,
         ) {
-            val toolCallIndicator =
-                ReferenceCountedToolCallIndicator(AccessibilityToolCallIndicator(config.toolCallIndicatorWaitSeconds))
-            toolCallIndicator.setEnabled(config.toolCallIndicatorEnabled)
-            this.toolCallIndicator = toolCallIndicator
+            if (gate.startsServer) {
+                toolCallIndicator =
+                    ReferenceCountedToolCallIndicator(AccessibilityToolCallIndicator(config.toolCallIndicatorWaitSeconds))
+                toolCallIndicator.setEnabled(config.toolCallIndicatorEnabled)
+            }
             val registrar =
                 LoggedToolRegistrar(
                     server,
@@ -83,6 +89,7 @@ class McpToolRegistration
                     toolCallIndicator,
                     inFlightToolCalls,
                     toolUsageRecorder,
+                    gate,
                 )
             registerAccessibilityToolBundle(registrar, toolNamePrefix, perms)
             val d = device
@@ -117,6 +124,7 @@ class McpToolRegistration
             registerCallTools(registrar, calls, privacy, toolNamePrefix, perms)
             registerSmsTools(registrar, sms, privacy, toolNamePrefix, perms)
             registerCalendarTools(registrar, calendar, privacy, toolNamePrefix, perms)
+            registerBatteryTool(registrar, context, toolNamePrefix, perms)
         }
 
         private fun registerAccessibilityToolBundle(

@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import dev.burooj.cockpitradio.compat.isNotificationPermissionGrantedCompat
+import dev.burooj.cockpitradio.compat.notifyIfPermittedCompat
 import com.danielealbano.androidremotecontrolmcp.McpApplication
 import com.danielealbano.androidremotecontrolmcp.R
 import com.danielealbano.androidremotecontrolmcp.ui.ApprovalActivity
@@ -24,11 +26,7 @@ object OAuthApprovalNotifier {
         context: Context,
         count: Int,
     ) {
-        if (ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
+        if (!isNotificationPermissionGrantedCompat(context)) {
             return
         }
         val pendingIntent =
@@ -50,7 +48,7 @@ object OAuthApprovalNotifier {
                 .setAutoCancel(true)
                 .setContentIntent(pendingIntent)
                 .build()
-        NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
+        notifyIfPermittedCompat(context, NOTIFICATION_ID, notification)
     }
 
     /** Cancels the pending-approvals notification, if any. */

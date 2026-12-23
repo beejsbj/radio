@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import dev.burooj.cockpitradio.compat.isNotificationPermissionGrantedCompat
 
 /**
  * Utility functions for checking and requesting Android permissions.
@@ -62,11 +63,7 @@ object PermissionUtils {
      * @param context Application context.
      * @return `true` if notification permission is granted, `false` otherwise.
      */
-    fun isNotificationPermissionGranted(context: Context): Boolean =
-        ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.POST_NOTIFICATIONS,
-        ) == PackageManager.PERMISSION_GRANTED
+    fun isNotificationPermissionGranted(context: Context): Boolean = isNotificationPermissionGrantedCompat(context)
 
     /**
      * Checks whether the `CAMERA` runtime permission is granted.
