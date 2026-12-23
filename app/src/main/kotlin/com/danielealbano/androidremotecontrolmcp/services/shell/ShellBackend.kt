@@ -16,6 +16,7 @@ enum class ShellBackendKind(
     val wireName: String,
 ) {
     APP("app"),
+    ADB("adb"),
     SHIZUKU("shizuku"),
     SU("su"),
 }

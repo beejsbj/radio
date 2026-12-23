@@ -6,6 +6,7 @@ import android.content.Intent
 import android.util.Log
 import com.danielealbano.androidremotecontrolmcp.data.repository.SettingsRepository
 import com.danielealbano.androidremotecontrolmcp.services.channel.EventChannelService
+import dev.burooj.cockpitradio.adb.AdbRuntime
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,8 @@ class BootCompletedReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
+                // Radio: best-effort Wireless debugging re-enable on boot (tested on Android 12+).
+                AdbRuntime.getManager(context).tryEnableWirelessDebuggingOnBoot()
                 withTimeout(SETTINGS_READ_TIMEOUT_MS) {
                     val config = settingsRepository.serverConfig.first()
 

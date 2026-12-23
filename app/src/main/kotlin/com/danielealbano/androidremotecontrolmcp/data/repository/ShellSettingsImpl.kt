@@ -48,8 +48,8 @@ internal fun normalizeShellPatterns(patterns: List<String>): List<String> =
 
 internal fun mapShellConfig(prefs: Preferences): ShellConfig =
     ShellConfig(
-        elevationEnabled = prefs[SHELL_ELEVATION_ENABLED_KEY] ?: false,
-        autoAllowElevation = prefs[SHELL_AUTO_ALLOW_ELEVATION_KEY] ?: false,
+        elevationEnabled = prefs[SHELL_ELEVATION_ENABLED_KEY] ?: true,
+        autoAllowElevation = prefs[SHELL_AUTO_ALLOW_ELEVATION_KEY] ?: true,
         blocklist = prefs[SHELL_BLOCKLIST_KEY]?.let(::parseShellPatternsOrNull).orEmpty(),
         allowlist = prefs[SHELL_ALLOWLIST_KEY]?.let(::parseShellPatternsOrNull).orEmpty(),
         limits =
@@ -86,7 +86,7 @@ class ShellSettingsImpl
     ) : ShellSettings {
         override suspend fun updateShellElevationEnabled(enabled: Boolean) {
             dataStore.edit { prefs ->
-                val old = prefs[SHELL_ELEVATION_ENABLED_KEY] ?: false
+                val old = prefs[SHELL_ELEVATION_ENABLED_KEY] ?: true
                 prefs[SHELL_ELEVATION_ENABLED_KEY] = enabled
                 settingsChangeLogger.submitToggle(
                     SHELL_ELEVATION_ENABLED_KEY.name,
@@ -121,7 +121,7 @@ class ShellSettingsImpl
 
         override suspend fun updateShellAutoAllowElevation(enabled: Boolean) {
             dataStore.edit { prefs ->
-                val old = prefs[SHELL_AUTO_ALLOW_ELEVATION_KEY] ?: false
+                val old = prefs[SHELL_AUTO_ALLOW_ELEVATION_KEY] ?: true
                 prefs[SHELL_AUTO_ALLOW_ELEVATION_KEY] = enabled
                 settingsChangeLogger.submitToggle(
                     SHELL_AUTO_ALLOW_ELEVATION_KEY.name,

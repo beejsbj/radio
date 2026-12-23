@@ -38,6 +38,7 @@ import com.danielealbano.androidremotecontrolmcp.data.model.ShellConfig
 import com.danielealbano.androidremotecontrolmcp.services.shell.ShizukuState
 import com.danielealbano.androidremotecontrolmcp.ui.viewmodels.ShellSwitch
 import com.danielealbano.androidremotecontrolmcp.ui.viewmodels.SuStatus
+import dev.burooj.cockpitradio.adb.RadioAdbSection
 
 @Composable
 internal fun ShellElevationSection(
@@ -59,6 +60,8 @@ internal fun ShellElevationSection(
     ) { onSwitch(ShellSwitch.ELEVATION, it) }
     AnimatedVisibility(visible = config.elevationEnabled) {
         Column {
+            Spacer(Modifier.height(12.dp))
+            RadioAdbSection()
             ShizukuStatusRow(shizukuState, onGrantShizuku, onRestartApp)
             SuStatusRow(suStatus, onTestSu)
             ShellSwitchRow(

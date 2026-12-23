@@ -17,11 +17,18 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven("https://jitpack.io") {
+            content {
+                includeGroup("com.github.MuntashirAkon")
+                includeGroup("com.github.MuntashirAkon.spake2-java")
+            }
+        }
     }
 }
 
 rootProject.name = "AndroidRemoteControlMcp"
 include(":app")
+include(":radio:adb")
 include(":privacy")
 include(":privacy-benchmark")
 include(":compose-test-app")

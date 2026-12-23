@@ -83,8 +83,8 @@ class ShellSettingsImplTest {
     fun `defaults when nothing is stored`() {
         val config = mapShellConfig(emptyPreferences())
 
-        assertFalse(config.elevationEnabled)
-        assertFalse(config.autoAllowElevation)
+        assertTrue(config.elevationEnabled)
+        assertTrue(config.autoAllowElevation)
         assertTrue(config.blocklist.isEmpty())
         assertTrue(config.allowlist.isEmpty())
         ShellLimit.entries.forEach { assertEquals(it.defaultValue, config.limit(it), it.key) }
@@ -271,8 +271,8 @@ class ShellSettingsImplTest {
     @Test
     fun `changes are logged`() =
         testScope.runTest {
-            settings.updateShellElevationEnabled(true)
-            settings.updateShellAutoAllowElevation(true)
+            settings.updateShellElevationEnabled(false)
+            settings.updateShellAutoAllowElevation(false)
             settings.updateShellLimit(ShellLimit.OUTPUT_PER_CALL_KIB, 8).getOrThrow()
             settings.updateShellBlocklist(listOf("*reboot*"))
             advanceUntilIdle()
@@ -281,8 +281,8 @@ class ShellSettingsImplTest {
 
             assertEquals(
                 setOf(
-                    "Elevated shell commands allowed",
-                    "Auto-allow of elevated shell commands enabled",
+                    "Elevated shell commands disallowed",
+                    "Auto-allow of elevated shell commands disabled",
                     "Shell setting shell_output_per_call_kib changed from 64 to 8",
                     "Shell blocklist updated (1 pattern)",
                 ),

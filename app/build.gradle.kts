@@ -490,6 +490,7 @@ dependencies {
     // Privacy Mode (on-device PII detection). The detection core lives in :privacy (pure JVM,
     // compileOnly onnxruntime); the Android AAR below supplies ai.onnxruntime.* at app runtime.
     implementation(project(":privacy"))
+    implementation(project(":radio:adb"))
     implementation(libs.onnxruntime.android)
 
     // Radio. An engine, worker or data collector registers itself once its module is listed here.
