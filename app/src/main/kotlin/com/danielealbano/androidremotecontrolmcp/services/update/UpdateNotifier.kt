@@ -9,6 +9,8 @@ import android.net.Uri
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import dev.burooj.cockpitradio.compat.isNotificationPermissionGrantedCompat
+import dev.burooj.cockpitradio.compat.notifyIfPermittedCompat
 import com.danielealbano.androidremotecontrolmcp.McpApplication
 import com.danielealbano.androidremotecontrolmcp.R
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -34,11 +36,7 @@ class UpdateNotifierImpl
             releaseUrl: String,
         ) {
             // Silent no-op if the runtime notification permission is not granted (Android 13+).
-            if (ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.POST_NOTIFICATIONS,
-                ) != PackageManager.PERMISSION_GRANTED
-            ) {
+            if (!isNotificationPermissionGrantedCompat(context)) {
                 return
             }
 
@@ -65,7 +63,7 @@ class UpdateNotifierImpl
                     .setAutoCancel(true)
                     .setContentIntent(pendingIntent)
                     .build()
-            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
+            notifyIfPermittedCompat(context, NOTIFICATION_ID, notification)
         }
 
         companion object {

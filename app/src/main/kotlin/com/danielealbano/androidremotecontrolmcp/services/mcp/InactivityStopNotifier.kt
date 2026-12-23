@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import dev.burooj.cockpitradio.compat.isNotificationPermissionGrantedCompat
+import dev.burooj.cockpitradio.compat.notifyIfPermittedCompat
 import com.danielealbano.androidremotecontrolmcp.McpApplication
 import com.danielealbano.androidremotecontrolmcp.R
 import com.danielealbano.androidremotecontrolmcp.ui.MainActivity
@@ -23,8 +25,7 @@ object InactivityStopNotifier {
         context: Context,
         limitMinutes: Int,
     ) {
-        val permission = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
-        if (permission != PackageManager.PERMISSION_GRANTED) return
+        if (!isNotificationPermissionGrantedCompat(context)) return
         val pendingIntent =
             PendingIntent.getActivity(
                 context,
@@ -45,7 +46,7 @@ object InactivityStopNotifier {
                 .setAutoCancel(true)
                 .setContentIntent(pendingIntent)
                 .build()
-        NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
+        notifyIfPermittedCompat(context, NOTIFICATION_ID, notification)
     }
 
     /** Removes the notification, if any: the server runs again. */
