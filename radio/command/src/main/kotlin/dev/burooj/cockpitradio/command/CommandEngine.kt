@@ -561,8 +561,9 @@ private class CommandSession(
                 ToolCall("cmd-apps-${UUID.randomUUID().toString().take(8)}", "list_apps", buildJsonObject { put("filter", "all") }),
             )
         if (res !is ToolResult.Done) return emptyList()
+        val jsonText = res.text.indexOf('[').takeIf { it >= 0 }?.let { res.text.substring(it) } ?: return emptyList()
         return runCatching {
-            json.parseToJsonElement(res.text).jsonArray.mapNotNull { el ->
+            json.parseToJsonElement(jsonText).jsonArray.mapNotNull { el ->
                 val obj = el.jsonObject
                 val pkg = obj["package_id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
                 val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null

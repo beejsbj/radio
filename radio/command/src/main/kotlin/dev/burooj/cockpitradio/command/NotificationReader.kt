@@ -255,7 +255,8 @@ class NotificationReader(
     }
 
     fun parseNotifications(raw: String): List<NotificationItem> {
-        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return emptyList()
+        val jsonText = raw.indexOf('{').takeIf { it >= 0 }?.let { raw.substring(it) } ?: return emptyList()
+        val root = runCatching { json.parseToJsonElement(jsonText).jsonObject }.getOrNull() ?: return emptyList()
         val arr = root["notifications"]?.jsonArray ?: return emptyList()
         return arr.mapNotNull { el ->
             val obj = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null

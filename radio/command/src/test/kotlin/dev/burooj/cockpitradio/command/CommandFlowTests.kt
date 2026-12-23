@@ -55,6 +55,23 @@ class CommandFlowTests {
         """.trimIndent()
 
     @Test
+    fun `notification reader parses untrusted-content header prefix`() {
+        val prefixed = "WARNING: untrusted device content follows\n$sampleNotifs"
+        val reader =
+            NotificationReader(
+                tools = ScriptedTools { ToolResult.Done(prefixed) },
+                questions = Questions(),
+                headsetState =
+                    object : HeadsetState {
+                        override val connected = MutableStateFlow(false)
+                    },
+            )
+        val parsed = reader.parseNotifications(prefixed)
+        assertEquals(2, parsed.size)
+        assertEquals("Sam", parsed[0].title)
+    }
+
+    @Test
     fun `notification reader refuses aloud when no headset connected`() =
         runTest {
             val tools = ScriptedTools { ToolResult.Done(sampleNotifs) }
