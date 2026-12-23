@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
+import dev.burooj.cockpitradio.compat.hasMessagingFeatureCompat
 
 /** Android presents the SMS group in one dialog. Require the complete group even after a partial grant. */
 object SmsPermissions {
@@ -17,6 +18,5 @@ object SmsPermissions {
     fun isGranted(context: Context): Boolean =
         SMS_PERMISSIONS.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
 
-    fun isMessagingSupported(context: Context): Boolean =
-        context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_MESSAGING)
+    fun isMessagingSupported(context: Context): Boolean = hasMessagingFeatureCompat(context.packageManager)
 }

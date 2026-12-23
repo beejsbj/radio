@@ -8,6 +8,8 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.util.Log
 import com.danielealbano.androidremotecontrolmcp.data.model.BuiltinStorageLocation
+import dev.burooj.cockpitradio.compat.hasVisualUserSelectedCompat
+import dev.burooj.cockpitradio.compat.readMediaPermissionCompat
 import com.danielealbano.androidremotecontrolmcp.data.model.FileInfo
 import com.danielealbano.androidremotecontrolmcp.data.model.MediaCollection
 import com.danielealbano.androidremotecontrolmcp.data.repository.SettingsRepository
@@ -488,13 +490,11 @@ class MediaStoreFileOperationsImpl
          * filter must be dropped so provider-visible non-owned rows are returned.
          */
         private fun hasNonOwnedReadAccess(collection: MediaCollection): Boolean =
-            collection.readMediaPermission?.let { permission ->
+            readMediaPermissionCompat(collection.readMediaPermission)?.let { permission ->
                 permissionChecker.hasPermission(permission) ||
                     (
                         collection.isVisual &&
-                            permissionChecker.hasPermission(
-                                android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
-                            )
+                            hasVisualUserSelectedCompat(permissionChecker::hasPermission)
                     )
             } == true
 

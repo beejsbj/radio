@@ -328,6 +328,8 @@ android {
     lint {
         // QUERY_ALL_PACKAGES is required for app management tools (list/launch/force-stop)
         disable += "QueryAllPackagesPermission"
+        // Enforce API compatibility at minSdk 31 (Android 12) in CI.
+        error += "NewApi"
     }
 
     packaging {

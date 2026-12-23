@@ -15,6 +15,7 @@ import com.danielealbano.androidremotecontrolmcp.privacy.PrivacyToolGate
 import com.danielealbano.androidremotecontrolmcp.services.calls.CallPartyResolver
 import com.danielealbano.androidremotecontrolmcp.services.channel.EventDispatcher
 import com.danielealbano.androidremotecontrolmcp.utils.Logger
+import dev.burooj.cockpitradio.compat.registerReceiverExportedCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -33,12 +34,12 @@ internal class SmsEventListener(
 
     fun start() {
         if (active != null) return
-        context.registerReceiver(
+        registerReceiverExportedCompat(
+            context,
             this,
             IntentFilter(Intents.SMS_RECEIVED_ACTION),
             Manifest.permission.BROADCAST_SMS,
             null,
-            Context.RECEIVER_EXPORTED,
         )
         active = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
     }
