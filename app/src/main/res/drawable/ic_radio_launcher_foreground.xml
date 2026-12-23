@@ -1,0 +1,27 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle outer signal ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M30,35.5a30,30 0,0 0,0 37M78,35.5a30,30 0,0 1,0 37"
+        android:strokeWidth="4.5"
+        android:strokeColor="#C4B5FD"
+        android:strokeLineCap="round" />
+    <!-- Inner signal arcs -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M39.5,42a19,19 0,0 0,0 24M68.5,42a19,19 0,0 1,0 24"
+        android:strokeWidth="5"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+    <!-- Friendly Radio orb center -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,43a11,11 0,1 0,0 22a11,11 0,1 0,0 -22z" />
+    <path
+        android:fillColor="#241C5E"
+        android:pathData="M50,51.5a2,2 0,1 0,0 4a2,2 0,1 0,0 -4zM58,51.5a2,2 0,1 0,0 4a2,2 0,1 0,0 -4z" />
+</vector>

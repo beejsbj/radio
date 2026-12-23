@@ -5,16 +5,96 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import dagger.multibindings.IntoSet
+import dev.burooj.cockpitradio.contract.Answer
 import dev.burooj.cockpitradio.contract.Engine
+import dev.burooj.cockpitradio.contract.Input
+import dev.burooj.cockpitradio.contract.Option
+import dev.burooj.cockpitradio.contract.ToolResult
 import dev.burooj.cockpitradio.contract.fakes.FakeEngine
-import javax.inject.Singleton
+import dev.burooj.cockpitradio.contract.fakes.FakeSession
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
-/** Registers an engine that takes finished words and repeats them. */
+private val KNOWN_CLOCK_PACKAGES =
+    listOf("com.sec.android.app.clockpackage", "com.google.android.deskclock", "com.android.deskclock")
+
+/** Registers a fake words engine that runs real phone tools for demo prompts. */
 @Module
 @InstallIn(SingletonComponent::class)
 object FakeTextEngineModule {
     @Provides
-    @Singleton
+    @javax.inject.Singleton
     @IntoSet
-    fun engine(): Engine = FakeEngine(id = "fake-text", label = "Fake text")
+    fun engine(): Engine =
+        FakeEngine(id = "fake-text", label = "Fake text") { input ->
+            if (input is Input.Words && input.final) {
+                runDemoText(input.text, aloud = input.spoken)
+            }
+        }
+}
+
+private suspend fun FakeSession.runDemoText(
+    raw: String,
+    aloud: Boolean,
+) {
+    val text = raw.trim()
+    val lower = text.lowercase()
+    when {
+        "open the clock" in lower || lower == "open clock" -> openClock(aloud)
+        "battery" in lower -> {
+            val result = useTool("get_battery")
+            val msg =
+                when (result) {
+                    is ToolResult.Done -> "Battery: ${result.text}"
+                    is ToolResult.Failed -> "Could not read battery: ${result.failure.message}"
+                    ToolResult.Declined -> "Declined."
+                    is ToolResult.Cancelled -> "Cancelled."
+                }
+            reply(msg, aloud = aloud)
+        }
+        "ask me" in lower || "test question" in lower -> {
+            val answer = start.questions.ask("Send test note to Alex?", listOf(Option.YES, Option.NO))
+            val msg =
+                when (answer) {
+                    is Answer.Picked -> if (answer.optionId == Option.YES.id) "You picked Yes." else "You picked No."
+                    is Answer.Text -> "You answered."
+                }
+            reply(msg, aloud = aloud)
+        }
+        else -> reply("You said: $text", aloud = aloud)
+    }
+}
+
+private suspend fun FakeSession.openClock(aloud: Boolean) {
+    val packageId = findClockPackage()
+    val result = useTool("open_app", buildJsonObject { put("package_id", packageId) })
+    val msg =
+        when (result) {
+            is ToolResult.Done -> "Opened the clock ($packageId)."
+            is ToolResult.Failed -> "Couldn't open the clock: ${result.failure.message}"
+            ToolResult.Declined -> "Opening the clock was declined."
+            is ToolResult.Cancelled -> "Opening the clock was cancelled."
+        }
+    reply(msg, aloud = aloud)
+}
+
+private suspend fun FakeSession.findClockPackage(): String {
+    val found = useTool("list_apps", buildJsonObject { put("name_query", "clock") })
+    if (found is ToolResult.Done) {
+        val packages =
+            runCatching {
+                Json
+                    .parseToJsonElement(found.text)
+                    .jsonArray
+                    .mapNotNull { it.jsonObject["package_id"]?.jsonPrimitive?.contentOrNull }
+            }.getOrDefault(emptyList())
+        KNOWN_CLOCK_PACKAGES.firstOrNull { it in packages }?.let { return it }
+        packages.firstOrNull()?.let { return it }
+    }
+    return KNOWN_CLOCK_PACKAGES.first()
 }
