@@ -73,7 +73,7 @@ DEFAULT_ALPHA_APK = (
     REPO_ROOT / "spoken-test-app" / "build" / "outputs" / "apk" / "alpha" / "debug" / "spoken-test-app-alpha-debug.apk"
 )
 DEFAULT_BETA_APK = (
-    REPO_ROOT / "spoken-test-app" / "build" / "outputs" / "apk" / "beta" / "spoken-test-app-beta-debug.apk"
+    REPO_ROOT / "spoken-test-app" / "build" / "outputs" / "apk" / "beta" / "debug" / "spoken-test-app-beta-debug.apk"
 )
 
 WARMUP_PHRASE = "Warm up check one two three."
@@ -85,6 +85,9 @@ _stop_requested = False
 
 def _handle_stop_signal(signum: int, _frame: Any) -> None:
     global _stop_requested
+    if _stop_requested:
+        # Ignore duplicate signals (e.g. from with-phone.sh forwarding SIGTERM) while cleaning up.
+        return
     _stop_requested = True
     raise KeyboardInterrupt(f"received signal {signum}")
 
@@ -185,8 +188,13 @@ def classify_intent(heard_text: str) -> dict[str, Any]:
 
 
 def filter_foreground_label(dumpsys_output: str, clock_pkg: str | None) -> str:
+    label, _ = filter_foreground_info(dumpsys_output, clock_pkg)
+    return label
+
+
+def filter_foreground_info(dumpsys_output: str, clock_pkg: str | None) -> tuple[str, str]:
     """
-    Map Android's resumed activity strictly to an allow-listed label.
+    Map Android's resumed activity strictly to an allow-listed label plus the matched dumpsys prefix.
     Never returns or leaks arbitrary third-party package names.
     """
     allow = {
@@ -196,14 +204,17 @@ def filter_foreground_label(dumpsys_output: str, clock_pkg: str | None) -> str:
     }
     if clock_pkg:
         allow[clock_pkg] = "clock"
-    # Match Android 12 topResumedActivity / mResumedActivity lines only.
-    for line in dumpsys_output.splitlines():
-        if "topResumedActivity=" in line or "mResumedActivity:" in line or "ResumedActivity:" in line:
-            for pkg, label in allow.items():
-                if f" {pkg}/" in line or f"{pkg}/" in line:
-                    return label
-            return "other_app"
-    return "unknown"
+    # Prefer topResumedActivity (the true focused screen on Android 12).
+    # Only fall back to ResumedActivity/mResumedActivity if topResumedActivity is absent.
+    lines = dumpsys_output.splitlines()
+    for prefix in ("topResumedActivity=", "ResumedActivity:", "mResumedActivity:"):
+        for line in lines:
+            if prefix in line:
+                for pkg, label in allow.items():
+                    if f" {pkg}/" in line or f"{pkg}/" in line:
+                        return label, prefix
+                return "other_app", prefix
+    return "unknown", "none"
 
 
 def parse_test_app_notifications(dumpsys_output: str, target_pkg: str = TEST_ALPHA_PKG) -> list[dict[str, str]]:
@@ -399,11 +410,35 @@ def select_scripts(all_scripts: list[dict[str, Any]], spec: str) -> list[dict[st
 # ---------------------------------------------------------------------------
 
 
-def run_cmd(cmd: list[str], timeout: float = 15.0) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+def run_cmd(cmd: list[str], timeout: float = 15.0, redact_serial: str | None = None) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired as exc:
+        label = cmd[0]
+        if label == "adb" and len(cmd) >= 4 and cmd[1] == "-s":
+            sub = cmd[3]
+            raise RuntimeError(f"adb {sub} timed out after {timeout:.0f}s") from None
+        raise RuntimeError(f"command '{label}' timed out after {timeout:.0f}s") from None
+
+
+def _transport_rank(adb_id: str) -> int:
+    """Prefer USB, then wireless TLS mDNS, then wireless TCP."""
+    if "_adb-tls-connect._tcp" in adb_id:
+        return 1
+    if ":" in adb_id:
+        return 2
+    return 0
 
 
 def find_s10_serial() -> str:
+    env_serial = os.environ.get("ANDROID_SERIAL", "").strip()
+    if env_serial:
+        model_res = run_cmd(["adb", "-s", env_serial, "shell", "getprop", "ro.product.model"], timeout=10)
+        actual_model = model_res.stdout.strip()
+        if actual_model != EXPECTED_MODEL:
+            raise RuntimeError(f"Refusing ANDROID_SERIAL: expected model {EXPECTED_MODEL}, got {actual_model!r}.")
+        return env_serial
+
     res = run_cmd(["adb", "devices", "-l"], timeout=10)
     if res.returncode != 0:
         raise RuntimeError(f"adb devices failed (rc={res.returncode})")
@@ -414,16 +449,30 @@ def find_s10_serial() -> str:
             continue
         if f"model:{EXPECTED_MODEL_PROP}" in line:
             candidates.append(parts[0])
-    if len(candidates) != 1:
+    if not candidates:
+        raise RuntimeError(f"No connected Galaxy S10 ({EXPECTED_MODEL}) found.")
+
+    # Multiple transports (e.g. wireless-tcp and wireless-tls) may point to the same physical S10.
+    # Refuse only if they represent distinct physical devices.
+    verified: list[str] = []
+    hw_serials: set[str] = set()
+    for cand in sorted(candidates, key=_transport_rank):
+        model_res = run_cmd(["adb", "-s", cand, "shell", "getprop", "ro.product.model"], timeout=10)
+        if model_res.returncode != 0 or model_res.stdout.strip() != EXPECTED_MODEL:
+            continue
+        hw_res = run_cmd(["adb", "-s", cand, "shell", "getprop", "ro.serialno"], timeout=10)
+        hw = hw_res.stdout.strip()
+        if hw:
+            hw_serials.add(hw)
+        verified.append(cand)
+
+    if not verified:
+        raise RuntimeError(f"No reachable Galaxy S10 ({EXPECTED_MODEL}) verified via getprop.")
+    if len(hw_serials) > 1:
         raise RuntimeError(
-            f"Expected exactly 1 connected Galaxy S10 ({EXPECTED_MODEL}), found {len(candidates)}."
+            f"Refusing ambiguous selection: found {len(hw_serials)} distinct Galaxy S10 ({EXPECTED_MODEL}) devices."
         )
-    serial = candidates[0]
-    model_res = run_cmd(["adb", "-s", serial, "shell", "getprop", "ro.product.model"], timeout=10)
-    actual_model = model_res.stdout.strip()
-    if actual_model != EXPECTED_MODEL:
-        raise RuntimeError(f"Refusing device: expected model {EXPECTED_MODEL}, got {actual_model!r}.")
-    return serial
+    return verified[0]
 
 
 def get_mac_volume() -> dict[str, Any]:
@@ -518,6 +567,24 @@ class PhoneSession:
             items.append(component)
         return ":".join(items)
 
+    def install_apk(self, apk: Path, label: str, timeout_s: float = 90.0) -> None:
+        """Install an APK reliably over wireless ADB via push + pm install (avoids streaming stalls)."""
+        if not apk.is_file():
+            raise FileNotFoundError(f"{label} APK not found: {apk}")
+        remote = f"/data/local/tmp/spoken_install_{apk.name}"
+        try:
+            push_res = self.adb("push", str(apk), remote, timeout=timeout_s)
+            if push_res.returncode != 0:
+                raise RuntimeError(f"{label} APK push failed (rc={push_res.returncode})")
+            inst_res = self.shell(f"pm install -r -d '{remote}'", timeout=timeout_s)
+            if inst_res.returncode != 0 or "Success" not in inst_res.stdout:
+                raise RuntimeError(f"{label} APK install failed (rc={inst_res.returncode})")
+        finally:
+            try:
+                self.shell(f"rm -f '{remote}'", timeout=8)
+            except Exception:
+                pass
+
     def prepare(
         self,
         install_radio: bool,
@@ -527,19 +594,11 @@ class PhoneSession:
         phone_volume: int | None,
     ) -> None:
         if install_radio:
-            if not radio_apk.is_file():
-                raise FileNotFoundError(f"Radio APK not found: {radio_apk}")
-            res = self.adb("install", "-r", "-d", str(radio_apk), timeout=120)
-            if res.returncode != 0:
-                raise RuntimeError(f"Radio APK install failed (rc={res.returncode})")
+            self.install_apk(radio_apk, "Radio", timeout_s=120.0)
             self.shell(f"cmd package compile -m speed -f {RADIO_PKG}", timeout=60)
 
-        for label, apk in (("alpha", alpha_apk), ("beta", beta_apk)):
-            if not apk.is_file():
-                raise FileNotFoundError(f"Test app ({label}) APK not found: {apk}")
-            res = self.adb("install", "-r", "-d", str(apk), timeout=60)
-            if res.returncode != 0:
-                raise RuntimeError(f"Test app ({label}) install failed (rc={res.returncode})")
+        self.install_apk(alpha_apk, "Test app (alpha)", timeout_s=60.0)
+        self.install_apk(beta_apk, "Test app (beta)", timeout_s=60.0)
 
         # Permissions and services needed for real PhoneTools + VoiceIn.
         self.shell(f"pm grant {RADIO_PKG} android.permission.RECORD_AUDIO", timeout=10)
@@ -576,7 +635,7 @@ class PhoneSession:
         except json.JSONDecodeError:
             return {"state": "parse_error", "turns": []}
 
-    def start_voice_harness(self, reply_mode: str = "silent") -> None:
+    def start_voice_harness(self, reply_mode: str = "silent", ready_timeout_s: float = 25.0) -> None:
         self.shell(f"run-as {RADIO_PKG} rm -f {VOICE_REPORT_REL} files/{FAKE_ENGINE_OUT}", timeout=5)
         self.clear_radio_logs()
         self.shell(
@@ -584,7 +643,15 @@ class PhoneSession:
             f"--ez write_report true --ez use_voice_comm false --es reply_mode {reply_mode}",
             timeout=15,
         )
-        time.sleep(1.5)
+        # Wait until RadioVoiceIn finishes loading models (cold start can take several seconds).
+        deadline = time.monotonic() + ready_timeout_s
+        while time.monotonic() < deadline:
+            logs = self.read_radio_logs()
+            if "speech models loaded" in logs or "speech model load failed" in logs:
+                time.sleep(0.8)
+                return
+            time.sleep(0.5)
+        time.sleep(1.0)
 
     def stop_voice_harness(self) -> None:
         self.shell(
@@ -593,15 +660,20 @@ class PhoneSession:
             timeout=8,
         )
 
-    def wait_for_new_turn(self, seen_count: int, timeout_s: float = 20.0) -> dict[str, Any] | None:
+    def wait_for_new_turn(self, seen_count: int, timeout_s: float = 20.0) -> tuple[dict[str, Any] | None, int]:
+        """Wait for the next non-empty final turn, advancing past any empty noise turns."""
         deadline = time.monotonic() + timeout_s
+        cursor = seen_count
         while time.monotonic() < deadline:
             report = self.read_voice_report()
             turns = report.get("turns", [])
-            if len(turns) > seen_count:
-                return turns[seen_count]
+            while cursor < len(turns):
+                candidate = turns[cursor]
+                cursor += 1
+                if str(candidate.get("text", "")).strip():
+                    return candidate, cursor
             time.sleep(0.35)
-        return None
+        return None, cursor
 
     def speak_via_radio(self, text: str, timeout_s: float = 20.0) -> float:
         """Ask Radio's real VoiceOut to speak `text`, waiting for finish in Radio's own log tag."""
@@ -668,8 +740,10 @@ class PhoneSession:
     def read_real_state(self) -> dict[str, Any]:
         act_res = self.shell("dumpsys activity activities", timeout=10)
         notif_res = self.shell("dumpsys notification --noredact", timeout=10)
+        fg_label, fg_prefix = filter_foreground_info(act_res.stdout, self.clock_pkg)
         return {
-            "foreground": filter_foreground_label(act_res.stdout, self.clock_pkg),
+            "foreground": fg_label,
+            "foreground_prefix": fg_prefix,
             "alpha_state": self.read_test_app_state(TEST_ALPHA_PKG),
             "beta_state": self.read_test_app_state(TEST_BETA_PKG),
             "test_notifications": parse_test_app_notifications(notif_res.stdout, TEST_ALPHA_PKG),
@@ -708,17 +782,25 @@ class PhoneSession:
         if self.cleaned_up:
             return
         self.cleaned_up = True
+        # Ignore further SIGTERM/SIGINT while restoring state so cleanup cannot abort mid-way.
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            try:
+                signal.signal(sig, signal.SIG_IGN)
+            except Exception:
+                pass
+        # Restore Mac volume FIRST (takes ~80ms) so it never gets cut off by a 1s SIGKILL grace.
+        if self.mac_initial:
+            try:
+                set_mac_volume(self.mac_initial.get("volume"), self.mac_initial.get("muted"))
+            except Exception:
+                pass
         snap = self.phone_snapshot
         cmds = [
             f"am broadcast -a {RADIO_PKG}.voice.DEBUG_STOP -n {VOICE_DEBUG_RECEIVER} >/dev/null 2>&1 || true",
             f"run-as {RADIO_PKG} rm -f {VOICE_REPORT_REL} files/{FAKE_ENGINE_OUT} >/dev/null 2>&1 || true",
             f"am broadcast -a dev.burooj.radiospokentest.CLEAR_NOTIFICATIONS -n {TEST_CONTROL_RECEIVER} >/dev/null 2>&1 || true",
         ]
-        if not snap.get("alpha_preinstalled", False):
-            cmds.append(f"pm uninstall {TEST_ALPHA_PKG} >/dev/null 2>&1 || true")
-        if not snap.get("beta_preinstalled", False):
-            cmds.append(f"pm uninstall {TEST_BETA_PKG} >/dev/null 2>&1 || true")
-
+        # Restore phone settings BEFORE pm uninstall (Samsung uninstall can take a moment).
         if snap:
             a11y = snap.get("a11y_services", "")
             if a11y in ("", "null"):
@@ -749,6 +831,16 @@ class PhoneSession:
         else:
             cmds.append("svc power stayon false >/dev/null 2>&1 || true")
 
+        uninstall_cmds: list[str] = []
+        if not snap.get("alpha_preinstalled", False):
+            uninstall_cmds.append(f"pm uninstall {TEST_ALPHA_PKG} >/dev/null 2>&1 || true")
+        if not snap.get("beta_preinstalled", False):
+            uninstall_cmds.append(f"pm uninstall {TEST_BETA_PKG} >/dev/null 2>&1 || true")
+        if len(uninstall_cmds) == 2:
+            cmds.append(f"({uninstall_cmds[0]}) & ({uninstall_cmds[1]}) & wait")
+        else:
+            cmds.extend(uninstall_cmds)
+
         cmds.append("input keyevent KEYCODE_SLEEP >/dev/null 2>&1 || true")
         try:
             # Batch all phone restore commands into one shell call so cleanup finishes well within 1s on SIGTERM.
@@ -758,11 +850,6 @@ class PhoneSession:
         for fwd in self.added_forwards:
             try:
                 self.adb("forward", "--remove", fwd, timeout=5)
-            except Exception:
-                pass
-        if self.mac_initial:
-            try:
-                set_mac_volume(self.mac_initial.get("volume"), self.mac_initial.get("muted"))
             except Exception:
                 pass
         try:
@@ -880,7 +967,10 @@ def execute_fake_engine_turn(
 
     elif kind == "type_text":
         phrase = intent["text"]
-        res = invoke("type_append_text", {"text": phrase})
+        res = invoke(
+            "type_append_text",
+            {"by": "class_name", "value": "android.widget.EditText", "text": phrase},
+        )
         if res.get("status") == "done":
             reply = f"Typed: {phrase}. Not sent."
         else:
@@ -898,13 +988,12 @@ def execute_fake_engine_turn(
 def run_warmup(session: PhoneSession, voice: str, rate: int, seen_turns: int) -> int:
     print(f"[warmup] Playing throwaway phrase ({WARMUP_PHRASE!r})...")
     mac_say(WARMUP_PHRASE, voice=voice, rate=rate)
-    turn = session.wait_for_new_turn(seen_turns, timeout_s=15.0)
+    turn, seen_turns = session.wait_for_new_turn(seen_turns, timeout_s=15.0)
     if turn is not None:
-        seen_turns += 1
         print(f"[warmup] Absorbed throwaway turn (words={turn.get('wordCount', 0)}).")
     else:
         print("[warmup] No turn recorded for throwaway phrase (continuing).")
-    time.sleep(0.8)
+    time.sleep(1.0)
     return seen_turns
 
 
@@ -957,11 +1046,15 @@ def run_script(
     for idx, turn_spec in enumerate(script.get("turns", []), 1):
         if time.monotonic() > deadline:
             break
+        # Sync past any stray/noise turns recorded during setup before speaking this line.
+        seen_turns = len(session.read_voice_report().get("turns", []))
         line = turn_spec["say"]
         t_voice = turn_spec.get("voice", voice)
         t_start = time.monotonic()
         mac_say(line, voice=t_voice, rate=rate)
-        turn_obj = session.wait_for_new_turn(seen_turns, timeout_s=min(22.0, max(5.0, deadline - time.monotonic())))
+        turn_obj, seen_turns = session.wait_for_new_turn(
+            seen_turns, timeout_s=min(22.0, max(5.0, deadline - time.monotonic()))
+        )
         if turn_obj is None:
             heard_wrong = True
             turn_results.append(
@@ -978,7 +1071,6 @@ def run_script(
             )
             continue
 
-        seen_turns += 1
         heard_text = str(turn_obj.get("text", "")).strip()
         heard_eval = compare_heard(line, heard_text, turn_spec.get("expected_text"))
         if not heard_eval["exact"] or heard_eval.get("payload_exact") is False:

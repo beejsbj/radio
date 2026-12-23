@@ -34,7 +34,7 @@ python3 tools/spoken-tests.py --scripts 3 --break-tool type_append_text --mac-vo
 python3 tools/spoken-tests.py --restore
 ```
 
-The runner automatically takes the phone lock **once** through `tools/with-phone.sh`, finds the S10 by model (`SM-G973W`) without printing its serial, refuses any other phone, installs and removes `spoken-test-app` (`Pine Note` and `Pine Notes`), and restores Mac volume, phone volume, screen timeout, stay-on setting, accessibility services, notification listeners, and temp files on exit, failure, Ctrl-C, or `SIGTERM`.
+The runner automatically takes the phone lock **once** through `tools/with-phone.sh`, finds the S10 by model (`SM-G973W`, preferring USB, then wireless TLS, then wireless TCP when duplicate transports point to the same device) without printing its serial, refuses any other phone, installs APKs via `adb push` + `pm install -r -d` (avoids wireless ADB streaming stalls), removes `spoken-test-app` (`Pine Note` and `Pine Notes`), and restores Mac volume, phone volume, screen timeout, stay-on setting, accessibility services, notification listeners, and temp files on exit, failure, Ctrl-C, or `SIGTERM`. It uses plain `adb` only and never leaves an `agent-device` session open. If a run is hard-killed with `SIGKILL` or interrupted mid-`pm install`, `--restore` finishes restoring from `~/.cache/cockpit-radio/spoken-tests/active-restore.json`.
 
 ## How to add a script
 

@@ -79,6 +79,13 @@ class SpokenTestsLogicTest(unittest.TestCase):
         clock = "topResumedActivity=ActivityRecord{123 u0 com.sec.android.app.clockpackage/.ClockActivity t99}"
         self.assertEqual(st.filter_foreground_label(clock, "com.sec.android.app.clockpackage"), "clock")
 
+        # Prefer topResumedActivity over an earlier non-top mResumedActivity.
+        mixed = (
+            "mResumedActivity: ActivityRecord{1 u0 com.sec.android.app.clockpackage/.ClockActivity t1}\n"
+            "topResumedActivity=ActivityRecord{2 u0 dev.burooj.radiospokentest.alpha/.TextFieldActivity t2}\n"
+        )
+        self.assertEqual(st.filter_foreground_label(mixed, "com.sec.android.app.clockpackage"), "pine_note")
+
     def test_notifications_filter_only_test_package(self) -> None:
         raw = """
 NotificationRecord(0x1: pkg=com.private.chat user=UserHandle{0} id=1 tag=secret key=0|com.private.chat|1)
@@ -114,6 +121,10 @@ NotificationRecord(0x3: pkg=com.other.app user=UserHandle{0} id=9 tag=other key=
         self.assertTrue(did_wrong)
         self.assertFalse(checks[0]["passed"])
         self.assertTrue(checks[1]["passed"])
+
+    def test_transport_rank_prefers_usb_then_tls_then_tcp(self) -> None:
+        self.assertLess(st._transport_rank("FAKEUSB"), st._transport_rank("fake._adb-tls-connect._tcp"))
+        self.assertLess(st._transport_rank("fake._adb-tls-connect._tcp"), st._transport_rank("127.0.0.1:5555"))
 
     def test_battery_check_uses_real_level(self) -> None:
         script = {"id": "01", "verify": [{"check": "battery_reply_matches_phone", "tolerance_pct": 1}]}
