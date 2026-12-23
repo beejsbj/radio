@@ -27,6 +27,12 @@
             android:name=".debug.E2EContactPhotoReceiver"
             android:exported="true"
             android:permission="android.permission.DUMP" />
+
+        <!-- Debug-only: calls Radio's tools as an engine does. Gated on DUMP like the ones above. -->
+        <receiver
+            android:name="dev.burooj.cockpitradio.debug.FakeEngineReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
     </application>
 
 </manifest>

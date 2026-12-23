@@ -110,6 +110,7 @@ import com.danielealbano.androidremotecontrolmcp.services.storage.FileOperationP
 import com.danielealbano.androidremotecontrolmcp.services.storage.StorageLocationProvider
 import com.danielealbano.androidremotecontrolmcp.testutil.RecordingServerLogRepository
 import com.danielealbano.androidremotecontrolmcp.testutil.readNodesOf
+import dev.burooj.cockpitradio.tools.registerBatteryTool
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
 import io.ktor.server.routing.routing
@@ -462,6 +463,7 @@ object McpIntegrationTestHelper {
             toolNamePrefix,
             perms,
         )
+        registerBatteryTool(registrar, mockk(relaxed = true), toolNamePrefix, perms)
     }
 
     fun smsToolDeps(deps: MockDependencies): SmsToolDeps =
