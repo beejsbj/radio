@@ -285,6 +285,7 @@ class ToolPermissionsIntegrationTest {
                 "lock_screen",
                 "wake_screen",
                 "dismiss_keyboard",
+                "get_battery",
                 "pinch",
                 "custom_gesture",
                 "find_nodes",

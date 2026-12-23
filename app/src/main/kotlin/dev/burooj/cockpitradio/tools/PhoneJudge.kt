@@ -58,7 +58,8 @@ internal class PhoneJudge
         private fun ask(
             question: String,
             target: Any,
-        ): Verdict = if (askFirst.on) Verdict.Ask(question, target) else Verdict.Free
+            bound: JsonObject? = null,
+        ): Verdict = if (askFirst.on) Verdict.Ask(question, target, bound) else Verdict.Free
 
         private fun byName(
             tool: String,
@@ -88,18 +89,28 @@ internal class PhoneJudge
 
         private suspend fun atPoints(points: List<Pair<Float, Float>>): Verdict {
             if (points.isEmpty()) return Verdict.Free
-            val windows = windows() ?: return Verdict.Free
-            val targets = points.distinct().mapNotNull { (x, y) -> ScreenTarget.at(windows, x, y) }
-            return if (targets.any(::answersQuestion)) ONLY_HIM else tapping(targets.firstOrNull { it.risk() != null })
+            val windows =
+                try {
+                    windows()
+                } catch (_: McpToolException.PermissionDenied) {
+                    // The tap fails for the same reason
+                    return Verdict.Free
+                } catch (_: McpToolException) {
+                    // A tap by coordinates works on a screen that can't be read
+                    return if (askFirst.on || questions.current.value != null) UNSEEN else Verdict.Free
+                }
+            val targets = points.distinct().map { (x, y) -> ScreenTarget.at(windows, x, y) }
+            if (targets.any { it != null && answersQuestion(it) }) return ONLY_HIM
+            return tapping(targets.firstOrNull { it?.risk() != null }, about = targets)
         }
 
         private suspend fun onNode(
             tool: String,
             arguments: JsonObject,
         ): Verdict {
-            val windows = windows() ?: return Verdict.Free
             val target =
                 try {
+                    val windows = windows()
                     val found = resolver.resolve(resolver.parse(arguments), windows) as? NodeResolution.Resolved
                     found?.let { ScreenTarget.ofNode(windows, it.nodeId) }
                 } catch (_: McpToolException) {
@@ -108,14 +119,17 @@ internal class PhoneJudge
                 } ?: return Verdict.Free
             if (answersQuestion(target)) return ONLY_HIM
             // The action to perform is a button of its own, such as "Delete" on a list row
-            if (tool != "perform_node_action") return tapping(target)
+            val bound = JsonObject(arguments - SELECTOR + ("node_id" to JsonPrimitive(target.nodeId)))
+            if (tool != "perform_node_action") return tapping(target, bound = bound)
             val action = arguments.text("action").orEmpty()
-            return if (RiskyWords.inLabel(action)) tapping(target, action) else Verdict.Free
+            return if (RiskyWords.inLabel(action)) tapping(target, action, bound = bound) else Verdict.Free
         }
 
         private fun tapping(
             target: ScreenTarget?,
             label: String? = target?.risk(),
+            about: Any? = target,
+            bound: JsonObject? = null,
         ): Verdict {
             if (target == null || label == null) return Verdict.Free
             val message =
@@ -123,7 +137,7 @@ internal class PhoneJudge
                     .singleOrNull { it.isNotBlank() }
                     ?.let { "\n“${it.short()}”" }
                     .orEmpty()
-            return ask("Tap “${label.short()}” in ${appName(target.packageName)}?$message", target to label)
+            return ask("Tap “${label.short()}” in ${appName(target.packageName)}?$message", about to label, bound)
         }
 
         private suspend fun onNotification(
@@ -158,13 +172,7 @@ internal class PhoneJudge
                 question.options.any { option -> target.labels.any { it.equals(option.label, ignoreCase = true) } }
         }
 
-        /** Null when the screen can't be read. The tap then fails for the same reason. */
-        private fun windows() =
-            try {
-                getFreshWindows(screen.treeParser, screen.accessibilityServiceProvider, screen.nodeCache).windows
-            } catch (_: McpToolException) {
-                null
-            }
+        private fun windows() = getFreshWindows(screen.treeParser, screen.accessibilityServiceProvider, screen.nodeCache).windows
 
         private fun appName(packageName: String?): String {
             if (packageName == null) return "this app"
@@ -208,5 +216,7 @@ internal class PhoneJudge
 
         private companion object {
             val ONLY_HIM = Verdict.Refuse("Only he can answer that question")
+            val UNSEEN = Verdict.Refuse("The screen can't be read, so I don't know what this would tap")
+            val SELECTOR = setOf("by", "value", "exact_match")
         }
     }

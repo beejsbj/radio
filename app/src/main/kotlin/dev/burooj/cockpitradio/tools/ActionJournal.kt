@@ -12,7 +12,8 @@ import java.io.FileOutputStream
  * Remembers which actions began and how they ended, on disk, so that a call ID acts once even when the app dies midway.
  * An action that began and has no ending may have happened: [Failure.Kind.UNCLEAR].
  *
- * Arguments are kept only as a hash. Results are shortened, and pictures left out.
+ * Arguments are kept only as a hash. Results are shortened, and pictures left out. The last [MOST_KEPT] actions are
+ * remembered, the older ones among them without their text.
  */
 internal class ActionJournal(
     private val file: File,
@@ -71,7 +72,7 @@ internal class ActionJournal(
     private fun write(line: Line) {
         keep(lines, line)
         if (++written > COMPACT_AFTER) {
-            rewrite(lines.values)
+            compact(lines)
             written = 0
         } else {
             append(file, listOf(line), append = true)
@@ -88,7 +89,7 @@ internal class ActionJournal(
                     // The line the app died in
                 }
             }
-            rewrite(found.values)
+            compact(found)
         }
         return found
     }
@@ -102,9 +103,12 @@ internal class ActionJournal(
         while (into.size > MOST_KEPT) into.remove(into.keys.first())
     }
 
-    private fun rewrite(all: Collection<Line>) {
+    private fun compact(all: LinkedHashMap<String, Line>) {
+        all.values.take((all.size - MOST_WITH_TEXT).coerceAtLeast(0)).forEach { line ->
+            if (line.end?.how == How.DONE) all[line.id] = line.copy(end = line.end.copy(text = TEXT_GONE))
+        }
         val fresh = File(file.path + ".new")
-        append(fresh, all, append = false)
+        append(fresh, all.values, append = false)
         fresh.renameTo(file)
     }
 
@@ -138,7 +142,9 @@ internal class ActionJournal(
         }
 
     private companion object {
-        const val MOST_KEPT = 1_000
+        const val MOST_KEPT = 20_000
+        const val MOST_WITH_TEXT = 1_000
+        const val TEXT_GONE = "This was done before. What it answered is no longer kept."
         const val COMPACT_AFTER = 2_000
         const val MOST_TEXT = 4_000
     }

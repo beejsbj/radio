@@ -54,6 +54,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -93,6 +94,10 @@ class ToolCatalogue
         private val config = MutableStateFlow<ServerConfig?>(null)
         private val allowed = MutableStateFlow<ToolPermissionsConfig?>(null)
         private val inApp = MutableStateFlow<Map<String, RegisteredPhoneTool>?>(null)
+
+        /** Also the ones taken away since, so that an ID already used still gets its answer. */
+        private val everInApp = ConcurrentHashMap<String, RegisteredPhoneTool>()
+        private val onServer = ConcurrentHashMap<String, RegisteredPhoneTool>()
         private val listed = MutableStateFlow<List<Tool>>(emptyList())
 
         override val available: StateFlow<List<Tool>> = listed.asStateFlow()
@@ -111,6 +116,7 @@ class ToolCatalogue
                     McpServerService.serverStatus.map { it is ServerStatus.Running }.distinctUntilChanged(),
                     ::registerInApp,
                 ).collect { tools ->
+                    everInApp += tools
                     listed.value = tools.values.map { it.forModel() }
                     inApp.value = tools
                 }
@@ -119,31 +125,37 @@ class ToolCatalogue
 
         override fun call(call: ToolCall): Flow<ToolEvent> =
             flow {
-                val tools = inApp.filterNotNull().first()
-                val tool = tools[call.name]
+                inApp.filterNotNull().first()
+                val tool = everInApp[call.name]
                 val result =
-                    if (tool == null || !stillAllowed(call.name)) {
+                    if (tool == null) {
                         ToolResult.Failed(Failure(Failure.Kind.NOT_FOUND, "There is no ${call.name} tool right now"))
                     } else {
-                        runner.run(ToolRunner.Request(PREFIX_IN_APP + call.callId, tool, call.args, fromOutside = false)).result
+                        val allowed = { stillAllowed(call.name) && inApp.value?.containsKey(call.name) == true }
+                        runner
+                            .run(ToolRunner.Request(PREFIX_IN_APP + call.callId, tool, call.args, fromOutside = false, allowed))
+                            .result
                     }
                 emit(ToolEvent.Finished(result))
             }.flowOn(dispatcher)
 
         override fun cancel(callId: String) = runner.cancel(PREFIX_IN_APP + callId)
 
-        /** For the MCP server's registration. */
-        internal val forServer =
+        /** For the MCP server's registration. A call runs the tool as registered last, with the options of that moment. */
+        internal fun serverGate(startsServer: Boolean) =
             object : ToolGate {
-                override fun guard(tool: RegisteredPhoneTool): suspend (CallToolRequest) -> CallToolResult =
-                    { request -> callFromOutside(tool, request.arguments ?: JsonObject(emptyMap())) }
+                override val startsServer = startsServer
+
+                override fun guard(tool: RegisteredPhoneTool): suspend (CallToolRequest) -> CallToolResult {
+                    onServer[tool.name] = tool
+                    return { request -> callFromOutside(onServer[tool.name] ?: tool, request.arguments ?: JsonObject(emptyMap())) }
+                }
             }
 
         private suspend fun callFromOutside(
             tool: RegisteredPhoneTool,
             arguments: JsonObject,
         ): CallToolResult {
-            if (!stillAllowed(tool.name)) return ToolRunner.errorResult("There is no ${tool.name} tool right now")
             val key = (arguments[IDEMPOTENCY_KEY_ARGUMENT] as? JsonPrimitive)?.contentOrNull
             return runner
                 .run(
@@ -152,6 +164,7 @@ class ToolCatalogue
                         tool = tool,
                         arguments = arguments,
                         fromOutside = true,
+                        allowed = { stillAllowed(tool.name) },
                         answerWithinMs = OUTSIDE_ANSWER_MS,
                         context = currentCoroutineContext(),
                     ),
@@ -192,7 +205,7 @@ class ToolCatalogue
             val tools = LinkedHashMap<String, RegisteredPhoneTool>()
             registration.gate =
                 object : ToolGate {
-                    override val forServer = false
+                    override val startsServer = false
 
                     override fun guard(tool: RegisteredPhoneTool): suspend (CallToolRequest) -> CallToolResult {
                         val logged = loggedToolHandler(serverLog, tool.name, handler = tool.handler)

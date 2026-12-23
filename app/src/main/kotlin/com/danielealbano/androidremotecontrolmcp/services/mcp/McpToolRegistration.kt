@@ -77,10 +77,11 @@ class McpToolRegistration
             config: ServerConfig,
             currentBaseUrl: () -> String,
         ) {
-            val toolCallIndicator =
-                ReferenceCountedToolCallIndicator(AccessibilityToolCallIndicator(config.toolCallIndicatorWaitSeconds))
-            if (gate.forServer) toolCallIndicator.setEnabled(config.toolCallIndicatorEnabled)
-            this.toolCallIndicator = toolCallIndicator
+            if (gate.startsServer) {
+                toolCallIndicator =
+                    ReferenceCountedToolCallIndicator(AccessibilityToolCallIndicator(config.toolCallIndicatorWaitSeconds))
+                toolCallIndicator.setEnabled(config.toolCallIndicatorEnabled)
+            }
             val registrar =
                 LoggedToolRegistrar(
                     server,

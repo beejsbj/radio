@@ -127,7 +127,7 @@ fun McpToolsSettingsScreen(
             item { AskFirstRow() }
             item {
                 Text(
-                    text = stringResource(R.string.settings_mcp_tools_restart_note),
+                    text = stringResource(R.string.radio_tools_change_now),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),

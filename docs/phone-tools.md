@@ -10,11 +10,12 @@ A tool registered through `LoggedToolRegistrar` in `McpToolRegistration` is in b
 
 ## From outside, through `/mcp`
 
-The server listens on the phone's own `127.0.0.1:8473`. It needs a token: copy it from the Server screen, or set one from a computer.
+The server listens on the phone's own `127.0.0.1:8473`. It needs a token: copy it from the Server screen, or set one from a computer. A running server takes a new token only after a stop and start.
 
 ```bash
 APP=dev.burooj.cockpitradio
 MCP=com.danielealbano.androidremotecontrolmcp
+TOKEN=choose-one
 adb shell am broadcast -a $MCP.ADB_CONFIGURE -n $APP/$MCP.services.mcp.AdbConfigReceiver --es bearer_token "$TOKEN"
 adb shell am start -n $APP/$MCP.services.mcp.AdbServiceTrampolineActivity --es action start   # or stop
 adb forward tcp:8473 tcp:8473
@@ -25,7 +26,7 @@ curl -s http://127.0.0.1:8473/mcp -H "Authorization: Bearer $TOKEN" -H 'Content-
 
 - Every POST stands alone. There is no session to close.
 - After a permission changes, list the tools again. The server doesn't announce it.
-- To make a retry safe, add an `idempotency_key` of your own making to the arguments of any action. The same key acts once, also after a restart.
+- To make a retry safe, add an `idempotency_key` of your own making to the arguments of any action. The same key acts once, also after a restart. Radio remembers the last 20,000 actions.
 
 Upstream's [headless setup](guides/headless-setup.md) has the other settings.
 

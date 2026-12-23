@@ -73,7 +73,7 @@
     <!-- Settings, MCP Tools: shown under a tool option whose Android permission is not granted; tapping it opens Settings, Permissions -->
     <string name="settings_mcp_tools_param_missing_permission">Permission not granted — this option is unavailable. Tap to grant.</string>
     <!-- Settings, MCP Tools: note at the top of the page; the server is the MCP Server -->
-    <string name="settings_mcp_tools_restart_note">Changes take effect at once. Clients list the tools again to see them.</string>
+    <string name="settings_mcp_tools_restart_note">Changes take effect on server restart</string>
 
     <!-- Settings, MCP Tools: the tools an AI agent can use on this phone, grouped in categories, each with an on/off switch. Tool names are short action names, like menu items -->
     <string name="mcp_tools_category_screen">Screen</string>

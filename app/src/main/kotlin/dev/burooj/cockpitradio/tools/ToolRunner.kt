@@ -30,6 +30,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.IOException
 import java.util.Base64
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
@@ -47,10 +48,14 @@ private const val NO_ANSWER = "Not done: nobody answered the question on the pho
 internal sealed interface Verdict {
     data object Free : Verdict
 
-    /** @property target what the yes is about. The yes holds only while this stays equal. */
+    /**
+     * @property target what the yes is about. The yes holds only while this stays equal.
+     * @property bound the arguments that act on exactly that target, when the call's own could find another.
+     */
     data class Ask(
         val question: String,
         val target: Any,
+        val bound: JsonObject? = null,
     ) : Verdict
 
     data class Refuse(
@@ -87,6 +92,7 @@ internal class ToolRunner(
 ) {
     /**
      * @property id also the key it is remembered under. Null for an outside call without a key, which nobody can repeat.
+     * @property allowed whether the tool may be used, asked when the call starts and again after the yes.
      * @property answerWithinMs how long the question may stay open. No answer counts as a no.
      * @property context what the tool may read from its caller's coroutine.
      */
@@ -95,6 +101,7 @@ internal class ToolRunner(
         val tool: RegisteredPhoneTool,
         val arguments: JsonObject,
         val fromOutside: Boolean,
+        val allowed: () -> Boolean = { true },
         val answerWithinMs: Long? = null,
         val context: CoroutineContext = EmptyCoroutineContext,
     ) {
@@ -118,7 +125,15 @@ internal class ToolRunner(
         val run =
             synchronized(runs) {
                 val known = request.id?.let(runs::get)
-                if (known == null) request.id?.let(journal::find)?.let { return it.answerTo(request) }
+                if (known == null) {
+                    val before =
+                        try {
+                            request.id?.let(journal::find)
+                        } catch (_: IOException) {
+                            return failure(Failure.Kind.OTHER, "The record of earlier calls can't be read")
+                        }
+                    if (before != null) return before.answerTo(request)
+                }
                 if (known != null && known.request.fingerprint != request.fingerprint) return reused()
                 (known ?: start(request)).also { it.waiting++ }
             }
@@ -182,11 +197,16 @@ internal class ToolRunner(
             val request = run.request
             val id = request.id
             if (id != null) {
-                if (request.fromOutside && ending.didNothing()) {
-                    runs.remove(id)
-                    journal.forget(id)
-                } else if (!request.onlyReads) {
-                    journal.ended(id, request.fingerprint, ending.result)
+                val again = request.fromOutside && ending.didNothing(run)
+                if (again) runs.remove(id)
+                try {
+                    if (again) {
+                        journal.forget(id)
+                    } else if (!request.onlyReads) {
+                        journal.ended(id, request.fingerprint, ending.result)
+                    }
+                } catch (_: IOException) {
+                    // The caller still gets its answer. After a restart the call counts as one that may have happened
                 }
             }
             run.outcome.complete(ending)
@@ -197,7 +217,9 @@ internal class ToolRunner(
 
     private suspend fun perform(run: Run): Outcome {
         val request = run.request
+        if (!request.allowed()) return gone(request)
         var saidYes = false
+        var arguments = request.arguments
         when (val verdict = judge.judge(request.tool.name, request.arguments)) {
             Verdict.Free -> {}
 
@@ -213,7 +235,9 @@ internal class ToolRunner(
                 if (!holds(verdict, request)) {
                     return failure(Failure.Kind.CHANGED, "It changed while I was asking, so I did nothing")
                 }
+                if (!request.allowed()) return gone(request)
                 saidYes = true
+                arguments = verdict.bound ?: arguments
             }
         }
         val id = request.id
@@ -222,7 +246,7 @@ internal class ToolRunner(
             if (id != null && !request.onlyReads) journal.began(id, request.fingerprint)
             run.began = true
         }
-        return act(request, saidYes)
+        return act(request, arguments, saidYes)
     }
 
     /** Null when nobody answered in time. */
@@ -243,10 +267,11 @@ internal class ToolRunner(
 
     private suspend fun act(
         request: Request,
+        arguments: JsonObject,
         saidYes: Boolean,
     ): Outcome =
         try {
-            val params = CallToolRequestParams(request.tool.name, request.filledIn(saidYes))
+            val params = CallToolRequestParams(request.tool.name, request.filledIn(arguments, saidYes))
             val raw = request.tool.handler(CallToolRequest(params))
             Outcome(raw.toResult(request.tool.name), raw)
         } catch (_: CancellationException) {
@@ -260,7 +285,10 @@ internal class ToolRunner(
         }
 
     /** His yes is upstream's `confirm`. Inside the app nobody else fills it, or the key. */
-    private fun Request.filledIn(saidYes: Boolean): JsonObject =
+    private fun Request.filledIn(
+        arguments: JsonObject,
+        saidYes: Boolean,
+    ): JsonObject =
         JsonObject(
             buildMap {
                 putAll(arguments)
@@ -280,10 +308,12 @@ internal class ToolRunner(
 
     private fun Exception.toFailure(request: Request): Failure {
         val message = message.orEmpty().ifEmpty { "Something went wrong" }
-        val sending = request.tool.name == SEND_SMS && this is McpToolException.ActionFailed
+        // Typing goes letter by letter, so it may have stopped halfway
+        val halfway =
+            this is McpToolException.ActionFailed && (request.tool.name == SEND_SMS || request.tool.name.startsWith("type_"))
         val kind =
             when {
-                message.startsWith(UNKNOWN_OUTCOME) || sending -> Failure.Kind.UNCLEAR
+                message.startsWith(UNKNOWN_OUTCOME) || halfway -> Failure.Kind.UNCLEAR
                 this is McpToolException.InvalidParams -> Failure.Kind.BAD_REQUEST
                 this is McpToolException.PermissionDenied -> Failure.Kind.NOT_ALLOWED
                 this is McpToolException.NodeNotFound -> Failure.Kind.CHANGED
@@ -332,6 +362,8 @@ internal class ToolRunner(
 
     private fun ActionJournal.Entry.answerTo(request: Request) = if (fingerprint == request.fingerprint) Outcome(result) else reused()
 
+    private fun gone(request: Request) = failure(Failure.Kind.NOT_FOUND, "There is no ${request.tool.name} tool right now")
+
     private fun reused() = failure(Failure.Kind.BAD_REQUEST, KEY_REUSED_MESSAGE)
 
     private fun failure(
@@ -346,13 +378,31 @@ internal class ToolRunner(
             failure(Failure.Kind.OTHER, error.message ?: "Something went wrong")
         }
 
-    /** Certain that nothing was done, and nobody said no: an outside caller may use the key again, as upstream allows. */
-    private fun Outcome.didNothing(): Boolean =
+    /**
+     * Certain that nothing was done, and nobody said no: an outside caller may use the key again. A tool that began and
+     * then failed is only trusted with that where upstream does so itself, for tools with a key of their own.
+     */
+    private fun Outcome.didNothing(run: Run): Boolean =
         when (val result = result) {
-            is ToolResult.Done -> false
-            ToolResult.Declined -> unanswered
-            is ToolResult.Failed -> result.failure.kind != Failure.Kind.UNCLEAR
-            is ToolResult.Cancelled -> !result.mayHaveActed
+            is ToolResult.Done -> {
+                false
+            }
+
+            ToolResult.Declined -> {
+                unanswered
+            }
+
+            is ToolResult.Failed -> {
+                when (result.failure.kind) {
+                    Failure.Kind.UNCLEAR -> false
+                    Failure.Kind.OTHER -> !run.began || run.request.tool.takes(IDEMPOTENCY_KEY_ARGUMENT)
+                    else -> true
+                }
+            }
+
+            is ToolResult.Cancelled -> {
+                !result.mayHaveActed
+            }
         }
 
     companion object {

@@ -21,8 +21,8 @@ interface ToolGate {
     /** What runs in place of the tool's own handler. */
     fun guard(tool: RegisteredPhoneTool): suspend (CallToolRequest) -> CallToolResult
 
-    /** The banner over the screen follows the MCP server, so a registration for the app itself leaves it alone. */
-    val forServer: Boolean get() = true
+    /** Whether the server is starting, and needs its banner over the screen. Any other registration leaves it alone. */
+    val startsServer: Boolean get() = true
 
     /** Upstream's own behaviour. */
     object None : ToolGate {

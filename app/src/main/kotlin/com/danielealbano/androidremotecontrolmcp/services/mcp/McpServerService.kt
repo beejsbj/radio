@@ -304,7 +304,7 @@ class McpServerService : Service() {
                 )
             // A start the teardown stopped waiting for must not turn the indicator on after its release
             currentCoroutineContext().ensureActive()
-            toolRegistration.gate = toolCatalogue.forServer
+            toolRegistration.gate = toolCatalogue.serverGate(startsServer = true)
             toolRegistration.registerAll(
                 sdkServer,
                 toolNamePrefix,
@@ -341,6 +341,7 @@ class McpServerService : Service() {
 
             // Radio: the tools follow the permissions without a restart
             coroutineScope.launch {
+                toolRegistration.gate = toolCatalogue.serverGate(startsServer = false)
                 toolCatalogue.follow(sdkServer, effectivePerms) { server, perms ->
                     toolRegistration.registerAll(server, toolNamePrefix, perms, config, currentBaseUrl)
                 }

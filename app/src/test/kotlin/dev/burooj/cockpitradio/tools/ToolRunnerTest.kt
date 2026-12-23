@@ -1,5 +1,6 @@
 package dev.burooj.cockpitradio.tools
 
+import com.danielealbano.androidremotecontrolmcp.mcp.McpToolException
 import dev.burooj.cockpitradio.contract.Answer
 import dev.burooj.cockpitradio.contract.Failure
 import dev.burooj.cockpitradio.contract.Option
@@ -37,10 +38,12 @@ class ToolRunnerTest {
     private val acted = mutableListOf<JsonObject>()
     private var target = "Send at 100"
     private var asks = true
+    private var allowed = true
+    private var bound: JsonObject? = null
 
     private fun TestScope.runner() =
         ToolRunner(backgroundScope, ActionJournal(File(folder, "actions")), questions) { _, _ ->
-            if (asks) Verdict.Ask("Send?", target) else Verdict.Free
+            if (asks) Verdict.Ask("Send?", target, bound) else Verdict.Free
         }
 
     private fun tool(
@@ -58,7 +61,7 @@ class ToolRunnerTest {
         tool: RegisteredPhoneTool = tool(),
         arguments: JsonObject = JsonObject(emptyMap()),
         fromOutside: Boolean = false,
-    ) = ToolRunner.Request(id, tool, arguments, fromOutside, answerWithinMs = 45_000L.takeIf { fromOutside })
+    ) = ToolRunner.Request(id, tool, arguments, fromOutside, { allowed }, answerWithinMs = 45_000L.takeIf { fromOutside })
 
     private suspend fun answer(option: Option) {
         questions.answer(
@@ -200,6 +203,65 @@ class ToolRunnerTest {
             runCurrent()
 
             assertNull(questions.current.value)
+            assertTrue(acted.isEmpty())
+        }
+
+    @Test
+    fun `a tool switched off while asking isn't used`() =
+        runTest {
+            val result = async { runner().run(request()).result }
+            questions.current.filterNotNull().first()
+            allowed = false
+            answer(Option.YES)
+
+            assertEquals(Failure.Kind.NOT_FOUND, failure(result.await()))
+            assertTrue(acted.isEmpty())
+        }
+
+    @Test
+    fun `an ID that was used gets its answer after the tool is switched off`() =
+        runTest {
+            asks = false
+            val runner = runner()
+            runner.run(request())
+            allowed = false
+
+            assertEquals(ToolResult.Done("ok"), runner.run(request()).result)
+        }
+
+    @Test
+    fun `acts on the target the yes was for`() =
+        runTest {
+            bound = JsonObject(mapOf("node_id" to JsonPrimitive("n1")))
+            val result = async { runner().run(request()).result }
+            answer(Option.YES)
+            result.await()
+
+            assertEquals(bound, acted.single())
+        }
+
+    @Test
+    fun `typing that failed halfway isn't typed again`() =
+        runTest {
+            asks = false
+            val runner = runner()
+            val typing = tool("type_append_text") { throw McpToolException.ActionFailed("lost the field") }
+            repeat(2) {
+                val outcome = runner.run(request(tool = typing, fromOutside = true))
+                assertEquals(Failure.Kind.UNCLEAR, failure(outcome.result))
+            }
+            assertEquals(1, acted.size)
+        }
+
+    @Test
+    fun `a full disk doesn't leave the caller waiting`() =
+        runTest {
+            asks = false
+            // A folder where the file should be: every write fails
+            File(folder, "actions").mkdir()
+            File(folder, "actions/x").createNewFile()
+
+            assertTrue(runner().run(request()).result is ToolResult.Failed)
             assertTrue(acted.isEmpty())
         }
 }
