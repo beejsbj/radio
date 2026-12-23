@@ -160,10 +160,19 @@ class RadioVoiceIn(
             var eventJob: Job? = null
             val turnAudio = TurnAudio(TurnModel.WINDOW)
 
+            fun cleanUp() {
+                micJob?.cancel()
+                eventJob?.cancel()
+                session?.close()
+                stopServiceOnce()
+                listening.set(false)
+            }
+
             try {
                 if (words) {
                     val prepared = ensureLoaded()
                     if (prepared != null) {
+                        cleanUp()
                         trySend(VoiceInEvent.Failed(prepared))
                         close()
                         return@callbackFlow
@@ -182,6 +191,7 @@ class RadioVoiceIn(
 
                 session = captureSource.open(MicCapture.SAMPLE_RATE, MicCapture.FRAME_SIZE)
                 if (session == null) {
+                    cleanUp()
                     trySend(
                         VoiceInEvent.Failed(
                             Failure(Failure.Kind.OTHER, "The microphone is unavailable right now."),
@@ -207,6 +217,7 @@ class RadioVoiceIn(
                     launch(ioDispatcher) {
                         val pcm16 = ShortArray(MicCapture.FRAME_SIZE)
                         val floatBuf = FloatArray(MicCapture.FRAME_SIZE)
+                        val level = SpeechLevel()
                         var maxPeak = 0f
                         var sumRms = 0.0
                         var framesRead = 0L
@@ -239,6 +250,7 @@ class RadioVoiceIn(
                                 val deaf = ownVoiceAudible()
                                 for (i in 0 until read) floatBuf[i] = if (deaf) 0f else pcm16[i] / 32768f
                                 val frame = if (read == floatBuf.size) floatBuf.copyOf() else floatBuf.copyOf(read)
+                                level.raise(frame)
                                 turnAudio.append(frame, read)
                                 nativeLock.read { pipeline?.pushAudio(frame) }
                             }
@@ -261,21 +273,13 @@ class RadioVoiceIn(
                     listening.set(false)
                 }
             } catch (e: CancellationException) {
-                micJob?.cancel()
-                eventJob?.cancel()
-                session?.close()
-                stopServiceOnce()
-                listening.set(false)
+                cleanUp()
                 throw e
             } catch (e: VirtualMachineError) {
                 throw e
             } catch (e: Throwable) {
                 Log.e(TAG, "listen failed: ${e.javaClass.simpleName}")
-                micJob?.cancel()
-                eventJob?.cancel()
-                session?.close()
-                stopServiceOnce()
-                listening.set(false)
+                cleanUp()
                 trySend(
                     VoiceInEvent.Failed(
                         Failure(Failure.Kind.OTHER, "Couldn't start listening: ${e.message ?: e.javaClass.simpleName}"),
@@ -321,10 +325,13 @@ class RadioVoiceIn(
                     }
                 } ?: return Failure(Failure.Kind.OTHER, "Speech models aren't available.")
 
+            // Held here until installed: a cancelled load must still free its native memory.
+            var builtPipeline: SpeechPipeline? = null
+            var builtScorer: TurnScorer? = null
             return try {
                 val startedAt = clockMs()
-                val builtPipeline =
-                    withContext(ioDispatcher) {
+                withContext(ioDispatcher) {
+                    builtPipeline =
                         buildPipeline(
                             SpeechConfig(
                                 modelDir = dir,
@@ -336,19 +343,21 @@ class RadioVoiceIn(
                                 emitPartialTranscriptions = true,
                             ),
                         )
-                    }
-                val builtScorer =
-                    withContext(ioDispatcher) {
+                }
+                withContext(ioDispatcher) {
+                    builtScorer =
                         runCatching { loadTurnScorer(File(dir, TurnModel.FILE)) }
                             .onFailure { Log.w(TAG, "Smart Turn unavailable: ${it.javaClass.simpleName}") }
                             .getOrNull()
-                    }
+                }
                 nativeLock.write {
                     pipeline = builtPipeline
                     pipelineStarted = false
                     turnScorer = builtScorer
                 }
                 Log.i(TAG, "speech models loaded in ${clockMs() - startedAt} ms (smartTurn=${builtScorer != null})")
+                builtPipeline = null
+                builtScorer = null
                 null
             } catch (e: CancellationException) {
                 throw e
@@ -357,6 +366,9 @@ class RadioVoiceIn(
             } catch (e: Throwable) {
                 Log.e(TAG, "speech model load failed: ${e.javaClass.simpleName}: ${e.message}")
                 Failure(Failure.Kind.OTHER, "Couldn't load the speech models: ${e.message ?: e.javaClass.simpleName}")
+            } finally {
+                builtPipeline?.let { runCatching { it.close() } }
+                builtScorer?.let { runCatching { it.close() } }
             }
         }
 

@@ -142,6 +142,38 @@ class RadioVoiceInTest {
         }
 
     @Test
+    fun `failing to start leaves Radio able to listen again`() =
+        runTest(StandardTestDispatcher()) {
+            val platform = FakeModelPlatform(ready = false, net = ModelNetwork.Mobile)
+            val serviceStates = mutableListOf<Boolean>()
+            var microphoneTried = false
+            val voiceIn =
+                RadioVoiceIn(
+                    context = fakeContext(),
+                    modelStore = SpeechModelStore(backgroundScope, platform),
+                    captureSource =
+                        object : AudioCaptureSource {
+                            override fun open(
+                                sampleRate: Int,
+                                frameSize: Int,
+                            ): AudioCaptureSession? = null.also { microphoneTried = true }
+                        },
+                    hasMicPermission = { true },
+                    serviceControl = { serviceStates += it },
+                )
+            repeat(2) {
+                val failed = voiceIn.listen(words = true).toList().single() as VoiceInEvent.Failed
+                assertEquals(Failure.Kind.OFFLINE, failed.failure.kind)
+            }
+            repeat(2) {
+                val failed = voiceIn.listen(words = false, audio = true).toList().single() as VoiceInEvent.Failed
+                assertEquals("The microphone is unavailable right now.", failed.failure.message)
+            }
+            assertTrue(microphoneTried)
+            assertEquals(listOf(true, false, true, false, true, false, true, false), serviceStates)
+        }
+
+    @Test
     fun `3 second pause mid-sentence stays in one turn`() =
         runTest(StandardTestDispatcher()) {
             val pipeline = FakePipeline()

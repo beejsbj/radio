@@ -7,6 +7,7 @@ import android.media.AudioTrack
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import android.util.Log
 import dev.burooj.cockpitradio.contract.AudioFrame
 import dev.burooj.cockpitradio.contract.Failure
@@ -17,10 +18,13 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
@@ -108,6 +112,26 @@ class RadioVoiceOut(
         var fullTextSoFar = ""
         var totalMs = 0L
         var closed = false
+            private set
+        private val stopSignal = CompletableDeferred<Unit>()
+
+        fun close() {
+            closed = true
+            stopSignal.complete(Unit)
+        }
+
+        /** Runs [play], but gives up the moment the reply is stopped, even while the voice is still loading. */
+        suspend fun untilStopped(play: suspend () -> Failure?): Failure? =
+            coroutineScope {
+                val playing = async { play() }
+                select {
+                    stopSignal.onAwait {
+                        playing.cancel()
+                        null
+                    }
+                    playing.onAwait { it }
+                }
+            }
     }
 
     private val lock = Any()
@@ -194,11 +218,11 @@ class RadioVoiceOut(
             val primary = current ?: queue.first()
             if (current != null) {
                 rememberStopped(current.replyId)
-                current.closed = true
+                current.close()
             }
             for (item in queue) {
                 rememberStopped(item.replyId)
-                item.closed = true
+                item.close()
             }
             queue.clear()
             active = null
@@ -243,21 +267,23 @@ class RadioVoiceOut(
                 ownVoice.during {
                     withTimeoutOrNull(replyTimeoutMs) {
                         speakFailure =
-                            backend.speak(
-                                utteranceId = uttId,
-                                text = text,
-                                voice = pendingVoice,
-                                volume = vol,
-                                onFirstSound = { emitStartedIfNeeded(item) },
-                                onWordsHeard = { heard ->
-                                    synchronized(lock) {
-                                        if (!item.closed) {
-                                            item.currentSegmentHeard = heard
-                                            item.heardText = TurnEndDecider.joinStretches(item.fullTextSoFar, heard)
+                            item.untilStopped {
+                                backend.speak(
+                                    utteranceId = uttId,
+                                    text = text,
+                                    voice = pendingVoice,
+                                    volume = vol,
+                                    onFirstSound = { emitStartedIfNeeded(item) },
+                                    onWordsHeard = { heard ->
+                                        synchronized(lock) {
+                                            if (!item.closed) {
+                                                item.currentSegmentHeard = heard
+                                                item.heardText = TurnEndDecider.joinStretches(item.fullTextSoFar, heard)
+                                            }
                                         }
-                                    }
-                                },
-                            )
+                                    },
+                                )
+                            }
                         true
                     }
                 }
@@ -319,13 +345,15 @@ class RadioVoiceOut(
                         val completed =
                             ownVoice.during {
                                 withTimeoutOrNull(maxOf(frameMs + 10_000L, replyTimeoutMs)) {
-                                                pcmFailure =
-                                        backend.playPcm(
-                                            utteranceId = uttId,
-                                            frame = segment.frame,
-                                            volume = vol,
-                                            onFirstSound = { emitStartedIfNeeded(item) },
-                                        )
+                                    pcmFailure =
+                                        item.untilStopped {
+                                            backend.playPcm(
+                                                utteranceId = uttId,
+                                                frame = segment.frame,
+                                                volume = vol,
+                                                onFirstSound = { emitStartedIfNeeded(item) },
+                                            )
+                                        }
                                     true
                                 }
                             }
@@ -454,6 +482,9 @@ class AndroidTtsBackend(
     private val lock = Any()
     private var tts: TextToSpeech? = null
     private var readyDeferred: CompletableDeferred<Boolean>? = null
+
+    /** The voice Radio speaks with when a reply doesn't name one. */
+    private var usualVoice: Voice? = null
     private var activeTrack: AudioTrack? = null
     private var activeDone: CompletableDeferred<Failure?>? = null
     private var activeUtteranceId: String? = null
@@ -495,6 +526,7 @@ class AndroidTtsBackend(
                                 if (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) {
                                     tts?.setLanguage(Locale.US)
                                 }
+                                usualVoice = tts?.voice
                             }
                         }
                         wait.complete(ok)
@@ -504,7 +536,15 @@ class AndroidTtsBackend(
             }
         }
         val ok = withTimeoutOrNull(TTS_INIT_TIMEOUT_MS) { wait.await() } == true
-        return synchronized(lock) { if (ok) tts else null }
+        return synchronized(lock) {
+            if (!ok && wait.isCompleted && readyDeferred === wait) {
+                // Start again next time instead of staying silent until the app restarts.
+                tts?.let { runCatching { it.shutdown() } }
+                tts = null
+                readyDeferred = null
+            }
+            if (ok) tts else null
+        }
     }
 
     private val progressListener =
@@ -576,10 +616,8 @@ class AndroidTtsBackend(
             currentVolume = volume
         }
         try {
-            if (!voice.isNullOrBlank()) {
-                val matched = runCatching { engine.voices?.firstOrNull { it.name == voice } }.getOrNull()
-                if (matched != null) runCatching { engine.voice = matched }
-            }
+            val named = if (voice.isNullOrBlank()) null else runCatching { engine.voices?.firstOrNull { it.name == voice } }.getOrNull()
+            (named ?: usualVoice)?.let { wanted -> runCatching { if (engine.voice != wanted) engine.voice = wanted } }
             val params =
                 Bundle().apply {
                     putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, currentVolume)
