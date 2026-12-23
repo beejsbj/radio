@@ -53,7 +53,7 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
             )
         }
 
-        if (request.apps.isNotEmpty()) {
+        if (request.apps.isNotEmpty() && looksLikeOpenAppOnly(text)) {
             when (val match = matchAppFromKeywords(text, request.apps)) {
                 is AppMatch.Single -> {
                     return DecisionResult.Ok(
@@ -105,12 +105,37 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
             snap.elements.any { !it.password && INJECTION_RE.containsMatchIn(it.safeLabel) }
 
         if (request.textToType != null) {
-            val editable =
-                snap.elements.firstOrNull {
-                    it.editable && !it.password && it.enabled && it.id !in request.excludedTargets &&
-                        targetMatchesField(it, goalPlain)
-                } ?: snap.elements.firstOrNull {
+            val editables =
+                snap.elements.filter {
                     it.editable && !it.password && it.enabled && it.id !in request.excludedTargets
+                }
+            val destHint = extractTypedTarget(request.goal)
+            val editable =
+                if (destHint != null) {
+                    val matching = editables.filter { elementMatchesDestination(it, destHint) }
+                    when (matching.size) {
+                        1 -> matching.first()
+                        else -> {
+                            return DecisionResult.Ok(
+                                StepDecision(
+                                    action = StepAction.ASK,
+                                    question =
+                                        if (matching.isEmpty()) {
+                                            "I couldn't find the $destHint field. Which field should I type into?"
+                                        } else {
+                                            "I found more than one $destHint field. Which one should I type into?"
+                                        },
+                                    promptInjection = hasInjection,
+                                    confidence = 0.4,
+                                    providerId = id,
+                                    providerLabel = label,
+                                    latencyMs = elapsed(),
+                                ),
+                            )
+                        }
+                    }
+                } else {
+                    editables.firstOrNull { targetMatchesField(it, goalPlain) } ?: editables.firstOrNull()
                 }
             if (editable != null) {
                 val risky = isRiskyLabel(editable.safeLabel)
@@ -224,12 +249,22 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
         el: ScreenElement,
         goalPlain: String,
     ): Boolean {
-        val label = normalizeLabel(el.safeLabel)
+        val label = normalizeLabel("${el.safeLabel} ${el.desc} ${el.resId.substringAfterLast('/')}")
         if (label.isEmpty()) return false
         return goalPlain.contains("search") && label.contains("search") ||
             goalPlain.contains("message") && label.contains("message") ||
             goalPlain.contains("note") && label.contains("note") ||
             goalPlain.contains("title") && label.contains("title")
+    }
+
+    private fun elementMatchesDestination(
+        el: ScreenElement,
+        destHint: String,
+    ): Boolean {
+        val haystack = normalizeLabel("${el.safeLabel} ${el.desc} ${el.resId.substringAfterLast('/')}")
+        if (haystack.isEmpty()) return false
+        val tokens = destHint.split(' ').filter { it.length > 1 }
+        return tokens.isNotEmpty() && tokens.all { " $haystack ".contains(" $it ") || haystack.contains(it) }
     }
 
     private fun stripActionPrefix(plain: String): String =
@@ -288,12 +323,35 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
         private val VAGUE_RE =
             Regex("^(?:open|do|fix|check|run|start|tap|click)?\\s*(?:that|this|it|that thing|this thing|something|stuff)$")
 
+        private val QUOTED_TYPE_PATTERNS =
+            listOf(
+                Regex("""^(?:please |can you |could you |hey )?(?:type|enter)\s+["“](.+?)["”](?:\s+(?:into|in|inside|on)\s+(.+))?$""", RegexOption.IGNORE_CASE),
+                // Safe ASR fallback: "thai/tie/tight \"...\" into the field" only when an explicit field noun is present.
+                Regex("""^(?:please |can you |could you |hey )?(?:thai|tie|tight)\s+["“](.+?)["”]\s+(?:into|in|inside|on)\s+(?:the |my |this |that )?(?:[\w]+\s+)?(?:field|box|input|bar|area|editor)$""", RegexOption.IGNORE_CASE),
+            )
+
         private val TYPE_PATTERNS =
             listOf(
-                Regex("""^(?:please |can you |could you |hey )?type\s+["“]?(.+?)["”]?\s+(?:into|in|inside|on)\s+(.+)$""", RegexOption.IGNORE_CASE),
-                Regex("""^(?:please |can you |could you |hey )?type\s+["“]?(.+?)["”]?$""", RegexOption.IGNORE_CASE),
-                Regex("""^(?:please |can you |could you |hey )?enter\s+["“]?(.+?)["”]?\s+(?:into|in)\s+(.+)$""", RegexOption.IGNORE_CASE),
+                Regex("""^(?:please |can you |could you |hey )?(?:type|enter)\s+(.+?)\s+(?:into|in|inside|on)\s+(.+)$""", RegexOption.IGNORE_CASE),
+                // Safe ASR fallback for misheard "type" -> "thai"/"tie"/"tight" ONLY with an explicit field target.
+                Regex("""^(?:please |can you |could you |hey )?(?:thai|tie|tight)\s+(.+?)\s+(?:into|in|inside|on)\s+(?:the |my |this |that )?(?:[\w]+\s+)?(?:field|box|input|bar|area|editor)$""", RegexOption.IGNORE_CASE),
+                Regex("""^(?:please |can you |could you |hey )?type\s+(.+)$""", RegexOption.IGNORE_CASE),
             )
+
+        private val TARGET_GROUP_PATTERNS =
+            listOf(
+                Regex("""^(?:please |can you |could you |hey )?(?:type|enter)\s+["“](.+?)["”]\s+(?:into|in|inside|on)\s+(.+)$""", RegexOption.IGNORE_CASE),
+                Regex("""^(?:please |can you |could you |hey )?(?:type|enter|thai|tie|tight)\s+(.+?)\s+(?:into|in|inside|on)\s+(.+)$""", RegexOption.IGNORE_CASE),
+            )
+
+        private val GENERIC_FIELD_WORDS =
+            setOf("the", "my", "this", "that", "a", "an", "field", "text", "box", "input", "here", "there", "area", "bar", "one", "editor", "on", "screen")
+
+        private val NAV_OR_ACTION_RE =
+            Regex("""\b(?:find|search|look for|scroll|tap|click|press|read|reply|type|enter|turn|set|enable|disable|toggle|change|go to)\b""")
+
+        private val OPEN_APP_INTENT_RE =
+            Regex("""^(?:open|launch|start|bring up|pull up|switch to|check|show|weather|music|directions|navigate|alarm|timer|photo|picture|email|bank|calendar)\b""")
 
         private val STOP_WORDS =
             setOf("the", "and", "for", "with", "that", "this", "from", "into", "will", "you", "can", "could", "would", "some", "need", "check", "find")
@@ -332,13 +390,47 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
 
         fun isVague(plainText: String): Boolean = VAGUE_RE.matches(plainText.trim())
 
+        fun looksLikeOpenAppOnly(plainText: String): Boolean {
+            val t = plainText.trim()
+            if (t.isEmpty()) return false
+            if (NAV_OR_ACTION_RE.containsMatchIn(t)) return false
+            if (t.contains(" in ") && t.contains("settings")) return false
+            return OPEN_APP_INTENT_RE.containsMatchIn(t) || t.split(' ').size <= 3
+        }
+
         fun extractQuotedOrTypedText(raw: String): String? {
-            val trimmed = raw.trim().trimEnd('.', '!', '?')
+            val trimmed = raw.trim()
+            for (re in QUOTED_TYPE_PATTERNS) {
+                re.matchEntire(trimmed)?.let { m ->
+                    val candidate = m.groupValues[1].trim()
+                    if (candidate.isNotEmpty()) return candidate
+                }
+            }
             for (re in TYPE_PATTERNS) {
                 re.matchEntire(trimmed)?.let { m ->
                     val candidate = m.groupValues[1].trim().trim('"', '“', '”', '\'')
                     if (candidate.isNotEmpty()) return candidate
                 }
+            }
+            return null
+        }
+
+        /** Returns the explicit field name when specified (e.g. "email" from "into the email field"), else null. */
+        fun extractTypedTarget(raw: String): String? {
+            val trimmed = raw.trim().trimEnd('.', '!', '?')
+            for (re in QUOTED_TYPE_PATTERNS) {
+                val m = re.matchEntire(trimmed) ?: continue
+                val rawDest = m.groupValues.getOrNull(2)?.trim().orEmpty()
+                if (rawDest.isEmpty()) return null
+                val tokens = normalizeLabel(rawDest).split(' ').filter { it.length > 1 && it !in GENERIC_FIELD_WORDS }
+                return tokens.takeIf { it.isNotEmpty() }?.joinToString(" ")
+            }
+            for (re in TARGET_GROUP_PATTERNS) {
+                val m = re.matchEntire(trimmed) ?: continue
+                val rawDest = m.groupValues.getOrNull(2)?.trim().orEmpty()
+                if (rawDest.isEmpty()) continue
+                val tokens = normalizeLabel(rawDest).split(' ').filter { it.length > 1 && it !in GENERIC_FIELD_WORDS }
+                if (tokens.isNotEmpty()) return tokens.joinToString(" ")
             }
             return null
         }

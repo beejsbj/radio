@@ -15,6 +15,7 @@ import dev.burooj.cockpitradio.contract.VoiceOut
 import dev.burooj.cockpitradio.tools.RiskyWords
 import dev.burooj.cockpitradio.contract.Worker
 import java.util.Optional
+import javax.inject.Provider
 import javax.inject.Singleton
 
 @Module
@@ -49,7 +50,7 @@ object CommandModule {
     @Provides
     @Singleton
     fun commandEngine(
-        tools: PhoneTools,
+        tools: Provider<PhoneTools>,
         questions: Questions,
         providers: ProviderChain,
         arbiter: TouchArbiter,
@@ -57,16 +58,16 @@ object CommandModule {
         deviceActions: AndroidDeviceActions,
         settings: CommandSettings,
         feedbackCue: FeedbackCue,
-        voiceOut: Optional<VoiceOut>,
+        voiceOut: Provider<Optional<VoiceOut>>,
     ): CommandEngine {
         val stopHook =
             object : SpeechStopHook {
                 override fun stopNow() {
-                    voiceOut.orElse(null)?.stop()
+                    voiceOut.get().orElse(null)?.stop()
                 }
             }
         return CommandEngine(
-            toolsProvider = { tools },
+            toolsProvider = { tools.get() },
             questionsProvider = { questions },
             providers = providers,
             touchArbiter = arbiter,

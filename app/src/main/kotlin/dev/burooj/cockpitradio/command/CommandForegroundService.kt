@@ -147,17 +147,19 @@ class CommandForegroundService : Service() {
         fun start(
             context: Context,
             status: String = "Command mode active",
-        ) {
+        ): Boolean {
             val intent =
                 Intent(context, CommandForegroundService::class.java)
                     .setAction(ACTION_START)
                     .putExtra(EXTRA_STATUS, status)
-            runCatching {
+            return runCatching {
                 ContextCompat.startForegroundService(context, intent)
                 started = true
-            }.onFailure {
+                true
+            }.getOrElse {
                 started = false
                 Log.w(TAG, "start skipped: ${it.javaClass.simpleName}")
+                false
             }
         }
 

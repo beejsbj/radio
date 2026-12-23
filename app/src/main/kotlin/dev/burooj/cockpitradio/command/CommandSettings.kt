@@ -9,6 +9,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -27,13 +28,28 @@ import javax.inject.Singleton
 class CommandSettings
     @Inject
     constructor(
-        @ApplicationContext context: Context,
+        @ApplicationContext private val context: Context,
     ) {
-        private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        private val _config = MutableStateFlow(loadConfig())
-        val config: StateFlow<CommandConfig> = _config.asStateFlow()
+        private val prefs by lazy { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
+        private val _config = MutableStateFlow(CommandConfig())
+        private val loaded = java.util.concurrent.atomic.AtomicBoolean(false)
 
-        fun current(): CommandConfig = _config.value
+        val config: StateFlow<CommandConfig>
+            get() {
+                ensureLoaded()
+                return _config.asStateFlow()
+            }
+
+        fun current(): CommandConfig {
+            ensureLoaded()
+            return _config.value
+        }
+
+        private fun ensureLoaded() {
+            if (loaded.compareAndSet(false, true)) {
+                _config.value = runCatching { loadConfig() }.getOrDefault(CommandConfig())
+            }
+        }
 
         fun setKeepScreenTextOffHosted(enabled: Boolean) {
             prefs.edit { putBoolean(KEY_SCREEN_PRIVACY, enabled) }
@@ -55,35 +71,49 @@ class CommandSettings
             refresh()
         }
 
-        fun setModelServiceUrl(url: String) {
-            val clean = url.trim().ifBlank { CommandConfig.DEFAULT_MODEL_SERVICE_URL }
+        fun setModelServiceUrl(url: String): Boolean {
+            val clean = normalizeHttpUrl(url, CommandConfig.DEFAULT_MODEL_SERVICE_URL) ?: return false
             prefs.edit { putString(KEY_MODEL_SERVICE_URL, clean) }
             refresh()
+            return true
         }
 
-        fun setModelServiceKey(rawKey: String) {
+        fun setModelServiceKey(rawKey: String): Boolean {
             val clean = rawKey.trim()
             if (clean.isEmpty()) {
                 prefs.edit {
                     remove(KEY_MODEL_SERVICE_KEY_ENC)
                     remove(KEY_MODEL_SERVICE_KEY_IV)
                 }
-            } else {
-                val encrypted = encryptKey(clean)
-                if (encrypted != null) {
-                    prefs.edit {
-                        putString(KEY_MODEL_SERVICE_KEY_ENC, encrypted.first)
-                        putString(KEY_MODEL_SERVICE_KEY_IV, encrypted.second)
-                    }
-                }
+                refresh()
+                return true
+            }
+            val encrypted = encryptKey(clean) ?: return false
+            prefs.edit {
+                putString(KEY_MODEL_SERVICE_KEY_ENC, encrypted.first)
+                putString(KEY_MODEL_SERVICE_KEY_IV, encrypted.second)
             }
             refresh()
+            return true
         }
 
-        fun setOllamaUrl(url: String) {
-            val clean = url.trim().ifBlank { CommandConfig.DEFAULT_OLLAMA_URL }
+        fun setOllamaUrl(url: String): Boolean {
+            val clean = normalizeHttpUrl(url, CommandConfig.DEFAULT_OLLAMA_URL) ?: return false
             prefs.edit { putString(KEY_OLLAMA_URL, clean) }
             refresh()
+            return true
+        }
+
+        private fun normalizeHttpUrl(
+            raw: String,
+            defaultUrl: String,
+        ): String? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return defaultUrl
+            val parsed = trimmed.toHttpUrlOrNull() ?: return null
+            if (parsed.scheme != "http" && parsed.scheme != "https") return null
+            if (parsed.host.isBlank()) return null
+            return trimmed
         }
 
         fun setOllamaModel(model: String) {

@@ -161,7 +161,8 @@ class ModelServiceProvider(
                             name = "target",
                             instructions =
                                 "1. Which single visible control or navigation action advances the request? " +
-                                    "Pick 'none' if nothing fits, 'ask' if ambiguous, 'too_big' if writing/multi-app.",
+                                    "Pick 'done' if the requested screen, item, or setting is already open/visible, " +
+                                    "'none' if nothing fits on the wrong screen, 'ask' if ambiguous, 'too_big' if writing/multi-app.",
                             options = targetOptions,
                             screenDerived = true,
                         ),
@@ -219,7 +220,7 @@ class ModelServiceProvider(
         val routeAnswer = answers["route"]
         val route = routeAnswer?.get("choice")?.jsonPrimitive?.contentOrNull ?: "screen_task"
         val confidence =
-            routeAnswer?.get("probabilities")?.jsonObject?.get(route)?.jsonPrimitive?.doubleOrNull
+            (routeAnswer?.get("probabilities") as? JsonObject)?.get(route)?.jsonPrimitive?.doubleOrNull
                 ?: routeAnswer?.get("confidence")?.jsonPrimitive?.doubleOrNull
                 ?: 0.7
 
@@ -277,6 +278,7 @@ class ModelServiceProvider(
                 else ->
                     IntentDecision(
                         kind = IntentDecision.Kind.SCREEN_TASK,
+                        targetPackage = appPkg,
                         textToType = OnDeviceRulesProvider.extractQuotedOrTypedText(request.utterance),
                         confidence = confidence,
                         providerId = id,
@@ -299,7 +301,7 @@ class ModelServiceProvider(
         val targetAns = answers["target"]
         val targetChoice = targetAns?.get("choice")?.jsonPrimitive?.contentOrNull ?: "none"
         val confidence =
-            targetAns?.get("probabilities")?.jsonObject?.get(targetChoice)?.jsonPrimitive?.doubleOrNull
+            (targetAns?.get("probabilities") as? JsonObject)?.get(targetChoice)?.jsonPrimitive?.doubleOrNull
                 ?: targetAns?.get("confidence")?.jsonPrimitive?.doubleOrNull
                 ?: 0.7
         val isRisky = (answers["is_risky"]?.get("probability")?.jsonPrimitive?.doubleOrNull ?: 0.0) >= 0.35
@@ -394,16 +396,16 @@ class ModelServiceProvider(
         body: JsonObject,
     ): DecisionResult<JsonObject> =
         withContext(Dispatchers.IO) {
-            val url = cfg.modelServiceUrl.trimEnd('/') + "/v1/decisions"
-            val req =
-                Request
-                    .Builder()
-                    .url(url)
-                    .header("Authorization", "Bearer ${cfg.modelServiceKey}")
-                    .header("Content-Type", "application/json")
-                    .post(body.toString().toRequestBody(JSON_MEDIA))
-                    .build()
             try {
+                val url = cfg.modelServiceUrl.trimEnd('/') + "/v1/decisions"
+                val req =
+                    Request
+                        .Builder()
+                        .url(url)
+                        .header("Authorization", "Bearer ${cfg.modelServiceKey}")
+                        .header("Content-Type", "application/json")
+                        .post(body.toString().toRequestBody(JSON_MEDIA))
+                        .build()
                 val client =
                     httpClient
                         .newBuilder()
@@ -436,6 +438,8 @@ class ModelServiceProvider(
                 }
             } catch (_: IOException) {
                 DecisionResult.Unavailable(ProviderHealth.OFFLINE, "model service unreachable")
+            } catch (_: IllegalArgumentException) {
+                DecisionResult.Unavailable(ProviderHealth.FAILING, "invalid model service URL")
             } catch (_: Exception) {
                 DecisionResult.Unavailable(ProviderHealth.FAILING, "request failed")
             }

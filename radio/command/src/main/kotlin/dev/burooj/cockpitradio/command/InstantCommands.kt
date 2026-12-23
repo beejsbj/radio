@@ -86,7 +86,7 @@ object InstantCommands {
 
     private val readNotifAllRe = Regex("^(?:read|check|what are)(?: me)? (?:my |the )?(?:notifications?|messages?)$")
     private val readNotifMatchRe =
-        Regex("^(?:read|check)(?: me)? (?:the )?(?:message|notification|text) from (.+)$|^read (.+?) s (?:message|notification|text)$|^read (.+?) (?:message|notification|text)$")
+        Regex("^(?:read|check)(?: me)? (?:the |a |my )?(?:message|notification|text) from (.+)$|^read (.+?) s (?:message|notification|text)$|^read (.+?) (?:message|notification|text)$")
     private val replyNotifRe =
         Regex("^reply to (.+?) (?:saying|that|with) (.+)$")
 
@@ -188,7 +188,7 @@ object InstantCommands {
         openAppRe.matchEntire(text)?.let { m ->
             val name = m.groupValues[1].trim()
             if (name.isBlank() || name in setOf("that", "this", "it", "that thing", "this thing")) return null
-            if (complexGlue.containsMatchIn(name)) return null
+            if (name != "email" && name != "my email" && complexGlue.containsMatchIn(name)) return null
             if (name.split(' ').size > 4) return null
             return InstantCommand.OpenApp(name)
         }

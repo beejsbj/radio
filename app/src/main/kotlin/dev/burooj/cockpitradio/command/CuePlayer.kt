@@ -6,8 +6,9 @@ import android.util.Log
 
 /** B14: Quiet short soft tones for visible actions (done / failed) instead of narrating everything. */
 class CuePlayer : FeedbackCue {
-    private val generator: ToneGenerator? =
+    private val generator: ToneGenerator? by lazy {
         runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 28) }.getOrNull()
+    }
 
     override fun play(kind: CueKind) {
         val gen = generator ?: return

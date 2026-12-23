@@ -347,4 +347,49 @@ class RadioHomeControllerTest {
             store.save(listOf(ConversationEntry("t", EntryRole.TOOL, "open_app", status = STATUS_RUNNING)))
             assertEquals(STATUS_UNKNOWN, store.load().single().status)
         }
+
+    @Test
+    fun `spoken question stops when answered without cutting unrelated replies`() =
+        runTest {
+            val questions = Questions()
+            val voiceIn = FakeVoiceIn()
+            val innerVoice = FakeVoiceOut(instant = false)
+            var stopCalls = 0
+            val countingVoice =
+                object : dev.burooj.cockpitradio.contract.VoiceOut by innerVoice {
+                    override fun stop(): dev.burooj.cockpitradio.contract.Playback? {
+                        stopCalls++
+                        return innerVoice.stop()
+                    }
+                }
+            val finishedReplies = mutableListOf<String>()
+            val controller =
+                RadioHomeController(
+                    engines = setOf(FakeEngine(id = "command", label = "Command", scope = backgroundScope) { }),
+                    tools = FakePhoneTools(questions, emptyList(), backgroundScope),
+                    questions = questions,
+                    voiceIn = voiceIn,
+                    voiceOut = countingVoice,
+                    store = store(),
+                    prefs = MemoryEnginePrefs(),
+                    scope = backgroundScope,
+                    onReplySpeechFinished = { finishedReplies += it },
+                )
+            controller.onTalkTapped()
+            runCurrent()
+            voiceIn.speak("reply")
+            runCurrent()
+
+            val waitQ = async { questions.confirm("Reply to Sam?") }
+            runCurrent()
+            val q = questions.current.value!!
+            assertEquals(1, innerVoice.said.size)
+            assertEquals("Reply to Sam?", innerVoice.said.values.single())
+
+            questions.answer(q.id, Answer.Picked(Option.YES.id))
+            runCurrent()
+            assertTrue(waitQ.await())
+            assertEquals(1, stopCalls)
+            assertTrue(finishedReplies.isNotEmpty())
+        }
 }

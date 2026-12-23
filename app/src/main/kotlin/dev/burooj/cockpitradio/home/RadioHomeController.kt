@@ -75,6 +75,7 @@ class RadioHomeController(
     private val prefs: EnginePrefs,
     private val scope: CoroutineScope,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val onReplySpeechFinished: ((String) -> Unit)? = null,
 ) {
     private val enginesById = engines.associateBy { it.id }
 
@@ -88,6 +89,7 @@ class RadioHomeController(
     private var currentVoiceTurnId: String? = null
     private var lastTurnWasSpoken: Boolean = false
     private var lastSpokenQuestionId: String? = null
+    private var lastSpokenQuestionReplyId: String? = null
 
     /** Replies given to [voiceOut] that he hasn't heard to the end. The engine is often done long before the voice. */
     private val speaking = mutableSetOf<String>()
@@ -102,18 +104,30 @@ class RadioHomeController(
         scope.launch {
             questions.current.collect { question ->
                 _uiState.update { it.copy(question = question) }
+                val prevQuestionId = lastSpokenQuestionId
+                val prevReplyId = lastSpokenQuestionReplyId
+                // Cancel stale question speech when answered, withdrawn, or replaced — without cutting unrelated replies.
+                if (prevQuestionId != null && question?.id != prevQuestionId) {
+                    if (prevReplyId != null && speaking == setOf(prevReplyId)) {
+                        silence()
+                        _uiState.update { state ->
+                            if (state.phase == RadioPhase.SPEAKING) state.copy(phase = state.atRest()) else state
+                        }
+                    }
+                    lastSpokenQuestionReplyId = null
+                    lastSpokenQuestionId = null
+                }
                 // A2: Speak each new question once when the turn was spoken (never secret questions).
                 if (question != null && lastTurnWasSpoken && !question.secret && question.id != lastSpokenQuestionId) {
                     lastSpokenQuestionId = question.id
                     val replyId = newId("q")
                     val spoken = question.text
                     if (voiceOut != null) {
+                        lastSpokenQuestionReplyId = replyId
                         speaking += replyId
                         voiceOut.say(replyId, spoken, null)
                         voiceOut.end(replyId)
                     }
-                } else if (question == null) {
-                    lastSpokenQuestionId = null
                 }
             }
         }
@@ -659,7 +673,10 @@ class RadioHomeController(
             }
 
             is VoiceOutEvent.Failed -> {
+                val cleared = speaking.toList()
                 speaking.clear()
+                lastSpokenQuestionReplyId = null
+                cleared.forEach { notifySpeechDone(it) }
                 _uiState.update { it.copy(notice = event.failure.message, phase = RadioPhase.ERROR) }
             }
         }
@@ -667,8 +684,15 @@ class RadioHomeController(
 
     private fun doneSpeaking(replyId: String) {
         speaking -= replyId
+        if (replyId == lastSpokenQuestionReplyId) lastSpokenQuestionReplyId = null
+        notifySpeechDone(replyId)
         if (speaking.isNotEmpty()) return
         _uiState.update { state -> if (state.phase == RadioPhase.SPEAKING) state.copy(phase = state.atRest()) else state }
+    }
+
+    private fun notifySpeechDone(fullReplyId: String) {
+        val raw = if (activeSessionTag.isNotEmpty()) fullReplyId.removePrefix("$activeSessionTag:") else fullReplyId
+        onReplySpeechFinished?.invoke(raw)
     }
 
     private fun RadioUiState.atRest(): RadioPhase =
@@ -734,8 +758,11 @@ class RadioHomeController(
 
     /** Stops the voice and remembers how much of the reply he heard. */
     private fun silence(): Playback? {
+        val cleared = speaking.toList()
         val stopped = voiceOut?.stop()
         speaking.clear()
+        lastSpokenQuestionReplyId = null
+        cleared.forEach { notifySpeechDone(it) }
         stopped?.text?.let { noteHeard(stopped.replyId, it) }
         return stopped
     }

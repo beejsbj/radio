@@ -36,6 +36,8 @@ class RadioSessionHost
     ) {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+        private val commandEngine = engines.filterIsInstance<dev.burooj.cockpitradio.command.CommandEngine>().firstOrNull()
+
         private val controller =
             RadioHomeController(
                 engines = engines,
@@ -46,6 +48,7 @@ class RadioSessionHost
                 store = ConversationStore(File(context.noBackupFilesDir, "radio-conversation.json")),
                 prefs = SharedPrefsEnginePrefs(context),
                 scope = scope,
+                onReplySpeechFinished = { replyId -> commandEngine?.notifyReplySpeechFinished(replyId) },
             )
 
         val uiState: StateFlow<RadioUiState> = controller.uiState
@@ -61,12 +64,12 @@ class RadioSessionHost
                     if (shouldRun) {
                         val label = state.doing ?: state.selectedMode?.statusText ?: "Command mode active"
                         if (!wasRunning) {
-                            CommandForegroundService.start(context, label)
+                            wasRunning = CommandForegroundService.start(context, label)
                         }
                     } else if (wasRunning) {
                         CommandForegroundService.stop(context)
+                        wasRunning = false
                     }
-                    wasRunning = shouldRun
                 }
             }
         }

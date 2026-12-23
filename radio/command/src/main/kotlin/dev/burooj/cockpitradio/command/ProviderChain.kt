@@ -114,12 +114,23 @@ class ProviderChain(
         }
         val url = cfg.modelServiceUrl.trimEnd('/') + "/v1/providers"
         val req =
-            Request
-                .Builder()
-                .url(url)
-                .header("Authorization", "Bearer ${cfg.modelServiceKey}")
-                .get()
-                .build()
+            try {
+                Request
+                    .Builder()
+                    .url(url)
+                    .header("Authorization", "Bearer ${cfg.modelServiceKey}")
+                    .get()
+                    .build()
+            } catch (_: IllegalArgumentException) {
+                synchronized(healthById) {
+                    for (p in providers.filter { it.id in ProviderIds.MODEL_SERVICE_IDS }) {
+                        markLocked(p, p.id in cfg.enabledProviders, ProviderHealth.FAILING, "invalid model service URL", null)
+                    }
+                    _statuses.value = healthById.values.toList()
+                    recomputeActiveModel()
+                }
+                return
+            }
         val parsed =
             withContext(Dispatchers.IO) {
                 try {
@@ -167,11 +178,23 @@ class ProviderChain(
                         "failing" -> ProviderHealth.FAILING
                         else -> ProviderHealth.UNCHECKED
                     }
+                val enabled = p.id in cfg.enabledProviders
+                val effectiveHealth =
+                    when {
+                        !enabled -> ProviderHealth.DISABLED
+                        p.isHosted && cfg.keepScreenTextOffHosted && !p.trainsOnInput -> ProviderHealth.SKIPPED_PRIVACY
+                        else -> health
+                    }
+                val effectiveReason =
+                    when (effectiveHealth) {
+                        ProviderHealth.SKIPPED_PRIVACY -> "screen privacy on"
+                        else -> reason
+                    }
                 markLocked(
                     p,
-                    enabled = p.id in cfg.enabledProviders,
-                    health = if (p.id in cfg.enabledProviders) health else ProviderHealth.DISABLED,
-                    reason = reason,
+                    enabled = enabled,
+                    health = effectiveHealth,
+                    reason = effectiveReason,
                     latencyMs = null,
                 )
             }

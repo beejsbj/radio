@@ -5,6 +5,7 @@ import dev.burooj.cockpitradio.contract.Questions
 import dev.burooj.cockpitradio.contract.ToolCall
 import dev.burooj.cockpitradio.contract.ToolResult
 import dev.burooj.cockpitradio.contract.result
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -328,6 +329,9 @@ class CommandLoop(
                         args = buildJsonObject {},
                     ),
                 )
+            } catch (e: CancellationException) {
+                tools.cancel(callId)
+                throw e
             } finally {
                 onActiveCall(null)
             }
@@ -368,6 +372,9 @@ class CommandLoop(
         val res =
             try {
                 tools.result(call)
+            } catch (e: CancellationException) {
+                tools.cancel(call.callId)
+                throw e
             } finally {
                 touchArbiter.actionEnded(gesture, holdMs)
                 onActiveCall(null)

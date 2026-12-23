@@ -242,14 +242,18 @@ object ScreenParser {
             val editable = "edt" in flags || className.endsWith("EditText")
             val clickable = "clk" in flags
             val scrollable = "scr" in flags
+            // CompactTreeFormatter emits "-" for missing text/desc/resId fields.
+            val rawText = decodeField(cols[2])
+            val rawDesc = decodeField(cols[3])
+            val rawResId = decodeField(cols[4])
             elements +=
                 ScreenElement(
                     id = id,
                     className = className,
                     role = roleOf(className, editable, clickable, scrollable),
-                    text = if (isPassword) "" else cols[2].trim(),
-                    desc = if (isPassword) "" else cols[3].trim(),
-                    resId = cols[4].trim(),
+                    text = if (isPassword) "" else rawText,
+                    desc = if (isPassword) "" else rawDesc,
+                    resId = rawResId,
                     left = l,
                     top = t,
                     right = r,
@@ -288,6 +292,10 @@ object ScreenParser {
             else -> simple.ifBlank { "view" }
         }
     }
+
+    private fun decodeField(raw: String): String = raw.trim().let { if (it == NULL_MARKER) "" else it }
+
+    private const val NULL_MARKER = "-"
 
     fun normalize(s: String): String = s.lowercase().replace(NORM_RE, " ").trim()
 }

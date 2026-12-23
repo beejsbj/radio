@@ -198,10 +198,11 @@ class CommandEval30Test {
                         "ask" -> d.kind == IntentDecision.Kind.ASK
                         "too_big" -> d.kind == IntentDecision.Kind.TOO_BIG
                         "screen_step", "notification_read", "notification_reply_confirm" -> d.kind == IntentDecision.Kind.SCREEN_TASK
-                        else -> true
+                        else -> null
                     }
                 val label =
                     when {
+                        ok == null -> "skip"
                         ok -> "right"
                         d.kind == IntentDecision.Kind.ASK -> "asked"
                         else -> "wrong"

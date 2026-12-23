@@ -19,11 +19,20 @@ import javax.inject.Singleton
 class AndroidHeadsetMonitor
     @Inject
     constructor(
-        @ApplicationContext context: Context,
+        @ApplicationContext private val context: Context,
     ) : HeadsetState {
-        private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        private val _connected = MutableStateFlow(checkConnected())
-        override val connected: StateFlow<Boolean> = _connected.asStateFlow()
+        private val _connected = MutableStateFlow(false)
+
+        @Volatile
+        private var started = false
+
+        private var audioManager: AudioManager? = null
+
+        override val connected: StateFlow<Boolean>
+            get() {
+                ensureStarted()
+                return _connected.asStateFlow()
+            }
 
         private val callback =
             object : AudioDeviceCallback() {
@@ -36,12 +45,26 @@ class AndroidHeadsetMonitor
                 }
             }
 
-        init {
-            audioManager.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper()))
+        /** Registers with AudioManager on first use so constructing Command's Hilt graph does zero phone work. */
+        private fun ensureStarted() {
+            if (started) return
+            synchronized(this) {
+                if (started) return
+                started = true
+                runCatching {
+                    val manager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+                    audioManager = manager
+                    _connected.value = checkConnected()
+                    Looper.getMainLooper()?.let { looper ->
+                        manager.registerAudioDeviceCallback(callback, Handler(looper))
+                    }
+                }
+            }
         }
 
         private fun checkConnected(): Boolean {
-            val devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            val manager = audioManager ?: return false
+            val devices = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             return devices.any { isHeadsetType(it.type) }
         }
 
@@ -57,6 +80,6 @@ class AndroidHeadsetMonitor
 
                 else ->
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                        (type == AudioDeviceInfo.TYPE_BLE_HEADSET || type == AudioDeviceInfo.TYPE_BLE_SPEAKER)
+                        type == AudioDeviceInfo.TYPE_BLE_HEADSET
             }
     }

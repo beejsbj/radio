@@ -93,6 +93,9 @@ class NotificationReader(
                         args = buildJsonObject { put("limit", limit) },
                     ),
                 )
+            } catch (e: CancellationException) {
+                tools.cancel(callId)
+                throw e
             } finally {
                 onActiveCall(null)
             }
@@ -135,7 +138,23 @@ class NotificationReader(
             }.filter { it.second > 0 }
                 .sortedByDescending { it.second }
 
-        if (scored.isEmpty()) return NotificationPick.None
+        if (scored.isEmpty()) {
+            // Safe fuzzy match for single-word names (len >= 4, edit distance <= 1), e.g. ASR "Sarah" -> "Sara".
+            if (!q.contains(' ') && q.length >= 4) {
+                val fuzzy =
+                    items.filter { item ->
+                        normalizeLabel(item.title)
+                            .split(' ')
+                            .any { token -> token.length >= 4 && editDistanceAtMostOne(q, token) }
+                    }
+                return when (fuzzy.size) {
+                    1 -> NotificationPick.Single(fuzzy.first())
+                    in 2..Int.MAX_VALUE -> NotificationPick.Multiple(fuzzy.take(3))
+                    else -> NotificationPick.None
+                }
+            }
+            return NotificationPick.None
+        }
         val topScore = scored.first().second
         val tied = scored.filter { it.second >= topScore - 5 && it.second == topScore }.map { it.first }
         return if (tied.size == 1) {
@@ -148,9 +167,15 @@ class NotificationReader(
     /**
      * Reads matching notification(s) aloud ONLY when a headset is connected.
      * When no headset is connected, returns the text to display silently plus one short spoken notice (B15).
+     *
+     * [onAllPiecesQueued] is invoked right after all chunks are emitted (so callers can close the reply stream),
+     * and [awaitPlaybackEnd] keeps the headset-disconnect watcher active until queued speech finishes playing
+     * (so pulling a headset out after queueing never moves private text to the speaker).
      */
     suspend fun readMatching(
         query: String?,
+        onAllPiecesQueued: () -> Unit = {},
+        awaitPlaybackEnd: suspend () -> Unit = {},
         emitAloudPiece: suspend (String) -> Unit,
     ): NotificationReadResult {
         val items = listNotifications()
@@ -166,6 +191,19 @@ class NotificationReader(
                 }
 
                 is NotificationPick.Multiple -> {
+                    // Security: never speak notification titles aloud when no headset is connected.
+                    if (!headsetState.connected.value) {
+                        val summary =
+                            pick.items.joinToString("\n") { item ->
+                                val sender = item.title.ifBlank { item.appName }
+                                val body = item.bigText.ifBlank { item.text }.ifBlank { "No text." }
+                                "From $sender: $body"
+                            }
+                        return NotificationReadResult.NoHeadset(
+                            displayText = summary,
+                            spokenNotice = "No headset connected, so I'm showing them on screen.",
+                        )
+                    }
                     val options = pick.items.joinToString(" or ") { it.title.ifBlank { it.appName } }
                     return NotificationReadResult.Ambiguous(
                         question = "Which notification: $options?",
@@ -195,11 +233,13 @@ class NotificationReader(
         var removed = false
         try {
             coroutineScope {
+                var playbackJob: kotlinx.coroutines.Job? = null
                 val watcher =
                     launch {
                         headsetState.connected.first { !it }
                         removed = true
                         speechStopHook?.stopNow()
+                        playbackJob?.cancel()
                     }
                 for (chunk in words.chunked(8)) {
                     if (!headsetState.connected.value || removed) {
@@ -208,6 +248,17 @@ class NotificationReader(
                         break
                     }
                     emitAloudPiece(chunk.joinToString(" ") + " ")
+                }
+                onAllPiecesQueued()
+                if (!removed && headsetState.connected.value) {
+                    // Stay watching until queued speech finishes playing or headset disconnects.
+                    val waitJob = launch { awaitPlaybackEnd() }
+                    playbackJob = waitJob
+                    if (removed || !headsetState.connected.value) {
+                        waitJob.cancel()
+                    } else {
+                        waitJob.join()
+                    }
                 }
                 watcher.cancel()
             }
@@ -289,6 +340,9 @@ class NotificationReader(
                             },
                     ),
                 )
+            } catch (e: CancellationException) {
+                tools.cancel(callId)
+                throw e
             } finally {
                 onActiveCall(null)
             }
@@ -323,6 +377,36 @@ class NotificationReader(
                 replyActionId = replyAction,
             )
         }
+    }
+
+    private fun editDistanceAtMostOne(
+        a: String,
+        b: String,
+    ): Boolean {
+        if (a == b) return true
+        val diff = a.length - b.length
+        if (diff > 1 || diff < -1) return false
+        var i = 0
+        var j = 0
+        var edits = 0
+        while (i < a.length && j < b.length) {
+            if (a[i] == b[j]) {
+                i++
+                j++
+            } else {
+                edits++
+                if (edits > 1) return false
+                when {
+                    diff > 0 -> i++
+                    diff < 0 -> j++
+                    else -> {
+                        i++
+                        j++
+                    }
+                }
+            }
+        }
+        return edits + (a.length - i) + (b.length - j) <= 1
     }
 
     private fun JsonObject.str(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull?.takeUnless { it == "null" }

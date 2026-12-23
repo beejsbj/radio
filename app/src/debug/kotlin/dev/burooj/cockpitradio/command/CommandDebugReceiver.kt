@@ -37,9 +37,11 @@ class CommandDebugReceiver : BroadcastReceiver() {
         val deps = EntryPointAccessors.fromApplication(context.applicationContext, Deps::class.java)
         when (intent.action) {
             ACTION_CONFIGURE -> {
-                intent.getStringExtra("model_service_url")?.let { deps.settings().setModelServiceUrl(it) }
-                intent.getStringExtra("model_service_key")?.let { deps.settings().setModelServiceKey(it) }
-                intent.getStringExtra("ollama_url")?.let { deps.settings().setOllamaUrl(it) }
+                var rejected = false
+                var keyWriteFailed = false
+                intent.getStringExtra("model_service_url")?.let { if (!deps.settings().setModelServiceUrl(it)) rejected = true }
+                intent.getStringExtra("model_service_key")?.let { if (!deps.settings().setModelServiceKey(it)) keyWriteFailed = true }
+                intent.getStringExtra("ollama_url")?.let { if (!deps.settings().setOllamaUrl(it)) rejected = true }
                 intent.getStringExtra("ollama_model")?.let { deps.settings().setOllamaModel(it) }
                 if (intent.hasExtra("keep_screen_text_off_hosted")) {
                     deps.settings().setKeepScreenTextOffHosted(intent.getBooleanExtra("keep_screen_text_off_hosted", false))
@@ -64,7 +66,8 @@ class CommandDebugReceiver : BroadcastReceiver() {
                             TAG,
                             "configured active=${deps.providers().activeModel.value} " +
                                 "enabled=${cfg.enabledProviders.joinToString(",")} " +
-                                "privacy=${cfg.keepScreenTextOffHosted} hasKey=${cfg.modelServiceKey.isNotBlank()}",
+                                "privacy=${cfg.keepScreenTextOffHosted} hasKey=${cfg.modelServiceKey.isNotBlank()} " +
+                                "urlRejected=$rejected keyWriteFailed=$keyWriteFailed",
                         )
                     } finally {
                         pending.finish()
