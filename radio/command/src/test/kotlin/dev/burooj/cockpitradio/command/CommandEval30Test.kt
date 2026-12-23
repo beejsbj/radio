@@ -2,7 +2,7 @@ package dev.burooj.cockpitradio.command
 
 import dev.burooj.cockpitradio.contract.Questions
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -22,7 +22,7 @@ class CommandEval30Test {
 
     @Test
     fun `evaluate 30 committed requests`() =
-        runTest {
+        runBlocking {
             val raw =
                 checkNotNull(javaClass.getResourceAsStream("/command_eval_30.json")) {
                     "missing command_eval_30.json"
@@ -76,7 +76,7 @@ class CommandEval30Test {
 
             // 2. Optionally evaluate live providers via real adapters.
             val envProviders = System.getenv("RADIO_EVAL_PROVIDERS").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
-            if (envProviders.isEmpty()) return@runTest
+            if (envProviders.isEmpty()) return@runBlocking
 
             val modelServiceUrl = System.getenv("RADIO_MODEL_SERVICE_URL") ?: CommandConfig.DEFAULT_MODEL_SERVICE_URL
             val modelServiceKey = System.getenv("RADIO_MODEL_SERVICE_KEY").orEmpty()
