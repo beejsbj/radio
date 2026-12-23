@@ -126,6 +126,11 @@ class TermuxSshClient(
                     val refreshed = ensureConnectedSession()
                     refreshed.openChannel("exec") as ChannelExec
                 }
+            if (killSignal.get()) {
+                // Stopped while still connecting: never start the command.
+                runCatching { channel.disconnect() }
+                return@withContext TermuxExecOutcome(exitCode = null, killed = true)
+            }
             val boundSession = channel.session
             val closed = AtomicBoolean(false)
 
@@ -578,8 +583,9 @@ class TermuxSshClient(
                 runCatching { killChannel?.disconnect() }
             }
         }
-        // 3. Disconnect the exec channel itself.
+        // 3. Disconnect the exec channel itself. Later calls have nothing left to stop.
         runCatching { channel.disconnect() }
+        closed.set(true)
     }
 
     private fun pumpStream(

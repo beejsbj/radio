@@ -72,11 +72,17 @@ object TermuxRemoteScript {
     /**
      * Builds a short command run over a separate exec channel to terminate the process group recorded
      * in the pidfile for [processToken]. Sends TERM first, waits briefly, then KILL if still alive.
+     * Gives a command that only just started up to a second to write its pidfile.
      */
     fun buildKillCommand(processToken: String): String {
         val pidExpr = pidFileExpr(processToken)
         return """
             pidfile=$pidExpr
+            tries=0
+            while [ ! -s "${'$'}pidfile" ] && [ "${'$'}tries" -lt 10 ]; do
+              tries=${'$'}((tries + 1))
+              sleep 0.1 2>/dev/null || break
+            done
             if [ -f "${'$'}pidfile" ]; then
               pid=${'$'}(cat "${'$'}pidfile" 2>/dev/null)
               case "${'$'}pid" in

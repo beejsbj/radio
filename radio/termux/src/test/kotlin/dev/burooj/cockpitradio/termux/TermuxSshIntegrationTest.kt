@@ -14,6 +14,8 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class TermuxSshIntegrationTest {
     private lateinit var tempDir: Path
@@ -114,6 +116,43 @@ class TermuxSshIntegrationTest {
                 delay(100)
             }
             assertFalse(alive, "child process $childPid should have been terminated")
+        }
+
+    @Test
+    fun `a command stopped while still connecting never starts`() =
+        runBlocking {
+            val connecting = CountDownLatch(1)
+            val goOn = CountDownLatch(1)
+            val config = TermuxConfig(port = server.port, connectTimeoutMs = 3_000, useSetsid = false)
+            val slowClient =
+                TermuxSshClient(
+                    keyStore,
+                    object : TermuxAddressProvider {
+                        override fun candidateHosts(): List<String> {
+                            connecting.countDown()
+                            goOn.await(5, TimeUnit.SECONDS)
+                            return listOf("127.0.0.1")
+                        }
+                    },
+                    launcher,
+                    config,
+                )
+            val slowManager = TermuxProcessManager(slowClient, config)
+            val marker = tempDir.resolve("ran.txt")
+            try {
+                val started =
+                    slowManager.startAndAwait(TermuxExecRequest("echo ran > '${marker.toAbsolutePath()}'"), waitMs = 0L)
+                assertTrue(connecting.await(5, TimeUnit.SECONDS))
+                slowManager.killAndAwait(started.snapshot.id, settleMs = 100L)
+                goOn.countDown()
+                // The connection is ready once this returns, so the stopped command had its chance to run
+                slowClient.writeFile("after.txt", "ok", append = false, createParents = false)
+                delay(1_000)
+                assertFalse(Files.exists(marker), "a stopped command must not run")
+            } finally {
+                goOn.countDown()
+                slowManager.stopAll()
+            }
         }
 
     @Test
