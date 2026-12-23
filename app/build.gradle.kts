@@ -238,7 +238,12 @@ configurations.matching { it.name.startsWith("ktlint") }.configureEach {
     }
 }
 
+// Radio: -PradioFakes adds the fake engines to the debug build, for trying things before the real ones exist.
+val radioFakes = providers.gradleProperty("radioFakes").isPresent
+
 android {
+    if (radioFakes) sourceSets.getByName("testDebug").kotlin.directories.add("src/testRadioFakes/kotlin")
+
     namespace = "com.danielealbano.androidremotecontrolmcp"
     compileSdk = 37
 
@@ -484,6 +489,13 @@ dependencies {
     // compileOnly onnxruntime); the Android AAR below supplies ai.onnxruntime.* at app runtime.
     implementation(project(":privacy"))
     implementation(libs.onnxruntime.android)
+
+    // Radio. An engine, worker or data collector registers itself once its module is listed here.
+    implementation(project(":radio:contract"))
+    if (radioFakes) {
+        debugImplementation(project(":radio:fake-text-engine"))
+        debugImplementation(project(":radio:fake-live-engine"))
+    }
 
     // Unit Testing
     testImplementation(platform(libs.junit.bom))
