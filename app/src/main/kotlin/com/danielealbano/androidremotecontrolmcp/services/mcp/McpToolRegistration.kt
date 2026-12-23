@@ -32,6 +32,8 @@ import com.danielealbano.androidremotecontrolmcp.mcp.tools.registerUtilityTools
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.AccessibilityToolCallIndicator
 import com.danielealbano.androidremotecontrolmcp.utils.AppListPermissions
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.burooj.cockpitradio.termux.TermuxToolContext
+import dev.burooj.cockpitradio.termux.registerTermuxTools
 import dev.burooj.cockpitradio.tools.ToolGate
 import dev.burooj.cockpitradio.tools.registerBatteryTool
 import io.modelcontextprotocol.kotlin.sdk.server.Server
@@ -52,6 +54,7 @@ class McpToolRegistration
         private val device: DeviceToolDeps,
         private val inbox: InboxToolDeps,
         private val shell: ShellToolDeps,
+        private val termux: TermuxToolContext,
         private val contacts: ContactsToolDeps,
         private val calls: CallsToolDeps,
         private val sms: SmsToolDeps,
@@ -120,6 +123,7 @@ class McpToolRegistration
                 toolNamePrefix,
                 perms,
             )
+            registerTermuxTools(registrar, termux, toolNamePrefix, perms)
             registerContactTools(registrar, contacts, privacy, toolNamePrefix, perms)
             registerCallTools(registrar, calls, privacy, toolNamePrefix, perms)
             registerSmsTools(registrar, sms, privacy, toolNamePrefix, perms)

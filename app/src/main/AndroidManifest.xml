@@ -27,6 +27,9 @@
     <!-- Intents: the clock app's set alarm and set timer intents (AlarmClock.ACTION_SET_ALARM, ACTION_SET_TIMER) -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 
+    <!-- Termux RUN_COMMAND intent (used only to start sshd or install Radio's public key) -->
+    <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
+
     <!-- Camera -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -80,6 +83,7 @@
 
     <!-- Lets the "Register with" card look up the default browser even without QUERY_ALL_PACKAGES. -->
     <queries>
+        <package android:name="com.termux" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.BROWSABLE" />
