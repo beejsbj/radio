@@ -252,7 +252,13 @@ class RadioVoiceIn(
                                 val frame = if (read == floatBuf.size) floatBuf.copyOf() else floatBuf.copyOf(read)
                                 level.raise(frame)
                                 turnAudio.append(frame, read)
-                                nativeLock.read { pipeline?.pushAudio(frame) }
+                                try {
+                                    nativeLock.read { pipeline?.pushAudio(frame) }
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "recognition failed: ${e.javaClass.simpleName}")
+                                    endWithFailedRecognition()
+                                    break
+                                }
                             }
                         }
                         if (framesRead > 0) {
@@ -495,10 +501,21 @@ class RadioVoiceIn(
                     )
                 }
 
-                is SpeechEvent.Error -> Log.w(TAG, "pipeline error: ${event.message}")
+                is SpeechEvent.Error -> {
+                    // No transcript follows an error, so say so instead of leaving the turn open.
+                    Log.w(TAG, "pipeline error: ${event.message}")
+                    state.cancelPending()
+                    scope.endWithFailedRecognition()
+                }
+
                 else -> Unit
             }
         }
+    }
+
+    private fun ProducerScope<VoiceInEvent>.endWithFailedRecognition() {
+        trySend(VoiceInEvent.Failed(Failure(Failure.Kind.OTHER, "Couldn't make out the words. Try again.")))
+        close()
     }
 
     private fun wordCount(text: String): Int {

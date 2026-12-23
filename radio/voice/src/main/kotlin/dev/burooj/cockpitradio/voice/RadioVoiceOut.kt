@@ -509,7 +509,11 @@ class AndroidTtsBackend(
         synchronized(lock) {
             existing = tts
             if (existing != null && readyDeferred?.isCompleted == true) {
-                return if (readyDeferred?.getCompleted() == true) existing else null
+                if (readyDeferred?.getCompleted() == true) return existing
+                // It failed after everyone stopped waiting: start again.
+                runCatching { existing.shutdown() }
+                tts = null
+                readyDeferred = null
             }
             if (readyDeferred != null) {
                 wait = readyDeferred!!
@@ -526,7 +530,7 @@ class AndroidTtsBackend(
                                 if (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) {
                                     tts?.setLanguage(Locale.US)
                                 }
-                                usualVoice = tts?.voice
+                                usualVoice = tts?.let { offlineVoice(it) }
                             }
                         }
                         wait.complete(ok)
@@ -545,6 +549,28 @@ class AndroidTtsBackend(
             }
             if (ok) tts else null
         }
+    }
+
+    /** The engine's own choice, or another voice for the same language when that one needs the network. */
+    private fun offlineVoice(engine: TextToSpeech): Voice? {
+        val chosen = engine.voice
+        if (chosen != null && chosen.worksOffline()) return chosen
+        val locale = chosen?.locale ?: Locale.getDefault()
+        val offline = engine.voices.orEmpty().filter { it.worksOffline() }
+        return offline.firstOrNull { it.locale == locale }
+            ?: offline.firstOrNull { it.locale.language == locale.language }
+    }
+
+    private fun Voice.worksOffline(): Boolean =
+        !isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in features.orEmpty()
+
+    /** Replies stay on the phone: speaks with [name] or the usual voice, never one that needs the network. */
+    private fun chooseVoice(
+        engine: TextToSpeech,
+        name: String?,
+    ): Boolean {
+        val named = if (name.isNullOrBlank()) null else engine.voices?.firstOrNull { it.name == name && it.worksOffline() }
+        return listOfNotNull(named, usualVoice).any { it == engine.voice || engine.setVoice(it) == TextToSpeech.SUCCESS }
     }
 
     private val progressListener =
@@ -616,13 +642,19 @@ class AndroidTtsBackend(
             currentVolume = volume
         }
         try {
-            val named = if (voice.isNullOrBlank()) null else runCatching { engine.voices?.firstOrNull { it.name == voice } }.getOrNull()
-            (named ?: usualVoice)?.let { wanted -> runCatching { if (engine.voice != wanted) engine.voice = wanted } }
+            if (!runCatching { chooseVoice(engine, voice) }.getOrDefault(false)) {
+                return Failure(Failure.Kind.NOT_FOUND, "No offline voice is installed on this phone.")
+            }
             val params =
                 Bundle().apply {
                     putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, currentVolume)
                 }
-            val rc = engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
+            // Under the lock stopNow() uses, so a reply stopped just before this point is never heard.
+            val rc =
+                synchronized(lock) {
+                    if (done.isCompleted) return null
+                    engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
+                }
             if (rc != TextToSpeech.SUCCESS) {
                 return Failure(Failure.Kind.OTHER, "Couldn't start speaking.")
             }
