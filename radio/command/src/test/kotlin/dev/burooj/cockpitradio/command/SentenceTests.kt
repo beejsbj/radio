@@ -145,7 +145,8 @@ class SentenceTests {
     ): Goes {
         val meant = Sentence("$lead $words", listOf(message("Anna"))).toAnswer()
         if (meant.whom !is Whom.Anybody) return Goes.REFUSED
-        assertEquals(words, meant.words)
+        // "That sounds good to me" is all his, and in "that I'm late" the first word only leads there
+        assertEquals(if (lead.endsWith(" that") && words.startsWith("sounds")) "that $words" else words, meant.words)
         return if (meant.doubtful) Goes.ASKED else Goes.STRAIGHT
     }
 
@@ -166,7 +167,7 @@ class SentenceTests {
 
     /** The number of [everyday] answers that go straight on, are asked about and are refused. */
     @ParameterizedTest
-    @CsvSource("reply saying, 29, 18, 0", "reply that, 29, 18, 0", "send a reply saying, 29, 18, 0", "answer with, 29, 18, 0", "reply, 23, 24, 0", "respond, 23, 24, 0", "answer, 23, 15, 9")
+    @CsvSource("reply saying, 30, 17, 0", "reply that, 30, 17, 0", "send a reply saying, 30, 17, 0", "answer with, 30, 17, 0", "reply, 24, 23, 0", "respond, 24, 23, 0", "answer, 24, 14, 9")
     fun `an everyday answer is asked about when it may name somebody, and refused only after a word that asks for a name`(
         lead: String,
         straight: Int,
@@ -194,6 +195,100 @@ class SentenceTests {
     fun `an answer keeps the little words it begins with`(words: String) {
         for (lead in listOf("reply", "answer", "text back")) assertEquals(Goes.STRAIGHT, goes(lead, words), "$lead $words")
     }
+
+    /** These begin with words that also lead to a name, in "reply to the last message", "tell Tom" and "let Tom know". */
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "let me know", "let me check and get back to you", "message me later", "text me when you land", "text me", "tell me more", "ask me again tomorrow", "send me it later",
+            "last night was fun", "please let me know", "that would be great", "that was fun", "and let me know",
+        ],
+    )
+    fun `an answer keeps the first words that could also lead to a name`(words: String) {
+        for (lead in listOf("reply", "respond", "reply back", "reply um", "answer", "text back", "reply saying", "send a reply", "reply to that", "reply to the last message", "reply on Chat")) {
+            assertEquals(Goes.STRAIGHT, goes(lead, words), "$lead $words")
+        }
+    }
+
+    /** "The last one" says which message he answers, unless he goes on about it. */
+    @ParameterizedTest
+    @ValueSource(strings = ["last one was great", "that one is mine", "the second one is better", "the answer is no", "this message is for you", "that text was funny"])
+    fun `an answer that is about one of them keeps it`(words: String) {
+        for (lead in listOf("reply", "respond", "reply back", "reply um", "answer", "reply on Chat")) assertEquals(Goes.STRAIGHT, goes(lead, words), "$lead $words")
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            "reply with a message saying hi | hi", "reply with a quick message saying let me know | let me know", "reply that I'm late | I'm late", "reply that can we move it | can we move it",
+            "reply saying that I'm late | I'm late", "reply the last message okay | okay", "reply to the last message okay | okay", "reply that last one okay | okay", "reply and tell them I'm late | I'm late",
+            "reply and let them know I'm late | I'm late", "reply um okay | okay", "reply to my message okay | okay", "reply on Chat okay | okay", "reply please |", "reply back |", "reply to the message |",
+            "reply to that |",
+        ],
+    )
+    fun `what only says whom he answers is no part of the answer`(
+        said: String,
+        words: String?,
+    ) {
+        val meant = Sentence(said, listOf(message("Anna"))).toAnswer()
+        assertTrue(meant.whom is Whom.Anybody && !meant.doubtful, "$said: $meant")
+        assertEquals(words, meant.words)
+    }
+
+    /** "Reply ask Felix about it" may be for Felix, or be what he wants to say to somebody else. */
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            "reply ask Felix about it | about it | true", "reply message Felix later | later | true", "reply let Felix know I'm late | I'm late | true", "reply tell Felix I'm late | I'm late | true",
+            "reply and tell Felix I'm late | I'm late | false", "reply and let Felix know I'm late | I'm late | false", "reply to Felix let me know | let me know | false",
+            "reply Felix let me know | let me know | false", "reply to the message from Felix let me know | let me know | false", "reply to Felix that works for me | that works for me | false",
+            "tell Felix that would be great | that would be great | false",
+        ],
+    )
+    fun `a name after a word that may be the answer already is asked about`(
+        said: String,
+        words: String,
+        asks: Boolean,
+    ) {
+        val meant = Sentence(said, listOf(message("Felix"), message("Hanna"))).toAnswer()
+        assertEquals("Felix", (meant.whom as Whom.Named).items.single().title)
+        assertEquals(words, meant.words)
+        assertEquals(asks, meant.doubtful)
+    }
+
+    @ParameterizedTest
+    @CsvSource("her name is Anna, her name is Anna, true", "her train is late, her train is late, true", "her I'm late, I'm late, false", "her okay, okay, false", "tell her I'm late, I'm late, false")
+    fun `her is not whoever wrote when it goes on with what is hers`(
+        words: String,
+        kept: String,
+        asks: Boolean,
+    ) {
+        val meant = Sentence("reply $words", listOf(message("Felix"))).toAnswer()
+        assertEquals(kept, meant.words)
+        assertEquals(asks, meant.doubtful)
+    }
+
+    /** Somebody called Will has written. Only a capital letter makes the first word him, and then it is still a guess. */
+    @ParameterizedTest
+    @CsvSource("reply will do, will do, true", "reply Will I'm late, I'm late, true", "reply to Will I'm late, I'm late, false", "reply to will i'm late, i'm late, false", "tell Will I'm late, I'm late, false")
+    fun `an ordinary word that is also a sender's name is asked about when there is no to`(
+        said: String,
+        words: String,
+        asks: Boolean,
+    ) {
+        val meant = Sentence(said, listOf(message("Will"))).toAnswer()
+        assertEquals(words, meant.words)
+        assertEquals(asks, meant.doubtful)
+        assertEquals(words == "will do", meant.whom is Whom.Anybody)
+    }
+
+    /** The words after the name say more about when or how, and not what he has to do. */
+    @ParameterizedTest
+    @ValueSource(strings = ["yes to Priya now", "hi to Priya please", "hi to Priya that", "yes to Priya on Chat", "hi to Priya from me", "okay to Priya today", "thanks to priya again"])
+    fun `a greeting for somebody who hasn't written is refused, whatever follows the name`(words: String) =
+        assertEquals(Whom.Absent("priya"), Sentence("answer $words", listOf(message("Nadia"))).toAnswer().whom)
 
     @ParameterizedTest
     @CsvSource(

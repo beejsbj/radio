@@ -139,14 +139,22 @@ internal class Sentence(
 
         fun orElse(whom: Whom) = free()?.let { toNobody(it, doubtful = true) } ?: Meant(whom)
 
+        /** "Let" in "reply and let Tom know". */
+        fun teller() = (verb until at).lastOrNull { text(it) in TELLING } ?: verb
+
         while (at < words.size) {
-            named(at)?.takeUnless { free() != null && writtenBy(at).isEmpty() }?.let { hit ->
+            // "Reply will do" can't be for Will without a capital letter
+            val isWord = isOrdinary(at) && !words[at].capital
+            named(at)?.takeUnless { free() != null && (writtenBy(at).isEmpty() || (isWord && it.end == at + 1)) }?.let { hit ->
                 val partly = hit.items.any { Sender(it).parts.size > hit.end - at }
-                return answerTo(verb, at, hit, app).copy(doubtful = partly && free() != null)
+                val guess = partly || isOrdinary(at) || free() != at
+                return answerTo(teller(), at, hit, app).copy(doubtful = guess && free() != null)
             }
             when {
                 isApp(at) -> app += at++
-                text(at) in THEM -> return answerToNobody(verb, at, content(verb, at + 1), app)
+                // "Reply her train is late", but not "reply her I'm late"
+                text(at) == "her" && free() == at && saying(verb, at + 1) == null && !goesOn(verb, at + 1) && greetingEnd(at + 1) == null -> return toNobody(at, doubtful = true)
+                text(at) in THEM -> return answerToNobody(verb, at, content(teller(), at + 1), app)
                 pointsAtMessage(at) -> {
                     pointed = true
                     at++
@@ -157,24 +165,48 @@ internal class Sentence(
                 text(at) == "and" && text(at + 1) in ANSWERING -> at++
                 // What he wants to say doesn't begin after "to the", so this says to whom, and not in words known here
                 isKnown(at) && at > verb + 1 && text(at - 1) in setOf("to", "for", "from", "the") -> return orElse(Whom.Unclear)
-                isKnown(at) || greetingEnd(at) != null -> return toNobody(beginning(verb, at) ?: at)
+                isKnown(at) || greetingEnd(at) != null -> return toNobody(beginning(verb, at) ?: at, doubtful = free() != null && named(at) != null)
                 else -> return orElse(Whom.Absent(text(at)))
             }
         }
-        return answerToNobody(verb, at, at, app)
+        // "Reply text me" says it all, and "reply please" nothing
+        val asks = beginning(verb, at)?.takeIf { from -> (from until at).any { text(it) in ANSWERING && text(it + 1) == "me" } }
+        return answerToNobody(verb, at, asks ?: at, app)
     }
 
     /**
-     * Where what he wants to say begins when [at] is a word of it: at "on" in "reply on my way". Null when the words before
-     * [at] say to whom, as in "reply to my", "reply on Signal saying" and "reply and tell".
+     * Where what he wants to say begins when [at] is a word of it: at "let" in "reply let me know" and in "reply to that let
+     * me know". Everything counts but what says whom he answers. Null when that goes on up to [at], as in "reply to my"
+     * and "reply and tell".
      */
     private fun beginning(
         verb: Int,
         at: Int,
     ): Int? {
-        val from = (verb + 1..at).first { it == at || text(it) !in setOf("back", "uh", "um") }
-        val saysWhom = (from until at).any { text(it) !in LEADING || isApp(it) } || (from < at && (at..words.lastIndex).any { text(it) == "saying" })
+        var from = verb + 1
+        while (from < at) from = afterAddress(from)?.takeIf { it <= at } ?: break
+        val tells = text(from) == "and" && text(from + 1) in ANSWERING && text(from + 2) != "me"
+        val saysWhom = tells || (from until at).any { text(it) == "to" || isApp(it) } || (from < at && (at..words.lastIndex).any { text(it) == "saying" })
         return from.takeUnless { saysWhom }
+    }
+
+    /** The word after "on Chat", "to that" or "the last message" when one of these is at [at]. */
+    private fun afterAddress(at: Int): Int? {
+        val app = (at..at + 2).firstOrNull(::isApp)
+        return when {
+            app != null && (at until app).all { text(it) in ON || text(it) in THE } -> app + 1
+            text(at) in setOf("back", "uh", "um") -> at + 1
+            text(at) == "to" -> afterMessage(at + 1) ?: (at + 2).takeIf { text(at + 1) in setOf("that", "this") }
+            // "The answer is no" and "that one works" are about it
+            else -> afterMessage(at)?.takeIf { text(it) !in IS }
+        }
+    }
+
+    /** The word after "that one" or "a quick text" at [at]. Null for "text me" and for "the message from Tom". */
+    private fun afterMessage(at: Int): Int? {
+        val what = (at..words.lastIndex).firstOrNull { text(it) !in WHICH && text(it) !in setOf("this", "that", "first", "second", "third", "quick", "short", "little") } ?: return null
+        val isOne = what > at && (text(what) in A_MESSAGE || text(what) in setOf("one", "ones"))
+        return (what + 1).takeIf { isOne && text(it) !in setOf("me", "from", "of") }
     }
 
     /** The word after "to" at [at] when it may say who gets it, as in "reply I'm late to Tom". */
@@ -257,8 +289,8 @@ internal class Sentence(
         val at = (to + 1..words.lastIndex).firstOrNull { text(it) !in ADDRESS || named(it) != null } ?: return null
         val hit = named(at)
         if (hit == null) {
-            // "Answer sorry to hear that" goes on, so nobody is named in it
-            val goesOn = text(verb) in REPLYING && (text(at) in AFTER_TO || (at < words.lastIndex && isKnown(at + 1)))
+            // "Answer sorry to hear that" and "sorry to bother you" go on, so nobody is named in them. "Yes to Tom now" does name him
+            val goesOn = text(verb) in REPLYING && (text(at) in AFTER_TO || (at < words.lastIndex && (if (isKnown(at)) isKnown(at + 1) else text(at + 1) in WHAT)))
             return if (goesOn || (text(verb) in FREE && !isKnown(at))) null else Meant(if (isKnown(at)) Whom.Unclear else Whom.Absent(text(at)))
         }
         val more = moreOfAName(at, hit) { false }
@@ -304,10 +336,16 @@ internal class Sentence(
         val says = bare(from, "say", "saying", "asking") || (bare(from, "tell", "telling") && text(from + 1) in THEM)
         if (says && (from > at || !telling)) {
             val them = if (text(from + 1) in THEM) from + 2 else from + 1
-            return if (bare(them, "that")) them + 1 else them
+            return if (bare(them, "that")) afterThat(them) else them
         }
-        return if (bare(at, "that") || (!telling && bare(at, "with"))) at + 1 else null
+        if (bare(at, "that")) return afterThat(at)
+        if (telling || !bare(at, "with")) return null
+        // "Reply with a message saying hi"
+        return afterMessage(at + 1)?.takeIf { text(it) == "saying" }?.plus(1) ?: (at + 1)
     }
+
+    /** "That" only leads to what he wants to say in "that I'm late" and "that can we go", and begins it in "that works for me". */
+    private fun afterThat(at: Int) = if (text(at + 1) in IS && text(at + 2) !in SUBJECTS) at else at + 1
 
     /**
      * Where a longer name than the one on the phone ends: "Ines Weber" or "Ines and Tom". A capital letter or [ends]
@@ -450,6 +488,9 @@ internal class Sentence(
         val THE = A + "the"
         val ON = setOf("on", "in", "via", "through")
         val THEM = setOf("them", "him", "her")
+
+        /** What somebody does something to: "bother you", "miss the train". */
+        val WHAT = THE + THEM + setOf("you", "your", "it", "us", "me", "his", "our", "their", "this")
         val LAST = setOf("last", "latest", "newest")
 
         val JOINING = setOf("and", "or")
@@ -489,8 +530,12 @@ internal class Sentence(
                 setOf("to", "back", "the", "a", "an", "my", "me", "please", "just", "also", "from", "of", "for", "at", "over", "new", "recent", "quick", "short", "little") +
                 setOf("one", "ones", "this", "these", "uh", "um")
 
-        /** Those of them that what he wants to say can begin with, as in "reply on my way". */
-        val LEADING = ADDRESS - ANSWERING - A_MESSAGE - LAST - setOf("to", "back", "me", "uh", "um")
+        val SUBJECTS = setOf("i", "you", "he", "she", "it", "we", "they")
+
+        /** After these comes what he says about "that" or "the message" before them. */
+        val IS =
+            setOf("is", "was", "will", "would", "can", "could", "should", "may", "might", "must", "does", "did", "has", "are", "were") +
+                setOf("isn", "wasn", "won", "wouldn", "couldn", "doesn", "didn", "works", "sounds", "looks", "seems")
 
         val WRITING =
             setOf("say", "says", "said", "saying", "write", "writes", "wrote", "written", "send", "sent", "text", "texted", "message", "messaged") +
@@ -507,7 +552,7 @@ internal class Sentence(
                 setOf("what", "which", "when", "where", "why", "how", "whether", "if", "is", "are", "was", "were", "am", "be", "been", "being", "do", "does", "did") +
                 setOf("don", "doesn", "didn", "isn", "has", "have", "had", "can", "could", "would", "should", "won", "couldn", "get", "gets", "got", "come", "came") +
                 setOf("comes", "coming", "arrive", "arrived", "waiting", "miss", "missed", "happen", "happened", "happening", "going", "anything", "something") +
-                setOf("nothing", "everything", "anyone", "anybody", "someone", "somebody", "nobody", "everyone", "everybody", "all", "any", "some", "more", "most", "other", "another") +
+                setOf("nothing", "everything", "anyone", "anybody", "someone", "somebody", "nobody", "everyone", "everybody", "all", "any", "some", "more", "most", "other", "another", "both") +
                 setOf("unread", "important", "news", "thing", "things", "chat", "chats", "inbox", "about", "and", "or", "but", "so", "then", "again", "now", "today") +
                 setOf("yesterday", "tonight", "tomorrow", "yet", "already", "still", "ever", "since", "here", "there", "with", "not", "yes", "no", "ok", "okay") +
                 setOf("sure", "thanks", "thank", "sorry", "great", "good", "fine", "hi", "hello", "hey", "bye", "radio", "phone", "like", "ahead", "know") +
