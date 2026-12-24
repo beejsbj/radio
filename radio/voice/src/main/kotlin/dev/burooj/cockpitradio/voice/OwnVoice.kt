@@ -26,9 +26,15 @@ class OwnVoice(
     private var quietAtMs: Long? = null
     private var words = ""
 
+    /** Counts the times Radio began to talk. */
+    @get:Synchronized
+    var replies = 0
+        private set
+
     /** Radio is talking, or about to. [text] is the whole reply so far. */
     @Synchronized
     fun speaking(text: String) {
+        if (!talking) replies++
         talking = true
         words = text
     }

@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import kotlin.math.abs
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RadioVoiceInTest {
@@ -299,7 +300,7 @@ class RadioVoiceInTest {
         }
 
     @Test
-    fun `recognition hears silence while Radio itself is talking`() =
+    fun `recognition hears only a quiet room while Radio itself is talking`() =
         runTest(StandardTestDispatcher()) {
             for (talking in listOf(true, false)) {
                 val pipeline = FakePipeline()
@@ -323,7 +324,8 @@ class RadioVoiceInTest {
                     Thread.sleep(5)
                 }
                 assertEquals(512, pipeline.pushed.first().size)
-                assertEquals(talking, pipeline.pushed.first().all { it == 0f })
+                // The level is raised up to 30 times on the way, and this sound was at a quarter of full scale.
+                assertEquals(talking, pipeline.pushed.first().all { abs(it) < 0.03f })
                 job.cancel()
                 advanceUntilIdle()
             }

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import kotlin.math.abs
 
 class TalkOverTest {
     private var now = 0L
@@ -55,7 +56,18 @@ class TalkOverTest {
     @Test
     fun `Radio's own voice reaches recognition as silence`() {
         own.speaking("Hello.")
-        assertTrue(feed(50, 0.4f).all { f -> f.all { it == 0f } })
+        val heard = feed(50, 0.4f)
+        assertTrue(heard.all { f -> f.all { abs(it) < 0.001f } })
+        // But a room is never perfectly silent, and after perfect silence recognition makes out no words at all.
+        assertTrue(heard.all { f -> f.distinct().size > f.size / 2 })
+        assertEquals(emptyList<String>(), done)
+    }
+
+    @Test
+    fun `what a loud vowel of Radio's own leaves behind doesn't fade the reply`() {
+        own.speaking("Hello there.")
+        feed(20, -1f)
+        feed(4, 1.7f)
         assertEquals(emptyList<String>(), done)
     }
 
@@ -64,9 +76,9 @@ class TalkOverTest {
         own.speaking("Hello there.")
         feed(20, -1f)
         val start = frame()
-        gate.next(start, 1.6f)
-        gate.next(frame(), 1.6f)
-        val given = gate.next(frame(), 1.6f)
+        gate.next(start, 2f)
+        gate.next(frame(), 2f)
+        val given = gate.next(frame(), 2f)
         assertEquals(listOf("fade"), done)
         assertTrue(given.any { it === start })
         assertTrue(given.indexOfFirst { it === start } > 0, "a little from before it too")
@@ -263,5 +275,23 @@ class TalkOverTest {
         own.speaking("Should I send it now, or wait until Friday?")
         repeat(20) { gate.next(frame(), 2f, false) }
         assertEquals(Verdict.DROP, gate.heard("Send it now.", true))
+    }
+
+    @Test
+    fun `the reply after an interruption has the gate shut again, even if it follows at once`() {
+        cutIn()
+        gate.heard("what about the train", false)
+        assertEquals(State.CUT_IN, gate.state)
+        gate.heard("what about the train", true)
+        gate.turnEnded()
+        own.speaking("The train runs every hour.")
+        val heard = feed(10, 0f)
+        assertEquals(State.DEAF, gate.state)
+        assertTrue(heard.all { f -> f.all { abs(it) < 0.001f } })
+        // More of the same reply changes nothing.
+        cutIn()
+        own.speaking("The train runs every hour. It leaves from platform nine.")
+        feed(2, 2f)
+        assertEquals(State.DECIDING, gate.state)
     }
 }

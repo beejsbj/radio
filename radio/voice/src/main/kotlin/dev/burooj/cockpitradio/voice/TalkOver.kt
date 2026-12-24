@@ -1,11 +1,12 @@
 package dev.burooj.cockpitradio.voice
 
 import android.util.Log
+import kotlin.random.Random
 
 /**
  * Decides what recognition hears while Radio is talking, and what to do about somebody talking over it.
  *
- * Until someone does, recognition hears silence, so Radio never answers itself. When [EchoCanceller] finds a voice that
+ * Until someone does, recognition hears a quiet room, so Radio never answers itself. When [EchoCanceller] finds a voice that
  * isn't Radio's, the reply fades at once and recognition gets the sound from just before, so the first word isn't lost.
  * The words then decide: "mm-hm" or nothing at all brings the reply back, and anything else stops it.
  *
@@ -18,7 +19,7 @@ class TalkOver(
         /** Radio is quiet: recognition hears everything. */
         OPEN,
 
-        /** Radio is talking: recognition hears silence. */
+        /** Radio is talking: recognition hears a quiet room. */
         DEAF,
 
         /** Somebody may be talking over it: faded, and recognition is listening. */
@@ -45,6 +46,7 @@ class TalkOver(
         val talkOver: Float,
     )
 
+    private val noise = Random(1)
     private val recent = ArrayDeque<Recent>()
     private var framesDeciding = 0
     private var framesWithVoice = 0
@@ -64,6 +66,9 @@ class TalkOver(
 
     /** This turn stopped the reply, even if Radio has been quiet for so long since that it is [State.OPEN] again. */
     private var stoppedReply = false
+
+    /** Which of [OwnVoice.replies] was stopped last. */
+    private var stoppedAt = 0
 
     @get:Synchronized
     var state = State.OPEN
@@ -109,6 +114,8 @@ class TalkOver(
             recent.clear()
             return listOf(sound)
         }
+        // Another reply began before it could open, so there is something to interrupt again.
+        if (state == State.CUT_IN && ownVoice.replies != stoppedAt) state = State.OPEN
         if (state == State.OPEN && turnOpen) {
             // He was already speaking when Radio began, so let him finish.
             startDeciding(trusted)
@@ -123,7 +130,7 @@ class TalkOver(
                 // Just after a false start, only a clear voice fades it again, so the reply doesn't flutter.
                 val enough = if (framesSinceBack < CALM_FRAMES) CLEAR_VOICE_SUM else VOICE_SUM
                 if (stillIgnoring() || recent.takeLast(VOICE_FRAMES).sumOf { it.talkOver.coerceIn(0f, 2f).toDouble() } < enough) {
-                    listOf(FloatArray(sound.size))
+                    listOf(quietRoom(sound.size))
                 } else {
                     fade(trusted)
                 }
@@ -139,6 +146,12 @@ class TalkOver(
             }
         }
     }
+
+    /**
+     * As much noise as the S10's microphone gives in a quiet room. Recognition looks at a little sound from before the
+     * first word too, and with perfect silence there, it made out nothing in 17 of 18 turns that began over a reply.
+     */
+    private fun quietRoom(size: Int) = FloatArray(size) { (noise.nextFloat() - 0.5f) * QUIET_ROOM }
 
     /** Radio now comes out of something else, so what sounded like somebody else a moment ago may be Radio itself. */
     @Synchronized
@@ -294,6 +307,7 @@ class TalkOver(
         Log.i(TAG, "reply stopped: $why, after ${framesDeciding * FRAME_MS} ms")
         state = State.CUT_IN
         stoppedReply = true
+        stoppedAt = ownVoice.replies
         ownVoice.controls?.stop()
     }
 
@@ -320,11 +334,13 @@ class TalkOver(
 
         // Tuned on S10 recordings with a quiet voice a metre away: see the pull request for #116.
         const val VOICE_FRAMES = 3
-        const val VOICE_SUM = 4.0
-        const val CLEAR_VOICE_SUM = 5.5
+        const val VOICE_SUM = 5.6
+        const val CLEAR_VOICE_SUM = 5.9
         const val CALM_FRAMES = 30
         const val GAP_FRAMES = 5
         const val BEFORE_FRAMES = 4
+
+        const val QUIET_ROOM = 0.001f
 
         const val CHECK_FRAMES = 12
         const val CHECK_VOICE = 2
