@@ -122,6 +122,27 @@ NotificationRecord(0x3: pkg=com.other.app user=UserHandle{0} id=9 tag=other key=
         self.assertFalse(checks[0]["passed"])
         self.assertTrue(checks[1]["passed"])
 
+    def test_preflight_lock_and_a11y_parsers(self) -> None:
+        self.assertTrue(st.is_phone_locked("showing=true\n  isKeyguardShowing=true\n"))
+        self.assertTrue(st.is_phone_locked("mShowingDream=false mDreamingLockscreen=true\n"))
+        self.assertFalse(st.is_phone_locked("mShowingDream=false mDreamingLockscreen=false\n  isKeyguardShowing=false\n"))
+
+        bound_dump = (
+            "enabled services: {dev.burooj.other/.Svc}\n"
+            "bound services:: 0 - Service[label=Radio, id="
+            + st.RADIO_ACCESSIBILITY_SVC
+            + "]\n"
+        )
+        self.assertTrue(st.is_a11y_service_bound(bound_dump))
+
+        not_bound_dump = (
+            "enabled services: {"
+            + st.RADIO_ACCESSIBILITY_SVC
+            + "}\n"
+            "bound services: {}\n"
+        )
+        self.assertFalse(st.is_a11y_service_bound(not_bound_dump))
+
     def test_transport_rank_prefers_usb_then_tls_then_tcp(self) -> None:
         self.assertLess(st._transport_rank("FAKEUSB"), st._transport_rank("fake._adb-tls-connect._tcp"))
         self.assertLess(st._transport_rank("fake._adb-tls-connect._tcp"), st._transport_rank("127.0.0.1:5555"))

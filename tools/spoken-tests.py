@@ -187,6 +187,33 @@ def classify_intent(heard_text: str) -> dict[str, Any]:
     return {"intent": "unknown"}
 
 
+def is_phone_locked(dumpsys_window_output: str) -> bool:
+    """True when Android's keyguard/lock screen is showing."""
+    for raw in dumpsys_window_output.splitlines():
+        line = raw.strip()
+        if "isKeyguardShowing=true" in line or "mDreamingLockscreen=true" in line or "mShowingLockscreen=true" in line:
+            return True
+    return False
+
+
+def is_a11y_service_bound(dumpsys_a11y_output: str, service_component: str = RADIO_ACCESSIBILITY_SVC) -> bool:
+    """True when Radio's accessibility service appears in Android's bound services list."""
+    in_bound = False
+    for raw in dumpsys_a11y_output.splitlines():
+        line = raw.strip()
+        low = line.lower()
+        if "bound services:" in low:
+            in_bound = True
+            if service_component in line:
+                return True
+            continue
+        if in_bound and any(k in low for k in ("enabled services", "binding services", "crashed services", "user state")):
+            in_bound = False
+        if in_bound and service_component in line:
+            return True
+    return False
+
+
 def filter_foreground_label(dumpsys_output: str, clock_pkg: str | None) -> str:
     label, _ = filter_foreground_info(dumpsys_output, clock_pkg)
     return label
@@ -585,6 +612,35 @@ class PhoneSession:
             except Exception:
                 pass
 
+    def check_preflight(self) -> tuple[bool, dict[str, Any], str]:
+        """Verify phone is awake/unlocked and Radio's accessibility service is bound before testing."""
+        pwr = self.shell("dumpsys power | grep -E 'mWakefulness=' | head -n 1", timeout=8).stdout.strip()
+        win = self.shell(
+            "dumpsys window | grep -E 'isKeyguardShowing=|mDreamingLockscreen=|mShowingLockscreen=' | head -n 6",
+            timeout=8,
+        ).stdout
+        a11y = self.shell("dumpsys accessibility", timeout=10).stdout
+        locked = is_phone_locked(win)
+        awake = "mWakefulness=Awake" in pwr
+        a11y_bound = is_a11y_service_bound(a11y, RADIO_ACCESSIBILITY_SVC)
+        info = {"awake": awake, "locked": locked, "a11y_bound": a11y_bound}
+        if locked:
+            return False, info, "phone is locked (keyguard showing)"
+        if not awake:
+            return False, info, f"phone is not awake ({pwr or 'unknown'})"
+        if not a11y_bound:
+            return False, info, "Radio accessibility service is not bound"
+        return True, info, "ok"
+
+    def wait_for_a11y_bound(self, timeout_s: float = 12.0) -> bool:
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            a11y = self.shell("dumpsys accessibility", timeout=10).stdout
+            if is_a11y_service_bound(a11y, RADIO_ACCESSIBILITY_SVC):
+                return True
+            time.sleep(0.5)
+        return False
+
     def prepare(
         self,
         install_radio: bool,
@@ -593,8 +649,12 @@ class PhoneSession:
         beta_apk: Path,
         phone_volume: int | None,
     ) -> None:
-        # Wake the screen first so Samsung doesn't throttle package installs while sleeping.
-        self.shell("svc power stayon true; settings put system screen_off_timeout 300000; input keyevent KEYCODE_WAKEUP", timeout=15)
+        # Wake the screen and dismiss the keyguard first so Samsung doesn't throttle installs or hide UI.
+        self.shell(
+            "svc power stayon true; settings put system screen_off_timeout 300000; "
+            "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard",
+            timeout=15,
+        )
 
         if install_radio:
             self.install_apk(radio_apk, "Radio", timeout_s=120.0)
@@ -612,12 +672,14 @@ class PhoneSession:
             f"settings put secure enabled_accessibility_services '{new_a11y}'",
             "settings put secure accessibility_enabled 1",
             f"settings put secure enabled_notification_listeners '{new_notif}'",
+            "input keyevent KEYCODE_WAKEUP",
+            "wm dismiss-keyguard",
         ]
         if phone_volume is not None:
             cmds.append(f"cmd media_session volume --set {int(phone_volume)} --stream 3")
         self.shell("; ".join(cmds), timeout=20)
-        # Allow accessibility and notification listener services to bind.
-        time.sleep(1.5)
+        # Wait for Radio's accessibility service to actually bind instead of guessing a sleep duration.
+        self.wait_for_a11y_bound(timeout_s=12.0)
         self.discover_clock_package()
 
     def clear_radio_logs(self) -> None:
@@ -1270,31 +1332,51 @@ def main(argv: list[str] | None = None) -> int:
             beta_apk=args.beta_apk,
             phone_volume=args.phone_volume,
         )
-        session.start_voice_harness(reply_mode="silent")
-        seen_turns = 0
-
-        if args.silent:
-            res = run_silent_check(session, args.silent_seconds)
-            results.append(res)
-            if res["verdict"] != "PASS":
-                exit_code = 1
-        else:
-            if not args.skip_warmup and any(s.get("status") != "waiting" for s in selected):
-                seen_turns = run_warmup(session, args.voice, args.rate, seen_turns)
-
+        preflight_ok, preflight_info, preflight_reason = session.check_preflight()
+        print(f"Preflight: ok={preflight_ok} info={preflight_info} reason={preflight_reason}")
+        if not preflight_ok:
             for script in selected:
-                res, seen_turns = run_script(
-                    session,
-                    script,
-                    voice=args.voice,
-                    rate=args.rate,
-                    engine=args.engine,
-                    break_tool=args.break_tool,
-                    seen_turns=seen_turns,
+                print(f"[NOT_RUN] {script['id']} {script['name']} | preflight: {preflight_reason}")
+                results.append(
+                    {
+                        "id": script["id"],
+                        "name": script["name"],
+                        "verdict": "NOT_RUN",
+                        "waiting_for": script.get("waiting_for"),
+                        "waiting_reason": f"preflight failed: {preflight_reason}",
+                        "heard_wrong": None,
+                        "did_wrong": None,
+                        "turns": [],
+                        "checks": [],
+                    }
                 )
+            exit_code = 2
+        else:
+            session.start_voice_harness(reply_mode="silent")
+            seen_turns = 0
+
+            if args.silent:
+                res = run_silent_check(session, args.silent_seconds)
                 results.append(res)
-                if res["verdict"].startswith("FAIL"):
+                if res["verdict"] != "PASS":
                     exit_code = 1
+            else:
+                if not args.skip_warmup and any(s.get("status") != "waiting" for s in selected):
+                    seen_turns = run_warmup(session, args.voice, args.rate, seen_turns)
+
+                for script in selected:
+                    res, seen_turns = run_script(
+                        session,
+                        script,
+                        voice=args.voice,
+                        rate=args.rate,
+                        engine=args.engine,
+                        break_tool=args.break_tool,
+                        seen_turns=seen_turns,
+                    )
+                    results.append(res)
+                    if res["verdict"].startswith("FAIL"):
+                        exit_code = 1
     except KeyboardInterrupt:
         print("Run interrupted — restoring phone and Mac state...", file=sys.stderr)
         exit_code = 130
