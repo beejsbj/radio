@@ -23,7 +23,7 @@ Returns the screen size and a compact, tab-separated list of the UI nodes of eve
 ```
 note:structural-only nodes are omitted from the tree
 note:certain elements are custom and will not be properly reported, if needed or if tools are not working as expected set include_screenshot=true to see the screen and take what you see into account
-note:flags: on=onscreen off=offscreen clk=clickable lclk=longClickable foc=focusable scr=scrollable edt=editable ena=enabled pwd=password
+note:flags: on=onscreen off=offscreen clk=clickable lclk=longClickable foc=focusable scr=scrollable edt=editable ena=enabled pwd=password hnt=hintOnly
 note:offscreen items require scroll_to_node before interaction
 screen:1080x2400 density:420 orientation:portrait
 --- window:42 type:APPLICATION pkg:com.android.calculator2 title:Calculator activity:.Calculator layer:0 focused:true ---
@@ -59,6 +59,7 @@ The `flags` column lists, separated by commas, only the flags that are true, and
 | `edt` | Editable |
 | `ena` | Enabled |
 | `pwd` | Marked as a password field by the app |
+| `hnt` | An empty field: its text is only the hint |
 
 `pwd` reports what the app itself declares, and since any app can set it on any field and a field without it can still take a password, it is a hint and never a check that a field is safe for a credential, and it is the same value that `android_find_nodes`, `android_wait_for_node` and `android_get_node_details` return as `password`.
 
