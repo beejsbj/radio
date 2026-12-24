@@ -21,7 +21,7 @@ interface PhoneTools {
      * To stop the action use [cancel]. Ceasing to collect doesn't stop it.
      *
      * The tools ask before sending, buying or deleting, through [Questions]. The caller never asks for them; it only
-     * waits longer for the result.
+     * says what it [knows][ToolCall.knows], and waits longer for the result.
      */
     fun call(call: ToolCall): Flow<ToolEvent>
 
@@ -48,6 +48,19 @@ data class ToolCall(
     val callId: String,
     val name: String,
     val args: JsonObject,
+    val knows: CallerKnows = CallerKnows(),
+)
+
+/**
+ * What an engine knows about its call that the arguments don't say. Filled in by code, never from what a model writes.
+ *
+ * @property harmless for a tap: whether whoever chose it says that it does no harm. False makes the tools ask him first,
+ * whatever the button says and whatever his setting is. Null when the engine has no opinion.
+ * @property whom for a reply: whom he named, in his own words, so that the question can say it out loud.
+ */
+data class CallerKnows(
+    val harmless: Boolean? = null,
+    val whom: String? = null,
 )
 
 sealed interface ToolEvent {

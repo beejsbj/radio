@@ -14,7 +14,7 @@ import dev.burooj.cockpitradio.contract.PhoneTools
 import dev.burooj.cockpitradio.contract.Questions
 import dev.burooj.cockpitradio.contract.VoiceOut
 import dev.burooj.cockpitradio.tools.AskFirst
-import dev.burooj.cockpitradio.tools.RiskyWords
+import dev.burooj.cockpitradio.contract.TapRisk
 import dev.burooj.cockpitradio.contract.Worker
 import java.util.Optional
 import javax.inject.Provider
@@ -80,7 +80,7 @@ object CommandModule {
             configProvider = settings::current,
             speechStopHook = stopHook,
             feedbackCue = feedbackCue,
-            phoneAsks = { askFirst.value.on && RiskyWords.inLabel(it) },
+            phoneAsks = { askFirst.value.on && TapRisk.inLabel(it) },
             launchable = {
                 val withIcon = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 context.packageManager.queryIntentActivities(withIcon, 0).map { it.activityInfo.packageName }.toSet()

@@ -5,6 +5,7 @@ import com.danielealbano.androidremotecontrolmcp.mcp.KEY_REUSED_MESSAGE
 import com.danielealbano.androidremotecontrolmcp.mcp.McpToolException
 import com.danielealbano.androidremotecontrolmcp.mcp.fingerprintOf
 import com.danielealbano.androidremotecontrolmcp.mcp.tools.McpToolUtils
+import dev.burooj.cockpitradio.contract.CallerKnows
 import dev.burooj.cockpitradio.contract.Failure
 import dev.burooj.cockpitradio.contract.Image
 import dev.burooj.cockpitradio.contract.Questions
@@ -70,6 +71,7 @@ internal fun interface Judge {
     suspend fun judge(
         tool: String,
         arguments: JsonObject,
+        knows: CallerKnows,
     ): Verdict
 }
 
@@ -97,6 +99,7 @@ internal class ToolRunner(
      * @property allowed whether the tool may be used, asked when the call starts and again after the yes.
      * @property answerWithinMs how long the question may stay open. No answer counts as a no.
      * @property context what the tool may read from its caller's coroutine.
+     * @property knows what an engine in the app says about the call. Nothing for an outside call.
      */
     class Request(
         val id: String?,
@@ -106,6 +109,7 @@ internal class ToolRunner(
         val allowed: () -> Boolean = { true },
         val answerWithinMs: Long? = null,
         val context: CoroutineContext = EmptyCoroutineContext,
+        val knows: CallerKnows = CallerKnows(),
     ) {
         val fingerprint = "${tool.name} ${fingerprintOf(arguments)}"
         val onlyReads = tool.name.onlyReads()
@@ -222,7 +226,7 @@ internal class ToolRunner(
         if (!request.allowed()) return gone(request)
         var saidYes = false
         var arguments = request.arguments
-        when (val verdict = judge.judge(request.tool.name, request.arguments)) {
+        when (val verdict = judge.judge(request.tool.name, request.arguments, request.knows)) {
             Verdict.Free -> {}
 
             is Verdict.Refuse -> {
@@ -266,7 +270,7 @@ internal class ToolRunner(
         request: Request,
     ): Boolean =
         withTimeoutOrNull(SETTLE_MS) {
-            while ((judge.judge(request.tool.name, request.arguments) as? Verdict.Ask)?.target != asked.target) delay(LOOK_AGAIN_MS)
+            while ((judge.judge(request.tool.name, request.arguments, request.knows) as? Verdict.Ask)?.target != asked.target) delay(LOOK_AGAIN_MS)
             true
         } == true
 

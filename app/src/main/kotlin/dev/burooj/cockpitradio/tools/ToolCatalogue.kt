@@ -132,9 +132,8 @@ class ToolCatalogue
                         ToolResult.Failed(Failure(Failure.Kind.NOT_FOUND, "There is no ${call.name} tool right now"))
                     } else {
                         val allowed = { stillAllowed(call.name) && inApp.value?.containsKey(call.name) == true }
-                        runner
-                            .run(ToolRunner.Request(PREFIX_IN_APP + call.callId, tool, call.args, fromOutside = false, allowed))
-                            .result
+                        val id = PREFIX_IN_APP + call.callId
+                        runner.run(ToolRunner.Request(id, tool, call.args, fromOutside = false, allowed, knows = call.knows)).result
                     }
                 emit(ToolEvent.Finished(result))
             }.flowOn(dispatcher)

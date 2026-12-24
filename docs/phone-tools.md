@@ -35,3 +35,5 @@ Upstream's [headless setup](guides/headless-setup.md) has the other settings.
 Radio asks on the phone, whichever way the call came. An outside call waits 45 seconds, then counts silence as a no. If the button or the message changed after the yes, nothing is tapped. The switch is at the top of the MCP tools settings.
 
 It is not asked for shell commands, calls, the Enter key, or a gesture that moves, such as slide to pay. It knows English labels only.
+
+One place decides, `TapRisk`: from the title of the button or row, and from the lines under it apart from that. For an outside client it asks about the words it knows. Command has to say that a tap is harmless. Otherwise it is asked about, whatever the label says and also with the switch off. The words can still add a question to a tap that was called harmless.

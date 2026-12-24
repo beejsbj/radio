@@ -3,7 +3,7 @@
     <string name="radio_asks" translatable="false">Radio asks</string>
     <string name="radio_questions" translatable="false">Questions from Radio</string>
     <string name="radio_ask_first" translatable="false">Ask before sending, buying or deleting</string>
-    <string name="radio_ask_first_about" translatable="false">Radio asks on the phone first, whoever wants it done.</string>
+    <string name="radio_ask_first_about" translatable="false">Radio asks on the phone first, whoever wants it done. With this off, Command still asks before a tap that may not be harmless.</string>
     <string name="radio_tools_change_now" translatable="false">Changes take effect at once. Clients list the tools again to see them.</string>
     <string name="mcp_tool_get_battery" translatable="false">Get battery</string>
     <string name="tool_call_action_get_battery" translatable="false">Reading the battery</string>
