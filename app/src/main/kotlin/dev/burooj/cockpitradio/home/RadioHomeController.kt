@@ -79,6 +79,8 @@ class RadioHomeController(
     private val prefs: EnginePrefs,
     private val scope: CoroutineScope,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    /** He said the talking itself went wrong. Gets the time from his last words to the answer, if there was one. */
+    private val onFeltOff: (FeltOff.Kind, RadioUiState, Long?) -> Unit = { _, _, _ -> },
 ) {
     private val enginesById = engines.associateBy { it.id }
 
@@ -89,6 +91,8 @@ class RadioHomeController(
     private var voiceInJob: Job? = null
     private var quietJob: Job? = null
     private var startedByName = false
+    private var lastWordsAtMs: Long? = null
+    private var answerWaitMs: Long? = null
     private var activeReplyId: String? = null
     private var activeTurnEntryId: String? = null
     private var currentVoiceTurnId: String? = null
@@ -275,8 +279,9 @@ class RadioHomeController(
         if (!startedByName) return
         quietJob =
             scope.launch {
-                uiState.map { it.phase to it.heard }.distinctUntilChanged().collectLatest { (phase, _) ->
-                    if (phase != RadioPhase.LISTENING) return@collectLatest
+                uiState.map { it.phase to it.heard }.distinctUntilChanged().collectLatest { (phase, heard) ->
+                    // While words are on screen he is mid-sentence, or asked it to hold on.
+                    if (phase != RadioPhase.LISTENING || heard.isNotBlank()) return@collectLatest
                     delay(QUIET_MS)
                     stopListening()
                     _uiState.update { it.copy(phase = RadioPhase.IDLE, doing = null, heard = "") }
@@ -454,7 +459,22 @@ class RadioHomeController(
                                 // Heard always replaces earlier text for the turn.
                                 // Once final, the words are in the conversation; don't show them twice.
                                 _uiState.update { it.copy(heard = if (event.final) "" else event.text) }
+                                val feltOff = FeltOff.said(event.text)
+                                if (feltOff != null) {
+                                    // Not for the engine, so this works offline and at once. Cut off, he also doesn't
+                                    // want an answer to half a sentence.
+                                    val answering = feltOff == FeltOff.Kind.CUT_OFF && _uiState.value.phase == RadioPhase.THINKING
+                                    if (speaking.isNotEmpty() || answering) interrupt()
+                                    if (event.final) {
+                                        onFeltOff(feltOff, _uiState.value, answerWaitMs)
+                                        _uiState.update { it.copy(notice = "Marked that moment.") }
+                                        session.send(Input.Words(event.turnId, "", final = true, spoken = true))
+                                    }
+                                    return@collect
+                                }
                                 if (event.final && event.text.isNotBlank()) {
+                                    lastWordsAtMs = clockMs()
+                                    answerWaitMs = null
                                     // He talked over a reply. The engine must know that before it gets the new turn.
                                     if (speaking.isNotEmpty()) tellInterrupted(silence())
                                     val entry =
@@ -690,7 +710,11 @@ class RadioHomeController(
 
     private fun handleVoiceOut(event: VoiceOutEvent) {
         when (event) {
-            is VoiceOutEvent.Started -> _uiState.update { it.copy(phase = RadioPhase.SPEAKING) }
+            is VoiceOutEvent.Started -> {
+                if (answerWaitMs == null) answerWaitMs = lastWordsAtMs?.let { clockMs() - it }
+                _uiState.update { it.copy(phase = RadioPhase.SPEAKING) }
+            }
+
             is VoiceOutEvent.Finished -> {
                 doneSpeaking(event.replyId)
             }

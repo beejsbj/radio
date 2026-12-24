@@ -72,10 +72,10 @@ class WakeSettings(
         /** Names Radio itself always answers to. */
         val BUILT_IN =
             listOf(
-                WakeName("Radio"),
-                WakeName("Cockpit", listOf("cock pit")),
+                WakeName("Radio", listOf("readio")),
+                WakeName("Cockpit", listOf("cock pit", "coat pit", "coat pete")),
                 WakeName("CPR", listOf("C P R", "see pee are")),
-                WakeName("Hermes", listOf("her mees")),
+                WakeName("Hermes", listOf("her mees", "hermies", "hummies")),
             )
 
         /** How the model tends to hear names it wasn't trained on. */

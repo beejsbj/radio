@@ -33,6 +33,7 @@ class WakePhrasesTest {
         val spelled = WakePhrases(WakeSettings.BUILT_IN + WakeSettings.named("Otto")).spell(spelling)
         assertEquals("Radio", spelled.nameOf("HEY RADIO")?.name)
         assertEquals("CPR", spelled.nameOf("HEY SEE PEE ARE")?.name)
+        assertEquals("CPR", spelled.nameOf("HAZY PR")?.name)
         assertEquals("Otto", spelled.nameOf("HEY ARDU")?.name)
         for (name in WakeSettings.BUILT_IN) assertTrue(spelled.phrases.any { spelled.nameOf(it.phrase) == name }, name.name)
     }
@@ -40,7 +41,7 @@ class WakePhrasesTest {
     @Test
     fun `the same name twice is given to the model once, as it refuses doubles`() {
         val spelled = WakePhrases(listOf(WakeName("Radio"), WakeName("radio!"), WakeName("99"))).spell(spelling)
-        assertEquals(1, spelled.phrases.size)
+        assertEquals(listOf("HEY RADIO", "HE RADIO"), spelled.phrases.map { it.phrase })
     }
 
     @Test

@@ -20,9 +20,11 @@ class WakePhrases(
         val phrases = mutableListOf<KeywordPhrase>()
         val meant = HashMap<String, WakeName>()
         for (name in names) {
-            for (spelled in name.spellings) {
-                val phrase = "HEY ${WakeSpelling.clean(spelled)}"
-                if (phrase == "HEY " || phrases.size == MOST) continue
+            val spellings = name.spellings.map(WakeSpelling::clean).filter { it.isNotEmpty() }
+            // "Hey" is often heard as "he", and may run into the name.
+            val asSaid = spellings.map { "HEY $it" } + spellings.map { "HE $it" } + RUN_TOGETHER[WakeSpelling.clean(name.name)].orEmpty()
+            for (phrase in asSaid) {
+                if (phrases.size == MOST) break
                 val tokens = spelling.tokens(phrase) ?: continue
                 if (!taken.add(tokens.toList())) continue
                 phrases += KeywordPhrase(phrase, tokens, acousticThreshold = THRESHOLD, contextBoost = BOOST)
@@ -33,7 +35,9 @@ class WakePhrases(
     }
 
     companion object {
-        // Measured on ten computer voices: see the pull request for #116.
+        private val RUN_TOGETHER = mapOf("CPR" to listOf("HAZY PR", "HAZY P R"))
+
+        // Measured on sixteen computer voices and two and a half hours of other speech: see the pull request for #116.
         const val THRESHOLD = 0.1f
         const val BOOST = 1.5f
 

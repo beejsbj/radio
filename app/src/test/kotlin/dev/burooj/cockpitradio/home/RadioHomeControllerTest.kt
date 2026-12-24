@@ -442,10 +442,13 @@ class RadioHomeControllerTest {
             controller.startByName("Radio")
             advanceTimeBy(15_000)
             val turn = voiceIn.start()
-            voiceIn.heard(turn, "what", final = false)
-            advanceTimeBy(15_000)
+            voiceIn.heard(turn, "hold on", final = false)
+            advanceTimeBy(50_000)
             assertEquals(RadioPhase.LISTENING, controller.uiState.value.phase)
-            advanceTimeBy(6_000)
+            voiceIn.heard(turn, "", final = true)
+            advanceTimeBy(19_000)
+            assertEquals(RadioPhase.LISTENING, controller.uiState.value.phase)
+            advanceTimeBy(2_000)
             assertEquals(RadioPhase.IDLE, controller.uiState.value.phase)
         }
 
@@ -456,5 +459,47 @@ class RadioHomeControllerTest {
             controller.onTalkTapped()
             advanceTimeBy(120_000)
             assertEquals(RadioPhase.LISTENING, controller.uiState.value.phase)
+        }
+
+    @Test
+    fun `saying he was cut off stops the answer, is marked, and never reaches the engine`() =
+        runTest {
+            val questions = Questions()
+            val voiceIn = FakeVoiceIn()
+            val voiceOut = FakeVoiceOut(instant = false)
+            val engine =
+                FakeEngine(id = "command", label = "Command", scope = backgroundScope) { input ->
+                    if (input is Input.Words && input.final && input.text.isNotBlank()) reply("You said: ${input.text}")
+                }
+            val marked = mutableListOf<FeltOff.Kind>()
+            val controller =
+                RadioHomeController(
+                    engines = setOf(engine),
+                    tools = FakePhoneTools(questions, emptyList(), backgroundScope),
+                    questions = questions,
+                    voiceIn = voiceIn,
+                    voiceOut = voiceOut,
+                    store = store(),
+                    prefs = MemoryEnginePrefs(),
+                    scope = backgroundScope,
+                    onFeltOff = { kind, _, _ -> marked += kind },
+                )
+            controller.onTalkTapped()
+            runCurrent()
+            voiceIn.speak("what time does the")
+            runCurrent()
+            assertEquals(RadioPhase.SPEAKING, controller.uiState.value.phase)
+
+            val turn = voiceIn.start()
+            voiceIn.heard(turn, "you cut me off", final = false)
+            runCurrent()
+            assertNull(voiceOut.stop(), "already stopped before he has finished saying it")
+            voiceIn.heard(turn, "you cut me off", final = true)
+            runCurrent()
+            assertEquals(listOf(FeltOff.Kind.CUT_OFF), marked)
+            assertEquals(RadioPhase.LISTENING, controller.uiState.value.phase)
+            val words = engine.sessions.single().inputs.filterIsInstance<Input.Words>().filter { it.final }.map { it.text }
+            assertEquals(listOf("what time does the", ""), words)
+            assertTrue(controller.uiState.value.entries.none { it.text.contains("cut me off") })
         }
 }

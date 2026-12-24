@@ -36,6 +36,9 @@ object TurnEndDecider {
      */
     const val DANGLING_TEXT_WAIT_MS = 4_200L
 
+    /** How long "hold on" keeps a turn open. */
+    const val HOLD_ON_WAIT_MS = 60_000L
+
     /** Wait after a noise-only / empty pause before closing the turn cleanly. */
     const val EMPTY_WAIT_MS = 350L
 
@@ -71,6 +74,9 @@ object TurnEndDecider {
         COMPLETE_CONFIDENT,
         COMPLETE,
         COMPLETE_NO_MODEL,
+
+        /** He said "send now" or "hold on". */
+        COMMAND,
     }
 
     data class Decision(

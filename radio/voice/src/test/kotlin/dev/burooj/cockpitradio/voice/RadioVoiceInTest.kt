@@ -459,4 +459,44 @@ class RadioVoiceInTest {
             assertEquals(16_000, (first as VoiceInEvent.Audio).frame.sampleRate)
             assertEquals(512, first.frame.samples.size)
         }
+
+    @Test
+    fun `hold on keeps the turn open and send now ends it at once, both without their words`() =
+        runTest(StandardTestDispatcher()) {
+            val pipeline = FakePipeline()
+            val voiceIn =
+                RadioVoiceIn(
+                    context = fakeContext(),
+                    modelStore = SpeechModelStore(backgroundScope, FakeModelPlatform(ready = true)),
+                    captureSource = FakeCapture(),
+                    buildPipeline = { pipeline },
+                    loadTurnScorer = { null },
+                    hasMicPermission = { true },
+                    serviceControl = {},
+                    clockMs = { testScheduler.currentTime },
+                    ioDispatcher = Dispatchers.IO,
+                    inferenceDispatcher = StandardTestDispatcher(testScheduler),
+                    microphone = MicrophoneOwnershipCoordinator(),
+                )
+            val heard = mutableListOf<VoiceInEvent.Heard>()
+            val job = launch { voiceIn.listen(words = true).collect { if (it is VoiceInEvent.Heard) heard += it } }
+            runCurrent()
+            awaitStarted(pipeline) { runCurrent() }
+
+            suspend fun stretch(text: String) {
+                pipeline.emit(SpeechEvent.SpeechStarted)
+                pipeline.emit(SpeechEvent.SpeechEnded)
+                pipeline.emit(SpeechEvent.TranscriptionCompleted(text, 1f, 10f))
+                runCurrent()
+            }
+            stretch("Text Sam I'm late")
+            stretch("Hold on.")
+            advanceTimeBy(50_000)
+            assertTrue(heard.none { it.final })
+            stretch("and save me a seat")
+            stretch("Send now.")
+            assertEquals("Text Sam I'm late and save me a seat", heard.single { it.final }.text)
+            job.cancel()
+            advanceUntilIdle()
+        }
 }

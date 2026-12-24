@@ -59,7 +59,14 @@ object VoiceModule {
         @ApplicationContext context: Context,
         modelStore: SpeechModelStore,
         ownVoice: OwnVoice,
-    ): VoiceIn = RadioVoiceIn(context, modelStore, ownVoice = ownVoice, echoPathFile = File(context.noBackupFilesDir, "echo-path"))
+    ): VoiceIn =
+        RadioVoiceIn(
+            context,
+            modelStore,
+            onTurnStats = { LastTurns.add(it) },
+            ownVoice = ownVoice,
+            echoPathFile = File(context.noBackupFilesDir, "echo-path"),
+        )
 
     @Provides
     @Singleton
@@ -67,6 +74,21 @@ object VoiceModule {
         @ApplicationContext context: Context,
         ownVoice: OwnVoice,
     ): VoiceOut = RadioVoiceOut(context, ownVoice)
+}
+
+/** Timings of his last two turns, for the "that felt off" mark: the last one is the complaint itself. No words. */
+object LastTurns {
+    private var last: RadioVoiceIn.TurnStats? = null
+
+    @get:Synchronized
+    var beforeLast: RadioVoiceIn.TurnStats? = null
+        private set
+
+    @Synchronized
+    internal fun add(stats: RadioVoiceIn.TurnStats) {
+        beforeLast = last
+        last = stats
+    }
 }
 
 @EntryPoint

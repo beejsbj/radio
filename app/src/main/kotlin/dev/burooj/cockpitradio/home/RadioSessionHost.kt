@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.home
 
 import android.content.Context
+import com.danielealbano.androidremotecontrolmcp.BuildConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.burooj.cockpitradio.contract.Answer
 import dev.burooj.cockpitradio.contract.AudioUse
@@ -9,8 +10,11 @@ import dev.burooj.cockpitradio.contract.PhoneTools
 import dev.burooj.cockpitradio.contract.Questions
 import dev.burooj.cockpitradio.contract.VoiceIn
 import dev.burooj.cockpitradio.contract.VoiceOut
+import dev.burooj.cockpitradio.voice.LastTurns
 import dev.burooj.cockpitradio.voice.MicrophoneOwnership
+import dev.burooj.cockpitradio.voice.Sound
 import dev.burooj.cockpitradio.voice.Sounds
+import dev.burooj.cockpitradio.wake.WakeSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,7 +42,8 @@ class RadioSessionHost
         questions: Questions,
         voiceIn: Optional<VoiceIn>,
         private val voiceOut: Optional<VoiceOut>,
-        sounds: Sounds,
+        private val sounds: Sounds,
+        private val wake: WakeSettings,
     ) {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -52,7 +57,10 @@ class RadioSessionHost
                 store = ConversationStore(File(context.noBackupFilesDir, "radio-conversation.json")),
                 prefs = SharedPrefsEnginePrefs(context),
                 scope = scope,
+                onFeltOff = ::markFeltOff,
             )
+
+        private val marks by lazy { FeltOffMarks(File(context.noBackupFilesDir, "felt-off.jsonl")) }
 
         val uiState: StateFlow<RadioUiState> = controller.uiState
 
@@ -83,6 +91,28 @@ class RadioSessionHost
                 it.say(id, problem)
                 it.end(id)
             }
+        }
+
+        private fun markFeltOff(
+            kind: FeltOff.Kind,
+            state: RadioUiState,
+            answerWaitMs: Long?,
+        ) {
+            val turn = LastTurns.beforeLast
+            val mark =
+                FeltOffMark(
+                    atMs = System.currentTimeMillis(),
+                    kind = kind,
+                    build = BuildConfig.VERSION_NAME,
+                    modeId = state.selectedModeId,
+                    phase = state.phase.name,
+                    settings = mapOf("listensForName" to wake.whenToListen.value.name),
+                    turnWaitMs = turn?.lastWordToFinalMs,
+                    turnReason = turn?.commitReason?.name,
+                    turnPauses = turn?.pauseCount,
+                    answerWaitMs = answerWaitMs,
+                )
+            sounds.play(if (marks.add(mark).isSuccess) Sound.DONE else Sound.FAILED)
         }
 
         fun sendTyped(text: String) = controller.sendTyped(text)

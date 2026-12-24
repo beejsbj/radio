@@ -445,6 +445,7 @@ class RadioVoiceIn(
                         val overReply = talkOver.state == TalkOver.State.DECIDING || talkOver.state == TalkOver.State.CUT_IN
                         state.held = overReply
                         talkOver.turnStarted()
+                        state.mayCommand = !overReply && !ownVoice.talking() && ownVoice.msSinceQuiet() > AFTER_REPLY_MS
                         Log.i(TAG, "speech started turn=$turnId overReply=$overReply")
                         if (!overReply) scope.trySend(VoiceInEvent.SpeechStarted(turnId))
                     } else {
@@ -482,7 +483,14 @@ class RadioVoiceIn(
                             id
                         }
                     state.lastSttMs = event.sttMs
-                    if (stretchText.isNotEmpty()) {
+                    val command = if (state.mayCommand || state.pauseCount > 1) TurnCommands.find(state.accumulatedText, stretchText) else null
+                    if (command != null) {
+                        Log.i(TAG, "command turn=$turnId kind=${command.kind}")
+                        // "Hold on" alone stays on screen, to show that Radio is holding.
+                        val shown = command.text.ifBlank { stretchText }
+                        state.lastEmittedPartial = shown
+                        scope.sendHeard(state, turnId, shown, final = false)
+                    } else if (stretchText.isNotEmpty()) {
                         state.accumulatedText = TurnEndDecider.joinStretches(state.accumulatedText, stretchText)
                         state.lastEmittedPartial = state.accumulatedText
                         scope.sendHeard(state, turnId, state.accumulatedText, final = false)
@@ -495,7 +503,7 @@ class RadioVoiceIn(
 
                     // Smart Turn runs strictly AFTER Parakeet-EOU finishes this stretch (never concurrently).
                     val smartTurnP =
-                        if (snapshot != null && state.accumulatedText.isNotEmpty()) {
+                        if (command == null && snapshot != null && state.accumulatedText.isNotEmpty()) {
                             val scoreStart = clockMs()
                             val p =
                                 try {
@@ -516,7 +524,12 @@ class RadioVoiceIn(
                     if (state.pauseGeneration != generation || state.currentTurnId != turnId) return@collect
                     state.lastSmartTurnP = smartTurnP
 
-                    val decision = TurnEndDecider.decide(state.accumulatedText, smartTurnP)
+                    val decision =
+                        when (command?.kind) {
+                            TurnCommands.Kind.SEND_NOW -> TurnEndDecider.Decision(0, TurnEndDecider.Reason.COMMAND)
+                            TurnCommands.Kind.HOLD_ON -> TurnEndDecider.Decision(TurnEndDecider.HOLD_ON_WAIT_MS, TurnEndDecider.Reason.COMMAND)
+                            null -> TurnEndDecider.decide(state.accumulatedText, smartTurnP)
+                        }
                     val elapsedSincePause = (clockMs() - pauseAt).coerceAtLeast(0L)
                     val remainingMs = (decision.waitMoreMs - elapsedSincePause).coerceAtLeast(0L)
                     Log.i(
@@ -614,6 +627,10 @@ class RadioVoiceIn(
         /** The turn began while Radio was talking, and nobody has been told of it yet. */
         @Volatile
         var held = false
+
+        /** Radio's own voice can't still be ringing in this turn's first words, so they may be a command. */
+        @Volatile
+        var mayCommand = false
 
         @Volatile
         var accumulatedText: String = ""
@@ -729,6 +746,9 @@ class RadioVoiceIn(
     private companion object {
         const val TAG = "RadioVoiceIn"
         const val WAKE_RELEASE_MS = 2_000L
+
+        /** Right after a reply, "hold on" may be the end of the reply itself. */
+        const val AFTER_REPLY_MS = 1_500L
         val WHITESPACE = Regex("""\s+""")
     }
 }
