@@ -33,11 +33,21 @@ data class ShellV2Result(
 /**
  * Minimal reader for AOSP ADB shell v2 framing (`shell,v2,raw:<command>`).
  * Each packet is `[1 byte id][4 byte LE length][payload]`.
+ *
+ * Uses an internal 64 KiB read buffer instead of [java.io.BufferedInputStream] so that:
+ * 1. Header and payload are pulled from libadb's `AdbStream` in a single large read call
+ *    rather than splitting the 5-byte header and payload across separate calls.
+ * 2. Zero-byte reads from the underlying stream are skipped cleanly rather than being
+ *    misinterpreted as EOF by `BufferedInputStream`.
  */
 class ShellV2Stream(
     private val input: InputStream,
     private val closeable: Closeable,
 ) : Closeable {
+    private val readBuffer = ByteArray(READ_BUFFER_BYTES)
+    private var bufPos = 0
+    private var bufLimit = 0
+
     fun read(): ShellV2Packet {
         val header = readExact(HEADER_SIZE) ?: throw EOFException("ADB shell stream ended unexpectedly")
         val id = header[0].toInt() and 0xFF
@@ -84,16 +94,27 @@ class ShellV2Stream(
     }
 
     private fun readExact(count: Int): ByteArray? {
-        val buffer = ByteArray(count)
+        val out = ByteArray(count)
         var offset = 0
         while (offset < count) {
-            val read = input.read(buffer, offset, count - offset)
-            if (read == -1) {
-                return if (offset == 0) null else throw EOFException("Unexpected EOF after $offset/$count bytes")
+            if (bufPos >= bufLimit) {
+                bufPos = 0
+                bufLimit = 0
+                val n = input.read(readBuffer, 0, readBuffer.size)
+                if (n == -1) {
+                    return if (offset == 0) null else throw EOFException("Unexpected EOF after $offset/$count bytes")
+                }
+                if (n == 0) {
+                    continue
+                }
+                bufLimit = n
             }
-            offset += read
+            val take = minOf(count - offset, bufLimit - bufPos)
+            System.arraycopy(readBuffer, bufPos, out, offset, take)
+            bufPos += take
+            offset += take
         }
-        return buffer
+        return out
     }
 
     override fun close() {
@@ -105,6 +126,7 @@ class ShellV2Stream(
         const val ID_STDERR = 2
         const val ID_EXIT = 3
         private const val HEADER_SIZE = 5
+        private const val READ_BUFFER_BYTES = 64 * 1024
         private const val MAX_PACKET_BYTES = 16 * 1024 * 1024
     }
 }

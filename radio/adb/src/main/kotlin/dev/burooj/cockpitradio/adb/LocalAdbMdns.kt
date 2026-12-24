@@ -6,9 +6,6 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.util.Log
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,28 +18,59 @@ import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.util.concurrent.Executors
 
+/** Small abstraction around [WifiManager.MulticastLock] so release paths are JVM unit-testable. */
+internal interface MulticastLockHandle {
+    fun acquire()
+
+    fun release()
+}
+
+private class AndroidMulticastLockHandle(
+    private val lock: WifiManager.MulticastLock?,
+) : MulticastLockHandle {
+    override fun acquire() {
+        runCatching { lock?.acquire() }
+    }
+
+    override fun release() {
+        runCatching { if (lock?.isHeld == true) lock.release() }
+    }
+}
+
 /**
  * Discovers THIS device's own local wireless debugging mDNS ports via [NsdManager].
  *
- * Filters resolved services to IP addresses belonging to this device and verifies the port
- * is currently bound (matching Shizuku's AdbMdns behavior), so another phone on the same
- * LAN is never selected.
+ * Only runs while explicitly started (pairing or bounded port lookup), and always stops
+ * discovery and releases the [WifiManager.MulticastLock] on stop, error, and completion.
  */
-class LocalAdbMdns(
-    context: Context,
+class LocalAdbMdns internal constructor(
+    private val nsdManager: NsdManager?,
     private val serviceType: String,
+    private val multicastLock: MulticastLockHandle,
     private val localAddresses: () -> Set<String> = ::deviceLocalAddresses,
     private val portInUse: (Int) -> Boolean = ::isLoopbackPortInUse,
 ) {
-    private val nsdManager: NsdManager? = context.applicationContext.getSystemService(NsdManager::class.java)
-    private val multicastLock: WifiManager.MulticastLock? =
-        runCatching {
-            context.applicationContext
-                .getSystemService(WifiManager::class.java)
-                ?.createMulticastLock("radio_adb_mdns")
-                ?.apply { setReferenceCounted(false) }
-        }.getOrNull()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    constructor(
+        context: Context,
+        serviceType: String,
+        localAddresses: () -> Set<String> = ::deviceLocalAddresses,
+        portInUse: (Int) -> Boolean = ::isLoopbackPortInUse,
+    ) : this(
+        nsdManager = context.applicationContext.getSystemService(NsdManager::class.java),
+        serviceType = serviceType,
+        multicastLock =
+            AndroidMulticastLockHandle(
+                runCatching {
+                    context.applicationContext
+                        .getSystemService(WifiManager::class.java)
+                        ?.createMulticastLock("radio_adb_mdns")
+                        ?.apply { setReferenceCounted(false) }
+                }.getOrNull(),
+            ),
+        localAddresses = localAddresses,
+        portInUse = portInUse,
+    )
+
     private val callbackExecutor = Executors.newSingleThreadExecutor()
 
     private val lock = Any()
@@ -57,7 +85,7 @@ class LocalAdbMdns(
     private val resolveQueue = ArrayDeque<NsdServiceInfo>()
     private var resolving = false
 
-    private fun newDiscoveryListener(): NsdManager.DiscoveryListener =
+    internal fun newDiscoveryListener(): NsdManager.DiscoveryListener =
         object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(type: String) {
                 Log.d(TAG, "mDNS discovery started: $type")
@@ -71,15 +99,22 @@ class LocalAdbMdns(
                     if (activeListener === this) {
                         activeListener = null
                         running = false
+                        resolveQueue.clear()
+                        resolving = false
                     }
                 }
+                multicastLock.release()
                 Log.w(TAG, "mDNS start discovery failed for $type: $errorCode")
             }
 
             override fun onDiscoveryStopped(type: String) {
                 synchronized(lock) {
-                    if (activeListener === this) activeListener = null
+                    if (activeListener === this) {
+                        activeListener = null
+                        running = false
+                    }
                 }
+                multicastLock.release()
                 Log.d(TAG, "mDNS discovery stopped: $type")
             }
 
@@ -88,8 +123,12 @@ class LocalAdbMdns(
                 errorCode: Int,
             ) {
                 synchronized(lock) {
-                    if (activeListener === this) activeListener = null
+                    if (activeListener === this) {
+                        activeListener = null
+                        running = false
+                    }
                 }
+                multicastLock.release()
                 Log.w(TAG, "mDNS stop discovery failed for $type: $errorCode")
             }
 
@@ -121,23 +160,25 @@ class LocalAdbMdns(
                 running = true
                 newDiscoveryListener().also { activeListener = it }
             }
-        runCatching { multicastLock?.acquire() }
+        multicastLock.acquire()
         runCatching {
             manager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener)
         }.onFailure { error ->
-            runCatching { if (multicastLock?.isHeld == true) multicastLock.release() }
             synchronized(lock) {
                 if (activeListener === listener) {
                     activeListener = null
                     running = false
+                    resolveQueue.clear()
+                    resolving = false
                 }
             }
+            multicastLock.release()
             Log.w(TAG, "Could not start mDNS discovery for $serviceType", error)
         }
     }
 
     fun stop() {
-        val manager = nsdManager ?: return
+        val manager = nsdManager
         val oldListener: NsdManager.DiscoveryListener?
         val toUnregister: List<NsdManager.ServiceInfoCallback>
         synchronized(lock) {
@@ -149,13 +190,15 @@ class LocalAdbMdns(
             toUnregister = callbacks.values.toList()
             callbacks.clear()
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            toUnregister.forEach { cb -> runCatching { manager.unregisterServiceInfoCallback(cb) } }
+        if (manager != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                toUnregister.forEach { cb -> runCatching { manager.unregisterServiceInfoCallback(cb) } }
+            }
+            if (oldListener != null) {
+                runCatching { manager.stopServiceDiscovery(oldListener) }
+            }
         }
-        if (oldListener != null) {
-            runCatching { manager.stopServiceDiscovery(oldListener) }
-        }
-        runCatching { if (multicastLock?.isHeld == true) multicastLock.release() }
+        multicastLock.release()
     }
 
     fun restart() {
@@ -170,11 +213,24 @@ class LocalAdbMdns(
         }
     }
 
-    suspend fun awaitPort(timeoutMs: Long): Int? {
+    /**
+     * Waits up to [timeoutMs] for a local mDNS port. By default stops discovery and releases
+     * the MulticastLock in `finally` so idle processes never hold the lock.
+     */
+    suspend fun awaitPort(
+        timeoutMs: Long,
+        stopAfter: Boolean = true,
+    ): Int? {
         _port.value?.takeIf { portInUse(it) }?.let { return it }
         restart()
-        return withTimeoutOrNull(timeoutMs) {
-            port.filterNotNull().first()
+        return try {
+            withTimeoutOrNull(timeoutMs) {
+                port.filterNotNull().first()
+            }
+        } finally {
+            if (stopAfter) {
+                stop()
+            }
         }
     }
 

@@ -9,8 +9,13 @@ import android.view.accessibility.AccessibilityNodeInfo
 object AdbAccessibilityHelper {
     private const val MAX_NODES = 128
 
-    fun inspectIfPairing(root: AccessibilityNodeInfo?) {
-        if (!AdbPairingObserver.isActive() || root == null) return
+    /**
+     * Takes a lazy [rootProvider] so `rootInActiveWindow` is never evaluated when no pairing
+     * session is active.
+     */
+    fun inspectIfPairing(rootProvider: () -> AccessibilityNodeInfo?) {
+        if (!AdbPairingObserver.isActive()) return
+        val root = rootProvider() ?: return
         val pkg = root.packageName?.toString()
         if (pkg != PairingCodeExtractor.SETTINGS_PACKAGE) return
         val texts = mutableListOf<String>()

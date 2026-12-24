@@ -89,10 +89,18 @@ fun RadioAdbSection(modifier: Modifier = Modifier) {
                 }
             }
             if (status.paired) {
-                OutlinedButton(onClick = { manager.clearKeyAndState() }) {
+                OutlinedButton(onClick = { scope.launch { manager.clearKeyAndState() } }) {
                     Text(stringResource(R.string.radio_adb_action_clear_key))
                 }
             }
+        }
+        if (status.availability.isReady && status.fixedTcpPort == null) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                stringResource(R.string.radio_adb_tcpip_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

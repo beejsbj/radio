@@ -2,7 +2,10 @@ package dev.burooj.cockpitradio.adb
 
 import android.Manifest
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Looper
 import android.provider.Settings
@@ -10,18 +13,22 @@ import android.util.Log
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import io.github.muntashirakon.adb.AdbPairingRequiredException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.PrivateKey
 import java.security.cert.Certificate
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Pure JVM-friendly port selection logic, unit-tested independently from Android NsdManager.
@@ -33,6 +40,7 @@ internal object AdbPortResolver {
         fixedPortMatchesBoot: Boolean,
         lastConnectPort: Int?,
         defaultFixedPort: Int,
+        excludePorts: Set<Int> = emptySet(),
         isReachable: (Int) -> Boolean,
     ): Pair<Int, AdbPortSource>? {
         val candidates =
@@ -44,7 +52,7 @@ internal object AdbPortResolver {
             }
         val seen = mutableSetOf<Int>()
         for ((port, source) in candidates) {
-            if (port !in 1..65535 || !seen.add(port)) continue
+            if (port !in 1..65535 || port in excludePorts || !seen.add(port)) continue
             if (isReachable(port)) return port to source
         }
         return null
@@ -57,8 +65,12 @@ private class RadioAdbConnectionManager(
     init {
         setApi(Build.VERSION.SDK_INT)
         setHostAddress(AdbClientManager.LOOPBACK)
-        setTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        setTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         setThrowOnUnauthorised(true)
+    }
+
+    fun setConnectTimeoutMs(timeoutMs: Long) {
+        setTimeout(timeoutMs, TimeUnit.MILLISECONDS)
     }
 
     override fun getPrivateKey(): PrivateKey = keyStore.loadOrCreateIdentity().privateKey
@@ -67,8 +79,9 @@ private class RadioAdbConnectionManager(
 
     override fun getDeviceName(): String = "Radio"
 
-    private companion object {
-        const val CONNECT_TIMEOUT_SECONDS = 5L
+    companion object {
+        const val CONNECT_TIMEOUT_MS = 5_000L
+        const val SCAN_CONNECT_TIMEOUT_MS = 1_500L
     }
 }
 
@@ -100,12 +113,8 @@ class AdbClientManager(
     private var pairingActive = false
 
     init {
-        connectMdns.start()
+        // Do NOT start mDNS discovery here: idle processes must not hold a MulticastLock.
         refreshCachedAvailabilityNoNetwork()
-    }
-
-    fun startDiscovery() {
-        connectMdns.start()
     }
 
     fun stopDiscovery() {
@@ -152,10 +161,11 @@ class AdbClientManager(
         val keyErr = keyStore.lastError
         if (keyErr != null) return AdbAvailability.KeyError(keyErr)
         if (!stateStore.paired) return AdbAvailability.NotPaired()
+        val excluded = excludedFixedPorts()
         val knownPort =
-            activePort
-                ?: connectMdns.port.value
-                ?: stateStore.fixedTcpPort?.takeIf { isFixedPortCurrentBoot() }
+            activePort?.takeUnless { it in excluded }
+                ?: connectMdns.port.value?.takeUnless { it in excluded }
+                ?: stateStore.fixedTcpPort?.takeIf { isFixedPortCurrentBoot() && it !in excluded }
         if (knownPort != null) {
             return AdbAvailability.Ready(knownPort, sourceForPort(knownPort))
         }
@@ -174,10 +184,18 @@ class AdbClientManager(
         if (resolved != null) {
             return AdbAvailability.Ready(resolved.first, resolved.second)
         }
-        return if (isAdbWifiEnabled() == false) {
-            AdbAvailability.WirelessDebuggingOff()
-        } else {
-            AdbAvailability.ConnectPortUnknown()
+        return when {
+            !isWifiConnected() -> {
+                AdbAvailability.WirelessDebuggingOff("No Wi-Fi connection, so Wireless debugging cannot run.")
+            }
+
+            isAdbWifiEnabled() == false -> {
+                AdbAvailability.WirelessDebuggingOff()
+            }
+
+            else -> {
+                AdbAvailability.ConnectPortUnknown()
+            }
         }
     }
 
@@ -188,15 +206,17 @@ class AdbClientManager(
             fixedPortMatchesBoot = isFixedPortCurrentBoot(),
             lastConnectPort = stateStore.lastConnectPort,
             defaultFixedPort = DEFAULT_FIXED_TCP_PORT,
+            excludePorts = excludedFixedPorts(),
             isReachable = portReachable,
         )
 
     suspend fun refreshStatus(forceRestartDiscovery: Boolean = false): AdbStatusSnapshot =
         withContext(Dispatchers.IO) {
-            if (forceRestartDiscovery && connectMdns.port.value == null) {
-                connectMdns.restart()
-            } else {
-                connectMdns.start()
+            if (forceRestartDiscovery && stateStore.paired) {
+                // Bounded lookup: always stops mDNS and releases MulticastLock when done.
+                connectMdns.awaitPort(CONNECT_DISCOVERY_TIMEOUT_MS, stopAfter = true)?.let { port ->
+                    recordConnectPort(port)
+                }
             }
             cachedAvailability = probeAvailability()
             if (cachedAvailability.isReady && !isWriteSecureSettingsGranted()) {
@@ -232,15 +252,18 @@ class AdbClientManager(
                 )
             }
             runCatching {
-                keyStore.loadOrCreateIdentity()
-                Log.i(TAG, "Pairing with 127.0.0.1:$pairingPort")
-                val ok = manager.pair(LOOPBACK, pairingPort, code)
-                check(ok) { "adbd rejected the pairing code" }
-                stateStore.paired = true
-                stateStore.lastError = null
-                resetClientLocked()
+                connectionLock.withLock {
+                    keyStore.loadOrCreateIdentity()
+                    Log.i(TAG, "Pairing with 127.0.0.1:$pairingPort")
+                    val ok = manager.pair(LOOPBACK, pairingPort, code)
+                    check(ok) { "adbd rejected the pairing code" }
+                    stateStore.paired = true
+                    stateStore.lastError = null
+                    resetClientLocked()
+                }
+                // Post-pair discovery and grants run outside connectionLock so runShell cannot deadlock.
                 val connectPort =
-                    connectMdns.awaitPort(POST_PAIR_DISCOVERY_TIMEOUT_MS)
+                    connectMdns.awaitPort(POST_PAIR_DISCOVERY_TIMEOUT_MS, stopAfter = true)
                         ?: stateStore.lastConnectPort?.takeIf(portReachable)
                 var grantedSecureSettings = isWriteSecureSettingsGranted()
                 if (connectPort != null) {
@@ -266,52 +289,103 @@ class AdbClientManager(
     suspend fun openShell(command: String): ShellV2Stream =
         withContext(Dispatchers.IO) {
             connectionLock.withLock {
-                val firstTarget =
-                    resolveConnectPort()
-                        ?: connectMdns.awaitPort(CONNECT_DISCOVERY_TIMEOUT_MS)?.let { it to AdbPortSource.MDNS }
-                        ?: throw IOException(probeAvailability().unavailableMessage())
+                val keyErr = keyStore.lastError
+                if (keyErr != null) {
+                    throw IOException(AdbAvailability.KeyError(keyErr).unavailableMessage())
+                }
+                if (!stateStore.paired) {
+                    throw IOException(AdbAvailability.NotPaired().unavailableMessage())
+                }
+
+                val excluded = excludedFixedPorts()
+                if (activePort != null && activePort in excluded) {
+                    Log.i(TAG, "Debug-excluding active fixed port $activePort; resetting connection")
+                    resetClientLocked()
+                }
+
+                var target = resolveConnectPort()
+                if (target == null) {
+                    target = repairAndConnectLocked(excluding = excluded)
+                }
 
                 try {
-                    ensureConnectedLocked(firstTarget.first)
-                    val stream = manager.openStream("shell,v2,raw:$command")
-                    ShellV2Stream(stream.openInputStream(), stream)
-                } catch (e: AdbPairingRequiredException) {
-                    handleAuthFailureLocked(e)
+                    ensureConnectedLocked(target.first, target.second)
+                } catch (auth: AdbPairingRequiredException) {
+                    handleAuthFailureLocked(auth)
                     throw IOException(
-                        AdbAvailability.KeyError(e.message ?: "adbd rejected Radio's key").unavailableMessage(),
-                        e,
+                        AdbAvailability.KeyError(auth.message ?: "adbd rejected Radio's key").unavailableMessage(),
+                        auth,
                     )
-                } catch (e: Exception) {
-                    Log.w(TAG, "ADB openShell failed on port ${firstTarget.first}; retrying once", e)
+                } catch (connectErr: Exception) {
+                    // Connect failed before any stream opened: the command definitely did not start.
+                    Log.w(
+                        TAG,
+                        "ADB connect failed on port ${target.first}; attempting bounded self-repair",
+                        connectErr,
+                    )
                     resetClientLocked()
-                    val retryTarget =
-                        resolveConnectPort()
-                            ?: connectMdns.awaitPort(CONNECT_DISCOVERY_TIMEOUT_MS)?.let { it to AdbPortSource.MDNS }
-                            ?: throw IOException(probeAvailability().unavailableMessage(), e)
+                    target = repairAndConnectLocked(excluding = excluded + target.first, cause = connectErr)
+                }
+
+                val stream =
                     try {
-                        ensureConnectedLocked(retryTarget.first)
-                        val stream = manager.openStream("shell,v2,raw:$command")
-                        ShellV2Stream(stream.openInputStream(), stream)
+                        manager.openStream("shell,v2,raw:$command")
                     } catch (auth: AdbPairingRequiredException) {
                         handleAuthFailureLocked(auth)
                         throw IOException(
                             AdbAvailability.KeyError(auth.message ?: "adbd rejected Radio's key").unavailableMessage(),
                             auth,
                         )
+                    } catch (openErr: Exception) {
+                        if (!AdbPortScanner.isRetryableOpenFailure(openErr)) {
+                            // Command may have already reached adbd: do not retry blindly.
+                            throw openErr
+                        }
+                        Log.w(
+                            TAG,
+                            "ADB openStream refused before start on port ${target.first}; retrying once",
+                            openErr,
+                        )
+                        resetClientLocked()
+                        val retryTarget =
+                            resolveConnectPort()
+                                ?: repairAndConnectLocked(excluding = excluded, cause = openErr)
+                        ensureConnectedLocked(retryTarget.first, retryTarget.second)
+                        manager.openStream("shell,v2,raw:$command")
                     }
-                }
+                ShellV2Stream(stream.openInputStream(), stream)
             }
         }
 
-    suspend fun runShell(command: String): String =
+    suspend fun runShell(
+        command: String,
+        timeoutMs: Long = DEFAULT_RUN_SHELL_TIMEOUT_MS,
+    ): String =
         withContext(Dispatchers.IO) {
-            openShell(command).use { stream ->
-                val response = stream.readAll()
-                if (response.exitCode != 0) {
-                    val detail = response.allOutput.trim().ifEmpty { "exit code ${response.exitCode}" }
-                    throw IOException("ADB command failed (${response.exitCode}): $detail")
+            val stream = openShell(command)
+            val timedOut = AtomicBoolean(false)
+            val watchdog =
+                launch {
+                    delay(timeoutMs)
+                    timedOut.set(true)
+                    stream.close()
                 }
-                response.output
+            try {
+                stream.use { s ->
+                    val response = s.readAll()
+                    if (response.exitCode != 0) {
+                        val detail = response.allOutput.trim().ifEmpty { "exit code ${response.exitCode}" }
+                        throw IOException("ADB command failed (${response.exitCode}): $detail")
+                    }
+                    response.output
+                }
+            } catch (e: Exception) {
+                if (timedOut.get()) {
+                    throw IOException("ADB command timed out after ${timeoutMs}ms", e)
+                }
+                throw e
+            } finally {
+                watchdog.cancel()
             }
         }
 
@@ -341,21 +415,21 @@ class AdbClientManager(
                     val target =
                         resolveConnectPort()
                             ?: throw IOException(probeAvailability().unavailableMessage())
-                    ensureConnectedLocked(target.first)
+                    ensureConnectedLocked(target.first, target.second)
                     manager.openStream("tcpip:$port").use { stream ->
                         runCatching { stream.openInputStream().readBytes() }
                     }
                     resetClientLocked()
                     var ready = false
-                    repeat(TCPIP_WAIT_ATTEMPTS) {
+                    for (attempt in 0 until TCPIP_WAIT_ATTEMPTS) {
                         if (portReachable(port)) {
                             ready = true
-                            return@repeat
+                            break
                         }
-                        Thread.sleep(TCPIP_WAIT_STEP_MS)
+                        delay(TCPIP_WAIT_STEP_MS)
                     }
                     check(ready) { "adbd did not start listening on 127.0.0.1:$port" }
-                    ensureConnectedLocked(port)
+                    ensureConnectedLocked(port, AdbPortSource.TCP_FIXED)
                     val verifyStream = manager.openStream("shell,v2,raw:id -u")
                     val response = ShellV2Stream(verifyStream.openInputStream(), verifyStream).use { it.readAll() }
                     check(response.exitCode == 0 && response.output.trim() == "2000") {
@@ -378,38 +452,31 @@ class AdbClientManager(
             }
         }
 
-    fun clearKeyAndState() {
-        resetClientLocked()
-        keyStore.clear()
-        stateStore.clear()
-        cachedAvailability = AdbAvailability.NotPaired()
-        emitStatus()
+    suspend fun clearKeyAndState() {
+        withContext(Dispatchers.IO) {
+            connectionLock.withLock {
+                resetClientLocked()
+                connectMdns.stop()
+                connectMdns.clearCachedPort()
+                keyStore.clear()
+                stateStore.clear()
+                cachedAvailability = AdbAvailability.NotPaired()
+                emitStatus()
+            }
+        }
     }
 
     /**
      * Best-effort boot hook: tries to re-enable wireless debugging (`adb_wifi_enabled = 1`)
      * using WRITE_SECURE_SETTINGS on Android 12+ (unlike Shizuku, which gates this to 13+).
-     * Returns whether the setting read back as enabled.
+     * Does not start persistent mDNS discovery; on-demand self-repair handles discovery later.
      */
     fun tryEnableWirelessDebuggingOnBoot(): Boolean {
         if (!isWriteSecureSettingsGranted()) {
             Log.i(TAG, "Boot check: WRITE_SECURE_SETTINGS not granted; cannot enable wireless debugging")
             return false
         }
-        return try {
-            val cr = appContext.contentResolver
-            val wrote = Settings.Global.putInt(cr, ADB_WIFI_ENABLED_KEY, 1)
-            val readBack = Settings.Global.getInt(cr, ADB_WIFI_ENABLED_KEY, -1)
-            Log.i(TAG, "Boot check: putInt($ADB_WIFI_ENABLED_KEY, 1)=$wrote, readBack=$readBack")
-            connectMdns.start()
-            readBack == 1
-        } catch (e: SecurityException) {
-            Log.w(TAG, "Boot check: SecurityException writing $ADB_WIFI_ENABLED_KEY", e)
-            false
-        } catch (e: Exception) {
-            Log.w(TAG, "Boot check: failed to enable wireless debugging", e)
-            false
-        }
+        return setAdbWifiEnabled(true, reason = "boot")
     }
 
     fun isAdbWifiEnabled(): Boolean? =
@@ -417,15 +484,128 @@ class AdbClientManager(
             Settings.Global.getInt(appContext.contentResolver, ADB_WIFI_ENABLED_KEY, -1)
         }.getOrNull()?.takeIf { it == 0 || it == 1 }?.let { it == 1 }
 
-    private fun ensureConnectedLocked(port: Int) {
+    private fun setAdbWifiEnabled(
+        enabled: Boolean,
+        reason: String,
+    ): Boolean =
+        try {
+            val value = if (enabled) 1 else 0
+            val cr = appContext.contentResolver
+            val wrote = Settings.Global.putInt(cr, ADB_WIFI_ENABLED_KEY, value)
+            val readBack = Settings.Global.getInt(cr, ADB_WIFI_ENABLED_KEY, -1)
+            Log.i(TAG, "ADB wifi ($reason): putInt($ADB_WIFI_ENABLED_KEY, $value)=$wrote, readBack=$readBack")
+            readBack == value
+        } catch (e: SecurityException) {
+            Log.w(TAG, "ADB wifi ($reason): SecurityException writing $ADB_WIFI_ENABLED_KEY", e)
+            false
+        } catch (e: Exception) {
+            Log.w(TAG, "ADB wifi ($reason): failed to update $ADB_WIFI_ENABLED_KEY", e)
+            false
+        }
+
+    private fun isWifiConnected(): Boolean =
+        runCatching {
+            val cm = appContext.getSystemService(ConnectivityManager::class.java) ?: return false
+            val activeCaps = cm.getNetworkCapabilities(cm.activeNetwork)
+            if (activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) return true
+            @Suppress("DEPRECATION")
+            cm.allNetworks.any { net ->
+                cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            }
+        }.getOrDefault(false)
+
+    private suspend fun repairAndConnectLocked(
+        excluding: Set<Int>,
+        cause: Throwable? = null,
+    ): Pair<Int, AdbPortSource> {
+        val result =
+            AdbSelfRepair.repair(
+                budgetMs = REPAIR_BUDGET_MS,
+                excludingPorts = excluding,
+                isWifiConnected = ::isWifiConnected,
+                isAdbWifiEnabled = ::isAdbWifiEnabled,
+                hasWriteSecureSettings = ::isWriteSecureSettingsGranted,
+                enableAdbWifi = { setAdbWifiEnabled(true, reason = "repair") },
+                awaitMdnsPort = { timeoutMs ->
+                    connectMdns.clearCachedPort()
+                    connectMdns.awaitPort(timeoutMs, stopAfter = true)
+                },
+                ephemeralRange = AdbPortScanner.readEphemeralPortRange(),
+                scanOpenPorts = { range, exclude, budgetMs ->
+                    AdbPortScanner.scanOpenPorts(
+                        range = range,
+                        excludePorts = exclude,
+                        budgetMs = budgetMs,
+                    )
+                },
+                tryTlsConnect = ::tryConnectForRepairLocked,
+            )
+        return when (result) {
+            is AdbRepairResult.Recovered -> {
+                Log.i(
+                    TAG,
+                    "Self-repair recovered local ADB on 127.0.0.1:${result.port} " +
+                        "(${result.source.name.lowercase()}) in ${result.elapsedMs}ms",
+                )
+                activePort = result.port
+                stateStore.lastConnectPort = result.port
+                stateStore.lastError = null
+                cachedAvailability = AdbAvailability.Ready(result.port, result.source)
+                emitStatus()
+                result.port to result.source
+            }
+
+            is AdbRepairResult.Failed -> {
+                val msg = result.availability.unavailableMessage()
+                Log.w(TAG, "Self-repair failed in ${result.elapsedMs}ms: $msg")
+                stateStore.lastError = msg
+                cachedAvailability = result.availability
+                emitStatus()
+                throw IOException(msg, cause)
+            }
+        }
+    }
+
+    /**
+     * Attempts a short TLS ADB connection against a candidate port discovered by mDNS or scan.
+     * NEVER clears `stateStore.paired` on failure because an unrelated local listener may sit on the port.
+     */
+    private fun tryConnectForRepairLocked(port: Int): RepairTlsProbeResult {
+        resetClientLocked()
+        manager.setConnectTimeoutMs(RadioAdbConnectionManager.SCAN_CONNECT_TIMEOUT_MS)
+        return try {
+            val ok = manager.connect(LOOPBACK, port)
+            if (ok) {
+                manager.setConnectTimeoutMs(RadioAdbConnectionManager.CONNECT_TIMEOUT_MS)
+                RepairTlsProbeResult.Connected
+            } else {
+                resetClientLocked()
+                RepairTlsProbeResult.Failed("connect returned false on port $port")
+            }
+        } catch (auth: AdbPairingRequiredException) {
+            resetClientLocked()
+            RepairTlsProbeResult.AuthRejected(auth.message ?: "pairing required on port $port")
+        } catch (e: Exception) {
+            resetClientLocked()
+            RepairTlsProbeResult.Failed(e.message ?: e.javaClass.simpleName)
+        } finally {
+            manager.setConnectTimeoutMs(RadioAdbConnectionManager.CONNECT_TIMEOUT_MS)
+        }
+    }
+
+    private fun ensureConnectedLocked(
+        port: Int,
+        source: AdbPortSource = sourceForPort(port),
+    ) {
         if (activePort == port && manager.isConnected) return
         resetClientLocked()
+        manager.setConnectTimeoutMs(RadioAdbConnectionManager.CONNECT_TIMEOUT_MS)
         val ok = manager.connect(LOOPBACK, port)
         check(ok) { "Could not connect to local adbd at 127.0.0.1:$port" }
         activePort = port
         stateStore.lastConnectPort = port
         stateStore.lastError = null
-        cachedAvailability = AdbAvailability.Ready(port, sourceForPort(port))
+        cachedAvailability = AdbAvailability.Ready(port, source)
         emitStatus()
     }
 
@@ -455,6 +635,23 @@ class AdbClientManager(
         return saved == currentBootId()
     }
 
+    /**
+     * Debug-only switch used to verify wireless-port self-repair while keeping a fixed TCP port
+     * (e.g., 5555) open for developer access. Ignored in non-debuggable builds.
+     */
+    private fun isDebugFixedPortExcluded(): Boolean {
+        val isDebuggable = (appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        return isDebuggable && File(appContext.filesDir, DEBUG_EXCLUDE_FIXED_PORT_FILE).exists()
+    }
+
+    private fun excludedFixedPorts(): Set<Int> {
+        if (!isDebugFixedPortExcluded()) return emptySet()
+        return buildSet {
+            add(DEFAULT_FIXED_TCP_PORT)
+            stateStore.fixedTcpPort?.let(this::add)
+        }
+    }
+
     private fun currentBootId(): String? =
         runCatching {
             Settings.Global.getInt(appContext.contentResolver, Settings.Global.BOOT_COUNT).toString()
@@ -473,10 +670,13 @@ class AdbClientManager(
         const val LOOPBACK = "127.0.0.1"
         const val DEFAULT_FIXED_TCP_PORT = 5555
         const val ADB_WIFI_ENABLED_KEY = "adb_wifi_enabled"
+        const val DEBUG_EXCLUDE_FIXED_PORT_FILE = "debug_exclude_fixed_port"
         private const val TAG = "RadioAdbClient"
         private const val PAIRING_CODE_LENGTH = 6
         private const val POST_PAIR_DISCOVERY_TIMEOUT_MS = 2_000L
         private const val CONNECT_DISCOVERY_TIMEOUT_MS = 3_000L
+        private const val REPAIR_BUDGET_MS = 10_000L
+        private const val DEFAULT_RUN_SHELL_TIMEOUT_MS = 10_000L
         private const val TCPIP_WAIT_ATTEMPTS = 25
         private const val TCPIP_WAIT_STEP_MS = 200L
 

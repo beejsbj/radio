@@ -21,6 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -55,6 +56,7 @@ class AdbPairingService : Service() {
     private lateinit var notificationManager: NotificationManager
     private var portJob: Job? = null
     private val pairingInFlight = AtomicBoolean(false)
+    private val attemptedCodes = ConcurrentHashMap.newKeySet<String>()
 
     @Volatile
     private var latestPort: Int? = null
@@ -86,7 +88,7 @@ class AdbPairingService : Service() {
                         ?: intent.getStringExtra(EXTRA_PAIRING_CODE)
                 val explicitPort = intent.getIntExtra(EXTRA_PAIRING_PORT, -1).takeIf { it > 0 }
                 if (!replyCode.isNullOrBlank()) {
-                    startPairingAttempt(replyCode, explicitPort)
+                    startPairingAttempt(replyCode, explicitPort, fromAccessibility = false)
                 }
                 return START_NOT_STICKY
             }
@@ -110,6 +112,7 @@ class AdbPairingService : Service() {
     }
 
     private fun startPairingSession() {
+        attemptedCodes.clear()
         val manager = AdbRuntime.getManager(this)
         manager.setPairingActive(true)
         val initial = buildWaitingNotification(port = null)
@@ -137,19 +140,26 @@ class AdbPairingService : Service() {
                 AdbRuntime.getManager(this).recordConnectPort(connectPort)
             }
             val extracted = PairingCodeExtractor.extract(packageName, texts) ?: return@setListener
+            if (!shouldAttemptPairingCode(extracted.code, fromAccessibility = true, attemptedCodes)) {
+                return@setListener
+            }
             Log.i(TAG, "Captured pairing code from accessibility window (port=${extracted.port})")
-            startPairingAttempt(extracted.code, extracted.port)
+            startPairingAttempt(extracted.code, extracted.port, fromAccessibility = true)
         }
     }
 
     private fun startPairingAttempt(
         code: String,
         explicitPort: Int?,
+        fromAccessibility: Boolean,
     ) {
         if (!pairingInFlight.compareAndSet(false, true)) return
+        if (fromAccessibility) {
+            attemptedCodes.add(code.filter { it.isDigit() })
+        }
         notificationManager.notify(NOTIFICATION_ID, buildProgressNotification())
         serviceScope.launch {
-            val port = explicitPort ?: latestPort ?: pairingMdns.awaitPort(PAIRING_PORT_WAIT_MS)
+            val port = explicitPort ?: latestPort ?: pairingMdns.awaitPort(PAIRING_PORT_WAIT_MS, stopAfter = false)
             if (port == null) {
                 pairingInFlight.set(false)
                 val msg = "No Wireless debugging pairing port found. Keep the pairing dialog open and try again."
@@ -290,6 +300,16 @@ class AdbPairingService : Service() {
         private const val REQUEST_STOP = 102
         private const val PAIRING_PORT_WAIT_MS = 10_000L
         private const val TAG = "RadioAdbPairing"
+
+        internal fun shouldAttemptPairingCode(
+            code: String,
+            fromAccessibility: Boolean,
+            attempted: MutableSet<String>,
+        ): Boolean {
+            val normalized = code.filter { it.isDigit() }
+            if (normalized.isEmpty()) return false
+            return if (fromAccessibility) normalized !in attempted else true
+        }
 
         fun start(context: Context) {
             val intent = Intent(context, AdbPairingService::class.java).apply { action = ACTION_START }

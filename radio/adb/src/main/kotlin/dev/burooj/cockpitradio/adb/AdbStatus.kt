@@ -4,6 +4,7 @@ enum class AdbPortSource {
     MDNS,
     TCP_FIXED,
     LAST_KNOWN,
+    PORT_SCAN,
 }
 
 /** Availability of Radio's built-in local ADB client (127.0.0.1). */
@@ -53,7 +54,7 @@ fun AdbAvailability.unavailableMessage(): String =
         }
 
         is AdbAvailability.WirelessDebuggingOff -> {
-            "Wireless debugging is off (and no fixed TCP ADB port is listening on 127.0.0.1). " +
+            "$reason (No fixed TCP ADB port is listening on 127.0.0.1.) " +
                 "Turn on Wireless debugging in Developer options, or enable fixed port 5555 while connected."
         }
 

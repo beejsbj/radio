@@ -19,6 +19,7 @@ import kotlin.concurrent.thread
 
 private const val TAG = "RadioAdbShell"
 private const val PIPE_BUFFER_BYTES = 64 * 1024
+private const val KILL_TIMEOUT_MS = 5_000L
 
 interface AdbStatusProvider {
     fun availability(): AdbAvailability
@@ -98,7 +99,7 @@ class AdbShellBackend
                 activeStreams.remove(processId)?.let { runCatching { it.close() } }
                 if (!alreadyExited && pgid != null) {
                     scope.launch {
-                        runCatching { adbClientManager.runShell("kill -9 -$pgid") }
+                        runCatching { adbClientManager.runShell("kill -9 -$pgid", timeoutMs = KILL_TIMEOUT_MS) }
                             .onFailure { Log.d(TAG, "ADB could not kill pgid $pgid: ${it.message}") }
                     }
                 }

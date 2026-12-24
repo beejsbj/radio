@@ -40,6 +40,7 @@ import com.danielealbano.androidremotecontrolmcp.ui.viewmodels.ShellSwitch
 import com.danielealbano.androidremotecontrolmcp.ui.viewmodels.SuStatus
 import dev.burooj.cockpitradio.adb.RadioAdbSection
 
+@Suppress("UnusedParameter")
 @Composable
 internal fun ShellElevationSection(
     config: ShellConfig,
@@ -64,20 +65,6 @@ internal fun ShellElevationSection(
             RadioAdbSection()
             ShizukuStatusRow(shizukuState, onGrantShizuku, onRestartApp)
             SuStatusRow(suStatus, onTestSu)
-            ShellSwitchRow(
-                titleRes = R.string.shell_auto_allow_switch,
-                descriptionRes = R.string.shell_auto_allow_description,
-                checked = config.autoAllowElevation,
-            ) { onSwitch(ShellSwitch.AUTO_ALLOW, it) }
-            if (!config.autoAllowElevation) {
-                ShellPatternListEditor(
-                    titleRes = R.string.shell_allowlist_title,
-                    descriptionRes = R.string.shell_allowlist_description,
-                    patterns = config.allowlist,
-                    onAdd = onAddAllowlistPattern,
-                    onRemove = onRemoveAllowlistPattern,
-                )
-            }
         }
     }
 }

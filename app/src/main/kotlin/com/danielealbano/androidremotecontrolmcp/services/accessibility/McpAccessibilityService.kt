@@ -131,7 +131,7 @@ class McpAccessibilityService : AccessibilityService() {
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
         ) {
-            AdbAccessibilityHelper.inspectIfPairing(rootInActiveWindow)
+            AdbAccessibilityHelper.inspectIfPairing { rootInActiveWindow }
         }
 
         // A structural window change (keyboard show/hide, rotation, activity/dialog transition)

@@ -96,4 +96,24 @@ class AdbPortResolverTest {
         )
         assertEquals(listOf(5555), probed)
     }
+
+    @Test
+    fun `skips excluded ports when testing wireless repair`() {
+        val probed = mutableListOf<Int>()
+        val result =
+            AdbPortResolver.chooseReachable(
+                mdnsPort = null,
+                fixedTcpPort = 5555,
+                fixedPortMatchesBoot = true,
+                lastConnectPort = 5555,
+                defaultFixedPort = 5555,
+                excludePorts = setOf(5555),
+                isReachable = {
+                    probed += it
+                    true
+                },
+            )
+        assertNull(result)
+        assertEquals(emptyList<Int>(), probed)
+    }
 }
