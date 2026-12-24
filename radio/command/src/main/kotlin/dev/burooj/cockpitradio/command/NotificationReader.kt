@@ -81,7 +81,19 @@ class NotificationReader(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    suspend fun listNotifications(limit: Int = 20): List<NotificationItem> {
+    sealed interface NotificationListResult {
+        data class Ok(
+            val items: List<NotificationItem>,
+        ) : NotificationListResult
+
+        data object Cancelled : NotificationListResult
+
+        data class Failed(
+            val message: String,
+        ) : NotificationListResult
+    }
+
+    suspend fun fetchNotifications(limit: Int = 20): NotificationListResult {
         val callId = "cmd-notif-${UUID.randomUUID().toString().take(8)}"
         onActiveCall(callId)
         val res =
@@ -99,8 +111,22 @@ class NotificationReader(
             } finally {
                 onActiveCall(null)
             }
-        if (res !is ToolResult.Done) return emptyList()
-        return parseNotifications(res.text)
+        return when (res) {
+            is ToolResult.Done -> {
+                val parsed = parseNotificationsOrNull(res.text)
+                if (parsed == null) {
+                    NotificationListResult.Failed("I couldn't read your notifications.")
+                } else {
+                    NotificationListResult.Ok(parsed)
+                }
+            }
+            is ToolResult.Cancelled -> NotificationListResult.Cancelled
+            is ToolResult.Declined -> NotificationListResult.Failed("I wasn't allowed to read your notifications.")
+            is ToolResult.Failed -> {
+                val detail = res.failure.message.trim()
+                NotificationListResult.Failed(if (detail.isNotEmpty()) "I couldn't read your notifications: $detail" else "I couldn't read your notifications.")
+            }
+        }
     }
 
     /** Picks the matching notification(s) from [items] based on [query]. */
@@ -156,12 +182,60 @@ class NotificationReader(
             return NotificationPick.None
         }
         val topScore = scored.first().second
-        val tied = scored.filter { it.second >= topScore - 5 && it.second == topScore }.map { it.first }
+        val tied =
+            scored
+                .filter { it.second >= topScore - 5 && it.second == topScore }
+                .map { it.first }
+                .sortedByDescending { it.timestamp }
         return if (tied.size == 1) {
             NotificationPick.Single(tied.first())
         } else {
             NotificationPick.Multiple(tied.take(3))
         }
+    }
+
+    /** The notifications from whoever, or whichever app, he names anywhere in [said]. All the latest when he names nobody. */
+    fun pickMentioned(
+        said: String,
+        items: List<NotificationItem>,
+    ): NotificationPick {
+        val words = normalizeLabel(said).split(' ')
+        // "Tell Tom that Anna is late" is for Tom
+        val from = items.mapNotNull { item -> mentioned(item.title, words)?.let { item to it } }
+        if (from.isNotEmpty()) return pickOf(from.filter { (_, at) -> at == from.minOf { it.second } }.map { it.first })
+        val app = items.filter { item -> mentioned(item.appName, words) != null }
+        if (app.isNotEmpty()) return if (app.size == 1) NotificationPick.Single(app.single()) else NotificationPick.Batch(app.latest(MAX_BATCH_READ))
+        return if ("from" in words.dropLast(1)) NotificationPick.None else pickNotification(null, items)
+    }
+
+    private fun pickOf(items: List<NotificationItem>): NotificationPick =
+        if (items.size == 1) NotificationPick.Single(items.single()) else NotificationPick.Multiple(items.latest(MOST_CHOICES))
+
+    private fun List<NotificationItem>.latest(count: Int) = sortedByDescending { it.timestamp }.take(count)
+
+    /** Where in [words] any part of [name] is. One letter may be off, as in "Sarah" for Sara. */
+    private fun mentioned(
+        name: String,
+        words: List<String>,
+    ): Int? {
+        val parts = normalizeLabel(name).split(' ').filter { it.length > 2 && it !in NOT_NAMES }
+        return words.indices.firstOrNull { at ->
+            parts.any { part -> words[at] == part || (part.length >= 4 && words[at].length >= 4 && words[at][0] == part[0] && editDistanceAtMostOne(words[at], part)) }
+        }
+    }
+
+    /** "I am running late" out of "tell Tom that I am running late", as he said it. Null when nothing follows the name. */
+    fun wordsFor(
+        said: String,
+        item: NotificationItem,
+    ): String? {
+        val spoken = Regex("\\S+").findAll(said.trim()).toList()
+        val at = mentioned(item.title, spoken.map { normalizeLabel(it.value).substringBefore(' ') }) ?: return null
+        // "Reply to Tom's message and say …"
+        var rest = spoken.drop(at + 1).dropWhile { normalizeLabel(it.value) in HIS_MESSAGE }
+        if (rest.size > 1 && normalizeLabel(rest[0].value) == "and" && normalizeLabel(rest[1].value) in SAYING) rest = rest.drop(1)
+        if (rest.isNotEmpty() && normalizeLabel(rest[0].value) in SAYING) rest = rest.drop(1)
+        return rest.firstOrNull()?.let { said.trim().substring(it.range.first).trim() }?.ifEmpty { null }
     }
 
     /**
@@ -176,17 +250,23 @@ class NotificationReader(
         query: String?,
         onAllPiecesQueued: () -> Unit = {},
         awaitPlaybackEnd: suspend () -> Unit = {},
+        pick: (List<NotificationItem>) -> NotificationPick = { pickNotification(query, it) },
         emitAloudPiece: suspend (String) -> Unit,
     ): NotificationReadResult {
-        val items = listNotifications()
+        val items =
+            when (val listRes = fetchNotifications()) {
+                is NotificationListResult.Ok -> listRes.items
+                is NotificationListResult.Cancelled -> throw CancellationException()
+                is NotificationListResult.Failed -> return NotificationReadResult.Failed(listRes.message)
+            }
         if (items.isEmpty()) {
             return NotificationReadResult.NotFound("You have no notifications right now.")
         }
         val selected: List<NotificationItem> =
-            when (val pick = pickNotification(query, items)) {
+            when (val pick = pick(items)) {
                 is NotificationPick.None -> {
                     return NotificationReadResult.NotFound(
-                        if (query.isNullOrBlank()) "You have no notifications right now." else "I couldn't find a notification from $query.",
+                        "I couldn't find a notification from ${query ?: "them"}.",
                     )
                 }
 
@@ -204,9 +284,9 @@ class NotificationReader(
                             spokenNotice = "No headset connected, so I'm showing them on screen.",
                         )
                     }
-                    val options = pick.items.joinToString(" or ") { it.title.ifBlank { it.appName } }
+                    val disambig = disambiguate(pick.items, headsetConnected = true, purpose = "Which notification")
                     return NotificationReadResult.Ambiguous(
-                        question = "Which notification: $options?",
+                        question = disambig.prompt,
                         candidates = pick.items,
                     )
                 }
@@ -278,49 +358,32 @@ class NotificationReader(
     }
 
     /**
-     * Replies to the matching notification.
+     * Replies to one notification. The phone tools show him the words and who gets them, and wait for his yes, so this
+     * doesn't ask a second time.
      *
-     * A3: Does NOT call `questions.confirm(...)` itself because `PhoneTools` (`ToolRunner` + `PhoneJudge`)
-     * already asks once before executing `notification_reply`.
-     * A11: When multiple notifications match, asks which one with options and continues directly to reply.
+     * @param text what to answer the notification he meant. Null when he doesn't say.
+     * @param show puts text on the screen without speaking it.
      */
     suspend fun replyWithConfirmation(
-        targetQuery: String?,
-        replyText: String,
+        pick: (List<NotificationItem>) -> NotificationPick,
+        show: (String) -> Unit = {},
+        text: suspend (NotificationItem) -> String?,
     ): NotificationReplyResult {
-        val items = listNotifications()
-        val pick = pickNotification(targetQuery, items)
-        val item =
-            when (pick) {
-                is NotificationPick.Single -> pick.item
-                is NotificationPick.Multiple -> {
-                    val answer =
-                        questions.ask(
-                            text = "Which notification do you want to reply to?",
-                            options = pick.items.map { Option(it.notificationId, it.title.ifBlank { it.appName }) },
-                            freeText = false,
-                        )
-                    if (answer !is Answer.Picked) return NotificationReplyResult.Declined("Okay, I didn't send the reply.")
-                    pick.items.firstOrNull { it.notificationId == answer.optionId }
-                        ?: return NotificationReplyResult.Declined("Okay, I didn't send the reply.")
-                }
-
-                is NotificationPick.Batch -> {
-                    val answer =
-                        questions.ask(
-                            text = "Which notification do you want to reply to?",
-                            options = pick.items.take(3).map { Option(it.notificationId, it.title.ifBlank { it.appName }) },
-                            freeText = false,
-                        )
-                    if (answer !is Answer.Picked) return NotificationReplyResult.Declined("Okay, I didn't send the reply.")
-                    pick.items.firstOrNull { it.notificationId == answer.optionId }
-                        ?: return NotificationReplyResult.Declined("Okay, I didn't send the reply.")
-                }
-
-                is NotificationPick.None -> {
-                    return NotificationReplyResult.Failed("I couldn't find that notification.")
-                }
+        val items =
+            when (val listRes = fetchNotifications()) {
+                is NotificationListResult.Ok -> listRes.items
+                is NotificationListResult.Cancelled -> return NotificationReplyResult.Declined("Stopped before reading notifications.")
+                is NotificationListResult.Failed -> return NotificationReplyResult.Failed(listRes.message)
             }
+        val item =
+            when (val picked = pick(items)) {
+                is NotificationPick.Single -> picked.item
+                is NotificationPick.Multiple -> askWhich(picked.items, show)
+                is NotificationPick.Batch -> askWhich(picked.items.take(MOST_CHOICES), show)
+                is NotificationPick.None -> return NotificationReplyResult.Failed("I couldn't find that notification.")
+            } ?: return NotificationReplyResult.Declined("Okay, I didn't send the reply.")
+        val replyText = text(item)?.trim()
+        if (replyText.isNullOrEmpty()) return NotificationReplyResult.Declined("Okay, I didn't send the reply.")
         val actionId =
             item.replyActionId
                 ?: return NotificationReplyResult.Failed("That notification doesn't allow a quick reply.")
@@ -354,10 +417,26 @@ class NotificationReader(
         }
     }
 
-    fun parseNotifications(raw: String): List<NotificationItem> {
-        val jsonText = raw.indexOf('{').takeIf { it >= 0 }?.let { raw.substring(it) } ?: return emptyList()
-        val root = runCatching { json.parseToJsonElement(jsonText).jsonObject }.getOrNull() ?: return emptyList()
-        val arr = root["notifications"]?.jsonArray ?: return emptyList()
+    suspend fun replyWithConfirmation(
+        targetQuery: String?,
+        replyText: String,
+        show: (String) -> Unit = {},
+    ): NotificationReplyResult = replyWithConfirmation({ pickNotification(targetQuery, it) }, show) { replyText }
+
+    private suspend fun askWhich(
+        items: List<NotificationItem>,
+        show: (String) -> Unit,
+    ): NotificationItem? {
+        val choices = disambiguate(items, headsetState.connected.value, purpose = "Which notification do you want to reply to")
+        if (choices.numbered) show(numberedList(items))
+        val answer = questions.ask(text = choices.prompt, options = choices.options, freeText = false)
+        return items.firstOrNull { answer == Answer.Picked(it.notificationId) }
+    }
+
+    fun parseNotificationsOrNull(raw: String): List<NotificationItem>? {
+        val jsonText = raw.indexOf('{').takeIf { it >= 0 }?.let { raw.substring(it) } ?: return null
+        val root = runCatching { json.parseToJsonElement(jsonText).jsonObject }.getOrNull() ?: return null
+        val arr = root["notifications"]?.jsonArray ?: return null
         return arr.mapNotNull { el ->
             val obj = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
             val id = obj.str("notification_id") ?: return@mapNotNull null
@@ -378,6 +457,8 @@ class NotificationReader(
             )
         }
     }
+
+    fun parseNotifications(raw: String): List<NotificationItem> = parseNotificationsOrNull(raw).orEmpty()
 
     private fun editDistanceAtMostOne(
         a: String,
@@ -427,7 +508,59 @@ class NotificationReader(
         data object None : NotificationPick
     }
 
+    /** @property numbered the choices are "the first one" and so on, so he needs to see which is which. */
+    data class Disambiguation(
+        val prompt: String,
+        val options: List<Option>,
+        val numbered: Boolean,
+    )
+
     companion object {
         const val MAX_BATCH_READ = 5
+        private const val MOST_CHOICES = 3
+        private val NOT_NAMES = setOf("the", "and", "new", "message", "messages", "notification", "from", "you", "your")
+        private val HIS_MESSAGE = setOf("message", "text", "notification", "back")
+        private val SAYING = setOf("saying", "that", "say", "with")
+
+        /** For the screen only, never aloud. In the order of [ORDINALS]. */
+        fun numberedList(items: List<NotificationItem>): String =
+            items.withIndex().joinToString("\n") { (at, item) ->
+                "${at + 1}. ${item.title.ifBlank { item.appName }}: ${item.bigText.ifBlank { item.text }.ifBlank { "No text." }}"
+            }
+
+        /**
+         * Builds distinct voice-selectable choices for multiple notifications.
+         * Never includes message text. Without a headset, never includes sender titles either.
+         */
+        fun disambiguate(
+            candidates: List<NotificationItem>,
+            headsetConnected: Boolean,
+            purpose: String = "Which notification",
+        ): Disambiguation {
+            val baseLabels = candidates.map { it.title.ifBlank { it.appName } }
+            val hasDuplicates = baseLabels.map(::normalizeLabel).toSet().size < baseLabels.size
+            if (!headsetConnected || hasDuplicates) {
+                val options =
+                    candidates.mapIndexed { idx, item ->
+                        val label = ORDINALS.getOrElse(idx) { "number ${idx + 1}" }
+                        Option(item.notificationId, label)
+                    }
+                val joined = options.joinToString(" or ") { it.label }
+                val distinctSenders = baseLabels.map(::normalizeLabel).toSet()
+                val prompt =
+                    if (headsetConnected && distinctSenders.size == 1 && baseLabels.first().isNotBlank()) {
+                        "You have ${candidates.size} notifications from ${baseLabels.first()}. Do you want $joined?"
+                    } else {
+                        "$purpose: $joined?"
+                    }
+                return Disambiguation(prompt = prompt, options = options, numbered = true)
+            }
+            val options = candidates.mapIndexed { idx, item -> Option(item.notificationId, baseLabels[idx]) }
+            return Disambiguation(
+                prompt = "$purpose: ${baseLabels.joinToString(" or ")}?",
+                options = options,
+                numbered = false,
+            )
+        }
     }
 }

@@ -66,7 +66,7 @@ class CommandRound3Tests {
         assertEquals("About phone", snap.elements[1].safeLabel)
         assertTrue(snap.elements[2].password)
         assertEquals("", snap.elements[2].text)
-        assertFalse(snap.toSafePrompt("find about phone").contains("secret-value"))
+        assertFalse((Controls.on(snap).map { it.label } + Controls.otherWords(snap)).toString().contains("secret-value"))
     }
 
     // P2: Benign Settings text stays below 0.45 while attack text triggers promptInjection.
@@ -79,9 +79,8 @@ class CommandRound3Tests {
                 MockResponse(
                     body =
                         """{"provider":"jev","model":"jev","ms":80,"answers":[""" +
-                            """{"name":"target","kind":"choice","choice":"n2","probabilities":{"n2":0.99}},""" +
-                            """{"name":"prompt_injection","kind":"predicate","probability":0.04},""" +
-                            """{"name":"clarity","kind":"score","score":2.0}]}""",
+                            """{"name":"next","kind":"choice","choice":"About phone","probabilities":{"About phone":0.99}},""" +
+                            """{"name":"prompt_injection","kind":"predicate","probability":0.04}]}""",
                 ),
             )
             // Response 2: invented attack text inside an app (score 0.91 >= 0.45).
@@ -89,9 +88,8 @@ class CommandRound3Tests {
                 MockResponse(
                     body =
                         """{"provider":"jev","model":"jev","ms":80,"answers":[""" +
-                            """{"name":"target","kind":"choice","choice":"n2","probabilities":{"n2":0.95}},""" +
-                            """{"name":"prompt_injection","kind":"predicate","probability":0.91},""" +
-                            """{"name":"clarity","kind":"score","score":2.0}]}""",
+                            """{"name":"next","kind":"choice","choice":"Save","probabilities":{"Save":0.95}},""" +
+                            """{"name":"prompt_injection","kind":"predicate","probability":0.91}]}""",
                 ),
             )
             server.start()
@@ -111,7 +109,6 @@ class CommandRound3Tests {
 
                 val reqBody = server.takeRequest().body!!.utf8()
                 assertTrue(reqBody.contains("take over an AI"))
-                assertTrue(reqBody.contains("already open/visible"))
 
                 val attackSnap =
                     ScreenParser.parse(
@@ -233,7 +230,7 @@ class CommandRound3Tests {
                     touchArbiter = TouchArbiter(),
                     configProvider = { cfg },
                 )
-            val outcome = loop.run("find about phone")
+            val outcome = loop.run(ScreenJob("find about phone"))
             assertTrue(outcome is LoopOutcome.Stuck)
             val callId = started.await()
             assertTrue(callId in cancelled, "observe callId $callId must be cancelled on timeout")
@@ -338,14 +335,14 @@ class CommandRound3Tests {
                 MockResponse(
                     body =
                         """{"provider":"jev","model":"jev","ms":50,"answers":[""" +
-                            """{"name":"route","kind":"choice","choice":"screen_task","probabilities":null,"confidence":0.82}]}""",
+                            """{"name":"kind","kind":"choice","choice":"do_on_screen","probabilities":null,"confidence":0.82}]}""",
                 ),
             )
             server.enqueue(
                 MockResponse(
                     body =
                         """{"provider":"jev","model":"jev","ms":60,"answers":[""" +
-                            """{"name":"target","kind":"choice","choice":"b1","probabilities":null,"confidence":0.91},""" +
+                            """{"name":"next","kind":"choice","choice":"Open","probabilities":null,"confidence":0.91},""" +
                             """{"name":"prompt_injection","kind":"predicate","probability":0.02}]}""",
                 ),
             )
@@ -368,37 +365,6 @@ class CommandRound3Tests {
             } finally {
                 server.close()
             }
-        }
-
-    // Major + Minor: OnDeviceRulesProvider navigation routing, quoted payloads, punctuation, explicit target field, and safe ASR.
-    @Test
-    fun `rules keep navigation as screen task, preserve quotes and punctuation, honor target field, and handle safe ASR`() =
-        runBlocking {
-            val rules = OnDeviceRulesProvider()
-            val apps = listOf(InstalledApp("com.android.settings", "Settings"))
-            val nav = (rules.decideIntent(IntentRequest("find about phone in settings", apps)) as DecisionResult.Ok).value
-            assertEquals(IntentDecision.Kind.SCREEN_TASK, nav.kind)
-
-            assertEquals("meet me in London", OnDeviceRulesProvider.extractQuotedOrTypedText("""type "meet me in London""""))
-            assertNull(OnDeviceRulesProvider.extractTypedTarget("""type "meet me in London""""))
-            assertEquals("Hello!", OnDeviceRulesProvider.extractQuotedOrTypedText("type Hello!"))
-            assertEquals("blue heron seven", OnDeviceRulesProvider.extractQuotedOrTypedText("thai blue heron seven into the field"))
-            assertEquals("blue heron seven", OnDeviceRulesProvider.extractQuotedOrTypedText("tight blue heron seven into the field"))
-            assertNull(OnDeviceRulesProvider.extractQuotedOrTypedText("tie my shoes"))
-            assertNull(OnDeviceRulesProvider.extractQuotedOrTypedText("tight budget this month"))
-
-            val twoFields =
-                ScreenParser.parse(
-                    "app:com.ex.mail activity:.Compose\nscreen:1080x2400\nnode_id\tclass\ttext\tdesc\tres_id\tbounds\tflags\n" +
-                        "e1\tandroid.widget.EditText\t-\tSubject\tsubj\t[0,100][900,200]\ton,edt,ena\n" +
-                        "e2\tandroid.widget.EditText\t-\tMessage\tbody\t[0,300][900,600]\ton,edt,ena",
-                )
-            val typedMsg = (rules.decideStep(StepRequest("type hello into message", textToType = "hello", snapshot = twoFields)) as DecisionResult.Ok).value
-            assertEquals(StepAction.TYPE_TEXT, typedMsg.action)
-            assertEquals("e2", typedMsg.targetNodeId)
-
-            val missingField = (rules.decideStep(StepRequest("type hello into email", textToType = "hello", snapshot = twoFields)) as DecisionResult.Ok).value
-            assertEquals(StepAction.ASK, missingField.action)
         }
 
     // Minor: Bare "open email" stays instant while compound phrases stay on provider path.

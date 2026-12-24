@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.command
 
 import android.content.Context
+import android.content.Intent
 import android.os.SystemClock
 import dagger.Module
 import dagger.Provides
@@ -59,6 +60,7 @@ object CommandModule {
         settings: CommandSettings,
         feedbackCue: FeedbackCue,
         voiceOut: Provider<Optional<VoiceOut>>,
+        @ApplicationContext context: Context,
     ): CommandEngine {
         val stopHook =
             object : SpeechStopHook {
@@ -77,6 +79,10 @@ object CommandModule {
             speechStopHook = stopHook,
             feedbackCue = feedbackCue,
             phoneAsks = { RiskyWords.inLabel(it) },
+            launchable = {
+                val withIcon = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                context.packageManager.queryIntentActivities(withIcon, 0).map { it.activityInfo.packageName }.toSet()
+            },
         )
     }
 

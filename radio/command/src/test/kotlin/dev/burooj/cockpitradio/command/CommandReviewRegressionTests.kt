@@ -285,14 +285,14 @@ class CommandReviewRegressionTests {
                     override val allowsScreenText = true
 
                     override suspend fun decideIntent(request: IntentRequest): DecisionResult<IntentDecision> {
-                        seenUtterances += request.utterance
+                        seenUtterances += "${request.earlier} / ${request.utterance}"
                         return if (seenUtterances.size == 1) {
                             DecisionResult.Ok(
-                                IntentDecision(IntentDecision.Kind.ASK, question = "Which app?", providerId = id, providerLabel = label),
+                                IntentDecision(IntentDecision.Kind.ASK, providerId = id, providerLabel = label),
                             )
                         } else {
                             DecisionResult.Ok(
-                                IntentDecision(IntentDecision.Kind.TOO_BIG, reason = "continued", providerId = id, providerLabel = label),
+                                IntentDecision(IntentDecision.Kind.TOO_BIG, providerId = id, providerLabel = label),
                             )
                         }
                     }

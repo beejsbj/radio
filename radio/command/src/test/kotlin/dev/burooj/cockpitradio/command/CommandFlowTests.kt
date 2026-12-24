@@ -162,7 +162,7 @@ class CommandFlowTests {
             val server = MockWebServer()
             server.enqueue(
                 MockResponse(
-                    body = """{"provider":"gemini-free","model":"gemini-decision-2","ms":120,"answers":[{"name":"route","kind":"choice","choice":"ask","probabilities":{"ask":0.9}}]}""",
+                    body = """{"provider":"gemini-free","model":"gemini-decision-2","ms":120,"answers":[{"name":"kind","kind":"choice","choice":"not_a_request","probabilities":{"not_a_request":0.9}}]}""",
                 ),
             )
             server.start()
@@ -243,7 +243,7 @@ class CommandFlowTests {
         }
 
     @Test
-    fun `command loop types exact words and stops on no-progress limit`() =
+    fun `command loop types exact words and stops when a tap does nothing`() =
         runTest {
             val fieldScreen =
                 "app:com.example.search activity:.Main\nscreen:1080x2400 density:420 orientation:portrait\n" +
@@ -265,11 +265,11 @@ class CommandFlowTests {
                     touchArbiter = TouchArbiter(),
                     configProvider = { cfg },
                 )
-            val res = loop.run("Type hello world into search", textToType = "hello world")
+            val res = loop.run(ScreenJob("Type hello world into search", Dictation.read("Type hello world into search")))
             assertTrue(res is LoopOutcome.Typed)
             assertEquals("hello world", (res as LoopOutcome.Typed).text)
 
-            // No-progress limit when screen never changes on click.
+            // Nothing changes on the screen, so it must not go on tapping.
             val staticScreen =
                 "app:com.example.stuck activity:.Main\nscreen:1080x2400 density:420 orientation:portrait\n" +
                     "node_id\tclass\ttext\tdesc\tres_id\tbounds\tflags\n" +
@@ -282,13 +282,13 @@ class CommandFlowTests {
                 CommandLoop(
                     tools = stuckTools,
                     questions = Questions(),
-                    providers = ProviderChain(listOf(OnDeviceRulesProvider()), configProvider = { cfg.copy(maxNoProgressSteps = 1) }),
+                    providers = ProviderChain(listOf(OnDeviceRulesProvider()), configProvider = { cfg }),
                     touchArbiter = TouchArbiter(),
-                    configProvider = { cfg.copy(maxNoProgressSteps = 1) },
+                    configProvider = { cfg },
                 )
-            val stuckRes = stuckLoop.run("Tap Next")
-            assertTrue(stuckRes is LoopOutcome.Stuck)
-            assertTrue((stuckRes as LoopOutcome.Stuck).message.contains("Stuck"))
+            val stuckRes = stuckLoop.run(ScreenJob("Tap Next"))
+            assertEquals(LoopOutcome.Done("Tapped Next."), stuckRes)
+            assertEquals(1, stuckTools.calls.count { it.name == "click_node" })
         }
 
     private suspend fun kotlinx.coroutines.CoroutineScope.tapping(
@@ -308,7 +308,7 @@ class CommandFlowTests {
                 asked = true
                 questions.answer(question.id, Answer.Picked(Option.NO.id))
             }
-        val cfg = CommandConfig(enabledProviders = setOf(ProviderIds.PHONE_RULES), settleTimeoutMs = 10L, maxNoProgressSteps = 1)
+        val cfg = CommandConfig(enabledProviders = setOf(ProviderIds.PHONE_RULES), settleTimeoutMs = 10L)
         CommandLoop(
             tools = tools,
             questions = questions,
@@ -316,7 +316,7 @@ class CommandFlowTests {
             touchArbiter = TouchArbiter(),
             configProvider = { cfg },
             phoneAsks = phoneAsks,
-        ).run("Tap $label")
+        ).run(ScreenJob("Tap $label"))
         answering.cancel()
         return asked to tools.calls.map { it.name }
     }
@@ -342,7 +342,7 @@ class CommandFlowTests {
                 MockResponse(
                     body =
                         """{"provider":"jev","model":"jev","ms":90,"answers":[""" +
-                            """{"name":"target","kind":"choice","choice":"b1","probabilities":{"b1":0.9}},""" +
+                            """{"name":"next","kind":"choice","choice":"Install","probabilities":{"Install":0.9}},""" +
                             """{"name":"prompt_injection","kind":"predicate","probability":0.6}]}""",
                 ),
             )

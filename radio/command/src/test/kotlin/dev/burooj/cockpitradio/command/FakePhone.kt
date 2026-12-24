@@ -1,0 +1,219 @@
+package dev.burooj.cockpitradio.command
+
+import dev.burooj.cockpitradio.contract.Answer
+import dev.burooj.cockpitradio.contract.EngineEvent
+import dev.burooj.cockpitradio.contract.EngineSession
+import dev.burooj.cockpitradio.contract.Failure
+import dev.burooj.cockpitradio.contract.Input
+import dev.burooj.cockpitradio.contract.JobEvent
+import dev.burooj.cockpitradio.contract.JobResult
+import dev.burooj.cockpitradio.contract.PhoneTools
+import dev.burooj.cockpitradio.contract.Question
+import dev.burooj.cockpitradio.contract.Questions
+import dev.burooj.cockpitradio.contract.SessionStart
+import dev.burooj.cockpitradio.contract.Tool
+import dev.burooj.cockpitradio.contract.ToolCall
+import dev.burooj.cockpitradio.contract.ToolEvent
+import dev.burooj.cockpitradio.contract.ToolResult
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+
+/** A page of an invented app. [below] is what scrolling down shows next. */
+data class Page(
+    val app: String,
+    val title: String,
+    val rows: List<String> = emptyList(),
+    val fields: List<String> = emptyList(),
+    val below: String? = null,
+    val leadsTo: Map<String, String> = emptyMap(),
+    val switches: Set<String> = emptySet(),
+)
+
+/** A phone with a few pages, which keeps what was done to it. Rows are built like Samsung's: the words can't be tapped. */
+class FakePhone(
+    private val apps: Map<String, String>,
+    private val pages: Map<String, Page>,
+    start: String,
+    private val onOpen: Map<String, String> = emptyMap(),
+    private val notifications: String = """{"notifications":[]}""",
+    private val failing: Set<String> = emptySet(),
+    private val slow: Set<String> = emptySet(),
+) : PhoneTools {
+    override val available: StateFlow<List<Tool>> = MutableStateFlow(emptyList())
+    private val back = ArrayDeque<String>()
+
+    @Volatile var page = start
+        private set
+    val opened = mutableListOf<String>()
+    val tapped = mutableListOf<String>()
+    val typed = mutableListOf<Pair<String, String>>()
+    val replied = mutableListOf<Pair<String, String>>()
+    val calls = mutableListOf<String>()
+
+    override fun call(call: ToolCall): Flow<ToolEvent> = flow { emit(ToolEvent.Finished(run(call))) }
+
+    override fun cancel(callId: String) = Unit
+
+    private fun ToolCall.arg(name: String) = args[name]?.jsonPrimitive?.contentOrNull.orEmpty()
+
+    private suspend fun run(call: ToolCall): ToolResult {
+        calls += call.name
+        if (call.name in slow) delay(60_000)
+        if (call.name in failing) return ToolResult.Failed(Failure(Failure.Kind.OTHER, "it broke"))
+        val here = pages.getValue(page)
+        when (call.name) {
+            "list_apps" -> return ToolResult.Done(apps.entries.joinToString(",", "[", "]") { """{"package_id":"${it.key}","name":"${it.value}"}""" })
+            "notification_list" -> return ToolResult.Done(notifications)
+            "get_screen_state" -> return ToolResult.Done(draw(here))
+            "notification_reply" -> replied += call.arg("action_id") to call.arg("text")
+            "open_app" -> {
+                opened += apps.getValue(call.arg("package_id"))
+                back.clear()
+                page = onOpen[call.arg("package_id")] ?: page
+            }
+            "scroll" -> here.below?.let { page = it }
+            "press_back" -> page = back.removeLastOrNull() ?: page
+            "click_node" -> {
+                val id = call.arg("node_id")
+                if (id.startsWith("words")) return ToolResult.Failed(Failure(Failure.Kind.OTHER, "Node is not clickable"))
+                if (id.startsWith("row")) {
+                    val row = here.rows[id.removePrefix("row").toInt()]
+                    tapped += row
+                    here.leadsTo[row]?.let {
+                        back += page
+                        page = it
+                    }
+                }
+            }
+            "type_append_text" -> typed += here.fields[call.arg("node_id").removePrefix("field").toInt()] to call.arg("text")
+        }
+        return ToolResult.Done("ok")
+    }
+
+    private fun draw(page: Page): String =
+        buildString {
+            appendLine("screen:1080x2400 density:420 orientation:portrait")
+            appendLine("--- window:1 type:APPLICATION pkg:${page.app} title:${page.title} activity:.Main layer:1 focused:true ---")
+            appendLine("node_id\tclass\ttext\tdesc\tres_id\tbounds\tflags")
+            appendLine("list\tandroidx.recyclerview.widget.RecyclerView\t-\t-\t-\t0,200,1080,2300\ton,scr,ena")
+            page.rows.forEachIndexed { at, row ->
+                val top = 300 + at * 200
+                appendLine("row$at\tandroid.widget.LinearLayout\t-\t-\t-\t0,$top,1080,${top + 180}\ton,clk,ena")
+                appendLine("words$at\tandroid.widget.TextView\t$row\t-\ttitle\t60,${top + 20},900,${top + 90}\ton,ena")
+                if (row in page.switches) appendLine("switch$at\tandroid.widget.Switch\t-\t-\t-\t920,${top + 20},1060,${top + 90}\ton,ena")
+            }
+            page.fields.forEachIndexed { at, field ->
+                val top = 1500 + at * 200
+                appendLine("field$at\tandroid.widget.EditText\t-\t$field\t-\t0,$top,1080,${top + 180}\ton,clk,edt,ena")
+            }
+        }
+
+    companion object {
+        const val SETTINGS = "com.example.settings"
+        const val CLOCK = "com.example.clock"
+        const val HOME = "com.example.launcher"
+    }
+}
+
+/** Command mode on a [FakePhone], spoken to and answered as he would. */
+class Talk(
+    private val phone: PhoneTools,
+    private val scope: CoroutineScope,
+    headset: MutableStateFlow<Boolean> = MutableStateFlow(false),
+    providers: List<CommandDecisionProvider> = emptyList(),
+    stop: SpeechStopHook? = null,
+    /** Speech that is read out ends at once. Turn off to end it by hand. */
+    private val speechEnds: Boolean = true,
+    dispatcher: CoroutineDispatcher = Dispatchers.Default,
+) {
+    val questions = Questions()
+    val shown = mutableListOf<String>()
+    val aloud = mutableListOf<String>()
+    val results = mutableListOf<JobResult>()
+    private val config =
+        CommandConfig(enabledProviders = (providers.map { it.id } + ProviderIds.PHONE_RULES).toSet(), settleTimeoutMs = 20L)
+    val engine =
+        CommandEngine(
+            toolsProvider = { phone },
+            questionsProvider = { questions },
+            providers = ProviderChain(providers + OnDeviceRulesProvider(), configProvider = { config }),
+            touchArbiter = TouchArbiter(),
+            headsetState =
+                object : HeadsetState {
+                    override val connected = headset
+                },
+            deviceActions =
+                object : DeviceActions {
+                    override fun adjustVolume(mode: String) = true
+
+                    override fun setFlashlight(on: Boolean) = true
+                },
+            configProvider = { config },
+            speechStopHook = stop,
+            dispatcher = dispatcher,
+        )
+    val session: EngineSession = engine.open(SessionStart(phone, questions))
+    private val listening: Job =
+        scope.launch {
+            session.events.collect { event ->
+                if (event is EngineEvent.ReplyText) (if (event.aloud) aloud else shown) += event.piece
+                if (event is EngineEvent.ReplyEnded && speechEnds) engine.notifyReplySpeechFinished(event.replyId)
+                val update = (event as? EngineEvent.JobUpdate)?.event
+                if (update is JobEvent.Finished) results += update.result
+            }
+        }
+
+    fun say(words: String) {
+        val turn = "turn-${turns++}"
+        session.send(Input.SpeechStarted(turn))
+        session.send(Input.Words(turn, words, final = true, spoken = true))
+    }
+
+    suspend fun question(): Question = withTimeout(5_000) { questions.current.first { it != null }!! }
+
+    fun pick(
+        question: Question,
+        label: String,
+    ) = questions.answer(question.id, Answer.Picked(question.options.first { it.label == label }.id))
+
+    /** Waits for the job to end, and gives how. */
+    suspend fun ended(count: Int = 1): JobResult {
+        withTimeout(10_000) { while (results.size < count) delay(5) }
+        delay(20)
+        return results.last()
+    }
+
+    fun close() {
+        session.close()
+        listening.cancel()
+    }
+
+    private var turns = 0
+}
+
+fun talkTo(
+    phone: PhoneTools,
+    headset: Boolean = false,
+    providers: List<CommandDecisionProvider> = emptyList(),
+    block: suspend Talk.() -> Unit,
+) = runBlocking {
+    val talk = Talk(phone, this, MutableStateFlow(headset), providers)
+    try {
+        talk.block()
+    } finally {
+        talk.close()
+    }
+}

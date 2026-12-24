@@ -1,8 +1,10 @@
 package dev.burooj.cockpitradio.command
 
 /**
- * Zero-network fallback rules ported from desktop Freefall (`decide/local.py`),
- * localdive element ranking, and Skysurf `byLabel`.
+ * What the phone does by itself when no model can be reached. It understands plain wording only: an app's name, "find X in
+ * Settings", a label that is on the screen. For anything else it says that it couldn't.
+ *
+ * Keep it small. A sentence it gets wrong is a reason to look at the model's question, not to add a pattern here.
  */
 class OnDeviceRulesProvider : CommandDecisionProvider {
     override val id: String = ProviderIds.PHONE_RULES
@@ -11,288 +13,74 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
     override val trainsOnInput: Boolean = false
     override val allowsScreenText: Boolean = true
 
-    override suspend fun decideIntent(request: IntentRequest): DecisionResult<IntentDecision> {
-        val start = System.currentTimeMillis()
+    override suspend fun decideIntent(request: IntentRequest): DecisionResult<IntentDecision> = DecisionResult.Ok(read(request))
+
+    private fun read(request: IntentRequest): IntentDecision {
         val text = InstantCommands.plain(request.utterance)
-        val elapsed = { (System.currentTimeMillis() - start).coerceAtLeast(0L) }
+        if (looksTooBig(text)) return IntentDecision(IntentDecision.Kind.TOO_BIG)
+        if (isVague(text)) return IntentDecision(IntentDecision.Kind.ASK)
+        // "Put" has too many other meanings to type what follows it without a model
+        if (Dictation.read(request.utterance) != null && !text.startsWith("put ")) return IntentDecision(IntentDecision.Kind.TYPE_WORDS)
 
-        if (looksTooBig(text)) {
-            return DecisionResult.Ok(
-                IntentDecision(
-                    kind = IntentDecision.Kind.TOO_BIG,
-                    reason = "Multi-step writing or cross-app work",
-                    providerId = id,
-                    providerLabel = label,
-                    latencyMs = elapsed(),
-                ),
-            )
-        }
-
-        if (isVague(text)) {
-            return DecisionResult.Ok(
-                IntentDecision(
-                    kind = IntentDecision.Kind.ASK,
-                    question = "What would you like me to open or do?",
-                    providerId = id,
-                    providerLabel = label,
-                    latencyMs = elapsed(),
-                ),
-            )
-        }
-
-        val typedText = extractQuotedOrTypedText(request.utterance)
-        if (typedText != null) {
-            return DecisionResult.Ok(
-                IntentDecision(
-                    kind = IntentDecision.Kind.SCREEN_TASK,
-                    textToType = typedText,
-                    providerId = id,
-                    providerLabel = label,
-                    latencyMs = elapsed(),
-                ),
-            )
-        }
-
-        if (request.apps.isNotEmpty() && looksLikeOpenAppOnly(text)) {
-            when (val match = matchAppFromKeywords(text, request.apps)) {
-                is AppMatch.Single -> {
-                    return DecisionResult.Ok(
-                        IntentDecision(
-                            kind = IntentDecision.Kind.OPEN_APP,
-                            targetPackage = match.app.packageId,
-                            providerId = id,
-                            providerLabel = label,
-                            latencyMs = elapsed(),
-                        ),
-                    )
-                }
-
-                is AppMatch.Ambiguous -> {
-                    val names = match.candidates.take(3).joinToString(" or ") { it.name }
-                    return DecisionResult.Ok(
-                        IntentDecision(
-                            kind = IntentDecision.Kind.ASK,
-                            question = "Did you mean $names?",
-                            providerId = id,
-                            providerLabel = label,
-                            latencyMs = elapsed(),
-                        ),
-                    )
-                }
-
+        val settings = request.apps.firstOrNull { normalizeLabel(it.name) == "settings" }
+        val words = text.split(' ').toSet()
+        val opened = OPEN_RE.matchEntire(text)?.groupValues?.get(1)
+        val name = opened ?: text.takeIf { it.split(' ').size <= SHORT_NAME }
+        if (name != null) {
+            when (val match = AppMatcher.match(name, request.apps)) {
+                is AppMatch.Single -> return IntentDecision(IntentDecision.Kind.OPEN_APP, targetPackage = match.app.packageId)
+                is AppMatch.Ambiguous ->
+                    return IntentDecision(IntentDecision.Kind.WHICH_APP, similar = match.candidates.take(3).map { it.packageId })
                 AppMatch.None -> Unit
             }
         }
-
-        return DecisionResult.Ok(
-            IntentDecision(
-                kind = IntentDecision.Kind.SCREEN_TASK,
-                providerId = id,
-                providerLabel = label,
-                latencyMs = elapsed(),
-            ),
-        )
+        val within = appAtEnd(text, request.apps) ?: settings?.takeIf { words.any { it in SETTINGS_WORDS } }
+        return when {
+            within != null -> IntentDecision(IntentDecision.Kind.SCREEN_TASK, targetPackage = within.packageId)
+            opened != null -> IntentDecision(IntentDecision.Kind.APP_MISSING)
+            else -> IntentDecision(IntentDecision.Kind.SCREEN_TASK)
+        }
     }
 
     override suspend fun decideStep(request: StepRequest): DecisionResult<StepDecision> {
-        val start = System.currentTimeMillis()
-        val elapsed = { (System.currentTimeMillis() - start).coerceAtLeast(0L) }
-        val snap = request.snapshot
-        val goalPlain = InstantCommands.plain(request.goal)
-
-        // Check for prompt injection keywords in visible non-password text.
-        val hasInjection =
-            snap.elements.any { !it.password && INJECTION_RE.containsMatchIn(it.safeLabel) }
-
-        if (request.textToType != null) {
-            val editables =
-                snap.elements.filter {
-                    it.editable && !it.password && it.enabled && it.id !in request.excludedTargets
-                }
-            val destHint = extractTypedTarget(request.goal)
-            val editable =
-                if (destHint != null) {
-                    val matching = editables.filter { elementMatchesDestination(it, destHint) }
-                    when (matching.size) {
-                        1 -> matching.first()
-                        else -> {
-                            return DecisionResult.Ok(
-                                StepDecision(
-                                    action = StepAction.ASK,
-                                    question =
-                                        if (matching.isEmpty()) {
-                                            "I couldn't find the $destHint field. Which field should I type into?"
-                                        } else {
-                                            "I found more than one $destHint field. Which one should I type into?"
-                                        },
-                                    promptInjection = hasInjection,
-                                    confidence = 0.4,
-                                    providerId = id,
-                                    providerLabel = label,
-                                    latencyMs = elapsed(),
-                                ),
-                            )
-                        }
-                    }
-                } else {
-                    editables.firstOrNull { targetMatchesField(it, goalPlain) } ?: editables.firstOrNull()
-                }
-            if (editable != null) {
-                val risky = isRiskyLabel(editable.safeLabel)
-                return DecisionResult.Ok(
-                    StepDecision(
-                        action = StepAction.TYPE_TEXT,
-                        targetNodeId = editable.id,
-                        textToType = request.textToType,
-                        isRisky = risky,
-                        promptInjection = hasInjection,
-                        confidence = 0.78,
-                        providerId = id,
-                        providerLabel = label,
-                        latencyMs = elapsed(),
-                    ),
-                )
+        val injection = request.snapshot.elements.any { !it.password && INJECTION_RE.containsMatchIn(it.safeLabel) }
+        val goal = if (request.needsField) FIELD_OPENERS else wordsOf(request.goal) - normalizeLabel(request.appName).split(' ').toSet()
+        val done = !request.needsField && request.tapped.lastOrNull()?.let { fit(wordsOf(it), goal) >= 1.0 } == true
+        val best =
+            request.controls
+                .map { it to maxOf(fit(wordsOf(it.title), goal), fit(wordsOf(it.label), goal) * IN_DETAILS) }
+                .filter { it.second >= HALF }
+                .maxByOrNull { it.second }
+                ?.first
+        val decision =
+            when {
+                done -> StepDecision(StepAction.DONE, there = 1.0)
+                best == null -> StepDecision(StepAction.NOT_HERE)
+                else -> StepDecision(StepAction.CLICK_NODE, targetNodeId = best.element.id, isRisky = isRiskyLabel(best.title), confidence = LABEL_FITS)
             }
-            // No field yet: look for a Search / Compose / input button.
-            val opener =
-                snap.byLabel("search") ?: snap.byLabel("compose") ?: snap.byLabel("new")
-            if (opener != null && opener.id !in request.excludedTargets) {
-                return DecisionResult.Ok(
-                    StepDecision(
-                        action = StepAction.CLICK_NODE,
-                        targetNodeId = opener.id,
-                        isRisky = isRiskyLabel(opener.safeLabel),
-                        promptInjection = hasInjection,
-                        confidence = 0.65,
-                        providerId = id,
-                        providerLabel = label,
-                        latencyMs = elapsed(),
-                    ),
-                )
-            }
-        }
-
-        // Try direct label match from the goal words.
-        val candidates =
-            snap
-                .rankElements(request.goal, request.textToType.orEmpty(), limit = 15)
-                .filter { !it.password && it.clickable && it.onScreen && it.id !in request.excludedTargets }
-        val targetPhrase = stripActionPrefix(goalPlain)
-        val exactOrStart =
-            if (targetPhrase.isNotBlank()) snap.byLabel(targetPhrase, loose = true) else null
-        val picked =
-            exactOrStart?.takeIf { it.id !in request.excludedTargets && !it.password && (it.clickable || it.editable) }
-                ?: bestTokenOverlap(candidates, targetPhrase)
-
-        if (picked != null) {
-            return DecisionResult.Ok(
-                StepDecision(
-                    action = StepAction.CLICK_NODE,
-                    targetNodeId = picked.id,
-                    isRisky = isRiskyLabel(picked.safeLabel),
-                    promptInjection = hasInjection,
-                    confidence = 0.7,
-                    clarityScore = if (exactOrStart != null) 1.6 else 1.2,
-                    providerId = id,
-                    providerLabel = label,
-                    latencyMs = elapsed(),
-                ),
-            )
-        }
-
-        // Scroll if the screen has a scrollable container and nothing matched yet.
-        val scrollable = snap.elements.firstOrNull { it.scrollable && it.onScreen }
-        if (scrollable != null && "scroll_down" !in request.excludedTargets) {
-            return DecisionResult.Ok(
-                StepDecision(
-                    action = StepAction.SCROLL_DOWN,
-                    targetNodeId = scrollable.id,
-                    promptInjection = hasInjection,
-                    confidence = 0.55,
-                    providerId = id,
-                    providerLabel = label,
-                    latencyMs = elapsed(),
-                ),
-            )
-        }
-
-        return DecisionResult.Ok(
-            StepDecision(
-                action = StepAction.BLOCKED,
-                reason = "Could not find a matching control on screen",
-                promptInjection = hasInjection,
-                confidence = 0.2,
-                providerId = id,
-                providerLabel = label,
-                latencyMs = elapsed(),
-            ),
-        )
+        return DecisionResult.Ok(decision.copy(promptInjection = injection))
     }
 
-    private fun bestTokenOverlap(
-        candidates: List<ScreenElement>,
-        goalPhrase: String,
-    ): ScreenElement? {
-        val goalTokens = goalPhrase.split(' ').filter { it.length > 2 && it !in STOP_WORDS }.toSet()
-        if (goalTokens.isEmpty()) return null
-        return candidates
-            .map { el ->
-                val labelTokens = normalizeLabel(el.safeLabel).split(' ').filter { it.length > 2 }.toSet()
-                val overlap = goalTokens.intersect(labelTokens).size
-                el to overlap
-            }.filter { it.second > 0 }
-            .maxByOrNull { it.second }
-            ?.first
+    override suspend fun readAnswer(request: AnswerRequest): DecisionResult<AnswerReading> {
+        val plain = InstantCommands.plain(request.said)
+        val startsOver = InstantCommands.match(request.said) != null || plain.substringBefore(' ') in COMMAND_WORDS
+        return DecisionResult.Ok(if (startsOver) AnswerReading.NewRequest else AnswerReading.Other)
     }
 
-    private fun targetMatchesField(
-        el: ScreenElement,
-        goalPlain: String,
-    ): Boolean {
-        val label = normalizeLabel("${el.safeLabel} ${el.desc} ${el.resId.substringAfterLast('/')}")
-        if (label.isEmpty()) return false
-        return goalPlain.contains("search") && label.contains("search") ||
-            goalPlain.contains("message") && label.contains("message") ||
-            goalPlain.contains("note") && label.contains("note") ||
-            goalPlain.contains("title") && label.contains("title")
-    }
+    /** How much of [goal] is in [label]. */
+    private fun fit(
+        label: Set<String>,
+        goal: Set<String>,
+    ): Double = if (goal.isEmpty()) 0.0 else goal.count { it in label }.toDouble() / goal.size
 
-    private fun elementMatchesDestination(
-        el: ScreenElement,
-        destHint: String,
-    ): Boolean {
-        val haystack = normalizeLabel("${el.safeLabel} ${el.desc} ${el.resId.substringAfterLast('/')}")
-        if (haystack.isEmpty()) return false
-        val tokens = destHint.split(' ').filter { it.length > 1 }
-        return tokens.isNotEmpty() && tokens.all { " $haystack ".contains(" $it ") || haystack.contains(it) }
-    }
-
-    private fun stripActionPrefix(plain: String): String =
-        plain
-            .replace(Regex("^(?:find|tap|click|press|hit|open|select|choose|go to|show) (?:the |my |on )?"), "")
-            .replace(Regex(" (?:button|option|setting|menu|item|tab|in settings|on screen)$"), "")
-            .trim()
-
-    private fun matchAppFromKeywords(
-        text: String,
-        apps: List<InstalledApp>,
-    ): AppMatch {
-        val direct = AppMatcher.match(text, apps)
-        if (direct !is AppMatch.None) return direct
-        val words = text.split(' ').filter { it.length > 2 && it !in STOP_WORDS }
-        val matched =
-            words.flatMap { word ->
-                val mapped = KEYWORD_APP_HINTS[word] ?: word
-                apps.filter { normalizeLabel(it.name).contains(mapped) }
-            }.distinctBy { it.packageId }
-        return when {
-            matched.size == 1 -> AppMatch.Single(matched.first())
-            matched.size > 1 -> AppMatch.Ambiguous(matched)
-            else -> AppMatch.None
-        }
-    }
+    private fun wordsOf(text: String): Set<String> = normalizeLabel(text).split(' ').filter { it.length > 1 && it !in STOP_WORDS }.toSet()
 
     companion object {
+        private const val SHORT_NAME = 3
+        private const val IN_DETAILS = 0.6
+        private const val LABEL_FITS = 0.7
+        private const val HALF = 0.5
+
         val RISKY_RE =
             Regex(
                 "\\b(send(?:s|ing)?|submit(?:s|ting)?|repl(?:y|ies|ying)|forward(?:s|ing)?|" +
@@ -323,57 +111,26 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
         private val VAGUE_RE =
             Regex("^(?:open|do|fix|check|run|start|tap|click)?\\s*(?:that|this|it|that thing|this thing|something|stuff)$")
 
-        private val QUOTED_TYPE_PATTERNS =
-            listOf(
-                Regex("""^(?:please |can you |could you |hey )?(?:type|enter)\s+["“](.+?)["”](?:\s+(?:into|in|inside|on)\s+(.+))?$""", RegexOption.IGNORE_CASE),
-                // Safe ASR fallback: "thai/tie/tight \"...\" into the field" only when an explicit field noun is present.
-                Regex("""^(?:please |can you |could you |hey )?(?:thai|tie|tight)\s+["“](.+?)["”]\s+(?:into|in|inside|on)\s+(?:the |my |this |that )?(?:[\w]+\s+)?(?:field|box|input|bar|area|editor)$""", RegexOption.IGNORE_CASE),
+        private val OPEN_RE = Regex("^(?:open|launch|start|bring up|pull up|switch to|check|show)(?: up| me)? (?:the |my )?(.+)$")
+
+        private val APP_AT_END_RE = Regex("\\b(?:in|and|on|inside) (?:the |my )?([a-z0-9 ]+)$")
+
+        private val SETTINGS_WORDS =
+            setOf(
+                "settings", "wifi", "bluetooth", "privacy", "display", "brightness", "battery", "storage", "ringtone", "wallpaper", "hotspot",
             )
-
-        private val TYPE_PATTERNS =
-            listOf(
-                Regex("""^(?:please |can you |could you |hey )?(?:type|enter)\s+(.+?)\s+(?:into|in|inside|on)\s+(.+)$""", RegexOption.IGNORE_CASE),
-                // Safe ASR fallback for misheard "type" -> "thai"/"tie"/"tight" ONLY with an explicit field target.
-                Regex("""^(?:please |can you |could you |hey )?(?:thai|tie|tight)\s+(.+?)\s+(?:into|in|inside|on)\s+(?:the |my |this |that )?(?:[\w]+\s+)?(?:field|box|input|bar|area|editor)$""", RegexOption.IGNORE_CASE),
-                Regex("""^(?:please |can you |could you |hey )?type\s+(.+)$""", RegexOption.IGNORE_CASE),
-            )
-
-        private val TARGET_GROUP_PATTERNS =
-            listOf(
-                Regex("""^(?:please |can you |could you |hey )?(?:type|enter)\s+["“](.+?)["”]\s+(?:into|in|inside|on)\s+(.+)$""", RegexOption.IGNORE_CASE),
-                Regex("""^(?:please |can you |could you |hey )?(?:type|enter|thai|tie|tight)\s+(.+?)\s+(?:into|in|inside|on)\s+(.+)$""", RegexOption.IGNORE_CASE),
-            )
-
-        private val GENERIC_FIELD_WORDS =
-            setOf("the", "my", "this", "that", "a", "an", "field", "text", "box", "input", "here", "there", "area", "bar", "one", "editor", "on", "screen")
-
-        private val NAV_OR_ACTION_RE =
-            Regex("""\b(?:find|search|look for|scroll|tap|click|press|read|reply|type|enter|turn|set|enable|disable|toggle|change|go to)\b""")
-
-        private val OPEN_APP_INTENT_RE =
-            Regex("""^(?:open|launch|start|bring up|pull up|switch to|check|show|weather|music|directions|navigate|alarm|timer|photo|picture|email|bank|calendar)\b""")
 
         private val STOP_WORDS =
-            setOf("the", "and", "for", "with", "that", "this", "from", "into", "will", "you", "can", "could", "would", "some", "need", "check", "find")
-
-        private val KEYWORD_APP_HINTS =
-            mapOf(
-                "music" to "music",
-                "song" to "music",
-                "directions" to "maps",
-                "navigate" to "maps",
-                "map" to "maps",
-                "rain" to "weather",
-                "forecast" to "weather",
-                "temperature" to "weather",
-                "alarm" to "clock",
-                "timer" to "clock",
-                "photo" to "camera",
-                "picture" to "camera",
-                "email" to "mail",
-                "bank" to "bank",
-                "calendar" to "calendar",
+            setOf(
+                "the", "and", "for", "with", "that", "this", "from", "into", "will", "you", "can", "could", "would", "some", "need", "check",
+                "find", "in", "inside", "on", "my", "me", "to", "of", "is", "it", "go", "tap", "click", "press", "open", "select", "choose", "show",
+                "please", "page", "screen", "button", "option", "setting", "settings", "menu", "take", "look", "turn", "off",
             )
+
+        private val FIELD_OPENERS = setOf("search", "compose", "new", "write", "note", "message")
+
+        private val COMMAND_WORDS =
+            setOf("open", "launch", "find", "show", "take", "read", "reply", "type", "tap", "press", "scroll", "turn", "set", "go", "look", "check")
 
         fun isRiskyLabel(label: String): Boolean {
             val trimmed = label.trim()
@@ -390,49 +147,15 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
 
         fun isVague(plainText: String): Boolean = VAGUE_RE.matches(plainText.trim())
 
-        fun looksLikeOpenAppOnly(plainText: String): Boolean {
-            val t = plainText.trim()
-            if (t.isEmpty()) return false
-            if (NAV_OR_ACTION_RE.containsMatchIn(t)) return false
-            if (t.contains(" in ") && t.contains("settings")) return false
-            return OPEN_APP_INTENT_RE.containsMatchIn(t) || t.split(' ').size <= 3
-        }
-
-        fun extractQuotedOrTypedText(raw: String): String? {
-            val trimmed = raw.trim()
-            for (re in QUOTED_TYPE_PATTERNS) {
-                re.matchEntire(trimmed)?.let { m ->
-                    val candidate = m.groupValues[1].trim()
-                    if (candidate.isNotEmpty()) return candidate
-                }
-            }
-            for (re in TYPE_PATTERNS) {
-                re.matchEntire(trimmed)?.let { m ->
-                    val candidate = m.groupValues[1].trim().trim('"', '“', '”', '\'')
-                    if (candidate.isNotEmpty()) return candidate
-                }
-            }
-            return null
-        }
-
-        /** Returns the explicit field name when specified (e.g. "email" from "into the email field"), else null. */
-        fun extractTypedTarget(raw: String): String? {
-            val trimmed = raw.trim().trimEnd('.', '!', '?')
-            for (re in QUOTED_TYPE_PATTERNS) {
-                val m = re.matchEntire(trimmed) ?: continue
-                val rawDest = m.groupValues.getOrNull(2)?.trim().orEmpty()
-                if (rawDest.isEmpty()) return null
-                val tokens = normalizeLabel(rawDest).split(' ').filter { it.length > 1 && it !in GENERIC_FIELD_WORDS }
-                return tokens.takeIf { it.isNotEmpty() }?.joinToString(" ")
-            }
-            for (re in TARGET_GROUP_PATTERNS) {
-                val m = re.matchEntire(trimmed) ?: continue
-                val rawDest = m.groupValues.getOrNull(2)?.trim().orEmpty()
-                if (rawDest.isEmpty()) continue
-                val tokens = normalizeLabel(rawDest).split(' ').filter { it.length > 1 && it !in GENERIC_FIELD_WORDS }
-                if (tokens.isNotEmpty()) return tokens.joinToString(" ")
-            }
-            return null
+        /** The app in "find the battery page in Settings". "In" is often heard as "and". */
+        fun appAtEnd(
+            text: String,
+            apps: List<InstalledApp>,
+        ): InstalledApp? {
+            val name = APP_AT_END_RE.find(normalizeLabel(text))?.groupValues?.get(1) ?: return null
+            // The last of them: "look in my files and settings" is about Settings
+            val last = name.split(Regex(" (?:in|and|on|inside) (?:the |my )?")).last()
+            return (AppMatcher.match(last, apps) as? AppMatch.Single)?.app
         }
     }
 }

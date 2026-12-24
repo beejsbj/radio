@@ -221,7 +221,7 @@ class ProviderChain(
             when (val res = p.decideIntent(effectiveReq)) {
                 is DecisionResult.Ok -> {
                     recordSuccess(p, res.value.latencyMs, res.value.providerLabel)
-                    return res.value
+                    return if (p.trainsOnInput) withApp(res.value, request) else res.value
                 }
 
                 is DecisionResult.Unavailable -> {
@@ -232,6 +232,33 @@ class ProviderChain(
         return OnDeviceRulesProvider().decideIntent(request).let { (it as DecisionResult.Ok).value }.also {
             _activeModel.value = it.providerLabel
         }
+    }
+
+    /** The free tier isn't told which apps he has, so the phone finds the app he named. */
+    private suspend fun withApp(
+        decision: IntentDecision,
+        request: IntentRequest,
+    ): IntentDecision {
+        if (decision.kind != IntentDecision.Kind.SCREEN_TASK && decision.kind != IntentDecision.Kind.ASK) return decision
+        val byRules = (OnDeviceRulesProvider().decideIntent(request) as DecisionResult.Ok).value
+        val found = byRules.targetPackage != null || byRules.kind in setOf(IntentDecision.Kind.WHICH_APP, IntentDecision.Kind.APP_MISSING)
+        if (!found) return decision
+        return byRules.copy(providerId = decision.providerId, providerLabel = decision.providerLabel, latencyMs = decision.latencyMs)
+    }
+
+    /** Whether his words answer the question Radio is asking. */
+    suspend fun readAnswer(request: AnswerRequest): AnswerReading {
+        val cfg = configProvider()
+        val now = clockMs()
+        for (p in providers) {
+            if (p.id !in cfg.enabledProviders || isOnCooldown(p.id, now) || !p.allowsScreenText) continue
+            if (p.isHosted && cfg.keepScreenTextOffHosted) continue
+            when (val res = p.readAnswer(request)) {
+                is DecisionResult.Ok -> return res.value
+                is DecisionResult.Unavailable -> if (res.health != ProviderHealth.UNCHECKED) recordFailure(p, res.health, res.reason, now)
+            }
+        }
+        return (OnDeviceRulesProvider().readAnswer(request) as DecisionResult.Ok).value
     }
 
     suspend fun decideStep(request: StepRequest): StepDecision {

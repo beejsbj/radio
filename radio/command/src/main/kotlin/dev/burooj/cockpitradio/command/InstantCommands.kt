@@ -9,6 +9,7 @@ sealed interface InstantCommand {
 
     data class OpenApp(
         val appName: String,
+        val explicitApp: Boolean = false,
     ) : InstantCommand
 
     data class SystemAction(
@@ -82,7 +83,14 @@ object InstantCommands {
 
     private val timerRe = Regex("^(?:set |start )?(?:a )?timer(?: for)? ([0-9]+|[a-z]+(?: [a-z]+)?) (seconds?|minutes?|hours?)$|^start a ([0-9]+|[a-z]+(?: [a-z]+)?) (second|minute|hour) timer$")
     private val alarmPartPastRe = Regex("^(?:set |create )?(?:an )?alarm(?: for)? (quarter|half) past ([0-9]{1,2}|[a-z]+)(?: (am|pm|a m|p m|in the morning|in the evening|at night))?$")
-    private val alarmRe = Regex("^(?:set |create |wake me up )?(?:an )?(?:alarm(?: for)?|at) ([0-9]{1,2}|[a-z]+)(?:[ :]+([0-9]{1,2}|[a-z]+(?: [a-z]+)?))?(?: (am|pm|a m|p m|in the morning|in the evening|at night))?$")
+    private val alarmRe =
+        Regex(
+            "^(?:(?:set |create )?(?:an )?alarm(?: for| at)?|wake me(?: up)?(?: at| for)?) " +
+                "([0-9]{1,2}|[a-z]+)" +
+                "(?:[ :]+([0-9]{1,2}|(?!am\\b|pm\\b|a m\\b|p m\\b|in the\\b|at night\\b)[a-z]+" +
+                "(?: (?!am\\b|pm\\b|a m\\b|p m\\b|in the\\b|at night\\b)[a-z]+)?))?" +
+                "(?: (am|pm|a m|p m|in the morning|in the evening|at night))?$",
+        )
 
     private val readNotifAllRe = Regex("^(?:read|check|what are)(?: me)? (?:my |the )?(?:notifications?|messages?)$")
     private val readNotifMatchRe =
@@ -90,8 +98,12 @@ object InstantCommands {
     private val replyNotifRe =
         Regex("^reply to (.+?) (?:saying|that|with) (.+)$")
 
-    private val openAppRe = Regex("^(?:open|launch|start|go to|take me to)(?: up)? (?:the |my )?(.+)$")
-    private val complexGlue = Regex("\\b(?:and|then|type|write|search|find|send|reply|email|summarize|move|create|because)\\b")
+    private val openAppRe =
+        Regex(
+            "^(?:open|launch|start|go to|take me to|bring up|pull up|switch to)(?: up)? " +
+                "(?:(?:the |my |an? )?(app(?:lication)? (?:called|named) )|(?:the |my ))?(.+)$",
+        )
+    private val complexGlue = Regex("\\b(?:and|then|type|write|enter|put|search|find|send|reply|email|summarize|move|create|because)\\b")
 
     private val ones =
         mapOf(
@@ -186,11 +198,13 @@ object InstantCommands {
         }
 
         openAppRe.matchEntire(text)?.let { m ->
-            val name = m.groupValues[1].trim()
+            val explicitAppWord = m.groupValues[1].isNotBlank()
+            val name = m.groupValues[2].trim()
             if (name.isBlank() || name in setOf("that", "this", "it", "that thing", "this thing")) return null
             if (name != "email" && name != "my email" && complexGlue.containsMatchIn(name)) return null
             if (name.split(' ').size > 4) return null
-            return InstantCommand.OpenApp(name)
+            val isExplicit = explicitAppWord || name.endsWith(" app")
+            return InstantCommand.OpenApp(name, explicitApp = isExplicit)
         }
 
         return null

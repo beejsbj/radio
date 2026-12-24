@@ -12,6 +12,8 @@ import dev.burooj.cockpitradio.home.RadioSessionHost
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Debug-only receiver gated by `android.permission.DUMP` (same pattern as `AdbConfigReceiver`).
@@ -93,6 +95,14 @@ class CommandDebugReceiver : BroadcastReceiver() {
                         "lastReplyLen=${lastReply.length} jobActive=${deps.arbiter().jobActive} " +
                         "lastStopCause=${deps.arbiter().lastStopCause}",
                 )
+                // Given to whoever sent the broadcast, and never logged: a question can hold his words.
+                resultData =
+                    JSONObject()
+                        .put("phase", state.phase.toString())
+                        .put("job", deps.arbiter().jobActive)
+                        .put("question", state.question?.text ?: JSONObject.NULL)
+                        .put("options", JSONArray(state.question?.options.orEmpty().map { it.label }))
+                        .toString()
             }
 
             ACTION_STOP -> {

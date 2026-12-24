@@ -46,6 +46,12 @@ object AppMatcher {
     private val stripPrefixes = listOf("samsung ", "google ")
     private val stripSuffixes = listOf(" app")
 
+    /** True when he used another word for the app called [name], such as "alarms" for Clock. */
+    fun aliasIn(
+        said: Set<String>,
+        name: String,
+    ): Boolean = aliases.any { (word, app) -> word in said && app == normalizeLabel(name) }
+
     fun match(
         query: String,
         apps: List<InstalledApp>,
@@ -56,6 +62,7 @@ object AppMatcher {
             stripSuffixes.fold(raw) { acc, s -> acc.removeSuffix(s).trim() }
                 .removePrefix("the ")
                 .removePrefix("my ")
+                .removePrefix("app ")
                 .trim()
         val variants =
             buildList {

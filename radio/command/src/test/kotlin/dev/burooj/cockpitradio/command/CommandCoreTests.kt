@@ -95,7 +95,7 @@ class CommandCoreTests {
         assertTrue(pw.password)
         assertEquals("", pw.text)
         assertEquals("", pw.desc)
-        val prompt = snap.toSafePrompt("sign in")
+        val prompt = (Controls.on(snap).map { it.label } + Controls.otherWords(snap)).joinToString()
         assertFalse(prompt.contains("super-secret-password"))
         assertFalse(prompt.contains("password hint"))
     }

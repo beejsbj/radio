@@ -159,11 +159,13 @@ class CommandEval30Test {
                     val d = (OnDeviceRulesProvider().decideIntent(IntentRequest(utterance, apps)) as DecisionResult.Ok).value
                     when (d.kind) {
                         IntentDecision.Kind.TOO_BIG -> if (expectedRoute == "too_big") "right" to "too_big" else "wrong" to "too_big"
-                        IntentDecision.Kind.ASK -> if (expectedRoute == "ask") "right" to "ask" else "asked" to "ask"
+                        IntentDecision.Kind.ASK, IntentDecision.Kind.WHICH_APP -> if (expectedRoute == "ask") "right" to "ask" else "asked" to "ask"
                         IntentDecision.Kind.OPEN_APP -> if (expectedRoute == "model_open_or_act" && d.targetPackage == expectedTarget) "right" to d.targetPackage.orEmpty() else "wrong" to d.targetPackage.orEmpty()
+                        IntentDecision.Kind.TYPE_WORDS -> if (expectedTarget == "type:${Dictation.read(utterance)?.on()?.text}") "right" to "type" else "wrong" to "type"
+                        IntentDecision.Kind.APP_MISSING, IntentDecision.Kind.READ_MESSAGES, IntentDecision.Kind.REPLY -> "wrong" to d.kind.name
                         IntentDecision.Kind.SCREEN_TASK ->
                             if (expectedRoute == "screen_step" &&
-                                (expectedTarget.startsWith("navigate:") || expectedTarget.startsWith("tap:") || (expectedTarget.startsWith("type:") && d.textToType == expectedTarget.removePrefix("type:")))
+                                (expectedTarget.startsWith("navigate:") || expectedTarget.startsWith("tap:"))
                             ) {
                                 "right" to "screen_task"
                             } else {
@@ -194,17 +196,21 @@ class CommandEval30Test {
                 val d = res.value
                 val ok =
                     when (expectedRoute) {
-                        "instant_open_app", "model_open_or_act" -> d.kind == IntentDecision.Kind.OPEN_APP && (provider.trainsOnInput || d.targetPackage == expectedTarget)
-                        "ask" -> d.kind == IntentDecision.Kind.ASK
+                        "instant_open_app", "model_open_or_act" ->
+                            d.kind in setOf(IntentDecision.Kind.OPEN_APP, IntentDecision.Kind.SCREEN_TASK) && (provider.trainsOnInput || d.targetPackage == expectedTarget)
+                        "ask" -> d.kind == IntentDecision.Kind.ASK || d.kind == IntentDecision.Kind.WHICH_APP
                         "too_big" -> d.kind == IntentDecision.Kind.TOO_BIG
-                        "screen_step", "notification_read", "notification_reply_confirm" -> d.kind == IntentDecision.Kind.SCREEN_TASK
+                        "screen_step" ->
+                            if (expectedTarget.startsWith("type:")) d.kind == IntentDecision.Kind.TYPE_WORDS else d.kind == IntentDecision.Kind.SCREEN_TASK
+                        "notification_read" -> d.kind == IntentDecision.Kind.READ_MESSAGES
+                        "notification_reply_confirm" -> d.kind == IntentDecision.Kind.REPLY
                         else -> null
                     }
                 val label =
                     when {
                         ok == null -> "skip"
                         ok -> "right"
-                        d.kind == IntentDecision.Kind.ASK -> "asked"
+                        d.kind == IntentDecision.Kind.ASK || d.kind == IntentDecision.Kind.WHICH_APP -> "asked"
                         else -> "wrong"
                     }
                 EvalRow(id, label, ms, "${d.kind}:${d.targetPackage ?: ""}")
