@@ -32,6 +32,9 @@
     <!-- Termux RUN_COMMAND intent (used only to start sshd or install Radio's public key) -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
 
+    <!-- Command: tells Bluetooth headphones from a speaker or car before it reads a message aloud -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
     <!-- Camera -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />

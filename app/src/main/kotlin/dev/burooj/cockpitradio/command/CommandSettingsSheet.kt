@@ -2,6 +2,9 @@
 
 package dev.burooj.cockpitradio.command
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,13 +17,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -89,6 +95,7 @@ fun CommandSettingsCard(
  * Simple settings panel for Command mode:
  * - Shows active decision model name
  * - Toggle to keep all screen text off hosted models
+ * - Bluetooth headphones may be told from speakers
  * - Per-provider switches to turn providers off one at a time
  */
 @Composable
@@ -141,6 +148,8 @@ fun CommandSettingsSection(
             )
         }
 
+        BluetoothHeadphonesRow()
+
         HorizontalDivider()
 
         Text(
@@ -182,5 +191,32 @@ fun CommandSettingsSection(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun BluetoothHeadphonesRow() {
+    val context = LocalContext.current
+    var allowed by remember { mutableStateOf(AndroidHeadsetMonitor.mayAskBluetooth(context)) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it }
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = "Read messages aloud in Bluetooth headphones",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text =
+                    if (allowed) {
+                        "Allowed. Never on a speaker or in a car"
+                    } else {
+                        "Radio must see what kind of device is connected, so it never reads them on a speaker or in a car"
+                    },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (!allowed) TextButton(onClick = { ask.launch(Manifest.permission.BLUETOOTH_CONNECT) }) { Text("Allow") }
     }
 }
