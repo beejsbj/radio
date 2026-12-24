@@ -45,6 +45,22 @@ class EchoCanceller {
     var talkOver = -1f
         private set
 
+    /** Blocks of Radio's voice still to hear before its own first second can't be taken for somebody else. */
+    private var toLearn = LEARN_BLOCKS
+
+    /** It has heard enough of Radio to know this speaker and room, now or in an earlier run. */
+    val learned: Boolean get() = toLearn == 0
+
+    /** How much of the time Radio's voice was fully explained lately, from 0 to 1. */
+    private var explained = 0f
+    private var blocksOfRadio = 0
+
+    /**
+     * Radio's own voice is being taken out, or doesn't reach the microphone, so what is left is somebody else. False
+     * where the echo comes too late or changes too much, as it may in a car: a voice there can be Radio's own.
+     */
+    val trusted: Boolean get() = blocksOfRadio >= LEARN_BLOCKS && explained > TRUSTED
+
     /** Cleans one [BLOCK] of microphone sound in place. [played] is what the speaker played meanwhile. */
     fun clean(
         mic: FloatArray,
@@ -62,7 +78,8 @@ class EchoCanceller {
             power[k] = p
         }
         val mean = power.average().toFloat()
-        if (mean * BINS > SILENCE) learn(mean)
+        val radioSpeaks = mean * BINS > SILENCE
+        if (radioSpeaks) learn(mean)
 
         learningError = 0.7f * learningError + 0.3f * energy(learningOut)
         workingError = 0.7f * workingError + 0.3f * energy(cleaned)
@@ -74,6 +91,14 @@ class EchoCanceller {
             learningError = workingError
         }
         talkOver = detector.next(cleaned, echo)
+        if (radioSpeaks) {
+            explained += max(EXPLAINED_RATE, 1f / ++blocksOfRadio) * ((if (talkOver < 0.5f) 1f else 0f) - explained)
+            if (toLearn > 0) {
+                // What is left of Radio's first second is Radio, not somebody talking over it.
+                talkOver = minOf(talkOver, 0f)
+                toLearn--
+            }
+        }
         cleaned.copyInto(mic)
     }
 
@@ -101,11 +126,12 @@ class EchoCanceller {
         val from = ByteBuffer.wrap(saved)
         if (from.getInt() != VERSION) return
         val values = FloatArray((SAVED_BYTES - 4) / 4) { from.getFloat() }
-        if (values.any { !it.isFinite() }) return
+        if (values.any { !it.isFinite() } || values.take(values.size - detector.leak.size).all { it == 0f }) return
         var at = 0
         for (row in working.re + working.im) for (k in row.indices) row[k] = values[at++]
         for (k in detector.leak.indices) detector.leak[k] = values[at++].coerceIn(Detector.LEAST_LEAK, 1f)
         learning.copyFrom(working)
+        toLearn = 0
     }
 
     private fun push(played: FloatArray) {
@@ -286,6 +312,13 @@ class EchoCanceller {
         private const val BANDS = 8
         private const val RATE = 0.6f
         private const val SILENCE = 1e-2f
+
+        /** One second. On the S10 most of the voice is gone by then. */
+        private const val LEARN_BLOCKS = 32
+
+        /** Looks back over about three seconds of Radio talking, longer than most interruptions. */
+        private const val EXPLAINED_RATE = 0.01f
+        private const val TRUSTED = 0.6f
         private const val VERSION = 1
         private const val SAVED_BYTES = 4 + 4 * (2 * PARTS * BINS + BANDS)
 

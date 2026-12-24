@@ -101,13 +101,14 @@ object OverlapClassifier {
         if (cleaned.isEmpty()) return Kind.STOP
 
         val collapsed = cleaned.replace('-', ' ').replace(WHITESPACE, " ").trim()
+        val withoutPlease = collapsed.removePrefix("please ").removeSuffix(" please")
         if (NONVERBAL_BACKCHANNEL.matches(cleaned) || NONVERBAL_BACKCHANNEL.matches(collapsed)) {
             return Kind.BACKCHANNEL
         }
         if (collapsed in BACKCHANNEL_PHRASES) {
             return Kind.BACKCHANNEL
         }
-        if (collapsed in STOP_PHRASES) {
+        if (withoutPlease in STOP_PHRASES) {
             return Kind.STOP
         }
 
@@ -132,7 +133,8 @@ object OverlapClassifier {
     fun wordCount(text: String): Int = plain(text).split(' ').count { it.isNotEmpty() }
 
     /** Words that only make sense as a stop, even if the reply happens to contain them too. */
-    fun isPlainStop(plain: String): Boolean = plain in STOP_PHRASES && FIRM_STOP.containsMatchIn(plain)
+    fun isPlainStop(plain: String): Boolean =
+        plain.removePrefix("please ").removeSuffix(" please").let { it in STOP_PHRASES && FIRM_STOP.containsMatchIn(it) }
 
     private val FIRM_STOP = Regex("^(stop|wait|hold on|hang on|shut up|be quiet)")
 }

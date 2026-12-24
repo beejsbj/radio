@@ -276,7 +276,7 @@ class RadioVoiceIn(
 
                             var failed = false
                             // Without words there is nothing to judge an interruption by; an engine that takes sound judges it itself.
-                            for (frame in if (words) talkOver.next(sound, echo.talkOver) else listOf(sound)) {
+                            for (frame in if (words) talkOver.next(sound, echo.talkOver, echo.trusted) else listOf(sound)) {
                                 if (audio) {
                                     trySend(VoiceInEvent.Audio(AudioFrame(frame.toPcm16(), MicCapture.SAMPLE_RATE)))
                                 }
@@ -342,7 +342,7 @@ class RadioVoiceIn(
     }
 
     private fun saveEchoPath() {
-        runCatching { echoPathFile?.writeBytes(echo.save()) }
+        if (echo.learned) runCatching { echoPathFile?.writeBytes(echo.save()) }
     }
 
     private suspend fun ensureLoaded(): Failure? =
@@ -484,6 +484,7 @@ class RadioVoiceIn(
                             id
                         }
                     state.lastSttMs = event.sttMs
+                    state.onWords()
                     val command = if (state.mayCommand || state.pauseCount > 1) TurnCommands.find(state.accumulatedText, stretchText) else null
                     if (command != null) {
                         Log.i(TAG, "command turn=$turnId kind=${command.kind}")
@@ -496,6 +497,9 @@ class RadioVoiceIn(
                         state.lastEmittedPartial = state.accumulatedText
                         scope.sendHeard(state, turnId, state.accumulatedText, final = false)
                     }
+
+                    // He has gone on speaking, and these words are only the first part. More words will follow them.
+                    if (state.speaking && command?.kind != TurnCommands.Kind.SEND_NOW) return@collect
 
                     val generation = state.pauseGeneration
                     val snapshot = state.pendingTurnAudio
@@ -532,7 +536,8 @@ class RadioVoiceIn(
                             null -> TurnEndDecider.decide(state.accumulatedText, smartTurnP)
                         }
                     val elapsedSincePause = (clockMs() - pauseAt).coerceAtLeast(0L)
-                    val remainingMs = (decision.waitMoreMs - elapsedSincePause).coerceAtLeast(0L)
+                    val moreComingMs = if (state.wordsToCome > 0) MORE_WORDS_MS else 0L
+                    val remainingMs = (decision.waitMoreMs - elapsedSincePause).coerceAtLeast(0L) + moreComingMs
                     Log.i(
                         TAG,
                         "turnEval turn=$turnId chars=${state.accumulatedText.length} reason=${decision.reason} waitMs=$remainingMs",
@@ -648,6 +653,16 @@ class RadioVoiceIn(
         @Volatile
         var lastPauseAtMs: Long? = null
 
+        /** He is speaking right now, whatever the words so far say. */
+        @Volatile
+        var speaking = false
+            private set
+
+        /** Stretches of speech that ended and whose words haven't come yet. */
+        @Volatile
+        var wordsToCome = 0
+            private set
+
         @Volatile
         var pendingTurnAudio: FloatArray? = null
 
@@ -674,12 +689,19 @@ class RadioVoiceIn(
         }
 
         @Synchronized
+        fun onWords() {
+            if (wordsToCome > 0) wordsToCome--
+        }
+
+        @Synchronized
         fun onSpeechStarted(nowMs: Long): Boolean {
+            speaking = true
             pauseGeneration++
             commitJob?.cancel()
             commitJob = null
             val isNew = currentTurnId == null
             if (isNew) {
+                wordsToCome = 0
                 accumulatedText = ""
                 lastEmittedPartial = ""
                 pauseCount = 0
@@ -699,6 +721,8 @@ class RadioVoiceIn(
             pauseAtMs: Long,
             audio: FloatArray,
         ) {
+            speaking = false
+            wordsToCome++
             pauseCount++
             pauseGeneration++
             lastPauseAtMs = pauseAtMs
@@ -747,6 +771,9 @@ class RadioVoiceIn(
     private companion object {
         const val TAG = "RadioVoiceIn"
         const val WAKE_RELEASE_MS = 2_000L
+
+        /** How long to wait for the words of a later stretch. They replace this wait when they come. */
+        const val MORE_WORDS_MS = 3_000L
 
         /** Right after a reply, "hold on" may be the end of the reply itself. */
         const val AFTER_REPLY_MS = 1_500L

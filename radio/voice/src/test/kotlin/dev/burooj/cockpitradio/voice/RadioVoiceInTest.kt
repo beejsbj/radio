@@ -236,6 +236,7 @@ class RadioVoiceInTest {
             // Resume after 3 s and finish.
             scorer.nextP = 0.92f
             pipeline.emit(SpeechEvent.SpeechStarted)
+            pipeline.emit(SpeechEvent.SpeechEnded)
             pipeline.emit(SpeechEvent.TranscriptionCompleted("milk and eggs tomorrow.", 0.96f, 90f))
             advanceTimeBy(1_000L)
             runCurrent()
@@ -516,5 +517,64 @@ class RadioVoiceInTest {
                 )
             val heard = voiceIn.listen(words = false, audio = true).take(200).toList()
             assertTrue(heard.all { event -> (event as VoiceInEvent.Audio).frame.samples.any { it != 0.toShort() } })
+        }
+
+    /**
+     * Sound stored while Radio was starting, or from before a reply faded, is recognised faster than it was said. So the
+     * second half of a sentence often starts before the words of the first half are ready (#150).
+     */
+    @Test
+    fun `words that come after he has gone on speaking are never sent alone`() =
+        runTest(StandardTestDispatcher()) {
+            val pipeline = FakePipeline()
+            val voiceIn =
+                RadioVoiceIn(
+                    context = fakeContext(),
+                    modelStore = SpeechModelStore(backgroundScope, FakeModelPlatform(ready = true)),
+                    captureSource = FakeCapture(),
+                    buildPipeline = { pipeline },
+                    loadTurnScorer = { null },
+                    hasMicPermission = { true },
+                    serviceControl = {},
+                    clockMs = { testScheduler.currentTime },
+                    ioDispatcher = Dispatchers.IO,
+                    inferenceDispatcher = StandardTestDispatcher(testScheduler),
+                    microphone = MicrophoneOwnershipCoordinator(),
+                )
+            val finals = mutableListOf<String>()
+            val job = launch { voiceIn.listen(words = true).collect { if (it is VoiceInEvent.Heard && it.final) finals += it.text } }
+            runCurrent()
+            awaitStarted(pipeline) { runCurrent() }
+
+            // Still speaking the second half when the first half's words come.
+            pipeline.emit(SpeechEvent.SpeechStarted)
+            pipeline.emit(SpeechEvent.SpeechEnded)
+            pipeline.emit(SpeechEvent.SpeechStarted)
+            pipeline.emit(SpeechEvent.TranscriptionCompleted("Text Sam I'm late.", 1f, 300f))
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(emptyList<String>(), finals)
+            pipeline.emit(SpeechEvent.SpeechEnded)
+            pipeline.emit(SpeechEvent.TranscriptionCompleted("Save me a seat.", 1f, 300f))
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(listOf("Text Sam I'm late. Save me a seat."), finals)
+
+            // The second half is over too, but its words take a second more.
+            finals.clear()
+            pipeline.emit(SpeechEvent.SpeechStarted)
+            pipeline.emit(SpeechEvent.SpeechEnded)
+            pipeline.emit(SpeechEvent.SpeechStarted)
+            pipeline.emit(SpeechEvent.SpeechEnded)
+            pipeline.emit(SpeechEvent.TranscriptionCompleted("Call the bank.", 1f, 300f))
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(emptyList<String>(), finals)
+            pipeline.emit(SpeechEvent.TranscriptionCompleted("Then book the train.", 1f, 1_000f))
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(listOf("Call the bank. Then book the train."), finals)
+            job.cancel()
+            advanceUntilIdle()
         }
 }

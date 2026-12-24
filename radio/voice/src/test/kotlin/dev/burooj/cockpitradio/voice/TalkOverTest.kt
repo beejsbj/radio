@@ -174,4 +174,61 @@ class TalkOverTest {
         gate.heard("stop talking", false)
         assertEquals(listOf("fade", "stop"), done)
     }
+
+    /** Somebody close by says it for a second, over a reply that has the same words in it. */
+    private fun saidOver(
+        reply: String,
+        said: String,
+        frames: Int = 30,
+        trusted: Boolean = true,
+        replyEnds: Boolean = false,
+    ): Verdict {
+        own.speaking(reply)
+        repeat(20) { gate.next(frame(), -1f, trusted) }
+        repeat(frames) { gate.next(frame(), 2f, trusted) }
+        gate.turnStarted()
+        if (replyEnds) own.quiet()
+        return gate.heard(said, true)
+    }
+
+    @Test
+    fun `a clear voice may use the reply's own words`() {
+        for ((reply, said) in listOf(
+            "Should I send it now, or wait until Friday?" to "Send it now.",
+            "Should I send it now, or wait until Friday?" to "Wait until Friday.",
+        )) {
+            assertEquals(Verdict.PASS, saidOver(reply, said), said)
+            gate.reset()
+        }
+        assertEquals(Verdict.PASS, saidOver("Do you want tea or coffee?", "Coffee.", replyEnds = true))
+    }
+
+    @Test
+    fun `the reply's own words with hardly a voice behind them are Radio's`() {
+        assertEquals(Verdict.DROP, saidOver("Should I send it now, or wait until Friday?", "Send it now.", frames = 4))
+    }
+
+    @Test
+    fun `where Radio's voice isn't being taken out, its own words are never a turn`() {
+        assertEquals(Verdict.DROP, saidOver("Should I send it now, or wait until Friday?", "Send it now.", trusted = false))
+    }
+
+    @Test
+    fun `an answer that goes on after the reply counts as a clear voice`() {
+        own.speaking("Do you want tea or coffee?")
+        feed(20, -1f)
+        feed(4, 2f)
+        gate.turnStarted()
+        own.quiet()
+        now += OwnVoice.ROOM_TAIL_MS
+        feed(6, 2f)
+        assertEquals(Verdict.PASS, gate.heard("Coffee.", true))
+    }
+
+    @Test
+    fun `a quiet please stop still stops`() {
+        cutIn()
+        assertEquals(Verdict.DROP, gate.heard("Please stop.", true))
+        assertEquals(listOf("fade", "stop"), done)
+    }
 }

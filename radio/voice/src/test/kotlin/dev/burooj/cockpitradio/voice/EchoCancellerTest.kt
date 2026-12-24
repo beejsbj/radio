@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.voice
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import kotlin.math.PI
@@ -74,10 +75,12 @@ class EchoCancellerTest {
         val noise = Random(9)
         val mic = room(played).also { for (i in it.indices) it[i] += (noise.nextFloat() - 0.5f) * 0.0005f }
         val canceller = EchoCanceller()
-        run(canceller, mic, played)
+        val first = run(canceller, mic, played)
+        assertEquals(0, fades(first.scores), "the very first reply, with nothing learned yet")
         val second = run(canceller, mic, played)
         assertTrue(second.removedDb > 18, "removed ${second.removedDb} dB")
         assertEquals(0, fades(second.scores))
+        assertTrue(canceller.trusted)
     }
 
     @Test
@@ -106,5 +109,34 @@ class EchoCancellerTest {
         val again = run(EchoCanceller().apply { load(first.save()) }, mic.copyOf(start), played.copyOf(start))
         assertTrue(again.removedDb > fresh.removedDb + 10, "fresh ${fresh.removedDb}, again ${again.removedDb}")
         EchoCanceller().load(ByteArray(7)) // a damaged file is ignored
+    }
+
+    @Test
+    fun `an echo that comes too late to be taken out isn't trusted`() {
+        val played = voice(1, 12, 0.5f)
+        val late = rate * 3 / 10
+        val mic = FloatArray(played.size) { i -> if (i >= late) played[i - late] * 0.5f else 0f }
+        val canceller = EchoCanceller()
+        run(canceller, mic, played)
+        assertFalse(canceller.trusted)
+    }
+
+    @Test
+    fun `with a headset there is no echo, and a voice is trusted`() {
+        val noise = Random(9)
+        val played = voice(1, 2, 0.5f)
+        val canceller = EchoCanceller()
+        run(canceller, FloatArray(played.size) { (noise.nextFloat() - 0.5f) * 0.0005f }, played)
+        assertTrue(canceller.trusted)
+    }
+
+    @Test
+    fun `it has something to save only once it has heard Radio speak`() {
+        val canceller = EchoCanceller()
+        run(canceller, FloatArray(rate), FloatArray(rate))
+        assertFalse(canceller.learned)
+        val played = voice(1, 3, 0.5f)
+        run(canceller, room(played), played)
+        assertTrue(canceller.learned)
     }
 }

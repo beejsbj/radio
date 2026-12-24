@@ -3,6 +3,7 @@ package dev.burooj.cockpitradio.voice
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -13,6 +14,9 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 
 /**
  * Foreground service that keeps the microphone and playback alive while Radio is listening.
@@ -21,6 +25,20 @@ import androidx.core.content.ContextCompat
  * speak with the MCP server stopped.
  */
 class VoiceService : Service() {
+    /** What he wants of the conversation, done outside the app's screen. */
+    enum class Ask {
+        /** "Stop" on the notification. */
+        STOP,
+
+        /** He swiped the app away. */
+        APP_CLOSED,
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        sent.tryEmit(Ask.APP_CLOSED)
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(
@@ -30,6 +48,7 @@ class VoiceService : Service() {
     ): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                sent.tryEmit(Ask.STOP)
                 active = false
                 ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -83,7 +102,11 @@ class VoiceService : Service() {
             .Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("Radio is listening")
-            .setOngoing(true)
+            .addAction(
+                0,
+                "Stop",
+                PendingIntent.getService(this, 1, Intent(this, VoiceService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE),
+            ).setOngoing(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -95,6 +118,11 @@ class VoiceService : Service() {
         private const val NOTIFICATION_ID = 4111
         private const val ACTION_START = "dev.burooj.cockpitradio.voice.START"
         private const val ACTION_STOP = "dev.burooj.cockpitradio.voice.STOP"
+
+        private val sent = MutableSharedFlow<Ask>(extraBufferCapacity = 4)
+
+        /** For whoever holds the conversation. */
+        val asks: SharedFlow<Ask> = sent.asSharedFlow()
 
         @Volatile
         var active: Boolean = false

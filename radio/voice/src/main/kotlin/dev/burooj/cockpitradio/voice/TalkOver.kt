@@ -48,6 +48,12 @@ class TalkOver(
     private val recent = ArrayDeque<Recent>()
     private var framesDeciding = 0
     private var framesWithVoice = 0
+
+    /** Like [framesWithVoice], but from the first sound of the voice to the end of the turn. */
+    private var voiceInTurn = 0
+
+    /** What is left of the sound really is somebody else, and not Radio's voice badly taken out. */
+    private var voiceTrusted = false
     private var framesSinceVoice = 0
     private var framesSinceBack = Int.MAX_VALUE
     private var anyWords = false
@@ -80,12 +86,18 @@ class TalkOver(
         resumes = 0
     }
 
-    /** Takes the next cleaned microphone frame and gives back what recognition should hear for it, in order. */
+    /**
+     * Takes the next cleaned microphone frame and gives back what recognition should hear for it, in order.
+     *
+     * @param trusted see [EchoCanceller.trusted].
+     */
     @Synchronized
     fun next(
         sound: FloatArray,
         talkOver: Float,
+        trusted: Boolean = true,
     ): List<FloatArray> {
+        if (state != State.DEAF && talkOver > 1f) voiceInTurn++
         if (!ownVoice.audible()) {
             if (state != State.OPEN) Log.i(TAG, "open again after $state")
             // The reply may only be waiting for its next sentence, which should be loud again.
@@ -96,7 +108,7 @@ class TalkOver(
         }
         if (state == State.OPEN && turnOpen) {
             // He was already speaking when Radio began, so let him finish.
-            startDeciding()
+            startDeciding(trusted = true)
             return listOf(sound)
         }
         return when (state) {
@@ -110,7 +122,7 @@ class TalkOver(
                 if (stillIgnoring() || recent.takeLast(VOICE_FRAMES).sumOf { it.talkOver.coerceIn(0f, 2f).toDouble() } < enough) {
                     listOf(FloatArray(sound.size))
                 } else {
-                    fade()
+                    fade(trusted)
                 }
             }
 
@@ -129,6 +141,7 @@ class TalkOver(
     @Synchronized
     fun turnStarted() {
         turnOpen = true
+        if (state == State.OPEN) voiceInTurn = 0
     }
 
     @Synchronized
@@ -146,7 +159,7 @@ class TalkOver(
         final: Boolean,
     ): Verdict {
         val replyOver = !ownVoice.talking() && state != State.CUT_IN
-        val kind = if (isOwnVoice(text)) null else OverlapClassifier.classify(text)
+        val kind = if (isOwnVoice(text) && !clearVoice(text)) null else OverlapClassifier.classify(text)
         val nothing = text.isBlank() || kind == null
         if (!nothing) anyWords = true
         if (!final) {
@@ -194,7 +207,8 @@ class TalkOver(
         }
     }
 
-    private fun startDeciding() {
+    private fun startDeciding(trusted: Boolean) {
+        voiceTrusted = trusted
         state = State.DECIDING
         framesDeciding = 0
         framesWithVoice = 0
@@ -212,8 +226,9 @@ class TalkOver(
         return ignoring > 0
     }
 
-    private fun fade(): List<FloatArray> {
-        startDeciding()
+    private fun fade(trusted: Boolean): List<FloatArray> {
+        startDeciding(trusted)
+        voiceInTurn = recent.takeLast(VOICE_FRAMES).count { it.talkOver > 1f }
         // Back to where the voice began, and a little before.
         var from = recent.size - 1
         var quiet = 0
@@ -269,6 +284,13 @@ class TalkOver(
         ownVoice.controls?.stop()
     }
 
+    /**
+     * Enough of a voice for this many words, so they are his even if the reply has them too: "Shall I send it now?"
+     * "Send it now." What is left of Radio's own voice is far less.
+     */
+    private fun clearVoice(text: String): Boolean =
+        voiceTrusted && voiceInTurn >= maxOf(CLEAR_VOICE, CLEAR_VOICE_PER_WORD * OverlapClassifier.wordCount(text))
+
     private fun isOwnVoice(text: String): Boolean {
         val words = ownVoice.words()
         val said = OverlapClassifier.plain(text)
@@ -302,5 +324,10 @@ class TalkOver(
 
         const val SURE_WORDS = 3
         const val SURE_VOICE = 5
+
+        // In S10 recordings with the reply at full volume, Radio's own voice alone gave at most 3 such frames in 1.5 s.
+        // Somebody speaking quietly a metre away gave 5 for "stop" and 16 or more for a sentence of eight words.
+        const val CLEAR_VOICE = 6
+        const val CLEAR_VOICE_PER_WORD = 2
     }
 }
