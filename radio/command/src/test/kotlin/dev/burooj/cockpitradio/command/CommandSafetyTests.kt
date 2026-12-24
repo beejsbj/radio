@@ -3,14 +3,15 @@ package dev.burooj.cockpitradio.command
 import dev.burooj.cockpitradio.contract.JobEvent
 import dev.burooj.cockpitradio.contract.JobResult
 import dev.burooj.cockpitradio.contract.WorkRequest
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -88,15 +89,21 @@ class CommandSafetyTests {
         }
 
     // 9
+
+    /** Unconfined, so it looks at the very moment the end is announced. Afterwards it is nearly always put away. */
     @Test
-    fun `finished jobs are not kept for ever`() =
+    fun `finished jobs are not kept for ever, and are put away before anybody hears that they ended`() =
         runBlocking {
             val talk = Talk(phone(), this)
+            val kept = mutableListOf<Int>()
             repeat(CommandEngine.MAX_FINISHED_EXECUTIONS + 40) { n ->
-                val events = withTimeout(2_000) { talk.engine.run(WorkRequest("job-$n", "go home")).toList() }
-                assertTrue(events.any { it is JobEvent.Finished })
+                withTimeout(2_000) {
+                    withContext(Dispatchers.Unconfined) {
+                        talk.engine.run(WorkRequest("job-$n", "go home")).collect { if (it is JobEvent.Finished) kept += talk.engine.jobsKept }
+                    }
+                }
             }
-            assertEquals(CommandEngine.MAX_FINISHED_EXECUTIONS, talk.engine.jobsKept)
+            assertEquals((1..CommandEngine.MAX_FINISHED_EXECUTIONS + 40).map { minOf(it, CommandEngine.MAX_FINISHED_EXECUTIONS) }, kept)
             talk.close()
         }
 

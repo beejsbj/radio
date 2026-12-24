@@ -130,17 +130,20 @@ class CommandEngine(
 
     private class WorkerExecution(
         val jobId: String,
-        val onFinished: (String, WorkerExecution) -> Unit,
+        val onFinished: (String) -> Unit,
         val events: MutableSharedFlow<JobEvent> = MutableSharedFlow(replay = 1, extraBufferCapacity = 64),
+        val ending: AtomicBoolean = AtomicBoolean(false),
         val terminal: AtomicReference<JobResult?> = AtomicReference(null),
         val started: AtomicBoolean = AtomicBoolean(false),
         @Volatile var session: EngineSession? = null,
         @Volatile var collectorJob: Job? = null,
     ) {
         fun finish(result: JobResult): Boolean {
-            if (!terminal.compareAndSet(null, result)) return false
+            if (!ending.compareAndSet(false, true)) return false
+            // Put away before anybody can see that it has ended
+            onFinished(jobId)
+            terminal.set(result)
             events.tryEmit(JobEvent.Finished(result))
-            onFinished(jobId, this)
             return true
         }
     }
@@ -152,19 +155,10 @@ class CommandEngine(
             }
         }
 
-    private fun recordFinishedExecution(
-        jobId: String,
-        exec: WorkerExecution,
-    ) {
+    private fun recordFinishedExecution(jobId: String) {
         synchronized(executionsLock) {
             finishedExecutionIds.addLast(jobId)
-            while (finishedExecutionIds.size > MAX_FINISHED_EXECUTIONS) {
-                val oldestId = finishedExecutionIds.removeFirst()
-                val oldest = workerExecutions[oldestId]
-                if (oldest != null && oldest.terminal.get() != null) {
-                    workerExecutions.remove(oldestId, oldest)
-                }
-            }
+            while (finishedExecutionIds.size > MAX_FINISHED_EXECUTIONS) workerExecutions.remove(finishedExecutionIds.removeFirst())
         }
     }
 
