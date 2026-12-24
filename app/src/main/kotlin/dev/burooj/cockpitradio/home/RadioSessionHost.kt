@@ -14,6 +14,7 @@ import dev.burooj.cockpitradio.voice.LastTurns
 import dev.burooj.cockpitradio.voice.MicrophoneOwnership
 import dev.burooj.cockpitradio.voice.Sound
 import dev.burooj.cockpitradio.voice.Sounds
+import dev.burooj.cockpitradio.voice.VoiceService
 import dev.burooj.cockpitradio.wake.WakeSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -68,6 +69,14 @@ class RadioSessionHost
             ConversationSounds(scope, controller.uiState, sounds::play)
             // An engine that opens the microphone itself must find it free of wake listening.
             val opensMicrophone = engines.filter { it.audio == AudioUse.OWNS_DEVICE }.map { it.id }.toSet()
+            scope.launch {
+                VoiceService.asks.collect { ask ->
+                    when (ask) {
+                        VoiceService.Ask.STOP -> controller.endSession()
+                        VoiceService.Ask.APP_CLOSED -> controller.appClosed()
+                    }
+                }
+            }
             scope.launch {
                 var reservation: Any? = null
                 controller.uiState.map { it.sessionOpen && it.selectedModeId in opensMicrophone }.distinctUntilChanged().collect { open ->
