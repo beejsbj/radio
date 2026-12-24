@@ -141,6 +141,9 @@ class CommandForegroundService : Service() {
         @Volatile
         private var started: Boolean = false
 
+        /** Running, or asked to and not refused yet. */
+        val isUp: Boolean get() = started || active
+
         @Volatile
         var onStopRequested: (() -> Unit)? = null
 

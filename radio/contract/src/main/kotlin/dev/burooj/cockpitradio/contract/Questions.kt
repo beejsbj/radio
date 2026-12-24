@@ -40,14 +40,16 @@ class Questions
          *
          * @param freeText his own words are accepted besides the options.
          * @param secret the answer is a password or code: typed only, never spoken, shown or logged.
+         * @param aloud what to say instead of [text] where others can hear it, when [text] is private.
          */
         suspend fun ask(
             text: String,
             options: List<Option> = emptyList(),
             freeText: Boolean = options.isEmpty(),
             secret: Boolean = false,
+            aloud: String? = null,
         ): Answer {
-            val asked = Waiting(Question(UUID.randomUUID().toString(), text, options, freeText, secret))
+            val asked = Waiting(Question(UUID.randomUUID().toString(), text, options, freeText, secret, aloud))
             change { waiting += asked }
             try {
                 return asked.answer.await()
@@ -57,7 +59,10 @@ class Questions
         }
 
         /** Asks for a yes or a no. */
-        suspend fun confirm(text: String): Boolean = ask(text, listOf(Option.YES, Option.NO)) == Answer.Picked(Option.YES.id)
+        suspend fun confirm(
+            text: String,
+            aloud: String? = null,
+        ): Boolean = ask(text, listOf(Option.YES, Option.NO), aloud = aloud) == Answer.Picked(Option.YES.id)
 
         /**
          * Answers the question [questionId]. False, and nothing happens, when it isn't the current one any more, was
@@ -88,6 +93,8 @@ data class Question internal constructor(
     val options: List<Option>,
     val freeText: Boolean,
     val secret: Boolean,
+    /** What to say instead of [text] where others can hear it. Null when [text] isn't private. */
+    val aloud: String? = null,
 ) {
     internal fun takes(answer: Answer): Boolean =
         when (answer) {

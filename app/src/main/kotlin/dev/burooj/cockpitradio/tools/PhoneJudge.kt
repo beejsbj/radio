@@ -59,7 +59,8 @@ internal class PhoneJudge
             question: String,
             target: Any,
             bound: JsonObject? = null,
-        ): Verdict = if (askFirst.on) Verdict.Ask(question, target, bound) else Verdict.Free
+            aloud: String? = null,
+        ): Verdict = if (askFirst.on) Verdict.Ask(question, target, bound, aloud) else Verdict.Free
 
         private fun byName(
             tool: String,
@@ -154,8 +155,12 @@ internal class PhoneJudge
             val target = notificationTarget(notification, action)
             val from = listOfNotNull(notification.appName, notification.title).joinToString(", ").short()
             return when {
-                tool == "notification_reply" -> ask("Reply “${arguments.text("text").orEmpty().short()}” to $from?", target)
-                RiskyWords.inLabel(action.title) -> ask("Press “${action.title}” for $from?", target)
+                tool == "notification_reply" -> {
+                    val reply = "Reply “${arguments.text("text").orEmpty().short()}”"
+                    ask("$reply to $from?", target, aloud = "$reply? $WHO_IS_SHOWN")
+                }
+                RiskyWords.inLabel(action.title) ->
+                    ask("Press “${action.title}” for $from?", target, aloud = "Press “${action.title}”? $WHO_IS_SHOWN")
                 else -> Verdict.Free
             }
         }
@@ -216,6 +221,7 @@ internal class PhoneJudge
 
         private companion object {
             val ONLY_HIM = Verdict.Refuse("Only he can answer that question")
+            const val WHO_IS_SHOWN = "The screen shows who it is for."
             val UNSEEN = Verdict.Refuse("The screen can't be read, so I don't know what this would tap")
             val SELECTOR = setOf("by", "value", "exact_match")
         }

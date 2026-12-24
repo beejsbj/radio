@@ -51,11 +51,13 @@ internal sealed interface Verdict {
     /**
      * @property target what the yes is about. The yes holds only while this stays equal.
      * @property bound the arguments that act on exactly that target, when the call's own could find another.
+     * @property aloud what to say instead of [question] where others can hear it.
      */
     data class Ask(
         val question: String,
         val target: Any,
         val bound: JsonObject? = null,
+        val aloud: String? = null,
     ) : Verdict
 
     data class Refuse(
@@ -229,7 +231,7 @@ internal class ToolRunner(
 
             is Verdict.Ask -> {
                 request.missing()?.let { return failure(Failure.Kind.BAD_REQUEST, "Missing required parameter '$it'") }
-                val answer = ask(verdict.question, request.answerWithinMs)
+                val answer = ask(verdict, request.answerWithinMs)
                 if (answer == null) return Outcome(ToolResult.Declined, errorResult(NO_ANSWER), unanswered = true)
                 if (!answer) return Outcome(ToolResult.Declined)
                 if (!holds(verdict, request)) {
@@ -251,9 +253,12 @@ internal class ToolRunner(
 
     /** Null when nobody answered in time. */
     private suspend fun ask(
-        question: String,
+        asked: Verdict.Ask,
         withinMs: Long?,
-    ): Boolean? = if (withinMs == null) questions.confirm(question) else withTimeoutOrNull(withinMs) { questions.confirm(question) }
+    ): Boolean? {
+        if (withinMs == null) return questions.confirm(asked.question, asked.aloud)
+        return withTimeoutOrNull(withinMs) { questions.confirm(asked.question, asked.aloud) }
+    }
 
     /** The shade or a dialog the question was answered in may still be closing, so it gets a moment to be the same again. */
     private suspend fun holds(

@@ -35,19 +35,15 @@ class AndroidHeadsetMonitor
         override val connected: StateFlow<Boolean>
             get() {
                 ensureStarted()
-                _connected.value = checkConnected() // He may have allowed Bluetooth since the last device came or went.
+                update() // He may have allowed Bluetooth since the last device came or went.
                 return _connected.asStateFlow()
             }
 
         private val callback =
             object : AudioDeviceCallback() {
-                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-                    _connected.value = checkConnected()
-                }
+                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) = update()
 
-                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-                    _connected.value = checkConnected()
-                }
+                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = update()
             }
 
         /** Registers with AudioManager on first use so constructing Command's Hilt graph does zero phone work. */
@@ -59,13 +55,16 @@ class AndroidHeadsetMonitor
                 runCatching {
                     val manager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
                     audioManager = manager
-                    _connected.value = checkConnected()
+                    update()
                     Looper.getMainLooper()?.let { looper ->
                         manager.registerAudioDeviceCallback(callback, Handler(looper))
                     }
                 }
             }
         }
+
+        /** One at a time, so that an older look can't overwrite the news that he took the headset off. */
+        private fun update() = synchronized(this) { _connected.value = checkConnected() }
 
         private fun checkConnected(): Boolean {
             val outputs = audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()

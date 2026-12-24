@@ -76,6 +76,8 @@ class RadioHomeController(
     private val scope: CoroutineScope,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val onReplySpeechFinished: ((String) -> Unit)? = null,
+    /** Whether only he can hear Radio now. */
+    private val onlyHeHears: () -> Boolean = { false },
 ) {
     private val enginesById = engines.associateBy { it.id }
 
@@ -118,10 +120,10 @@ class RadioHomeController(
                     lastSpokenQuestionId = null
                 }
                 // A2: Speak each new question once when the turn was spoken (never secret questions).
-                if (question != null && lastTurnWasSpoken && !question.secret && question.id != lastSpokenQuestionId) {
+                if (question != null && activeSession != null && lastTurnWasSpoken && !question.secret && question.id != lastSpokenQuestionId) {
                     lastSpokenQuestionId = question.id
                     val replyId = newId("q")
-                    val spoken = question.text
+                    val spoken = question.aloud?.takeUnless { onlyHeHears() } ?: question.text
                     if (voiceOut != null) {
                         lastSpokenQuestionReplyId = replyId
                         speaking += replyId
@@ -357,6 +359,7 @@ class RadioHomeController(
         activeReplyId = null
         activeTurnEntryId = null
         currentVoiceTurnId = null
+        lastTurnWasSpoken = false
         session?.close()
         _uiState.update {
             it.copy(
@@ -612,6 +615,7 @@ class RadioHomeController(
                 activeEngine = null
                 sessionJob = null
                 activeReplyId = null
+                lastTurnWasSpoken = false
                 val failure = event.failure
                 if (failure != null) {
                     val entry =
@@ -673,10 +677,7 @@ class RadioHomeController(
             }
 
             is VoiceOutEvent.Failed -> {
-                val cleared = speaking.toList()
-                speaking.clear()
-                lastSpokenQuestionReplyId = null
-                cleared.forEach { notifySpeechDone(it) }
+                doneSpeaking(event.heard.replyId)
                 _uiState.update { it.copy(notice = event.failure.message, phase = RadioPhase.ERROR) }
             }
         }

@@ -2,6 +2,7 @@ package dev.burooj.cockpitradio.home
 
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.burooj.cockpitradio.command.AndroidHeadsetMonitor
 import dev.burooj.cockpitradio.command.CommandForegroundService
 import dev.burooj.cockpitradio.contract.Answer
 import dev.burooj.cockpitradio.contract.Engine
@@ -33,6 +34,7 @@ class RadioSessionHost
         questions: Questions,
         voiceIn: Optional<VoiceIn>,
         voiceOut: Optional<VoiceOut>,
+        headset: AndroidHeadsetMonitor,
     ) {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -49,6 +51,7 @@ class RadioSessionHost
                 prefs = SharedPrefsEnginePrefs(context),
                 scope = scope,
                 onReplySpeechFinished = { replyId -> commandEngine?.notifyReplySpeechFinished(replyId) },
+                onlyHeHears = { headset.connected.value },
             )
 
         val uiState: StateFlow<RadioUiState> = controller.uiState
@@ -58,17 +61,14 @@ class RadioSessionHost
                 endSession()
             }
             scope.launch {
-                var wasRunning = false
                 controller.uiState.collect { state ->
                     val shouldRun = state.sessionOpen && state.selectedModeId == MODE_COMMAND_ID
                     if (shouldRun) {
                         val label = state.doing ?: state.selectedMode?.statusText ?: "Command mode active"
-                        if (!wasRunning) {
-                            wasRunning = CommandForegroundService.start(context, label)
-                        }
-                    } else if (wasRunning) {
+                        // Android can still refuse it after start() returned, so ask the service and not a flag kept here
+                        if (!CommandForegroundService.isUp) CommandForegroundService.start(context, label)
+                    } else {
                         CommandForegroundService.stop(context)
-                        wasRunning = false
                     }
                 }
             }
