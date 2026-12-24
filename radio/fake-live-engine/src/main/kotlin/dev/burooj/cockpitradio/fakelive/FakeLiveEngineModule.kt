@@ -53,7 +53,7 @@ object FakeLiveEngineModule {
                     )
 
                 is Input.Words ->
-                    if (input.final) {
+                    if (input.final && input.text.isNotBlank()) {
                         val lower = input.text.trim().lowercase()
                         when {
                             "open the clock" in lower || lower == "open clock" -> openClock()
