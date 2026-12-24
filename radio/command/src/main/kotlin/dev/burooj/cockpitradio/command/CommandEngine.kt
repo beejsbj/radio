@@ -859,6 +859,9 @@ private class CommandSession(
         earlier: String? = null,
     ): JobResult {
         progress(jobId, "Thinking")
+        // "The second one" answers a question that isn't open, or was never heard. There is nothing to look for
+        val plain = normalizeLabel(said)
+        if (plain in YES_WORDS || plain in NO_WORDS || plain in ORDINAL_PHRASES) return askAgain(jobId, said, spoken, earlier)
         val dictation = Dictation.read(said)
         if (dictation?.certain == true) return onScreen(jobId, ScreenJob(said, dictation), spoken)
         if (Dictation.lostItsVerb(said)) typeWhatHeSaysNext(jobId, said, spoken)?.let { return it }

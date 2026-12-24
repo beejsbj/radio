@@ -84,7 +84,10 @@ class FakePhone(
                 back.clear()
                 page = onOpen[call.arg("package_id")] ?: page
             }
-            "scroll" -> here.below?.let { page = it }
+            "scroll_node" -> {
+                val next = if (call.arg("direction") == "up") pages.entries.firstOrNull { it.value.below == page }?.key else here.below
+                page = next ?: return ToolResult.Failed(Failure(Failure.Kind.OTHER, "It is at the end"))
+            }
             "press_back" -> page = back.removeLastOrNull() ?: page
             "click_node" -> {
                 val id = call.arg("node_id")

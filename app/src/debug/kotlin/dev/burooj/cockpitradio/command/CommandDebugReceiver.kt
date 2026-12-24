@@ -99,6 +99,7 @@ class CommandDebugReceiver : BroadcastReceiver() {
                 resultData =
                     JSONObject()
                         .put("phase", state.phase.toString())
+                        .put("doing", state.doing ?: JSONObject.NULL)
                         .put("job", deps.arbiter().jobActive)
                         .put("question", state.question?.text ?: JSONObject.NULL)
                         .put("options", JSONArray(state.question?.options.orEmpty().map { it.label }))

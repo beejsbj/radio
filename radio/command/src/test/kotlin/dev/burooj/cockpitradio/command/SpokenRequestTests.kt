@@ -61,6 +61,7 @@ class SpokenRequestTests {
 
     private fun phone(
         start: String = "home",
+        onOpen: Map<String, String> = this.onOpen,
         notifications: String = """{"notifications":[]}""",
         failing: Set<String> = emptySet(),
         slow: Set<String> = emptySet(),
@@ -220,6 +221,17 @@ class SpokenRequestTests {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = ["show me the display page in settings", "take me to connections in settings", "find sounds and vibration in settings"])
+    fun `finds what is above the place where he last left the app`(said: String) {
+        val phone = phone(onOpen = mapOf(FakePhone.SETTINGS to "settings2"))
+        talkTo(phone) {
+            say(said)
+            assertTrue(ended() is JobResult.Done, aloud.toString())
+        }
+        assertEquals(1, phone.tapped.size, phone.tapped.toString())
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = ["open the clock and settings", "launch clock and settings please", "can you open clock and the settings"])
     fun `opens both apps when he asks for two`(said: String) {
         val phone = phone()
@@ -295,7 +307,7 @@ class SpokenRequestTests {
             assertEquals(listOf("I can't find an app called $name."), aloud)
         }
         assertEquals(emptyList<String>(), phone.tapped + phone.opened)
-        assertFalse("scroll" in phone.calls)
+        assertFalse("scroll_node" in phone.calls)
     }
 
     @Test
@@ -356,6 +368,17 @@ class SpokenRequestTests {
             ended(2)
         }
         assertEquals(listOf("Settings"), phone.opened)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["yes", "the second one", "no thanks"])
+    fun `an answer when nothing was asked is not something to look for on the screen`(said: String) {
+        val phone = phone("settings")
+        talkTo(phone) {
+            say(said)
+            assertTrue("What would you like me to do?" in question().text)
+        }
+        assertEquals(emptyList<String>(), phone.calls.filter { it != "list_apps" })
     }
 
     @Test

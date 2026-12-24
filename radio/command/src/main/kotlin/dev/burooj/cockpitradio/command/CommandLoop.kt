@@ -53,7 +53,7 @@ data class ScreenJob(
  * Looks at the screen, asks which control to tap, taps it and looks again, until the page he asked for is there.
  *
  * The model only says which control on the page fits, or that none does. What to do then is decided here: look further
- * down, then go back out of a wrong page, then say it couldn't be found.
+ * down, then from the top, then go back out of a wrong page, then say it couldn't be found.
  *
  * Grew from `jev-android`'s `JevAgent.kt` and `jev-android-super`'s `AgentLoop.kt`.
  */
@@ -108,6 +108,10 @@ class CommandLoop(
         private var scrolls = 0
         private var backs = 0
         private var atBottom = false
+
+        /** An app opens where he last left it, so only a page that was tapped open is known to start at its top. */
+        private var fromTop = false
+        private var arrivedAt: List<String>? = null
         private var typeInto: ScreenElement? = null
         private val goalWords = normalizeLabel(job.goal).split(' ').toSet()
         private var where: String? = job.app?.name
@@ -127,6 +131,7 @@ class CommandLoop(
 
         /** Null means look again. */
         private suspend fun step(screen: ScreenSnapshot): Turn? {
+            if (arrivedAt == null) arrivedAt = labels(screen)
             val controls = Controls.on(screen).filter { it.title !in tried && !isBesideThePoint(it) }
             val decision =
                 providers.decideStep(
@@ -202,7 +207,7 @@ class CommandLoop(
                 is ToolResult.Done -> Unit
             }
             tapped += control.title
-            if (settle(screen) != null) newPage() else tried += control.title
+            if (settle(screen) != null) newPage(fromTop = true) else tried += control.title
             return null
         }
 
@@ -210,15 +215,21 @@ class CommandLoop(
             screen: ScreenSnapshot,
             there: Double,
         ): Turn? {
-            val canScroll = !atBottom && scrolls < MOST_SCROLLS && screen.elements.any { it.scrollable && it.onScreen }
-            if (canScroll) {
+            val scrollable = listIn(screen) != null
+            if (scrollable && !atBottom && scrolls < MOST_SCROLLS) {
                 onProgress("Looking further down")
                 scrolls++
-                val res = act("scroll", DOWN, gesture = true)
-                if (res is ToolResult.Cancelled) return Turn.End(LoopOutcome.Cancelled)
-                val below = if (res is ToolResult.Done) settle(screen) else null
-                atBottom = below == null || Controls.on(below).map { it.label } == Controls.on(screen).map { it.label }
+                atBottom = scroll("down", screen) == null
                 return null
+            }
+            if (scrollable && !fromTop) {
+                onProgress("Looking further up")
+                val arrival = arrivedAt
+                var top = screen
+                for (up in 1..MOST_SCROLLS) top = scroll("up", top) ?: break
+                newPage(fromTop = true)
+                // When he left it at the top, all of it has been seen already
+                if (labels(top) != arrival) return null
             }
             if (there >= CLOSE && tapped.isNotEmpty()) {
                 return Turn.End(LoopOutcome.Done("This is the closest I found: ${tapped.last()}.", worthSaying = true))
@@ -231,11 +242,37 @@ class CommandLoop(
             if (act("press_back", buildJsonObject {}) is ToolResult.Cancelled) return Turn.End(LoopOutcome.Cancelled)
             settle(screen)
             val wrong = tapped.removeLastOrNull()
-            newPage()
+            newPage(fromTop = false)
             wrong?.let { tried += it }
             if (look()?.packageName != screen.packageName) return stuck(sorry("I couldn't find that"))
             return null
         }
+
+        /**
+         * What came into view, or null at the end of the page. The list moves by itself, one screen at a time: a swipe
+         * glides past rows, and near the edge of the screen it moves nothing.
+         */
+        private suspend fun scroll(
+            direction: String,
+            from: ScreenSnapshot,
+        ): ScreenSnapshot? {
+            val list = listIn(from) ?: return null
+            val args =
+                buildJsonObject {
+                    put("node_id", list.id)
+                    put("direction", direction)
+                }
+            val res = act("scroll_node", args)
+            if (res is ToolResult.Cancelled) throw CancellationException("Scrolling was cancelled")
+            return if (res is ToolResult.Done) settle(from)?.takeIf { labels(it) != labels(from) } else null
+        }
+
+        private fun listIn(screen: ScreenSnapshot): ScreenElement? =
+            screen.elements
+                .filter { it.scrollable && it.onScreen && SIDEWAYS.none { name -> name in it.className } }
+                .maxByOrNull { (it.right - it.left).toLong() * (it.bottom - it.top) }
+
+        private fun labels(screen: ScreenSnapshot) = Controls.on(screen).map { it.label }
 
         private suspend fun typeOn(
             screen: ScreenSnapshot,
@@ -292,10 +329,12 @@ class CommandLoop(
         /** An app's own search box needs typing, and "back" is the loop's own work, unless he asked for them. */
         private fun isBesideThePoint(control: Control) = (isUp(control) && "back" !in goalWords) || (isSearch(control) && job.dictation == null && "search" !in goalWords)
 
-        private fun newPage() {
+        private fun newPage(fromTop: Boolean) {
+            this.fromTop = fromTop
             tried.clear()
             scrolls = 0
             atBottom = false
+            arrivedAt = null
         }
 
         private fun stuck(message: String) = Turn.End(LoopOutcome.Stuck(message))
@@ -342,11 +381,10 @@ class CommandLoop(
     private suspend fun act(
         name: String,
         args: JsonObject,
-        gesture: Boolean = false,
     ): ToolResult {
         val call = ToolCall("cmd-${UUID.randomUUID().toString().take(8)}", name, args)
         onActiveCall(call.callId)
-        touchArbiter.actionStarted(gesture)
+        touchArbiter.actionStarted(gesture = false)
         val res =
             try {
                 tools.result(call)
@@ -354,7 +392,7 @@ class CommandLoop(
                 tools.cancel(call.callId)
                 throw e
             } finally {
-                touchArbiter.actionEnded(gesture, TouchArbiter.HOLD_MS)
+                touchArbiter.actionEnded(gesture = false, holdMs = TouchArbiter.HOLD_MS)
                 onActiveCall(null)
             }
         onToolCall(call, res)
@@ -370,11 +408,7 @@ class CommandLoop(
 
         /** From here a page is worth showing him when nothing better was found. */
         const val CLOSE = 0.3
-        val DOWN =
-            buildJsonObject {
-                put("direction", "down")
-                put("amount", "large")
-            }
+        val SIDEWAYS = listOf("Pager", "HorizontalScrollView")
         val UP = setOf("navigate up", "back", "go back")
 
         fun isUp(control: Control) = normalizeLabel(control.title) in UP
