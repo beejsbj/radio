@@ -1,6 +1,11 @@
 # Spoken Phone Tests
 
-`tools/spoken-tests.py` plays spoken lines from the Mac's speaker to the Galaxy S10 (`SM-G973W`), lets Radio listen through its real microphone pipeline, runs real phone tools through a debug engine hook, checks the phone's real state afterward, and puts both the Mac and the phone back as they were.
+`tools/spoken-tests.py` plays spoken lines from the Mac's speaker to the Galaxy S10 (`SM-G973W`), lets Radio listen through its real microphone pipeline, checks the phone's real state afterward, and puts both the Mac and the phone back as they were.
+
+Two engines can answer:
+
+- `--engine fake` (default): a stand-in for Radio's understanding, with Radio's real voice and phone tools.
+- `--engine command`: Command mode itself, with its own talk button, model, questions and answers.
 
 No quiet-room rule, calibration step, or time slot is required. Each spoken run starts with a throwaway warm-up phrase so a lost first phrase doesn't poison script 1.
 
@@ -14,7 +19,7 @@ ANDROID_HOME=~/Library/Android/sdk lockf -k -t 5400 ~/.cache/cockpit-radio/gradl
   assembleGmsDebug :spoken-test-app:assembleAlphaDebug :spoken-test-app:assembleBetaDebug
 ```
 
-Then run:
+Then run (fake engine):
 
 ```bash
 # List all 12 scripts and which ones are ready vs waiting
@@ -38,6 +43,28 @@ The runner automatically takes the phone lock **once** through `tools/with-phone
 
 A run starts only once every setting it may change has been read. If one can't be, it stops with nothing changed.
 
+## Command mode
+
+```bash
+# The runner's own scripts on Command mode. Script 6 still waits.
+python3 tools/spoken-tests.py --engine command --scripts 1,2,3,4,5,10 --install --mac-volume 70
+
+# The two rounds for Command mode: one with the hosted model, one with nothing but the phone's own rules
+python3 tools/spoken-tests.py --engine command --scripts-file tools/spoken-tests/command-round-1.json --install --mac-volume 70
+python3 tools/spoken-tests.py --engine command --scripts-file tools/spoken-tests/command-round-2.json --offline --mac-volume 70
+```
+
+- The hosted model needs `RADIO_MODEL_SERVICE_URL` (an address on the Mac that leads to the model service, a tunnel for one) and `RADIO_MODEL_SERVICE_KEY` (Radio's own key for it). The runner lets the phone reach that port until the run ends. Without the first, Radio uses the address it already has. No provider's key is involved.
+- `--offline` leaves only the phone's own rules. A run stops before the first line if the wrong kind of model answers.
+- `--typed` sends the lines as text, without a sound. That tests everything but hearing and speaking.
+- `--mac-volume` and all that is put back afterwards work as with the fake engine.
+
+Nothing can be sent to a real person:
+
+- Before every line, the runner counts the notifications of other apps that can be answered. If there is one, it stops the run and says nothing. It doesn't say whose they are. Dismiss them on the phone and start again.
+- A line that answers a question, such as "yes", names what has to be in that question (`answers`). It is only said when Radio is asking exactly that.
+- A question that a script left open is cancelled before the next one.
+
 ## Before a script runs
 
 The runner wakes the phone, dismisses the swipe lock screen and waits for Radio's accessibility service to connect. If the phone stays locked (a PIN, say) or the service doesn't connect, every selected script is reported `NOT_RUN` and nothing is spoken.
@@ -55,9 +82,12 @@ Add one JSON file to `tools/spoken-tests/scripts/` (named `NN-short-name.json`).
 - `waiting_for`: `null` when ready, or the issue number (for example `"#113"`) when waiting
 - `exact_words`: `true` when the exact spoken wording must match (for example typing into a field)
 - `timeout_s`: no new line is played after this many seconds, and a script with lines left over fails. A step already under way can run past it
+- `engines`: which engines can do it, when that isn't all of them (for example `["command"]`)
 - `setup`: actions before speaking (`go_home`, `reset_test_apps`, `open_text_field`, `post_notification`)
-- `turns`: spoken lines (`say`, optional `voice`, optional `pause_after_s`, optional `expected_text`)
-- `verify`: real phone-state checks (`foreground_is`, `foreground_not_in`, `test_app_not_opened`, `field_text_exact`, `send_count`, `notification_present`, `battery_reply_matches_phone`, `reply_asks_question`, `reply_contains_any`, `reply_contains`, `reply_not_contains`, `no_tool_ran`)
+- `turns`: spoken lines (`say`, optional `voice`, optional `pause_after_s`, optional `expected_text`). For Command mode also `asks`, whether Radio has to end this turn with a question, and `answers`, words that have to be in the question this line answers
+- `verify`: real phone-state checks (`foreground_is`, `foreground_not_in`, `test_app_not_opened`, `field_text_exact`, `send_count`, `notification_present`, `battery_reply_matches_phone`, `reply_asks_question`, `reply_contains_any`, `reply_contains`, `reply_not_contains`, `reply_reports_not_found`, `no_tool_ran`). With Command mode also `replies_sent`, who got which words from the test app, and `screen_shows`, words that have to be on the screen (`"a|b"` is either of the two)
+
+`--scripts-file` runs a file with a list of scripts instead of these twelve.
 
 Waiting scripts are always reported as `NOT_RUN`, never `PASS`.
 
@@ -78,7 +108,7 @@ Verdicts:
 - `FAIL_HEARD_AND_DID_WRONG`: words were misheard and a check failed. The mishearing is the likely cause.
 - `FAIL_HEARD_SPEECH`: only for a silent run. Nothing changed on the phone, but Radio heard words in the room.
 - `FAIL_NOT_PROVEN`: the run can't tell. The phone dropped, Radio stopped listening, or some state couldn't be read. In a silent run, also when the microphone wasn't reading sound the whole time.
-- `NOT_RUN`: the script is waiting on another issue or engine (`--engine command` is reserved for #113), or the run stopped before reaching it. The report gives the reason.
+- `NOT_RUN`: the script is waiting on another issue, this engine can't do it, or the run stopped before reaching it. The report gives the reason.
 
 When the phone or Radio's voice is lost, the run stops there and the scripts left are `NOT_RUN`. The report names the Radio build it tested (version and install time).
 
@@ -86,6 +116,7 @@ When the phone or Radio's voice is lost, the run stops there and the scripts lef
 
 - Reads only Radio's own logcat tags (`RadioVoiceDebug`, `RadioVoiceIn`, `RadioVoiceOut`, `RadioFakeEngine`).
 - Maps foreground apps strictly to an allow-list (`clock`, `radio`, `pine_note`, `pine_notes`, a few screens of the phone itself such as `home_screen`, or `other_app`).
-- Parses notifications only for the test app package `dev.burooj.radiospokentest.alpha`.
-- Uses only invented apps, senders, and messages.
+- Parses notifications only for the test app package `dev.burooj.radiospokentest.alpha`. Those of other apps are only counted, when they can be answered.
+- Reads the screen of other apps only to look for the words of a `screen_shows` check, and keeps nothing but whether they were there.
+- Uses only invented senders and messages, and invented apps wherever something is typed, tapped or answered.
 - Deletes temp report files from Radio's `filesDir` immediately after reading them.

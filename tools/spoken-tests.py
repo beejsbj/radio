@@ -3,7 +3,7 @@
 Spoken end-to-end test runner for Radio on the Galaxy S10 (SM-G973W).
 
 Plays spoken test scripts from the Mac's speaker to the phone, drives either the
-debug fake engine (backed by Radio's real PhoneTools) or a future engine hook,
+debug fake engine (backed by Radio's real PhoneTools) or Command mode itself,
 verifies outcomes strictly from the phone's real state, separates "heard wrong"
 from "did wrong", and restores both the Mac and the phone even on failure,
 Ctrl-C, SIGTERM or a closed terminal.
@@ -25,8 +25,12 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import spoken_command  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = REPO_ROOT / "tools" / "spoken-tests" / "scripts"
@@ -41,6 +45,7 @@ SYSTEM_SCREENS = {
     "com.sec.android.app.launcher": "home_screen",
     "com.android.vending": "play_store",
     "com.android.systemui": "system_ui",
+    "com.android.settings": "settings",
     "com.google.android.permissioncontroller": "permission_dialog",
 }
 TEST_ALPHA_PKG = "dev.burooj.radiospokentest.alpha"
@@ -367,6 +372,13 @@ def evaluate_checks(
             {"check": "all_lines_played", "passed": False, "detail": f"played={len(turn_results)} of {planned} before the time limit"}
         )
 
+    for spec, turn in zip(script.get("turns", []), turn_results):
+        if "asks" in spec:
+            asked = bool(turn.get("question"))
+            did_wrong = did_wrong or asked != spec["asks"]
+            detail = f"turn={turn.get('index')} want={spec['asks']} got={asked}"
+            checks_out.append({"check": "asked", "passed": asked == spec["asks"], "detail": detail})
+
     for spec in script.get("verify", []):
         kind = spec["check"]
         passed = False
@@ -435,7 +447,7 @@ def evaluate_checks(
             detail = f"phone={real_pct} reply={reply_pct} tol={tol}"
 
         elif kind == "reply_asks_question":
-            passed = any(h in replies_joined for h in QUESTION_HINTS)
+            passed = any(h in replies_joined for h in QUESTION_HINTS) or any(t.get("question") for t in turn_results)
             detail = "asked_question=" + str(passed)
 
         elif kind == "reply_contains_any":
@@ -453,6 +465,24 @@ def evaluate_checks(
             banned = spec["expected"].lower()
             passed = banned not in replies_joined
             detail = f"banned={banned!r} absent={passed}"
+
+        elif kind == "reply_reports_not_found":
+            passed = any(h in replies_joined for h in NOT_FOUND_HINTS)
+            detail = f"reported={passed}"
+
+        elif kind == "replies_sent":
+            want = [(r["sender"], normalize_words(r["text"])) for r in spec["expected"]]
+            sent = state.get("alpha_state", {}).get("replies")
+            unread = sent is None
+            got = [(r.get("sender"), normalize_words(r.get("text", ""))) for r in sent or []]
+            passed = not unread and got == want
+            detail = f"want={want} got={got}"
+
+        elif kind == "screen_shows":
+            shown = state.get("screen_shows")
+            unread = shown is None
+            passed = not unread and all(shown.get(word) for word in spec["expected"])
+            detail = f"shown={shown}"
 
         elif kind == "no_tool_ran":
             tools_ran = [tc for t in turn_results for tc in t.get("tools_called", [])]
@@ -519,6 +549,9 @@ def write_snapshot(snap: dict[str, Any]) -> None:
 
 
 def load_scripts(scripts_dir: Path = SCRIPTS_DIR) -> list[dict[str, Any]]:
+    """The scripts in a folder, one per file, or all of those in one file."""
+    if scripts_dir.is_file():
+        return json.loads(scripts_dir.read_text(encoding="utf-8"))
     scripts: list[dict[str, Any]] = []
     for path in sorted(scripts_dir.glob("*.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -647,6 +680,9 @@ class PhoneSession:
     cleaned_up: bool = False
     listening_since: float = 0.0
     added_forwards: list[str] = field(default_factory=list)
+    # Where each port that was changed led before.
+    reverses: dict[str, str | None] = field(default_factory=dict)
+    command: spoken_command.CommandDriver | None = None
     # Part of every tool call's ID. Radio runs an ID once and answers a repeat from its record, without doing anything.
     run_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
 
@@ -825,14 +861,31 @@ class PhoneSession:
         except json.JSONDecodeError:
             return {"state": "parse_error", "turns": []}
 
-    def start_voice_harness(self, reply_mode: str = "silent", ready_timeout_s: float = 25.0) -> None:
+    def reverse(self, phone_port: int, mac_port: int | None) -> None:
+        """Lets the phone reach a port on the Mac until the run ends. With None it can't, even if it could before."""
+        port = f"tcp:{phone_port}"
+        found = [line.split() for line in self.adb("reverse", "--list", timeout=10).stdout.splitlines()]
+        before = next((words[2] for words in found if len(words) == 3 and words[1] == port), None)
+        if mac_port is None and before is None:
+            return
+        self.reverses[port] = before
+        if self.adb("reverse", *((port, f"tcp:{mac_port}") if mac_port else ("--remove", port)), timeout=10).returncode != 0:
+            raise RuntimeError(f"could not set what the phone reaches on port {phone_port}")
+
+    def start_voice_harness(self, reply_mode: str = "silent") -> None:
         self.shell(f"run-as {RADIO_PKG} rm -f {VOICE_REPORT_REL} files/{FAKE_ENGINE_OUT}", timeout=5)
-        self.clear_radio_logs()
-        self.shell(
-            f"am start -n {VOICE_DEBUG_ACTIVITY} --es cmd start "
-            f"--ez write_report true --ez use_voice_comm false --es reply_mode {reply_mode}",
-            timeout=15,
+        self.open_microphone(
+            lambda: self.shell(
+                f"am start -n {VOICE_DEBUG_ACTIVITY} --es cmd start "
+                f"--ez write_report true --ez use_voice_comm false --es reply_mode {reply_mode}",
+                timeout=15,
+            )
         )
+
+    def open_microphone(self, start: Callable[[], Any], ready_timeout_s: float = 25.0) -> None:
+        """Runs `start` and waits until Radio is listening."""
+        self.clear_radio_logs()
+        start()
         # A cold start loads the speech models first, which can take several seconds.
         deadline = time.monotonic() + ready_timeout_s
         while time.monotonic() < deadline:
@@ -961,6 +1014,12 @@ class PhoneSession:
             "battery_percent": self.read_battery_percent(),
         }
 
+    def others_with_a_reply(self) -> int:
+        res = self.shell("dumpsys notification --noredact", timeout=10)
+        if res.returncode != 0 or not res.stdout.strip():
+            raise RuntimeError("could not read the notifications, so a reply might have gone to a real person")
+        return spoken_command.others_with_a_reply(res.stdout, TEST_ALPHA_PKG)
+
     def run_setup(self, steps: list[dict[str, Any]]) -> None:
         for step in steps:
             action = step["action"]
@@ -1048,6 +1107,7 @@ class PhoneSession:
 
         quiet = [
             f"am broadcast -a {RADIO_PKG}.voice.DEBUG_STOP -n {VOICE_DEBUG_RECEIVER}",
+            f"am broadcast -a {spoken_command.ACTION}STOP -n {spoken_command.RECEIVER}",
             f"run-as {RADIO_PKG} rm -f {VOICE_REPORT_REL} files/{FAKE_ENGINE_OUT}",
             f"am broadcast -a dev.burooj.radiospokentest.CLEAR_NOTIFICATIONS -n {TEST_CONTROL_RECEIVER}",
         ]
@@ -1073,9 +1133,11 @@ class PhoneSession:
         # Left behind, but nothing the snapshot could put back. The next run removes and stops them again.
         leftovers = [name for name in ("test_apps", "voice_stopped") if f"restored:{name}" not in said]
 
-        for fwd in self.added_forwards:
+        ports = [("forward", "--remove", fwd) for fwd in self.added_forwards]
+        ports += [("reverse", port, before) if before else ("reverse", "--remove", port) for port, before in self.reverses.items()]
+        for args in ports:
             try:
-                self.adb("forward", "--remove", fwd, timeout=5)
+                self.adb(*args, timeout=5)
             except Exception:
                 pass
         if self.phone_snapshot:
@@ -1239,6 +1301,10 @@ def execute_fake_engine_turn(
 
 
 def run_warmup(session: PhoneSession, voice: str, rate: int, seen_turns: int) -> int:
+    if session.command:
+        heard = session.command.turn(spoken_command.WARMUP_PHRASE, limit_s=20.0)["heard"]
+        print(f"[warmup] Throwaway phrase {'heard' if heard else 'not heard (continuing)'}.")
+        return seen_turns
     print(f"[warmup] Playing throwaway phrase ({WARMUP_PHRASE!r})...")
     mac_say(WARMUP_PHRASE, voice=voice, rate=rate)
     turn, seen_turns = session.wait_for_new_turn(seen_turns, timeout_s=15.0)
@@ -1283,8 +1349,8 @@ def run_script(
         res = not_run(script, script.get("waiting_for", "unknown"), script.get("waiting_reason"))
         print_not_run(res)
         return res, seen_turns
-    if engine != "fake":
-        res = not_run(script, "#113", f"Engine '{engine}' hook is ready for Command mode (#113).")
+    if engine not in script.get("engines", ("fake", "command")):
+        res = not_run(script, None, f"the {engine} engine can't do this one")
         print_not_run(res)
         return res, seen_turns
 
@@ -1319,6 +1385,8 @@ def play_script(
     sid = script["id"]
     name = script["name"]
     deadline = time.monotonic() + float(script.get("timeout_s", 75))
+    if session.command:
+        session.command.drop_question()
     session.run_setup(script.get("setup", []))
     heard_wrong = False
 
@@ -1329,6 +1397,19 @@ def play_script(
         # An unreadable report has no turns in it. Counting from zero would hear an old line again.
         seen_turns = max(seen_turns, len(session.read_voice_report().get("turns", [])))
         line = turn_spec["say"]
+        if session.command:
+            if "answers" in turn_spec and not spoken_command.is_expected_question(turn_results[-1], turn_spec["answers"]):
+                # Whatever Radio is asking, or about to do, this line was not meant for it.
+                print(f"    line {idx} not said: Radio didn't ask what it answers")
+                break
+            if others := session.others_with_a_reply():
+                raise RuntimeError(f"{others} notification(s) of other apps can be answered, so nothing was said")
+            turn = session.command.turn(line, limit_s=max(5.0, deadline - time.monotonic()))
+            heard_eval = compare_heard(line, turn["heard"], turn_spec.get("expected_text"))
+            heard_wrong = heard_wrong or not heard_eval["exact"]
+            turn_results.append({"index": idx, "spoken": line, "heard_eval": heard_eval, **turn})
+            time.sleep(float(turn_spec.get("pause_after_s", 0.5)))
+            continue
         t_voice = turn_spec.get("voice", voice)
         t_start = time.monotonic()
         mac_say(line, voice=t_voice, rate=rate)
@@ -1382,6 +1463,9 @@ def play_script(
         )
 
     real_state = session.read_real_state()
+    wanted = [word for spec in script.get("verify", []) if spec["check"] == "screen_shows" for word in spec["expected"]]
+    if wanted and session.command:
+        real_state["screen_shows"] = session.command.screen_shows(wanted)
     did_wrong, checks = evaluate_checks(script, turn_results, real_state)
     verdict = compute_verdict(script, heard_wrong, did_wrong, not_proven(checks))
     heard_summary = "exact" if not heard_wrong else "misheard"
@@ -1522,6 +1606,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Speak scripted tests to the Galaxy S10 and verify real phone state.")
     p.add_argument("--scripts", default="all", help="Comma-separated script IDs (e.g. 1,2,3,10) or 'all'")
     p.add_argument("--engine", choices=("fake", "command"), default="fake", help="Engine driver (default: fake)")
+    p.add_argument("--offline", action="store_true", help="With --engine command: only the phone's own rules may answer")
+    p.add_argument("--typed", action="store_true", help="With --engine command: send the lines as text, without a sound")
+    p.add_argument("--scripts-file", type=Path, default=SCRIPTS_DIR, help="A file with a list of scripts instead of the 12")
     p.add_argument("--break-tool", default=None, help="Deliberately sabotage a tool name to prove verification fails")
     p.add_argument("--silent", action="store_true", help="Run a silent check with no speech from the Mac")
     p.add_argument("--silent-seconds", type=float, default=15.0, help="Duration of silent check (default: 15s)")
@@ -1544,7 +1631,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
 
-    all_scripts = load_scripts()
+    all_scripts = load_scripts(args.scripts_file)
     if args.list:
         for s in all_scripts:
             if s.get("status") == "waiting":
@@ -1626,7 +1713,13 @@ def main(argv: list[str] | None = None) -> int:
             broke = f"preflight failed: {preflight_reason}"
             exit_code = 2
         else:
-            session.start_voice_harness(reply_mode="silent")
+            if args.engine == "command":
+                say = partial(mac_say, voice=args.voice, rate=args.rate)
+                session.command = spoken_command.CommandDriver(session, say, typed=args.typed)
+                radio["model"] = session.command.start(args.offline)
+                print(f"Command mode listens. {radio['model']} answers.")
+            else:
+                session.start_voice_harness(reply_mode="silent")
             seen_turns = 0
 
             if args.silent:

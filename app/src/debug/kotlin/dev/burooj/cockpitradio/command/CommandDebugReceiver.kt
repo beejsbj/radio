@@ -8,6 +8,7 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import dev.burooj.cockpitradio.home.MODE_COMMAND_ID
 import dev.burooj.cockpitradio.home.RadioSessionHost
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -83,6 +84,12 @@ class CommandDebugReceiver : BroadcastReceiver() {
                 Log.i(TAG, "sent typed command len=${text.length}")
             }
 
+            // Presses the talk button. Always in Command mode: another one may have been left on, and Live costs money
+            ACTION_TALK -> {
+                deps.host().selectMode(MODE_COMMAND_ID)
+                if (!deps.host().uiState.value.sessionOpen) deps.host().onTalkTapped()
+            }
+
             ACTION_STATUS -> {
                 val state = deps.host().uiState.value
                 val active = deps.providers().activeModel.value
@@ -98,10 +105,13 @@ class CommandDebugReceiver : BroadcastReceiver() {
                 // Given to whoever sent the broadcast, and never logged: a question can hold his words.
                 resultData =
                     JSONObject()
+                        .put("open", state.sessionOpen)
+                        .put("model", active)
                         .put("phase", state.phase.toString())
                         .put("doing", state.doing ?: JSONObject.NULL)
                         .put("job", deps.arbiter().jobActive)
                         .put("question", state.question?.text ?: JSONObject.NULL)
+                        .put("aloud", state.question?.let { it.aloud ?: it.text } ?: JSONObject.NULL)
                         .put("options", JSONArray(state.question?.options.orEmpty().map { it.label }))
                         .toString()
             }
@@ -117,6 +127,7 @@ class CommandDebugReceiver : BroadcastReceiver() {
         private const val TAG = "CommandDebug"
         const val ACTION_CONFIGURE = "dev.burooj.cockpitradio.command.DEBUG_CONFIGURE"
         const val ACTION_SEND = "dev.burooj.cockpitradio.command.DEBUG_SEND"
+        const val ACTION_TALK = "dev.burooj.cockpitradio.command.DEBUG_TALK"
         const val ACTION_STATUS = "dev.burooj.cockpitradio.command.DEBUG_STATUS"
         const val ACTION_STOP = "dev.burooj.cockpitradio.command.DEBUG_STOP"
     }
