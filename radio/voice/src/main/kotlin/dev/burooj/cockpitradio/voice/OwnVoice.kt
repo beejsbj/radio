@@ -1,33 +1,60 @@
 package dev.burooj.cockpitradio.voice
 
 /**
- * Knows when Radio's own voice is in the room, so [RadioVoiceIn] does not take it for the user's.
- *
- * shortcut: Radio cannot be interrupted by voice while it is talking, only by touch. Replace this
- * with echo cancellation or a headset check when issue #116 adds talking over Radio.
+ * What Radio itself is saying, shared between its voice and its ears: [RadioVoiceIn] uses it to tell Radio's own voice
+ * from someone talking over it, and to turn Radio down or stop it when someone does.
  */
 class OwnVoice(
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
-    private var playing = false
-    private var quietAtMs: Long? = null
+    /** The reply being spoken. All three do nothing when there is none. */
+    interface Controls {
+        fun fade()
 
-    /** Marks Radio as audible for as long as [play] runs, however it ends. */
-    suspend fun <T> during(play: suspend () -> T): T {
-        synchronized(this) { playing = true }
-        try {
-            return play()
-        } finally {
-            synchronized(this) {
-                playing = false
-                quietAtMs = clockMs() + ROOM_TAIL_MS
-            }
-        }
+        fun restore()
+
+        fun stop()
     }
 
-    /** True while Radio is making sound, and briefly after, while the speaker and room settle. */
+    @Volatile
+    var controls: Controls? = null
+
+    /** The sound itself, as it leaves the speaker. */
+    val sound = PlayedSound()
+
+    private var talking = false
+    private var quietAtMs: Long? = null
+    private var words = ""
+
+    /** Radio is talking, or about to. [text] is the whole reply so far. */
     @Synchronized
-    fun audible(): Boolean = playing || quietAtMs?.let { clockMs() < it } == true
+    fun speaking(text: String) {
+        talking = true
+        words = text
+    }
+
+    /** Radio has gone quiet. */
+    @Synchronized
+    fun quiet() {
+        if (!talking) return
+        talking = false
+        quietAtMs = clockMs()
+    }
+
+    @Synchronized
+    fun talking(): Boolean = talking
+
+    /** True while Radio is talking, and briefly after, while the speaker and room settle. */
+    @Synchronized
+    fun audible(): Boolean = talking || msSinceQuiet() < ROOM_TAIL_MS
+
+    /** Since Radio last stopped talking, or [Long.MAX_VALUE] if it hasn't yet. */
+    @Synchronized
+    fun msSinceQuiet(): Long = quietAtMs?.let { clockMs() - it } ?: Long.MAX_VALUE
+
+    /** The words of the last reply, for recognising them when they come back through the microphone. */
+    @Synchronized
+    fun words(): String = words
 
     companion object {
         const val ROOM_TAIL_MS = 400L

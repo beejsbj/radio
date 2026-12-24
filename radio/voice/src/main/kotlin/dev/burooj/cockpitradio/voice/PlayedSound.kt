@@ -1,0 +1,177 @@
+package dev.burooj.cockpitradio.voice
+
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.roundToLong
+import kotlin.math.sin
+
+/**
+ * The last few seconds Radio sent to the speaker, at the microphone's rate, and when each sample came out. With it,
+ * [EchoCanceller] can take Radio's own voice out of what the microphone hears.
+ *
+ * One reply player writes; one microphone reader reads.
+ */
+class PlayedSound {
+    /** Where a speaker track is: this frame of it was heard at this moment. */
+    data class Heard(
+        val frame: Long,
+        val atNanos: Long,
+    )
+
+    private val ring = FloatArray(RING)
+    private var written = 0L
+    private var trackRate = 0
+    private var resampler: Resampler? = null
+    private var position: (() -> Heard?)? = null
+
+    private val gains = ArrayDeque<Pair<Long, Float>>()
+
+    /** Sample index the next [read] starts at, once locked to the speaker's clock. */
+    private var cursor = -1L
+
+    /** Starts a new speaker track at [rate]. [position] says where its playback is. */
+    @Synchronized
+    fun startTrack(
+        rate: Int,
+        volume: Float,
+        nowNanos: Long,
+        position: () -> Heard?,
+    ) {
+        trackRate = rate
+        resampler = Resampler(rate, MicCapture.SAMPLE_RATE)
+        written = 0
+        cursor = -1
+        this.position = position
+        gains.clear()
+        gains.addLast(nowNanos to volume)
+    }
+
+    /** Sound handed to the speaker track, in order. */
+    @Synchronized
+    fun append(
+        samples: ShortArray,
+        offset: Int,
+        count: Int,
+    ) {
+        val out = resampler?.push(samples, offset, count) ?: return
+        for (v in out) ring[(written++ % RING).toInt()] = v
+    }
+
+    @Synchronized
+    fun volume(
+        volume: Float,
+        nowNanos: Long,
+    ) {
+        gains.addLast(nowNanos to volume)
+        while (gains.size > MAX_GAINS) gains.removeFirst()
+    }
+
+    /** The track is gone, so what was queued never came out. */
+    @Synchronized
+    fun endTrack() {
+        position = null
+        resampler = null
+        cursor = -1
+    }
+
+    /**
+     * Fills [out] with what the speaker played while a microphone frame that began at [atNanos] was recorded, starting
+     * [LEAD] samples early, so the sound always comes before its echo.
+     *
+     * The speaker and microphone run off one clock, so once locked it moves on sample by sample: following each
+     * timestamp instead would shift by a sample or two every frame, and nothing could be cancelled.
+     *
+     * @return false when nothing was playing; [out] is then silent.
+     */
+    @Synchronized
+    fun read(
+        atNanos: Long,
+        out: FloatArray,
+    ): Boolean {
+        out.fill(0f)
+        val heard = position?.invoke()
+        if (heard == null || trackRate == 0) {
+            cursor = -1
+            return false
+        }
+        val seconds = heard.frame.toDouble() / trackRate + (atNanos - heard.atNanos) / 1e9
+        val due = (seconds * MicCapture.SAMPLE_RATE).roundToLong() + LEAD
+        if (cursor < 0 || kotlin.math.abs(due - cursor) > RELOCK) cursor = due
+        val gain = gains.lastOrNull { it.first <= atNanos }?.second ?: gains.firstOrNull()?.second ?: 1f
+        var any = false
+        for (i in out.indices) {
+            val at = cursor + i
+            if (at < 0 || at >= written || at < written - RING) continue
+            val v = ring[(at % RING).toInt()] * gain
+            out[i] = v
+            if (v != 0f) any = true
+        }
+        cursor += out.size
+        return any
+    }
+
+    companion object {
+        private const val RING = MicCapture.SAMPLE_RATE * 8
+        private const val MAX_GAINS = 32
+
+        /** 10 ms: covers the error in Android's timestamps. */
+        const val LEAD = 160
+
+        /** Past 8 ms apart, playback paused or restarted: lock again. */
+        private const val RELOCK = 128L
+    }
+}
+
+/** Converts a stream of 16-bit sound from one sample rate to another, without clicks between pieces. */
+internal class Resampler(
+    private val from: Int,
+    private val to: Int,
+) {
+    private val step = from.toDouble() / to
+    private val cutoff = minOf(1.0, to.toDouble() / from) * 0.95
+    private val half = kotlin.math.ceil(ZEROS / cutoff).toInt()
+    private var tail = FloatArray(half) // sound before the first piece is silence
+    private var next = half.toDouble() // where the next output sample falls, counted from the start of tail
+
+    fun push(
+        samples: ShortArray,
+        offset: Int = 0,
+        count: Int = samples.size,
+    ): FloatArray {
+        val x = FloatArray(tail.size + count)
+        tail.copyInto(x)
+        for (i in 0 until count) x[tail.size + i] = samples[offset + i] / 32768f
+        if (from == to) {
+            tail = FloatArray(0)
+            return x.copyOfRange(x.size - count, x.size)
+        }
+        val out = ArrayList<Float>((count / step).toInt() + 2)
+        while (next + half < x.size) {
+            val base = next.toInt()
+            val frac = next - base
+            var sum = 0.0
+            for (k in -half + 1..half) {
+                val t = k - frac
+                sum += x[base + k] * kernel(t)
+            }
+            out += sum.toFloat()
+            next += step
+        }
+        val keepFrom = (next.toInt() - half).coerceIn(0, x.size)
+        tail = x.copyOfRange(keepFrom, x.size)
+        next -= keepFrom
+        return out.toFloatArray()
+    }
+
+    private fun kernel(t: Double): Double {
+        if (kotlin.math.abs(t) >= half) return 0.0
+        val window = 0.5 + 0.5 * cos(PI * t / half)
+        val x = PI * t * cutoff
+        val sinc = if (kotlin.math.abs(x) < 1e-9) 1.0 else sin(x) / x
+        return cutoff * sinc * window
+    }
+
+    private companion object {
+        const val ZEROS = 8
+    }
+}

@@ -3,6 +3,7 @@ package dev.burooj.cockpitradio.voice
 import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
+import android.media.AudioTimestamp
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AudioEffect
@@ -27,6 +28,9 @@ interface AudioCaptureSource {
 interface AudioCaptureSession : AutoCloseable {
     /** Reads up to `buffer.size` PCM16 samples; returns sample count or a negative AudioRecord error code. */
     fun read(buffer: ShortArray): Int
+
+    /** When sample number [frame] since opening reached the microphone, on the [System.nanoTime] clock. */
+    fun capturedAtNanos(frame: Long): Long? = null
 }
 
 object MicCapture : AudioCaptureSource {
@@ -155,6 +159,15 @@ private class PlatformAudioSession(
         } catch (_: IllegalStateException) {
             -1
         }
+    }
+
+    private val stamp = AudioTimestamp()
+
+    override fun capturedAtNanos(frame: Long): Long? {
+        if (closed) return null
+        val ok = runCatching { record.getTimestamp(stamp, AudioTimestamp.TIMEBASE_MONOTONIC) }.getOrDefault(AudioRecord.ERROR)
+        if (ok != AudioRecord.SUCCESS) return null
+        return stamp.nanoTime + (frame - stamp.framePosition) * 1_000_000_000L / record.sampleRate
     }
 
     override fun close() {

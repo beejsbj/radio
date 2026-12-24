@@ -52,4 +52,6 @@ interface VoiceParts {
     fun voiceOut(): VoiceOut
 
     fun modelStore(): SpeechModelStore
+
+    fun ownVoice(): OwnVoice
 }
