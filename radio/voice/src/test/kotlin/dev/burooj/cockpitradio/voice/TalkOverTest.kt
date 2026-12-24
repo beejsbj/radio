@@ -254,4 +254,24 @@ class TalkOverTest {
             assertEquals(verdict, gate.heard(said, true), said)
         }
     }
+
+    @Test
+    fun `a voice isn't trusted when Radio changes speaker, or when he began before Radio was known`() {
+        own.speaking("Should I send it now, or wait until Friday?")
+        feed(20, -1f)
+        repeat(20) { gate.next(frame(), 2f, true) }
+        gate.turnStarted()
+        gate.newSpeaker()
+        repeat(20) { gate.next(frame(), 2f, false) }
+        assertEquals(Verdict.DROP, gate.heard("Send it now.", true))
+
+        gate.reset()
+        own.quiet()
+        now += OwnVoice.ROOM_TAIL_MS
+        gate.next(frame(), 2f, false)
+        gate.turnStarted()
+        own.speaking("Should I send it now, or wait until Friday?")
+        repeat(20) { gate.next(frame(), 2f, false) }
+        assertEquals(Verdict.DROP, gate.heard("Send it now.", true))
+    }
 }

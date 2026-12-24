@@ -712,4 +712,84 @@ class RadioHomeControllerTest {
             runCurrent()
             assertTrue(talk.listening)
         }
+
+    @Test
+    fun `cut off, a tool that still finishes and its dropped answer don't leave Radio working for ever`() =
+        // An engine may end the dropped answer itself, or only say that it was interrupted.
+        listOf(true, false).forEach { end ->
+            runTest {
+                val talk =
+                    talk { input ->
+                        delay(5_000)
+                        useTool("battery")
+                        reply("Answer to: ${input.text}", end = end, turnId = input.turnId)
+                    }
+                talk.controller.onTalkTapped()
+                runCurrent()
+                talk.voiceIn.speak("what time does the")
+                talk.voiceIn.speak("you cut me off")
+                advanceTimeBy(6_000)
+                assertEquals(emptyMap<String, String>(), talk.voiceOut.said)
+                assertEquals(RadioPhase.LISTENING, talk.controller.uiState.value.phase, "ended: $end")
+            }
+        }
+
+    @Test
+    fun `cut off, only the answer he was waiting for is dropped when an engine doesn't say which turn it answers`() =
+        runTest {
+            val talk =
+                talk { input ->
+                    delay(5_000)
+                    reply("Answer to: ${input.text}")
+                    delay(5_000)
+                    reply("Your download is done.")
+                }
+            talk.controller.onTalkTapped()
+            runCurrent()
+            talk.voiceIn.speak("what time does the")
+            talk.voiceIn.speak("you cut me off")
+            advanceTimeBy(11_000)
+            assertEquals(listOf("Your download is done."), talk.voiceOut.said.values.toList())
+        }
+
+    @Test
+    fun `cut off while an answer is spoken, a later report is still heard`() =
+        runTest {
+            val talk =
+                talk { input ->
+                    reply("Answer to: ${input.text}")
+                    delay(5_000)
+                    reply("Your download is done.")
+                }
+            talk.controller.onTalkTapped()
+            runCurrent()
+            talk.voiceIn.speak("what time does the")
+            runCurrent()
+            talk.voiceIn.speak("you cut me off")
+            advanceTimeBy(6_000)
+            assertEquals("Your download is done.", talk.voiceOut.said.values.last())
+        }
+
+    @Test
+    fun `cut off twice, both answers are dropped`() =
+        runTest {
+            var turns = 0
+            val talk =
+                talk { input ->
+                    // The first answer has begun when he says it, the second hasn't.
+                    if (turns++ > 0) delay(5_000)
+                    reply("Answer to: ${input.text}", end = turns > 1)
+                }
+            talk.controller.onTalkTapped()
+            runCurrent()
+            repeat(2) {
+                talk.voiceIn.speak("what time does the")
+                runCurrent()
+                val said = talk.voiceOut.said.size
+                talk.voiceIn.speak("you cut me off")
+                advanceTimeBy(6_000)
+                assertEquals(said, talk.voiceOut.said.size)
+            }
+            assertEquals(1, talk.voiceOut.said.size)
+        }
 }

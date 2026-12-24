@@ -18,6 +18,11 @@ class PlayedSound {
         val atNanos: Long,
     )
 
+    /** Which speaker, headset or car Radio came out of last, or null until Android has said. */
+    @Volatile
+    var speaker: Int? = null
+        private set
+
     /** How loud the phone's volume makes it, so changing the volume doesn't undo what [EchoCanceller] learned. */
     @Volatile
     var phoneVolume: () -> Float = { 1f }
@@ -30,21 +35,25 @@ class PlayedSound {
     private var resampler: Resampler? = null
     private var position: (() -> Heard?)? = null
     private var owner: Any? = null
+    private var findSpeaker: () -> Int? = { null }
+    private var speakerDue = true
 
     private val gains = ArrayDeque<Pair<Long, Float>>()
 
     /** Sample index the next [read] starts at, once locked to the speaker's clock. */
     private var cursor = -1L
 
-    /** Starts a new speaker track at [rate]. [position] says where its playback is. */
+    /** Starts a new speaker track at [rate]. [position] says where its playback is, and [speaker] what it comes out of. */
     @Synchronized
     fun startTrack(
         owner: Any,
         rate: Int,
         volume: Float,
         nowNanos: Long,
+        speaker: () -> Int? = { null },
         position: () -> Heard?,
     ) {
+        findSpeaker = speaker
         this.owner = owner
         trackRate = rate
         resampler = Resampler(rate, MicCapture.SAMPLE_RATE)
@@ -117,7 +126,16 @@ class PlayedSound {
         val seconds = heard.frame.toDouble() / trackRate + (atNanos - heard.atNanos) / 1e9
         val due = (seconds * MicCapture.SAMPLE_RATE).roundToLong() + LEAD
         if (cursor < 0 || kotlin.math.abs(due - cursor) > RELOCK) cursor = due
-        if (reads++ % VOLUME_CHECK_READS == 0) phoneGain = phoneVolume()
+        if (reads++ % CHECK_READS == 0) {
+            phoneGain = phoneVolume()
+            speakerDue = true
+        }
+        if (speakerDue) {
+            findSpeaker()?.let {
+                speaker = it
+                speakerDue = false
+            }
+        }
         val gain = phoneGain * (gains.lastOrNull { it.first <= atNanos }?.second ?: gains.firstOrNull()?.second ?: 1f)
         var any = false
         for (i in out.indices) {
@@ -136,7 +154,7 @@ class PlayedSound {
         private const val MAX_GAINS = 32
 
         /** About half a second. */
-        private const val VOLUME_CHECK_READS = 16
+        private const val CHECK_READS = 16
 
         /** 10 ms: covers the error in Android's timestamps. */
         const val LEAD = 160

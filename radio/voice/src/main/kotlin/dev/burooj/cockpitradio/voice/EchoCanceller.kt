@@ -110,6 +110,14 @@ class EchoCanceller {
         }
         lastRef.fill(0f)
         talkOver = -1f
+        // Radio may come out of something else than last time.
+        newSpeaker()
+    }
+
+    /** Radio now comes out of something else, so how well it knew that echo says nothing: [trusted] is earned again. */
+    fun newSpeaker() {
+        explained = 0f
+        blocksOfRadio = 0
     }
 
     /** What it has learned about this phone's speaker, to start from next time. Holds no sound. */
