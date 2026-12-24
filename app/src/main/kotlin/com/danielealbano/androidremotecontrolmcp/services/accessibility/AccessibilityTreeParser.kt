@@ -100,7 +100,7 @@ class AccessibilityTreeParser
             val hintText = node.hintText?.toString()?.takeIf { it.isNotEmpty() }
             val labeledByText = readLabeledByText(node)
             val enabled = node.isEnabled
-            val visible = isNodeVisible(node)
+            val visible = isNodeVisible(node, bounds)
 
             // Chromium (Chrome + Android System WebView) populates these extras on every web node.
             // They are absent on native/Compose nodes, so webRole/targetUrl stay null there.
@@ -220,9 +220,22 @@ class AccessibilityTreeParser
         }
 
         /**
-         * Checks whether [node] is visible to the user.
+         * Checks whether [node] is visible to the user with non-empty screen [bounds].
+         *
+         * Also treats a node as not visible when Chromium sets the
+         * `AccessibilityNodeInfo.offscreen` bundle extra to `true` (e.g. web items scrolled out of
+         * an inner `overflow: auto` container or zero-height clipped containers, while leaving
+         * `position: fixed` elements on screen). When the extra is absent (on-screen web nodes,
+         * older Chromium builds, and native/Compose nodes), falls back to [AccessibilityNodeInfo.isVisibleToUser].
          */
-        fun isNodeVisible(node: AccessibilityNodeInfo): Boolean = node.isVisibleToUser
+        fun isNodeVisible(
+            node: AccessibilityNodeInfo,
+            bounds: BoundsData,
+        ): Boolean =
+            node.isVisibleToUser &&
+                node.extras?.getBoolean(EXTRA_KEY_OFFSCREEN, false) != true &&
+                bounds.right > bounds.left &&
+                bounds.bottom > bounds.top
 
         /**
          * Resolves the text of the node's first label association through
@@ -276,6 +289,14 @@ class AccessibilityTreeParser
 
             /** `getExtras()` key holding the target URL for web links and images. */
             private const val EXTRA_KEY_TARGET_URL = "AccessibilityNodeInfo.targetUrl"
+
+            /**
+             * `getExtras()` boolean key set to `true` by Chromium on web nodes scrolled or clipped
+             * off screen (including items scrolled out of an inner `overflow: auto` box and
+             * zero-height containers, while keeping `position: fixed` elements on screen). Absent
+             * on on-screen nodes, older Chromium versions, and native/Compose nodes.
+             */
+            private const val EXTRA_KEY_OFFSCREEN = "AccessibilityNodeInfo.offscreen"
 
             /**
              * Extra data key added by Compose's AccessibilityNodeProvider to every
