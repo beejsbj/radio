@@ -61,10 +61,14 @@ class EchoCanceller {
      */
     val trusted: Boolean get() = blocksOfRadio >= LEARN_BLOCKS && explained > TRUSTED
 
-    /** Cleans one [BLOCK] of microphone sound in place. [played] is what the speaker played meanwhile. */
+    /**
+     * Cleans one [BLOCK] of microphone sound in place. [played] is what the speaker played meanwhile, and [talking]
+     * whether that is Radio's voice: its short sounds are over before a late echo of them arrives, so they prove nothing.
+     */
     fun clean(
         mic: FloatArray,
         played: FloatArray,
+        talking: Boolean,
     ) {
         require(mic.size == BLOCK && played.size == BLOCK)
         push(played)
@@ -92,11 +96,11 @@ class EchoCanceller {
         }
         talkOver = detector.next(cleaned, echo)
         if (radioSpeaks) {
-            explained += max(EXPLAINED_RATE, 1f / ++blocksOfRadio) * ((if (talkOver < 0.5f) 1f else 0f) - explained)
+            if (talking) explained += max(EXPLAINED_RATE, 1f / ++blocksOfRadio) * ((if (talkOver < 0.5f) 1f else 0f) - explained)
             if (toLearn > 0) {
                 // What is left of Radio's first second is Radio, not somebody talking over it.
                 talkOver = minOf(talkOver, 0f)
-                toLearn--
+                if (talking) toLearn--
             }
         }
         cleaned.copyInto(mic)
