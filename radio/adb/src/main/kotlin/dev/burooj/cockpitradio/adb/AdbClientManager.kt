@@ -339,21 +339,29 @@ class AdbClientManager(
         command: String,
         onlyIfConnected: Boolean = false,
         terminal: AdbTerminal? = null,
-    ): ShellV2Stream =
-        withContext(Dispatchers.IO) {
-            connectionLock.withLock {
-                keyStore.currentError()?.let { throw IOException(AdbAvailability.KeyError(it).unavailableMessage()) }
-                if (!stateStore.paired) throw IOException(AdbAvailability.NotPaired().unavailableMessage())
-                if (!onlyIfConnected) {
-                    connectLocked()
-                } else if (!isConnectedLocked()) {
-                    throw IOException("ADB is not connected")
+    ): ShellV2Stream {
+        var opened: ShellV2Stream? = null
+        try {
+            return withContext(Dispatchers.IO) {
+                connectionLock.withLock {
+                    keyStore.currentError()?.let { throw IOException(AdbAvailability.KeyError(it).unavailableMessage()) }
+                    if (!stateStore.paired) throw IOException(AdbAvailability.NotPaired().unavailableMessage())
+                    if (!onlyIfConnected) {
+                        connectLocked()
+                    } else if (!isConnectedLocked()) {
+                        throw IOException("ADB is not connected")
+                    }
+                    val service = terminal?.service ?: "shell,v2,raw"
+                    val stream = startLocked("$service:$command", mayRetry = !onlyIfConnected)
+                    ShellV2Stream(AdbStreamInput(stream), stream.openOutputStream(), stream).also { opened = it }
                 }
-                val service = terminal?.service ?: "shell,v2,raw"
-                val stream = startLocked("$service:$command", mayRetry = !onlyIfConnected)
-                ShellV2Stream(AdbStreamInput(stream), stream.openOutputStream(), stream)
             }
+        } catch (e: CancellationException) {
+            // The caller left as the command started and never got the stream, so nobody else can end it.
+            opened?.let { runCatching { it.close() } }
+            throw e
         }
+    }
 
     private fun isConnectedLocked() = activePort != null && manager.isConnected
 
