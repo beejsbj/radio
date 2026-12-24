@@ -93,13 +93,22 @@ class FakeEngineReceiver : BroadcastReceiver() {
                 put("tool", call.name)
                 put("status", statusOf(result))
                 when (result) {
-                    is ToolResult.Done -> put("text", result.text)
+                    is ToolResult.Done -> {
+                        put("text", result.text)
+                    }
+
                     is ToolResult.Failed -> {
                         put("kind", result.failure.kind.name)
                         put("error", result.failure.message)
                     }
-                    ToolResult.Declined -> Unit
-                    is ToolResult.Cancelled -> put("mayHaveActed", result.mayHaveActed)
+
+                    ToolResult.Declined -> {
+                        Unit
+                    }
+
+                    is ToolResult.Cancelled -> {
+                        put("mayHaveActed", result.mayHaveActed)
+                    }
                 }
             }
         target.writeText(payload.toString())
