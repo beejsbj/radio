@@ -88,7 +88,10 @@ fun RadioRoot(settingsContent: @Composable () -> Unit) {
                 onExpand = { showNames = it },
                 modifier = if (showNames) Modifier.weight(1f) else Modifier,
             )
-            if (!showNames) settingsContent()
+            if (!showNames) {
+                HisVoiceCard()
+                settingsContent()
+            }
         }
     } else {
         RadioHomeScreen(onOpenSettings = { showSettings = true })

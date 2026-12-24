@@ -174,4 +174,14 @@ class TalkOverTest {
         gate.heard("stop talking", false)
         assertEquals(listOf("fade", "stop"), done)
     }
+
+    @Test
+    fun `an unknown voice over the reply only holds it down while it may still be him`() {
+        cutIn()
+        gate.unknownVoice(end = false)
+        feed(90, 2f)
+        assertEquals(listOf("fade"), done, "still finding out")
+        gate.unknownVoice(end = true)
+        assertEquals(listOf("fade", "restore"), done)
+    }
 }

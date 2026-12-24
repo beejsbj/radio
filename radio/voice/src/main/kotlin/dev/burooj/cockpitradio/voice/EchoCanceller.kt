@@ -112,7 +112,7 @@ class EchoCanceller {
         lastRef.copyInto(re)
         played.copyInto(re, BLOCK)
         im.fill(0f)
-        Fft.forward(re, im)
+        FFT.forward(re, im)
         newest = (newest + PARTS - 1) % PARTS
         re.copyInto(refRe[newest], 0, 0, BINS)
         im.copyInto(refIm[newest], 0, 0, BINS)
@@ -149,7 +149,7 @@ class EchoCanceller {
         re.fill(0f)
         im.fill(0f)
         learningOut.copyInto(re, BLOCK)
-        Fft.forward(re, im)
+        FFT.forward(re, im)
         re.copyInto(errorRe, 0, 0, BINS)
         im.copyInto(errorIm, 0, 0, BINS)
         for (i in 0 until PARTS) {
@@ -166,7 +166,7 @@ class EchoCanceller {
             toTime()
             re.fill(0f, BLOCK)
             im.fill(0f)
-            Fft.forward(re, im)
+            FFT.forward(re, im)
             for (k in 0 until BINS) {
                 learning.re[i][k] += re[k]
                 learning.im[i][k] += im[k]
@@ -182,7 +182,7 @@ class EchoCanceller {
         }
         // The inverse is the forward transform with im negated, divided by the size.
         for (k in im.indices) im[k] = -im[k]
-        Fft.forward(re, im)
+        FFT.forward(re, im)
         for (k in re.indices) re[k] /= SIZE
     }
 
@@ -255,7 +255,7 @@ class EchoCanceller {
             }
             im.fill(0f)
             now.copyInto(last)
-            Fft.forward(re, im)
+            FFT.forward(re, im)
             for (b in 0 until BANDS) {
                 var sum = 0f
                 for (k in EDGES[b] until EDGES[b + 1]) sum += re[k] * re[k] + im[k] * im[k]
@@ -279,6 +279,7 @@ class EchoCanceller {
         /** 32 ms, one microphone frame. */
         const val BLOCK = MicCapture.FRAME_SIZE
         private const val SIZE = 2 * BLOCK
+        private val FFT = Fft(SIZE)
         private const val BINS = BLOCK + 1
 
         /** 192 ms: about 100 ms until the sound reaches the microphone on the S10, then the room. */
@@ -293,45 +294,6 @@ class EchoCanceller {
             var sum = 0f
             for (v in x) sum += v * v
             return sum
-        }
-    }
-
-    /** In-place radix-2 transform of [SIZE] points. */
-    private object Fft {
-        private val COS = FloatArray(SIZE / 2) { cos(2 * PI * it / SIZE).toFloat() }
-        private val SIN = FloatArray(SIZE / 2) { -sin(2 * PI * it / SIZE).toFloat() }
-        private val SHIFT = Integer.numberOfLeadingZeros(SIZE) + 1
-
-        fun forward(
-            re: FloatArray,
-            im: FloatArray,
-        ) {
-            for (i in 0 until SIZE) {
-                val j = Integer.reverse(i) ushr SHIFT
-                if (j > i) {
-                    re[i] = re[j].also { re[j] = re[i] }
-                    im[i] = im[j].also { im[j] = im[i] }
-                }
-            }
-            var half = 1
-            while (half < SIZE) {
-                val stride = SIZE / (2 * half)
-                for (start in 0 until SIZE step 2 * half) {
-                    for (k in 0 until half) {
-                        val c = COS[k * stride]
-                        val s = SIN[k * stride]
-                        val a = start + k
-                        val b = a + half
-                        val tr = re[b] * c - im[b] * s
-                        val ti = re[b] * s + im[b] * c
-                        re[b] = re[a] - tr
-                        im[b] = im[a] - ti
-                        re[a] += tr
-                        im[a] += ti
-                    }
-                }
-                half *= 2
-            }
         }
     }
 }

@@ -59,6 +59,7 @@ object VoiceModule {
         @ApplicationContext context: Context,
         modelStore: SpeechModelStore,
         ownVoice: OwnVoice,
+        voiceChecks: VoiceChecks,
     ): VoiceIn =
         RadioVoiceIn(
             context,
@@ -66,7 +67,27 @@ object VoiceModule {
             onTurnStats = { LastTurns.add(it) },
             ownVoice = ownVoice,
             echoPathFile = File(context.noBackupFilesDir, "echo-path"),
+            hisVoice = voiceChecks,
         )
+
+    @Provides
+    @Singleton
+    fun hisVoice(
+        @ApplicationContext context: Context,
+    ): HisVoice = HisVoice(File(context.noBackupFilesDir, "his-voice"))
+
+    @Provides
+    @Singleton
+    fun voicePrintSource(
+        @ApplicationContext context: Context,
+    ): VoicePrintSource = PhoneVoicePrintSource(context)
+
+    @Provides
+    @Singleton
+    fun voiceChecks(
+        hisVoice: HisVoice,
+        source: VoicePrintSource,
+    ): VoiceChecks = VoiceChecks(hisVoice, source)
 
     @Provides
     @Singleton

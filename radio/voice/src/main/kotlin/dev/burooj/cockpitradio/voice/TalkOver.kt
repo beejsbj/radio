@@ -194,6 +194,13 @@ class TalkOver(
         }
     }
 
+    /** Somebody is speaking over the reply, and it isn't known to be him: keep it faded for now, or bring it back at the [end]. */
+    @Synchronized
+    fun unknownVoice(end: Boolean) {
+        anyWords = true
+        if (end) bringBack("another voice")
+    }
+
     private fun startDeciding() {
         state = State.DECIDING
         framesDeciding = 0

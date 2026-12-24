@@ -517,4 +517,107 @@ class RadioVoiceInTest {
             val heard = voiceIn.listen(words = false, audio = true).take(200).toList()
             assertTrue(heard.all { event -> (event as VoiceInEvent.Audio).frame.samples.any { it != 0.toShort() } })
         }
+
+    /** Loud frames are his voice, softer ones somebody else's. */
+    private fun knowing(
+        dir: java.io.File,
+        clock: () -> Long,
+        dispatcher: kotlinx.coroutines.CoroutineDispatcher,
+    ): VoiceChecks {
+        val his = HisVoice(java.io.File(dir, "his-voice")).apply { learn(floatArrayOf(1f, 0f)) }
+        val source =
+            object : VoicePrintSource {
+                override fun missing() = 0L to false
+
+                override suspend fun fetch(onPercent: (Int) -> Unit) = Unit
+
+                override fun open() =
+                    object : VoicePrinter {
+                        // Speech is raised to one level first, so what tells them apart is its shape.
+                        override fun print(speech: FloatArray) = if (speech.average() > 0.05) floatArrayOf(1f, 0f) else floatArrayOf(0f, 1f)
+                    }
+            }
+        return VoiceChecks(his, source, dispatcher, clock)
+    }
+
+    @Test
+    fun `once he is known, only his words get through, and nobody else keeps his turn open`(
+        @org.junit.jupiter.api.io.TempDir dir: java.io.File,
+    ) = runTest(StandardTestDispatcher()) {
+        val his = ShortArray(512) { 8_000 }
+        val other = ShortArray(512) { if (it % 2 == 0) 8_000 else -8_000 }
+        for ((voices, passed) in listOf(
+            listOf(his) to listOf("first words here."),
+            listOf(other) to emptyList(),
+            listOf(his, other) to listOf("first words here."),
+            listOf(other, his) to listOf("second words here."),
+        )) {
+            val pipeline = FakePipeline()
+            val frames = java.util.concurrent.LinkedBlockingQueue<ShortArray>()
+            val capture =
+                object : AudioCaptureSource {
+                    override fun open(
+                        sampleRate: Int,
+                        frameSize: Int,
+                    ) = object : AudioCaptureSession {
+                        override fun read(buffer: ShortArray): Int {
+                            val frame = frames.poll(5, java.util.concurrent.TimeUnit.MILLISECONDS) ?: return 0
+                            frame.copyInto(buffer)
+                            return frame.size
+                        }
+
+                        override fun close() = Unit
+                    }
+                }
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val voiceIn =
+                RadioVoiceIn(
+                    context = fakeContext(),
+                    modelStore = SpeechModelStore(backgroundScope, FakeModelPlatform(ready = true)),
+                    captureSource = capture,
+                    buildPipeline = { pipeline },
+                    loadTurnScorer = { null },
+                    hasMicPermission = { true },
+                    serviceControl = {},
+                    clockMs = { testScheduler.currentTime },
+                    ioDispatcher = Dispatchers.IO,
+                    inferenceDispatcher = dispatcher,
+                    microphone = MicrophoneOwnershipCoordinator(),
+                    hisVoice = knowing(dir, { testScheduler.currentTime }, dispatcher),
+                )
+            val events = mutableListOf<VoiceInEvent>()
+            val job = launch { voiceIn.listen(words = true).collect { events += it } }
+            awaitStarted(pipeline) { runCurrent() }
+            runCurrent()
+
+            suspend fun hear(sound: List<ShortArray>) {
+                val before = pipeline.pushed.size
+                frames += sound
+                val deadline = System.currentTimeMillis() + 2_000L
+                while (pipeline.pushed.size < before + sound.size && System.currentTimeMillis() < deadline) {
+                    runCurrent()
+                    Thread.sleep(2)
+                }
+            }
+            voices.forEachIndexed { i, voice ->
+                hear(List(20) { ShortArray(512) })
+                pipeline.emit(SpeechEvent.SpeechStarted)
+                runCurrent()
+                hear(List(40) { voice })
+                pipeline.emit(SpeechEvent.PartialTranscription("some words", 1f))
+                runCurrent()
+                pipeline.emit(SpeechEvent.SpeechEnded)
+                pipeline.emit(SpeechEvent.TranscriptionCompleted(if (i == 0) "first words here." else "second words here.", 1f, 10f))
+                runCurrent()
+            }
+            advanceTimeBy(10_000)
+            runCurrent()
+            val finals = events.filterIsInstance<VoiceInEvent.Heard>().filter { it.final }
+            assertEquals(passed, finals.map { it.text }, "${voices.size} voices, his first: ${voices.first() === his}")
+            assertEquals(finals.map { it.turnId }, events.filterIsInstance<VoiceInEvent.SpeechStarted>().map { it.turnId })
+            assertEquals(passed.isEmpty(), events.isEmpty())
+            job.cancel()
+            advanceUntilIdle()
+        }
+    }
 }

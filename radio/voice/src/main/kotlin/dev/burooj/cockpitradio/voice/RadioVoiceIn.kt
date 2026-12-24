@@ -53,6 +53,7 @@ interface TurnScorer : AutoCloseable {
  * - [MicrophoneOwnership] keeps wake listening off the microphone meanwhile.
  * - Loaded models stay resident when listening stops, because reloading takes seconds.
  * - Smart Turn v3.2 runs sequentially after Parakeet-EOU finishes each stretch (never concurrently).
+ * - Once he has taught Radio his voice, [VoiceCheck] keeps other people's words out.
  * - Mid-sentence pauses (including ~3 s thinking pauses) keep the same turn open via [TurnEndDecider].
  */
 class RadioVoiceIn(
@@ -85,6 +86,7 @@ class RadioVoiceIn(
     private val ownVoice: OwnVoice = OwnVoice(),
     private val microphone: MicrophoneOwnershipCoordinator = MicrophoneOwnership,
     private val echoPathFile: File? = null,
+    private val hisVoice: VoiceChecks? = null,
 ) : VoiceIn {
     /** Non-sensitive timing/level metrics for diagnostics and proofs (no spoken words, no audio). */
     data class TurnStats(
@@ -222,12 +224,13 @@ class RadioVoiceIn(
                 }
 
                 val state = TurnState()
+                val voiceCheck = if (words) hisVoice?.start(this) else null
                 if (words) {
                     val activePipeline = nativeLock.read { pipeline }
                     if (activePipeline != null) {
                         eventJob =
                             launch(inferenceDispatcher) {
-                                collectPipelineEvents(activePipeline, turnAudio, state, this@callbackFlow)
+                                collectPipelineEvents(activePipeline, turnAudio, state, voiceCheck, this@callbackFlow)
                             }
                     }
                 }
@@ -284,6 +287,7 @@ class RadioVoiceIn(
                                     val raised = frame.copyOf()
                                     level.raise(raised)
                                     turnAudio.append(raised, raised.size)
+                                    voiceCheck?.hear(raised)
                                     try {
                                         nativeLock.read { pipeline?.pushAudio(raised) }
                                     } catch (e: Exception) {
@@ -432,12 +436,14 @@ class RadioVoiceIn(
         activePipeline: SpeechPipeline,
         turnAudio: TurnAudio,
         state: TurnState,
+        voiceCheck: VoiceCheck?,
         scope: ProducerScope<VoiceInEvent>,
     ) {
         activePipeline.events.collect { event ->
             when (event) {
                 is SpeechEvent.SpeechStarted -> {
                     val now = clockMs()
+                    voiceCheck?.began()
                     val isNewTurn = state.onSpeechStarted(now)
                     if (isNewTurn) {
                         val turnId = "turn-${turnCounter.incrementAndGet()}"
@@ -445,10 +451,11 @@ class RadioVoiceIn(
                         // Talking over Radio may be an "mm-hm", so nobody is told until the words say otherwise.
                         val overReply = talkOver.state == TalkOver.State.DECIDING || talkOver.state == TalkOver.State.CUT_IN
                         state.held = overReply
+                        state.voiceCheck = voiceCheck
                         talkOver.turnStarted()
                         state.mayCommand = !overReply && !ownVoice.talking() && ownVoice.msSinceQuiet() > AFTER_REPLY_MS
                         Log.i(TAG, "speech started turn=$turnId overReply=$overReply")
-                        if (!overReply) scope.trySend(VoiceInEvent.SpeechStarted(turnId))
+                        if (!overReply && voiceCheck == null) scope.announce(state, turnId)
                     } else {
                         Log.i(TAG, "speech resumed turn=${state.currentTurnId} pauses=${state.pauseCount}")
                     }
@@ -457,6 +464,7 @@ class RadioVoiceIn(
                 is SpeechEvent.SpeechEnded -> {
                     val now = clockMs()
                     val pauseAt = (now - TurnEndDecider.VAD_PAUSE_MS).coerceAtLeast(0L)
+                    voiceCheck?.paused()
                     state.onSpeechEnded(pauseAt, turnAudio.snapshot())
                     Log.i(TAG, "pause turn=${state.currentTurnId} count=${state.pauseCount}")
                 }
@@ -472,7 +480,9 @@ class RadioVoiceIn(
 
                 is SpeechEvent.TranscriptionCompleted -> {
                     val now = clockMs()
-                    val stretchText = event.text.trim()
+                    // Another person's words count as a pause of his.
+                    val someoneElse = voiceCheck?.whose() == VoiceCheck.Voice.OTHER
+                    val stretchText = if (someoneElse) "" else event.text.trim()
                     val turnId =
                         state.currentTurnId ?: run {
                             // Defensive: if a native implementation emitted a completed transcript without
@@ -480,10 +490,12 @@ class RadioVoiceIn(
                             val id = "turn-${turnCounter.incrementAndGet()}"
                             state.currentTurnId = id
                             state.held = talkOver.state != TalkOver.State.OPEN
-                            if (!state.held) scope.trySend(VoiceInEvent.SpeechStarted(id))
+                            state.voiceCheck = voiceCheck
+                            if (!state.held && voiceCheck == null) scope.announce(state, id)
                             id
                         }
                     state.lastSttMs = event.sttMs
+                    if (!someoneElse) state.voiceCheck = null
                     val command = if (state.mayCommand || state.pauseCount > 1) TurnCommands.find(state.accumulatedText, stretchText) else null
                     if (command != null) {
                         Log.i(TAG, "command turn=$turnId kind=${command.kind}")
@@ -495,16 +507,22 @@ class RadioVoiceIn(
                         state.accumulatedText = TurnEndDecider.joinStretches(state.accumulatedText, stretchText)
                         state.lastEmittedPartial = state.accumulatedText
                         scope.sendHeard(state, turnId, state.accumulatedText, final = false)
+                    } else if (someoneElse && state.lastEmittedPartial != state.accumulatedText) {
+                        // Their words may have been on screen until now.
+                        state.lastEmittedPartial = state.accumulatedText
+                        scope.sendHeard(state, turnId, state.accumulatedText, final = false)
                     }
 
                     val generation = state.pauseGeneration
                     val snapshot = state.pendingTurnAudio
-                    val pauseAt = state.lastPauseAtMs ?: (now - TurnEndDecider.VAD_PAUSE_MS)
+                    // He has been quiet since his own last words, however long the other person talked.
+                    if (!someoneElse || state.hisPauseAtMs == null) state.hisPauseAtMs = state.lastPauseAtMs
+                    val pauseAt = state.hisPauseAtMs ?: (now - TurnEndDecider.VAD_PAUSE_MS)
                     state.pendingTurnAudio = null
 
                     // Smart Turn runs strictly AFTER Parakeet-EOU finishes this stretch (never concurrently).
                     val smartTurnP =
-                        if (command == null && snapshot != null && state.accumulatedText.isNotEmpty()) {
+                        if (!someoneElse && command == null && snapshot != null && state.accumulatedText.isNotEmpty()) {
                             val scoreStart = clockMs()
                             val p =
                                 try {
@@ -589,15 +607,37 @@ class RadioVoiceIn(
         final: Boolean,
     ) {
         if (final) talkOver.turnEnded()
+        val check = state.voiceCheck
+        if (check != null) {
+            if (!check.knownSoFar()) {
+                // Anybody may stop Radio. For anything else it waits until it knows his voice.
+                if (state.held && text.isNotBlank() && OverlapClassifier.classify(text) == OverlapClassifier.Kind.STOP) {
+                    talkOver.heard(text, final)
+                } else {
+                    talkOver.unknownVoice(final)
+                }
+                return
+            }
+            state.voiceCheck = null
+        }
         val verdict =
             if (state.held || talkOver.state == TalkOver.State.DECIDING) talkOver.heard(text, final) else TalkOver.Verdict.PASS
         if (state.held) {
             if (verdict != TalkOver.Verdict.PASS) return
             state.held = false
-            trySend(VoiceInEvent.SpeechStarted(turnId))
         }
+        announce(state, turnId)
         // A turn already announced still needs its end, with no words when they weren't for the engine.
         trySend(VoiceInEvent.Heard(turnId, if (verdict == TalkOver.Verdict.DROP) "" else text, final))
+    }
+
+    private fun ProducerScope<VoiceInEvent>.announce(
+        state: TurnState,
+        turnId: String,
+    ) {
+        if (state.announced == turnId) return
+        state.announced = turnId
+        trySend(VoiceInEvent.SpeechStarted(turnId))
     }
 
     private fun FloatArray.toPcm16() = ShortArray(size) { (this[it] * 32768f).toInt().coerceIn(-32768, 32767).toShort() }
@@ -628,6 +668,18 @@ class RadioVoiceIn(
         /** The turn began while Radio was talking, and nobody has been told of it yet. */
         @Volatile
         var held = false
+
+        /** Set until the turn is known to be his, and nobody is told of it before then. */
+        @Volatile
+        var voiceCheck: VoiceCheck? = null
+
+        /** The last turn anybody was told of. */
+        @Volatile
+        var announced: String? = null
+
+        /** The end of his own last words, not of somebody else's. */
+        @Volatile
+        var hisPauseAtMs: Long? = null
 
         /** Radio's own voice can't still be ringing in this turn's first words, so they may be a command. */
         @Volatile
@@ -684,6 +736,7 @@ class RadioVoiceIn(
                 lastEmittedPartial = ""
                 pauseCount = 0
                 lastPauseAtMs = null
+                hisPauseAtMs = null
                 pendingTurnAudio = null
                 lastSmartTurnP = null
                 lastSttMs = 0f
