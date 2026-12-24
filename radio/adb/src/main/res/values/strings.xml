@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="radio_adb_channel_name">Wireless debugging pairing</string>
+    <string name="radio_adb_channel_description">Lets you enter the 6-digit Wireless debugging pairing code for built-in ADB.</string>
+    <string name="radio_adb_pair_title">Pair built-in ADB</string>
+    <string name="radio_adb_pair_waiting">Open Developer options &gt; Wireless debugging &gt; Pair device with pairing code.</string>
+    <string name="radio_adb_pair_found_port">Pairing service found on port %1$d. Reply with the 6-digit pairing code.</string>
+    <string name="radio_adb_pair_reply_action">Enter code</string>
+    <string name="radio_adb_pair_reply_hint">6-digit code</string>
+    <string name="radio_adb_pair_cancel">Cancel</string>
+    <string name="radio_adb_pair_in_progress">Pairing with local adbd…</string>
+    <string name="radio_adb_pair_succeeded">Built-in ADB paired successfully.</string>
+    <string name="radio_adb_pair_succeeded_with_settings">Built-in ADB paired. Auto-enable on boot granted.</string>
+    <string name="radio_adb_pair_failed">Pairing failed: %1$s</string>
+    <string name="radio_adb_section_title">Built-in ADB (no Shizuku)</string>
+    <string name="radio_adb_action_pair">Pair</string>
+    <string name="radio_adb_action_stop_pairing">Cancel pairing</string>
+    <string name="radio_adb_action_refresh">Refresh</string>
+    <string name="radio_adb_action_tcpip">Enable fixed port 5555 (until reboot)</string>
+    <string name="radio_adb_tcpip_note">Off by default. Lasts until the next reboot. Other devices on the network can reach port 5555, but still need an approved ADB key.</string>
+    <string name="radio_adb_action_clear_key">Clear key</string>
+    <string name="radio_adb_elevation_description">Lets an MCP client and Radio run commands as the adb shell user, without asking. Commands on the blocklist are refused. On by default.</string>
+</resources>

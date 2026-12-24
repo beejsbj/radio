@@ -90,10 +90,19 @@ class ShellCommandAuthorizerTest {
     @Test
     fun `elevation disabled`() =
         runTest {
-            val message = refusal(request("id"), ShellConfig())
+            val message = refusal(request("id"), ShellConfig(elevationEnabled = false))
 
             assertEquals("Refused: elevated commands are disabled in the app's Shell settings.", message)
             assertEquals(listOf(refusedText(uiText(R.string.log_shell_refusal_disabled))), log.textsOfType(SHELL))
+        }
+
+    @Test
+    fun `elevated commands run without asking when elevation is enabled`() =
+        runTest {
+            val grant = authorizer.authorize(request("id"), ShellConfig(), BUDGET_MS)
+
+            assertEquals(ElevationGrant.AUTO_ALLOWED, grant)
+            coVerify(exactly = 0) { approvals.request(any(), any(), any()) }
         }
 
     @Test
@@ -106,90 +115,13 @@ class ShellCommandAuthorizerTest {
         }
 
     @Test
-    fun `allowlist match`() =
-        runTest {
-            val config = elevationOn.copy(allowlist = listOf("ls -* /data"))
-
-            val grant = authorizer.authorize(request("ls -la /data"), config, BUDGET_MS)
-
-            assertEquals(ElevationGrant.ALLOWLISTED, grant)
-            coVerify(exactly = 0) { approvals.request(any(), any(), any()) }
-        }
-
-    @Test
-    fun `allowlist does not cross separators`() =
-        runTest {
-            coEvery { approvals.request(any(), any(), any()) } returns ElevationVerdict.APPROVED
-            val config = elevationOn.copy(allowlist = listOf("ls -* /data"))
-
-            authorizer.authorize(request("ls -la; id /data"), config, BUDGET_MS)
-
-            coVerify(exactly = 1) { approvals.request("ls -la; id /data", "j", any()) }
-        }
-
-    @Test
-    fun `approval approved`() =
-        runTest {
-            coEvery { approvals.request(any(), any(), any()) } returns ElevationVerdict.APPROVED
-
-            val grant = authorizer.authorize(request("id"), elevationOn, BUDGET_MS)
-
-            assertEquals(ElevationGrant.APPROVED, grant)
-            coVerify(exactly = 1) { approvals.request("id", "j", 60_000) }
-        }
-
-    @Test
-    fun `approval budget caps the timeout`() =
-        runTest {
-            coEvery { approvals.request(any(), any(), any()) } returns ElevationVerdict.APPROVED
-
-            authorizer.authorize(request("id"), elevationOn, 15_000)
-
-            coVerify(exactly = 1) { approvals.request("id", "j", 15_000) }
-        }
-
-    @Test
-    fun `approval denied, timed out or cancelled`() =
-        runTest {
-            coEvery { approvals.request(any(), any(), any()) } returnsMany
-                listOf(ElevationVerdict.DENIED, ElevationVerdict.TIMED_OUT, ElevationVerdict.CANCELLED)
-
-            val denied = refusal(request("id"), elevationOn)
-            val timedOut = refusal(request("id"), elevationOn)
-            val cancelled = refusal(request("id"), elevationOn)
-
-            assertEquals("Refused: the user denied this elevated command.", denied)
-            assertEquals("Refused: the user did not answer the approval request within 60 seconds.", timedOut)
-            assertEquals("Refused: the MCP server is stopping, so the approval was cancelled.", cancelled)
-            assertEquals(
-                listOf(
-                    refusedText(uiText(R.string.log_shell_refusal_denied)),
-                    refusedText(pluralText(R.plurals.log_shell_refusal_timed_out, 60, 60L)),
-                    refusedText(uiText(R.string.log_shell_refusal_cancelled)),
-                ),
-                log.textsOfType(SHELL),
-            )
-            assertEquals(
-                "Elevated command refused (the user did not answer the approval request within 60 s.) | " +
-                    "justification: j | command: id",
-                shellMessages()[1],
-            )
-        }
-
-    @Test
-    fun `notifications off`() =
+    fun `notifications off does not block elevated commands without approval prompt`() =
         runTest {
             every { notifier.canNotify() } returns false
 
-            val message = refusal(request("id"), elevationOn)
+            val grant = authorizer.authorize(request("id"), elevationOn, BUDGET_MS)
 
-            assertEquals(
-                "Refused: the app cannot ask the user to approve this elevated command because its notifications " +
-                    "are off.",
-                message,
-            )
-            val refused = refusedText(uiText(R.string.log_shell_refusal_no_notifications))
-            assertEquals(listOf(refused), log.textsOfType(SHELL))
+            assertEquals(ElevationGrant.AUTO_ALLOWED, grant)
             coVerify(exactly = 0) { approvals.request(any(), any(), any()) }
         }
 

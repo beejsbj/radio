@@ -38,6 +38,8 @@ import com.danielealbano.androidremotecontrolmcp.data.model.ShellConfig
 import com.danielealbano.androidremotecontrolmcp.services.shell.ShizukuState
 import com.danielealbano.androidremotecontrolmcp.ui.viewmodels.ShellSwitch
 import com.danielealbano.androidremotecontrolmcp.ui.viewmodels.SuStatus
+import dev.burooj.cockpitradio.adb.RadioAdbSection
+import dev.burooj.cockpitradio.adb.R as AdbR
 
 @Composable
 internal fun ShellElevationSection(
@@ -48,33 +50,19 @@ internal fun ShellElevationSection(
     onGrantShizuku: () -> Unit,
     onRestartApp: () -> Unit,
     onTestSu: () -> Unit,
-    onAddAllowlistPattern: (String) -> Unit,
-    onRemoveAllowlistPattern: (String) -> Unit,
 ) {
     Text(stringResource(R.string.shell_elevation_title), style = MaterialTheme.typography.titleMedium)
     ShellSwitchRow(
         titleRes = R.string.shell_elevation_switch,
-        descriptionRes = R.string.shell_elevation_switch_description,
+        descriptionRes = AdbR.string.radio_adb_elevation_description,
         checked = config.elevationEnabled,
     ) { onSwitch(ShellSwitch.ELEVATION, it) }
     AnimatedVisibility(visible = config.elevationEnabled) {
         Column {
+            Spacer(Modifier.height(12.dp))
+            RadioAdbSection()
             ShizukuStatusRow(shizukuState, onGrantShizuku, onRestartApp)
             SuStatusRow(suStatus, onTestSu)
-            ShellSwitchRow(
-                titleRes = R.string.shell_auto_allow_switch,
-                descriptionRes = R.string.shell_auto_allow_description,
-                checked = config.autoAllowElevation,
-            ) { onSwitch(ShellSwitch.AUTO_ALLOW, it) }
-            if (!config.autoAllowElevation) {
-                ShellPatternListEditor(
-                    titleRes = R.string.shell_allowlist_title,
-                    descriptionRes = R.string.shell_allowlist_description,
-                    patterns = config.allowlist,
-                    onAdd = onAddAllowlistPattern,
-                    onRemove = onRemoveAllowlistPattern,
-                )
-            }
         }
     }
 }

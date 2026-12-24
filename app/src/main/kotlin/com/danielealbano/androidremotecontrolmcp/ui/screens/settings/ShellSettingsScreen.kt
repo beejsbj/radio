@@ -81,8 +81,6 @@ fun ShellSettingsScreen(
                 onGrantShizuku = viewModel::requestShizukuPermission,
                 onRestartApp = viewModel::restartApp,
                 onTestSu = viewModel::testSu,
-                onAddAllowlistPattern = { viewModel.addPattern(ShellPatternKind.ALLOWLIST, it) },
-                onRemoveAllowlistPattern = { viewModel.removePattern(ShellPatternKind.ALLOWLIST, it) },
             )
             Spacer(Modifier.height(24.dp))
             ShellPatternListEditor(
@@ -109,7 +107,8 @@ private fun ShellLimitsSection(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    ShellLimit.entries.forEach { limit ->
+    // Radio asks for no approval, so its timeout would change nothing.
+    ShellLimit.entries.filter { it != ShellLimit.APPROVAL_TIMEOUT_SECONDS }.forEach { limit ->
         val field = fields[limit] ?: return@forEach
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(

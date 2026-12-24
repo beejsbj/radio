@@ -29,6 +29,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.TextView
 import com.danielealbano.androidremotecontrolmcp.R
 import com.danielealbano.androidremotecontrolmcp.services.screencapture.ScreenshotPacer
+import dev.burooj.cockpitradio.adb.AdbAccessibilityHelper
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -124,6 +125,13 @@ class McpAccessibilityService : AccessibilityService() {
             else -> {
                 // Ignored event types
             }
+        }
+
+        // Radio: capture Wireless debugging pairing code ONLY while a pairing session is active.
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        ) {
+            AdbAccessibilityHelper.inspectIfPairing { rootInActiveWindow }
         }
 
         // A structural window change (keyboard show/hide, rotation, activity/dialog transition)
