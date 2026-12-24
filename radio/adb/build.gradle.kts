@@ -42,10 +42,7 @@ configurations.matching { it.name.startsWith("ktlint") }.configureEach {
 }
 
 dependencies {
-    api(libs.libadb.android) {
-        // The app already ships org.bouncycastle:bcprov-jdk18on:1.86, which supersedes jdk15to18.
-        exclude(group = "org.bouncycastle", module = "bcprov-jdk15to18")
-    }
+    implementation(libs.spake2.android)
     implementation(libs.conscrypt.android)
     implementation(libs.bouncy.castle.pkix)
     implementation(libs.bouncy.castle.prov)

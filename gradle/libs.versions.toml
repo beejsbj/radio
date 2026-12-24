@@ -90,7 +90,7 @@ onnxruntime = "1.27.0"
 libphonenumber = "9.0.38"
 
 # Built-in ADB client
-libadb-android = "3.1.1"
+spake2-android = "2.2.1"
 conscrypt-android = "2.5.3"
 
 # Radio speech recognition (soniqo/speech-android v0.0.29)
@@ -236,7 +236,7 @@ libphonenumber = { group = "com.googlecode.libphonenumber", name = "libphonenumb
 javax-inject = { group = "javax.inject", name = "javax.inject", version = "1" }
 
 # Built-in ADB client
-libadb-android = { group = "com.github.MuntashirAkon", name = "libadb-android", version.ref = "libadb-android" }
+spake2-android = { group = "com.github.MuntashirAkon.spake2-java", name = "spake2-android", version.ref = "spake2-android" }
 conscrypt-android = { group = "org.conscrypt", name = "conscrypt-android", version.ref = "conscrypt-android" }
 
 [plugins]
