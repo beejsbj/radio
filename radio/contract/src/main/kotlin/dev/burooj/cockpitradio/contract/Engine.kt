@@ -146,7 +146,8 @@ sealed interface EngineEvent {
      * The next piece of a reply, to be added to the pieces before it.
      *
      * @property aloud say it with [VoiceOut.say]. Always false when the engine makes the sound itself.
-     * @property turnId the turn this answers, if the engine can say. Without it, the host takes the last one it sent.
+     * @property turnId the turn this answers, if the engine can say. Without it, the host can only guess when he says
+     * "you cut me off": it drops at most one reply, the next one, if he was still waiting for an answer.
      */
     data class ReplyText(
         val replyId: String,

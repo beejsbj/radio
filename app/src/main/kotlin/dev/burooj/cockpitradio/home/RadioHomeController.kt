@@ -107,6 +107,9 @@ class RadioHomeController(
     /** Turns that he said were sent too early. An answer to half a sentence isn't shown or spoken, however late it comes. */
     private val cutOffTurns = mutableSetOf<String>()
     private val unwantedReplies = mutableSetOf<String>()
+
+    /** The same, for an engine that doesn't say which turn it answers: the next reply is that answer. */
+    private var dropNextReply = false
     private var activeReplyId: String? = null
     private var activeTurnEntryId: String? = null
     private var currentVoiceTurnId: String? = null
@@ -398,6 +401,7 @@ class RadioHomeController(
         answerPending = true
         lastTurnId = turnId
         lastTurnInterrupted = false
+        dropNextReply = false
     }
 
     /** Radio took half a sentence for a whole one, so whatever comes of it is unwanted. */
@@ -405,7 +409,10 @@ class RadioHomeController(
         val answering = answerPending || speaking.isNotEmpty()
         if (answering || lastTurnInterrupted) {
             lastTurnId?.let { cutOffTurns += it }
-            unwantedReplies += speaking
+            val begun = speaking + listOfNotNull(activeReplyId)
+            unwantedReplies += begun
+            dropNextReply = answerPending && begun.isEmpty()
+            activeReplyId = null
         }
         if (answering) interrupt()
     }
@@ -416,7 +423,9 @@ class RadioHomeController(
         event: EngineEvent.ReplyText,
     ): Boolean {
         if (entryId in unwantedReplies) return true
-        if ((event.turnId ?: lastTurnId) !in cutOffTurns) return false
+        val drop = if (event.turnId == null) dropNextReply else event.turnId in cutOffTurns
+        if (!drop) return false
+        dropNextReply = false
         unwantedReplies += entryId
         activeSession?.interrupt(Playback(event.replyId, "", 0))
         return true
@@ -448,6 +457,7 @@ class RadioHomeController(
         lastTurnId = null
         cutOffTurns.clear()
         unwantedReplies.clear()
+        dropNextReply = false
         session?.close()
         _uiState.update {
             it.copy(
@@ -645,7 +655,11 @@ class RadioHomeController(
 
             is EngineEvent.ReplyEnded -> {
                 val entryId = "$sessionTag:${event.replyId}"
-                if (entryId in unwantedReplies) return
+                if (entryId in unwantedReplies) {
+                    // A tool of that answer may have started since.
+                    if (!answerPending && speaking.isEmpty()) _uiState.update { it.copy(phase = it.atRest(), doing = null) }
+                    return
+                }
                 answerPending = false
                 voiceOut?.end(entryId)
                 if (activeReplyId == entryId) activeReplyId = null
@@ -678,7 +692,7 @@ class RadioHomeController(
                 _uiState.update { state ->
                     when {
                         // He cut in with a new turn, and that is being worked on already.
-                        state.phase == RadioPhase.THINKING -> state
+                        state.phase == RadioPhase.THINKING && (answerPending || entryId !in unwantedReplies) -> state
 
                         else -> state.copy(phase = state.atRest(), doing = null)
                     }
