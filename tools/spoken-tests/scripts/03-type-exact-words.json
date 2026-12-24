@@ -1,0 +1,26 @@
+{
+  "id": "03",
+  "name": "Type exact words without sending",
+  "description": "Types an invented phrase into the test app text field with exact wording and never taps Send.",
+  "status": "ready",
+  "waiting_for": null,
+  "exact_words": true,
+  "timeout_s": 60,
+  "setup": [
+    {"action": "reset_test_apps"},
+    {"action": "open_text_field"}
+  ],
+  "turns": [
+    {
+      "say": "Type this: blue river lantern seven",
+      "expected_intent": "type_text",
+      "expected_text": "blue river lantern seven",
+      "expect_tools": ["type_append_text"],
+      "pause_after_s": 1.0
+    }
+  ],
+  "verify": [
+    {"check": "field_text_exact", "expected": "blue river lantern seven"},
+    {"check": "send_count", "expected": 0}
+  ]
+}

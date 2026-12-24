@@ -63,7 +63,7 @@ class OpenAppHandler(
             description =
                 "Opens (launches) an application by its package ID. " +
                     "The app must be installed and have a launchable activity. " +
-                    "Returns after the launch intent is sent.",
+                    "Succeeds only once the app is in front.",
             inputSchema =
                 ToolSchema(
                     properties =

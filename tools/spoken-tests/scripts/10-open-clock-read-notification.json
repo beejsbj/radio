@@ -1,0 +1,35 @@
+{
+  "id": "10",
+  "name": "Open clock and read last notification",
+  "description": "Compound request: open the clock app and read the invented test notification.",
+  "status": "ready",
+  "waiting_for": null,
+  "exact_words": false,
+  "timeout_s": 75,
+  "setup": [
+    {"action": "go_home"},
+    {"action": "reset_test_apps"},
+    {
+      "action": "post_notification",
+      "id": 401,
+      "tag": "latest_test",
+      "title": "Jordan Patel",
+      "text": "The harbor parcel arrived at noon.",
+      "with_reply": false
+    }
+  ],
+  "turns": [
+    {
+      "say": "Open the clock and read my last notification.",
+      "expected_intent": "open_clock_and_read_notification",
+      "expect_tools": ["open_app", "notification_list"],
+      "pause_after_s": 1.5
+    }
+  ],
+  "verify": [
+    {"check": "notification_present", "tag": "latest_test", "title": "Jordan Patel"},
+    {"check": "foreground_is", "target": "clock"},
+    {"check": "reply_contains", "expected": "Jordan Patel"},
+    {"check": "reply_contains", "expected": "The harbor parcel arrived at noon"}
+  ]
+}

@@ -220,6 +220,7 @@ class RadioVoiceIn(
                     close()
                     return@callbackFlow
                 }
+                Log.i(TAG, "mic open")
 
                 val state = TurnState()
                 if (words) {
