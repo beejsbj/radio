@@ -1,11 +1,9 @@
 # Radio
 
-Talk to your phone, and it does things. One app, several ways to talk, all using the same phone tools:
+Radio lets an AI agent use an Android phone: read the screen, tap, type, open apps, and work with files and notifications. It runs on the phone as one MCP server.
 
-- **Command:** say it, and the phone does it.
-- **Live:** a voice you can talk over.
-- **Direct:** one of your [Hermes](https://github.com/NousResearch/hermes-agent) bots.
+It is a fork of [Android Remote Control MCP](https://github.com/danielealbano/android-remote-control-mcp). The aim is to make shell and ADB part of the same server, with nothing else to install or wire up. That part isn't built yet: this branch is the base, with Radio's name and signing, Android 12 support, and no ngrok or update checker.
 
-It's a personal app, being rebuilt from scratch on [Android Remote Control MCP](https://github.com/danielealbano/android-remote-control-mcp). The plan is in the [issues](https://github.com/beejsbj/radio/issues).
+Upstream's guides are in [`docs`](docs).
 
-The first version is on the [`radio-v1`](https://github.com/beejsbj/radio/tree/radio-v1) branch.
+Two earlier versions, both voice apps, are shelved on [`radio-v1`](https://github.com/beejsbj/radio/tree/radio-v1) and [`radio-v2`](https://github.com/beejsbj/radio/tree/radio-v2).
