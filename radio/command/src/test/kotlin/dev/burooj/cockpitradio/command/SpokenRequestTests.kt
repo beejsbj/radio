@@ -322,7 +322,7 @@ class SpokenRequestTests {
     private suspend fun byRules(request: StepRequest) = (OnDeviceRulesProvider().decideStep(request) as DecisionResult.Ok).value
 
     @ParameterizedTest
-    @ValueSource(strings = ["open the clock and settings", "launch clock and settings please", "can you open clock and the settings"])
+    @ValueSource(strings = ["open the clock and settings", "launch clock and settings please", "can you open clock and the settings", "open the clock and then settings"])
     fun `opens both apps when he asks for two`(said: String) {
         val phone = phone()
         talkTo(phone) {

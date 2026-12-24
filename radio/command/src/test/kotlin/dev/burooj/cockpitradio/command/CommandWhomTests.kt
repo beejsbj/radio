@@ -501,4 +501,48 @@ class CommandWhomTests {
         ended()
         assertEquals((4 downTo 5 - count).toList(), Regex("number (\\d)").findAll(aloud.joinToString("")).map { it.groupValues[1].toInt() }.toList())
     }
+
+    // An app to open first
+
+    private fun inboxAndClock(vararg all: String) =
+        FakePhone(
+            mapOf("com.example.signal" to "Signal", FakePhone.CLOCK to "Clock"),
+            mapOf("home" to Page(FakePhone.HOME, "Home"), "clock" to Page(FakePhone.CLOCK, "Clock")),
+            "home",
+            onOpen = mapOf(FakePhone.CLOCK to "clock"),
+            notifications = """{"notifications":[${all.joinToString(",")}]}""",
+        )
+
+    /** The clock is there to be opened, and nobody's name. */
+    @ParameterizedTest
+    @ValueSource(
+        strings = ["Open the clock and read my last notification.", "open the clock and then read my last notification", "launch clock and read the last notification", "open the clock and read the notification from Oskar"],
+    )
+    fun `opens the app he names first and then reads his notification, also without a model`(said: String) {
+        for (providers in listOf(read, emptyList())) {
+            val phone = inboxAndClock(from("Felix", "the parcel is here", at = 1), from("Oskar", "the shop is shut", at = 9, app = "Mail"))
+            talkTo(phone, headset = true, providers = providers) {
+                say(said)
+                ended()
+                assertEquals("From Oskar: the shop is shut", aloud.joinToString("").trim())
+            }
+            assertEquals(listOf("Clock"), phone.opened)
+        }
+    }
+
+    /** "My last message" in an app is one from that app, and whom he answers never changes because an app was opened. */
+    @Test
+    fun `an app he opens still says which messages he means`() {
+        val phone = inboxAndClock(from("Felix", "the parcel is here", at = 1, app = "Signal"), from("Oskar", "the shop is shut", at = 9, app = "Mail"))
+        talkTo(phone, headset = true, providers = read) {
+            say("open Signal and read my last message")
+            ended()
+            assertEquals("From Felix: the parcel is here", aloud.joinToString("").trim())
+        }
+        talkTo(phone, providers = reply) {
+            say("open the clock and reply to that notification saying hi")
+            ended()
+        }
+        assertEquals(emptyList<Any>(), phone.replied)
+    }
 }

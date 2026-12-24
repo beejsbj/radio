@@ -826,6 +826,10 @@ private class CommandSession(
             val opened = openApp(jobId, first, spoken)
             return if (opened is JobResult.Done) openApp(jobId, second, spoken) else opened
         }
+        readAfterOpening(said, apps)?.let { (app, then) ->
+            val opened = openApp(jobId, app, spoken)
+            return if (opened is JobResult.Done) readNotifications(then, spoken) else opened
+        }
         val intent = IntentReading.staysOnScreen(providers.decideIntent(IntentRequest(said, apps, earlier)), said, apps)
         // The model can miss an app at the end of the sentence, where "in Settings" is often heard as "and settings"
         val missed = intent.targetPackage == null && intent.kind in setOf(IntentDecision.Kind.SCREEN_TASK, IntentDecision.Kind.APP_MISSING)
@@ -1010,6 +1014,20 @@ private class CommandSession(
         return (first to second).takeIf { first.packageId != second.packageId }
     }
 
+    /**
+     * "Open the clock and read my last notification" names the clock to open it, and not to say whose. Anything else after
+     * the app may well be about that app, so it is left as he said it.
+     */
+    private fun readAfterOpening(
+        said: String,
+        apps: List<InstalledApp>,
+    ): Pair<InstalledApp, String>? {
+        val name = TWO_APPS_RE.matchEntire(InstantCommands.plain(said))?.groupValues?.get(1) ?: return null
+        val then = said.substringAfter(" and ").removePrefix("then ")
+        if ("notification" !in then || InstantCommands.match(then) != InstantCommand.ReadNotifications) return null
+        return (AppMatcher.match(name, apps) as? AppMatch.Single)?.let { it.app to then }
+    }
+
     private suspend fun openApp(
         jobId: String,
         app: InstalledApp,
@@ -1167,7 +1185,7 @@ private class CommandSession(
         const val OPEN_LOOKS = 10
         const val OPEN_LOOK_EVERY_MS = 300L
         val TWO_APPS_RE =
-            Regex("""^${InstantCommands.OPENING} (?:the |my )?(.+?) and (?:the |my )?(.+)$""")
+            Regex("""^${InstantCommands.OPENING} (?:the |my )?(.+?) and (?:then )?(?:the |my )?(.+)$""")
         val YES_WORDS = setOf("yes", "yeah", "yep", "yup", "sure", "ok", "okay", "do it", "go ahead", "confirm", "send it", "yes please")
         val NO_WORDS = setOf("no", "nope", "nah", "cancel", "dont", "don t", "stop", "never mind", "nevermind", "no thanks")
         val ORDINAL_PHRASES =
