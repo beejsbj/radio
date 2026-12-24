@@ -22,6 +22,7 @@ import signal
 import subprocess
 import sys
 import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -546,6 +547,8 @@ class PhoneSession:
     clock_pkg: str | None = None
     cleaned_up: bool = False
     added_forwards: list[str] = field(default_factory=list)
+    # Part of every tool call's ID. Radio runs an ID once and answers a repeat from its record, without doing anything.
+    run_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
 
     def adb(self, *args: str, timeout: float = 15.0) -> subprocess.CompletedProcess[str]:
         return run_cmd(["adb", "-s", self.serial, *args], timeout=timeout)
@@ -964,7 +967,7 @@ def execute_fake_engine_turn(
             # Deliberately lie: report success without touching the phone.
             tool_notes.append(f"{name}:broken")
             return {"status": "done", "text": json.dumps({"simulated_broken": True}), "broken": True}
-        out = session.call_phone_tool(name, args, call_id=f"spoken-{call_seq}-{len(tools_called)}")
+        out = session.call_phone_tool(name, args, call_id=f"spoken-{session.run_id}-{call_seq}-{len(tools_called)}")
         status = str(out.get("status", "unknown"))
         if name != "notification_list":
             txt = str(out.get("text", "")).lower()

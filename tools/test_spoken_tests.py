@@ -143,6 +143,22 @@ NotificationRecord(0x3: pkg=com.other.app user=UserHandle{0} id=9 tag=other key=
         )
         self.assertFalse(st.is_a11y_service_bound(not_bound_dump))
 
+    def test_no_two_runs_send_the_same_call_id(self) -> None:
+        # Radio runs a call ID once and answers a repeat from its record, so a reused ID opens and types nothing.
+        sent: list[str] = []
+
+        def record(_tool: str, _args: dict, call_id: str, timeout_s: float = 15.0) -> dict:
+            sent.append(call_id)
+            return {"status": "done", "text": "ok"}
+
+        for _run in range(2):
+            session = st.PhoneSession(serial="FAKE", clock_pkg="com.example.clock")
+            session.call_phone_tool = record  # type: ignore[method-assign]
+            st.execute_fake_engine_turn(session, "open the clock", break_tool=None, call_seq=12)
+
+        self.assertEqual(2, len(sent))
+        self.assertNotEqual(sent[0], sent[1])
+
     def test_transport_rank_prefers_usb_then_tls_then_tcp(self) -> None:
         self.assertLess(st._transport_rank("FAKEUSB"), st._transport_rank("fake._adb-tls-connect._tcp"))
         self.assertLess(st._transport_rank("fake._adb-tls-connect._tcp"), st._transport_rank("127.0.0.1:5555"))
