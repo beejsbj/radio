@@ -13,6 +13,7 @@ import dev.burooj.cockpitradio.contract.Engine
 import dev.burooj.cockpitradio.contract.PhoneTools
 import dev.burooj.cockpitradio.contract.Questions
 import dev.burooj.cockpitradio.contract.VoiceOut
+import dev.burooj.cockpitradio.tools.AskFirst
 import dev.burooj.cockpitradio.tools.RiskyWords
 import dev.burooj.cockpitradio.contract.Worker
 import java.util.Optional
@@ -68,6 +69,7 @@ object CommandModule {
                     voiceOut.get().orElse(null)?.stop()
                 }
             }
+        val askFirst = lazy { AskFirst(context) }
         return CommandEngine(
             toolsProvider = { tools.get() },
             questionsProvider = { questions },
@@ -78,7 +80,7 @@ object CommandModule {
             configProvider = settings::current,
             speechStopHook = stopHook,
             feedbackCue = feedbackCue,
-            phoneAsks = { RiskyWords.inLabel(it) },
+            phoneAsks = { askFirst.value.on && RiskyWords.inLabel(it) },
             launchable = {
                 val withIcon = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 context.packageManager.queryIntentActivities(withIcon, 0).map { it.activityInfo.packageName }.toSet()

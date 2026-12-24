@@ -224,7 +224,13 @@ class SpokenRequestTests {
     @ParameterizedTest
     @ValueSource(strings = ["show me the display page in settings", "take me to connections in settings", "find sounds and vibration in settings"])
     fun `finds what is above the place where he last left the app`(said: String) {
-        val phone = phone(onOpen = mapOf(FakePhone.SETTINGS to "settings2"))
+        val opening = listOf("Connections", "Sounds and vibration").associateWith { it }
+        val top = pages.getValue("settings")
+        val phone =
+            phone(
+                onOpen = mapOf(FakePhone.SETTINGS to "settings2"),
+                pages = pages + ("settings" to top.copy(leadsTo = top.leadsTo + opening)) + opening.mapValues { Page(FakePhone.SETTINGS, it.key) },
+            )
         talkTo(phone) {
             say(said)
             assertTrue(ended() is JobResult.Done, aloud.toString())

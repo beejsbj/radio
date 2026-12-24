@@ -142,7 +142,9 @@ sealed interface DecisionResult<out T> {
 
 /**
  * @property controls what can be tapped, without what was already tried on this page.
+ * @property goal what he asked for. Never the words he wants typed.
  * @property tapped what was tapped so far, oldest first.
+ * @property opened the last of them changed the page.
  * @property needsField he wants to type, and there is no field on the screen yet.
  */
 data class StepRequest(
@@ -150,6 +152,7 @@ data class StepRequest(
     val snapshot: ScreenSnapshot,
     val controls: List<Control> = Controls.on(snapshot),
     val tapped: List<String> = emptyList(),
+    val opened: Boolean = true,
     val appName: String = "",
     val needsField: Boolean = false,
 )

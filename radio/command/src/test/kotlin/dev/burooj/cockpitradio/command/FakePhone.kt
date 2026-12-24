@@ -42,6 +42,10 @@ data class Page(
     val switches: Set<String> = emptySet(),
     /** Where "back" goes from here, when that isn't the page before. */
     val backTo: String? = null,
+    /** The small line under a row. */
+    val details: Map<String, String> = emptyMap(),
+    /** The words in the bar at the top. */
+    val heading: String? = null,
 )
 
 /** A phone with a few pages, which keeps what was done to it. Rows are built like Samsung's: the words can't be tapped. */
@@ -53,6 +57,7 @@ class FakePhone(
     private val notifications: String = """{"notifications":[]}""",
     private val failing: Set<String> = emptySet(),
     private val slow: Set<String> = emptySet(),
+    private val cancelled: Set<String> = emptySet(),
 ) : PhoneTools {
     override val available: StateFlow<List<Tool>> = MutableStateFlow(emptyList())
     private val back = ArrayDeque<String>()
@@ -69,11 +74,17 @@ class FakePhone(
 
     override fun cancel(callId: String) = Unit
 
+    /** Something other than Command changes the page, such as his own finger. */
+    fun goTo(page: String) {
+        this.page = page
+    }
+
     private fun ToolCall.arg(name: String) = args[name]?.jsonPrimitive?.contentOrNull.orEmpty()
 
     private suspend fun run(call: ToolCall): ToolResult {
         calls += call.name
         if (call.name in slow) delay(60_000)
+        if (call.name in cancelled) return ToolResult.Cancelled(mayHaveActed = true)
         if (call.name in failing) return ToolResult.Failed(Failure(Failure.Kind.OTHER, "it broke"))
         val here = pages.getValue(page)
         when (call.name) {
@@ -114,10 +125,12 @@ class FakePhone(
             appendLine("--- window:1 type:APPLICATION pkg:${page.app} title:${page.title} activity:.Main layer:1 focused:true ---")
             appendLine("node_id\tclass\ttext\tdesc\tres_id\tbounds\tflags")
             appendLine("list\tandroidx.recyclerview.widget.RecyclerView\t-\t-\t-\t0,200,1080,2300\ton,scr,ena")
+            page.heading?.let { appendLine("heading\tandroid.widget.TextView\t$it\t-\t-\t200,90,900,160\ton,ena") }
             page.rows.forEachIndexed { at, row ->
                 val top = 300 + at * 200
                 appendLine("row$at\tandroid.widget.LinearLayout\t-\t-\t-\t0,$top,1080,${top + 180}\ton,clk,ena")
                 appendLine("words$at\tandroid.widget.TextView\t$row\t-\ttitle\t60,${top + 20},900,${top + 90}\ton,ena")
+                page.details[row]?.let { appendLine("more$at\tandroid.widget.TextView\t$it\t-\tsummary\t60,${top + 100},900,${top + 170}\ton,ena") }
                 if (row in page.switches) appendLine("switch$at\tandroid.widget.Switch\t-\t-\t-\t920,${top + 20},1060,${top + 90}\ton,ena")
             }
             page.fields.forEachIndexed { at, field ->
@@ -143,6 +156,7 @@ class Talk(
     /** Speech that is read out ends at once. Turn off to end it by hand. */
     private val speechEnds: Boolean = true,
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    phoneAsks: (String) -> Boolean = { false },
 ) {
     val questions = Questions()
     val shown = mutableListOf<String>()
@@ -168,6 +182,7 @@ class Talk(
                 },
             configProvider = { config },
             speechStopHook = stop,
+            phoneAsks = phoneAsks,
             dispatcher = dispatcher,
         )
     val session: EngineSession = engine.open(SessionStart(phone, questions))
@@ -213,9 +228,10 @@ fun talkTo(
     phone: PhoneTools,
     headset: Boolean = false,
     providers: List<CommandDecisionProvider> = emptyList(),
+    phoneAsks: (String) -> Boolean = { false },
     block: suspend Talk.() -> Unit,
 ) = runBlocking {
-    val talk = Talk(phone, this, MutableStateFlow(headset), providers)
+    val talk = Talk(phone, this, MutableStateFlow(headset), providers, phoneAsks = phoneAsks)
     try {
         talk.block()
     } finally {

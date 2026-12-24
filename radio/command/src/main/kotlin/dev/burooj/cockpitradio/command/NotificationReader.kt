@@ -129,113 +129,239 @@ class NotificationReader(
         }
     }
 
-    /** Picks the matching notification(s) from [items] based on [query]. */
+    /**
+     * The notifications from whoever [query] names, such as "Sam" or "the last". Only names count, not what the messages
+     * say: one that mentions Sam is not from Sam.
+     */
     fun pickNotification(
         query: String?,
         items: List<NotificationItem>,
+        newest: Boolean = false,
     ): NotificationPick {
-        if (items.isEmpty()) return NotificationPick.None
-        if (query.isNullOrBlank()) {
-            // B15: "Read my notifications" goes through the latest 5 instead of asking which.
-            val latest = items.sortedByDescending { it.timestamp }.take(MAX_BATCH_READ)
-            return if (latest.size == 1) NotificationPick.Single(latest.first()) else NotificationPick.Batch(latest)
-        }
-        val q = normalizeLabel(query)
-        val qTokens = q.split(' ').filter { it.length > 1 }.toSet()
-
-        val scored =
-            items.map { item ->
-                val titleNorm = normalizeLabel(item.title)
-                val appNorm = normalizeLabel(item.appName)
-                val bodyNorm = normalizeLabel("${item.text} ${item.bigText}")
-                var score = 0
-                if (titleNorm == q) score += 100
-                if (q.isNotBlank() && " $titleNorm ".contains(" $q ")) score += 60
-                if (q.isNotBlank() && titleNorm.contains(q)) score += 35
-                if (q.isNotBlank() && appNorm == q) score += 50
-                if (q.isNotBlank() && appNorm.contains(q)) score += 25
-                if (qTokens.isNotEmpty()) {
-                    val titleTokens = titleNorm.split(' ').toSet()
-                    val bodyTokens = bodyNorm.split(' ').toSet()
-                    score += titleTokens.intersect(qTokens).size * 20
-                    score += bodyTokens.intersect(qTokens).size * 5
-                }
-                item to score
-            }.filter { it.second > 0 }
-                .sortedByDescending { it.second }
-
-        if (scored.isEmpty()) {
-            // Safe fuzzy match for single-word names (len >= 4, edit distance <= 1), e.g. ASR "Sarah" -> "Sara".
-            if (!q.contains(' ') && q.length >= 4) {
-                val fuzzy =
-                    items.filter { item ->
-                        normalizeLabel(item.title)
-                            .split(' ')
-                            .any { token -> token.length >= 4 && editDistanceAtMostOne(q, token) }
-                    }
-                return when (fuzzy.size) {
-                    1 -> NotificationPick.Single(fuzzy.first())
-                    in 2..Int.MAX_VALUE -> NotificationPick.Multiple(fuzzy.take(3))
-                    else -> NotificationPick.None
+        val said = normalizeLabel(query.orEmpty()).split(' ').filter { it.length > 1 }
+        val who = said.filter { it !in SKIPPED && it !in NOBODY }
+        val pick =
+            when {
+                items.isEmpty() -> NotificationPick.None()
+                // B15: "Read my notifications" goes through the latest 5 instead of asking which.
+                who.isEmpty() -> items.latest(MAX_BATCH_READ).let { if (it.size == 1) NotificationPick.Single(it.first()) else NotificationPick.Batch(it) }
+                else -> {
+                    val exact = items.filter { isCalled(it, who, String::equals) }
+                    val from =
+                        exact
+                            .filter { normalizeLabel(it.title) == who.joinToString(" ") }
+                            .ifEmpty { exact }
+                            .ifEmpty { items.filter { isCalled(it, who, ::soundsLike) } }
+                            .ifEmpty { items.filter { item -> partsOf(item.appName).any { it in who } } }
+                    if (from.isEmpty()) NotificationPick.None(query) else pickOf(from)
                 }
             }
-            return NotificationPick.None
-        }
-        val topScore = scored.first().second
-        val tied =
-            scored
-                .filter { it.second >= topScore - 5 && it.second == topScore }
-                .map { it.first }
-                .sortedByDescending { it.timestamp }
-        return if (tied.size == 1) {
-            NotificationPick.Single(tied.first())
-        } else {
-            NotificationPick.Multiple(tied.take(3))
-        }
+        return if (newest || said.any { it in LAST }) pick.newest() else pick
     }
 
-    /** The notifications from whoever, or whichever app, he names anywhere in [said]. All the latest when he names nobody. */
-    fun pickMentioned(
+    /** "Anna" and "Anna Berg" are called the same, "Anna Berg" and "Anna Smith" are not. */
+    private fun isCalled(
+        item: NotificationItem,
+        who: List<String>,
+        same: (String, String) -> Boolean,
+    ): Boolean {
+        val name = partsOf(item.title)
+        val person = who - partsOf(item.appName).toSet()
+        if (name.isEmpty() || person.isEmpty()) return false
+        return person.all { said -> name.any { same(said, it) } } || name.all { part -> person.any { same(it, part) } }
+    }
+
+    /** What to read for "what did Tom say" or "any messages". Nobody's when he names someone who hasn't written. */
+    fun pickToRead(
         said: String,
         items: List<NotificationItem>,
     ): NotificationPick {
-        val words = normalizeLabel(said).split(' ')
-        // "Tell Tom that Anna is late" is for Tom
-        val from = items.mapNotNull { item -> mentioned(item.title, words)?.let { item to it } }
-        if (from.isNotEmpty()) return pickOf(from.filter { (_, at) -> at == from.minOf { it.second } }.map { it.first })
-        val app = items.filter { item -> mentioned(item.appName, words) != null }
-        if (app.isNotEmpty()) return if (app.size == 1) NotificationPick.Single(app.single()) else NotificationPick.Batch(app.latest(MAX_BATCH_READ))
-        return if ("from" in words.dropLast(1)) NotificationPick.None else pickNotification(null, items)
+        val words = wordsOf(said).map { it.first }
+        val named =
+            words.indices
+                .filter { words[it] in BEFORE_A_NAME }
+                .mapNotNull { lead -> nextWord(words, lead) }
+                .filter { words[it] !in NOBODY }
+                .distinct()
+        val places = named.ifEmpty { words.indices.filter { words[it].length > 2 } }
+        val pick =
+            from(items, words, places)
+                ?: inApp(items, words, places)
+                ?: if (named.isEmpty()) pickNotification(null, items) else NotificationPick.None(words[named.first()])
+        return if (words.any { it in LAST }) pick.newest() else pick
     }
+
+    /** Whom to answer for "tell Tom that Anna is late". That is Tom, or nobody when he hasn't written. Never Anna. */
+    fun pickToAnswer(
+        said: String,
+        items: List<NotificationItem>,
+    ): NotificationPick {
+        val words = wordsOf(said).map { it.first }
+        val whom = addressee(words)
+        val pick =
+            when (whom) {
+                is Addressee.Named ->
+                    from(items, words, listOf(whom.at)) ?: inApp(items, words, listOf(whom.at)) ?: NotificationPick.None(words[whom.at])
+                is Addressee.Nobody -> {
+                    val app = (whom.at until whom.content(words)).filter { it > 0 && words[it - 1] in setOf("on", "in") }
+                    inApp(items, words, app) ?: pickNotification(null, items)
+                }
+                Addressee.Unclear -> NotificationPick.None()
+            }
+        return if (words.take(whom.at).any { it in LAST }) pick.newest() else pick
+    }
+
+    private sealed interface Addressee {
+        /** Where in the sentence. */
+        val at: Int
+
+        data class Named(
+            override val at: Int,
+        ) : Addressee
+
+        /** "Tell them", "reply to the last message". */
+        data class Nobody(
+            override val at: Int,
+        ) : Addressee {
+            /** Where what he wants to say begins. The end when that can't be told. */
+            fun content(words: List<String>): Int {
+                if (words.getOrNull(at) in THEM) return at + 1
+                return (at..words.lastIndex).firstOrNull { words[it] in SAYING && words.getOrNull(it + 1) !in A_MESSAGE } ?: words.size
+            }
+        }
+
+        data object Unclear : Addressee {
+            override val at = 0
+        }
+    }
+
+    private fun addressee(words: List<String>): Addressee {
+        val lead = words.indexOfFirst { it in ANSWERING }
+        if (lead < 0) return Addressee.Unclear
+        // "Say hi to Tom", "send a thank you to Tom"
+        if (words[lead] == "say" || (words[lead] == "send" && words.getOrNull(lead + 1) in setOf("a", "an", "the", "my"))) {
+            val to = words.lastIndexOf("to")
+            return if (to > lead && to < words.lastIndex) namedAt(words, nextWord(words, to) ?: to) else Addressee.Unclear
+        }
+        val next = nextWord(words, lead) ?: return Addressee.Nobody(lead + 1)
+        if (words[next] in NOBODY) {
+            // "Reply to the message from Tom saying …"
+            val end = Addressee.Nobody(next).content(words)
+            (next until end).firstOrNull { words[it] == "from" }?.let { nextWord(words, it) }?.let { return namedAt(words, it) }
+        }
+        return namedAt(words, next)
+    }
+
+    private fun namedAt(
+        words: List<String>,
+        at: Int,
+    ) = if (words[at] in NOBODY) Addressee.Nobody(at) else Addressee.Named(at)
+
+    private fun nextWord(
+        words: List<String>,
+        after: Int,
+    ): Int? = (after + 1..words.lastIndex).firstOrNull { words[it] !in SKIPPED }
+
+    /** Those whose sender is named at one of [places]. The earliest one named, and the fullest name. */
+    private fun from(
+        items: List<NotificationItem>,
+        words: List<String>,
+        places: List<Int>,
+    ): NotificationPick? {
+        for (same in listOf<(String, String) -> Boolean>(String::equals, ::soundsLike)) {
+            for (at in places) {
+                val named = items.filter { item -> partsOf(item.title).any { same(words[at], it) } }
+                if (named.isEmpty()) continue
+                val length = named.maxOf { nameEnd(it.title, words, at) }
+                return pickOf(named.filter { nameEnd(it.title, words, at) == length })
+            }
+        }
+        return null
+    }
+
+    private fun inApp(
+        items: List<NotificationItem>,
+        words: List<String>,
+        places: List<Int>,
+    ): NotificationPick? {
+        val found = items.filter { item -> places.any { words[it] in partsOf(item.appName) } }
+        return when (found.size) {
+            0 -> null
+            1 -> NotificationPick.Single(found.single())
+            else -> NotificationPick.Batch(found.latest(MAX_BATCH_READ))
+        }
+    }
+
+    private fun NotificationPick.newest(): NotificationPick =
+        when (this) {
+            is NotificationPick.Multiple -> NotificationPick.Single(items.maxBy { it.timestamp })
+            is NotificationPick.Batch -> NotificationPick.Single(items.maxBy { it.timestamp })
+            is NotificationPick.Single, is NotificationPick.None -> this
+        }
 
     private fun pickOf(items: List<NotificationItem>): NotificationPick =
         if (items.size == 1) NotificationPick.Single(items.single()) else NotificationPick.Multiple(items.latest(MOST_CHOICES))
 
     private fun List<NotificationItem>.latest(count: Int) = sortedByDescending { it.timestamp }.take(count)
 
-    /** Where in [words] any part of [name] is. One letter may be off, as in "Sarah" for Sara. */
-    private fun mentioned(
+    /** Each word he said without what hangs on it, so "Tom's" is "tom", and where it is in the sentence. */
+    private fun wordsOf(said: String): List<Pair<String, IntRange>> =
+        Regex("\\S+").findAll(said).map { normalizeLabel(it.value).substringBefore(' ') to it.range }.filter { it.first.isNotEmpty() }.toList()
+
+    private fun partsOf(name: String): List<String> = normalizeLabel(name).split(' ').filter { part -> part !in NOT_NAMES && part.any(Char::isLetter) }
+
+    /** One letter may be off, as in "Sarah" for Sara. */
+    private fun soundsLike(
+        said: String,
+        name: String,
+    ) = said == name || (name.length >= 4 && said.length >= 4 && said[0] == name[0] && editDistanceAtMostOne(said, name))
+
+    /** Where the sentence goes on after the name that begins at [at]. "Anna Smith" is one name when that is the sender. */
+    private fun nameEnd(
         name: String,
         words: List<String>,
-    ): Int? {
-        val parts = normalizeLabel(name).split(' ').filter { it.length > 2 && it !in NOT_NAMES }
-        return words.indices.firstOrNull { at ->
-            parts.any { part -> words[at] == part || (part.length >= 4 && words[at].length >= 4 && words[at][0] == part[0] && editDistanceAtMostOne(words[at], part)) }
+        at: Int,
+    ): Int {
+        val parts = partsOf(name)
+        var part = parts.indexOfFirst { it == words[at] }
+        if (part < 0) part = parts.indexOfFirst { soundsLike(words[at], it) }
+        if (part < 0) return at
+        var end = at + 1
+        while (end < words.size) {
+            val next = (part + 1..parts.lastIndex).firstOrNull { parts[it] == words[end] || (soundsLike(words[end], parts[it]) && words.getOrNull(end + 1) in SAYING) }
+            part = next ?: break
+            end++
         }
+        return end
     }
 
-    /** "I am running late" out of "tell Tom that I am running late", as he said it. Null when nothing follows the name. */
+    /** "I am running late" out of "tell Tom that I am running late", as he said it. Null when he gives no words. */
     fun wordsFor(
         said: String,
         item: NotificationItem,
     ): String? {
-        val spoken = Regex("\\S+").findAll(said.trim()).toList()
-        val at = mentioned(item.title, spoken.map { normalizeLabel(it.value).substringBefore(' ') }) ?: return null
-        // "Reply to Tom's message and say …"
-        var rest = spoken.drop(at + 1).dropWhile { normalizeLabel(it.value) in HIS_MESSAGE }
-        if (rest.size > 1 && normalizeLabel(rest[0].value) == "and" && normalizeLabel(rest[1].value) in SAYING) rest = rest.drop(1)
-        if (rest.isNotEmpty() && normalizeLabel(rest[0].value) in SAYING) rest = rest.drop(1)
-        return rest.firstOrNull()?.let { said.trim().substring(it.range.first).trim() }?.ifEmpty { null }
+        val spoken = wordsOf(said)
+        val words = spoken.map { it.first }
+        val whom = addressee(words)
+        var at =
+            when (whom) {
+                is Addressee.Named -> maxOf(nameEnd(item.title, words, whom.at), whom.at + 1)
+                is Addressee.Nobody -> whom.content(words)
+                Addressee.Unclear -> return null
+            }
+
+        fun saysNext(from: Int) = words.getOrNull(from) in SAYING || (words.getOrNull(from) == "and" && words.getOrNull(from + 1) in SAYING)
+
+        val lead = words[words.indexOfFirst { it in ANSWERING }]
+        // "Reply to Tom's message and say …", but not "tell Tom message me later"
+        val his = at in 1..words.size && normalizeLabel(said.substring(spoken[at - 1].second)).endsWith(" s")
+        if (words.getOrNull(at) in A_MESSAGE && (his || saysNext(at + 1))) at++
+        if (words.getOrNull(at) == "back" && (lead != "tell" || saysNext(at + 1))) at++
+        if (lead == "let" && words.getOrNull(at) == "know") at++
+        if (words.getOrNull(at) == "and" && words.getOrNull(at + 1) in SAYING) at++
+        // "Tell Sam that's great" is one of his words, not "tell Sam that …"
+        if (words.getOrNull(at) in SAYING && normalizeLabel(said.substring(spoken[at].second)) == words[at]) at++
+        return spoken.getOrNull(at)?.let { said.substring(it.second.first).trim() }?.ifEmpty { null }
     }
 
     /**
@@ -266,7 +392,7 @@ class NotificationReader(
             when (val pick = pick(items)) {
                 is NotificationPick.None -> {
                     return NotificationReadResult.NotFound(
-                        "I couldn't find a notification from ${query ?: "them"}.",
+                        "I couldn't find a notification from ${pick.from ?: query ?: "them"}.",
                     )
                 }
 
@@ -380,7 +506,8 @@ class NotificationReader(
                 is NotificationPick.Single -> picked.item
                 is NotificationPick.Multiple -> askWhich(picked.items, show)
                 is NotificationPick.Batch -> askWhich(picked.items.take(MOST_CHOICES), show)
-                is NotificationPick.None -> return NotificationReplyResult.Failed("I couldn't find that notification.")
+                is NotificationPick.None ->
+                    return NotificationReplyResult.Failed(picked.from?.let { "I couldn't find a notification from $it." } ?: "I couldn't find that notification.")
             } ?: return NotificationReplyResult.Declined("Okay, I didn't send the reply.")
         val replyText = text(item)?.trim()
         if (replyText.isNullOrEmpty()) return NotificationReplyResult.Declined("Okay, I didn't send the reply.")
@@ -505,7 +632,10 @@ class NotificationReader(
             val items: List<NotificationItem>,
         ) : NotificationPick
 
-        data object None : NotificationPick
+        /** @property from whom he named, when there is nothing from them. */
+        data class None(
+            val from: String? = null,
+        ) : NotificationPick
     }
 
     /** @property numbered the choices are "the first one" and so on, so he needs to see which is which. */
@@ -519,8 +649,29 @@ class NotificationReader(
         const val MAX_BATCH_READ = 5
         private const val MOST_CHOICES = 3
         private val NOT_NAMES = setOf("the", "and", "new", "message", "messages", "notification", "from", "you", "your")
-        private val HIS_MESSAGE = setOf("message", "text", "notification", "back")
+        private val A_MESSAGE = setOf("message", "text", "notification")
         private val SAYING = setOf("saying", "that", "say", "with")
+        private val LAST = setOf("last", "latest", "newest")
+        private val THEM = setOf("them", "him", "her", "everyone", "everybody")
+
+        /** Whom he answers follows one of these. */
+        private val ANSWERING = setOf("tell", "reply", "respond", "answer", "text", "message", "let", "ask", "send", "write", "say", "inform")
+
+        /** Who a message is from may follow one of these, as in "what did Tom say" and "read Tom's message". */
+        private val BEFORE_A_NAME =
+            setOf("did", "does", "do", "has", "have", "is", "was", "are", "were", "from", "by", "read", "check", "show", "hear", "if", "what", "whats") +
+                setOf("message", "messages", "text", "texts", "notification", "notifications")
+
+        private val SKIPPED = setOf("the", "a", "an", "my", "me", "to", "back", "please", "out", "loud", "aloud", "on", "in", "just", "also")
+
+        /** Words that can stand where a name would, and aren't one. */
+        private val NOBODY =
+            BEFORE_A_NAME + SAYING + LAST + THEM +
+                setOf("i", "im", "we", "you", "it", "its", "he", "she", "they", "this", "these", "those", "one", "ones", "there", "here", "who", "someone") +
+                setOf("somebody", "anyone", "anybody", "anything", "something", "everything", "all", "any", "some", "new", "recent", "unread", "important") +
+                setOf("up", "going", "happening", "happened", "waiting", "missed", "miss", "come", "came", "comes", "arrived", "been", "got", "get", "said") +
+                setOf("says", "sent", "wrote", "written", "texted", "messaged", "about", "and", "for", "of", "again", "now", "today", "yet", "tonight", "which") +
+                setOf("where", "when", "how", "not", "yes", "no", "ok", "okay", "sure", "thanks", "thank", "sorry", "great", "good", "more", "most")
 
         /** For the screen only, never aloud. In the order of [ORDINALS]. */
         fun numberedList(items: List<NotificationItem>): String =

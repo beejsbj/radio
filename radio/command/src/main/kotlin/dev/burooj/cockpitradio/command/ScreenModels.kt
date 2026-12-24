@@ -56,6 +56,19 @@ data class ScreenSnapshot(
                 a.clickable == b.clickable
         }
     }
+
+    /**
+     * True when this is still the page that [other] was. Another chat in the same app has the same title and the same
+     * field, so the words in the bar at the top count as well.
+     */
+    fun samePlace(other: ScreenSnapshot): Boolean = packageName == other.packageName && title == other.title && topWords() == other.topWords()
+
+    private fun topWords() =
+        elements.filter { it.onScreen && !it.password && !it.editable && it.bottom <= height * TOP_BAR }.map { it.safeLabel }.filter { it.isNotBlank() }
+
+    private companion object {
+        const val TOP_BAR = 0.15
+    }
 }
 
 object ScreenParser {

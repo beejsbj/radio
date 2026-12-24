@@ -148,7 +148,7 @@ class CommandEval30Test {
                     }
                 }
                 instant is InstantCommand.ReadNotifications -> {
-                    val p = reader.pickNotification(instant.query, notifs)
+                    val p = reader.pickNotification(instant.query, notifs, instant.newest)
                     if (p is NotificationReader.NotificationPick.Single && p.item.notificationId == expectedTarget) "right" to p.item.notificationId else "wrong" to p.toString()
                 }
                 instant is InstantCommand.ReplyNotification -> {

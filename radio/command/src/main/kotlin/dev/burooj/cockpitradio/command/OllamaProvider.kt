@@ -51,10 +51,11 @@ class OllamaProvider(
         return timed(prompt) { obj, model, ms ->
             val kind = obj.text("kind")?.takeIf { it in IntentReading.KINDS } ?: IntentReading.NOT_A_REQUEST
             val named = obj.text("app")
-            val app = request.apps.firstOrNull { it.name.equals(named, ignoreCase = true) }
+            // Two apps can share a name, and then neither is certain
+            val called = request.apps.filter { it.name.equals(named, ignoreCase = true) }
             val missing = if (named == IntentReading.NOT_ON_PHONE) 1.0 else 0.0
             IntentReading
-                .decide(request, mapOf(kind to 1.0), if (app == null) emptyMap() else mapOf(app.packageId to 1.0), missing)
+                .decide(request, mapOf(kind to 1.0), called.associate { it.packageId to 1.0 / called.size }, missing)
                 .copy(providerId = id, providerLabel = model, latencyMs = ms)
         }
     }

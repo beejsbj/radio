@@ -539,17 +539,25 @@ private class CommandSession(
         val norm = normalizeLabel(text)
         val yesOrNo = question.options.any { it.id == Option.YES.id } && question.options.any { it.id == Option.NO.id }
         if (yesOrNo) {
-            val plain = InstantCommands.plain(text)
-            if (norm in YES_WORDS || plain in YES_WORDS) return pick(Option.YES)
-            if (norm in NO_WORDS || plain in NO_WORDS) return pick(Option.NO)
+            if (saysYes(text)) return pick(Option.YES)
+            if (saysNo(text)) return pick(Option.NO)
         } else {
+            // "Did you mean Pine Note?" is a yes or no question too
+            if (question.options.count { it.id != NEITHER.id } == 1) {
+                if (saysYes(text)) return pick(question.options.first { it.id != NEITHER.id })
+                if (saysNo(text) && NEITHER in question.options) return pick(NEITHER)
+            }
             namedOption(question, norm)?.let { return pick(it) }
         }
         if (question.freeText && question.options.isNotEmpty()) return start.questions.answer(question.id, Answer.Text(text))
         if (instant != null) return false
+        // Words to type are not for a model to read. "Type it in the second one" is about the words he already gave
+        val place = Dictation.placeForIt(text)
+        if (place != null) namedOption(question, normalizeLabel(place))?.let { return pick(it) }
+        if (place == null && Dictation.isCertain(text)) return false
 
         val options = if (yesOrNo) emptyList() else question.options
-        val reading = providers.readAnswer(AnswerRequest(text, question.text, options.map { it.label }, activeSaid))
+        val reading = providers.readAnswer(AnswerRequest(text, question.text, options.map { it.label }, activeSaid?.takeUnless(Dictation::isCertain)))
         // He may have tapped an answer in the meantime. Then these words belong to a question that is gone
         val stillOpen = start.questions.current.value?.id == question.id
         return when {
@@ -563,6 +571,10 @@ private class CommandSession(
             }
         }
     }
+
+    private fun saysYes(text: String) = normalizeLabel(text) in YES_WORDS || InstantCommands.plain(text) in YES_WORDS
+
+    private fun saysNo(text: String) = normalizeLabel(text) in NO_WORDS || InstantCommands.plain(text) in NO_WORDS
 
     /** The one option he named, or pointed at with "the second one". Null when it could be two of them. */
     private fun namedOption(
@@ -754,7 +766,7 @@ private class CommandSession(
 
             is InstantCommand.ReadNotifications -> {
                 val reader = notificationReader()
-                readNotifications(cmd.query, spoken) { reader.pickNotification(cmd.query, it) }
+                readNotifications(cmd.query, spoken) { reader.pickNotification(cmd.query, it, cmd.newest) }
             }
 
             is InstantCommand.ReplyNotification ->
@@ -863,7 +875,7 @@ private class CommandSession(
         val plain = normalizeLabel(said)
         if (plain in YES_WORDS || plain in NO_WORDS || plain in ORDINAL_PHRASES) return askAgain(jobId, said, spoken, earlier)
         val dictation = Dictation.read(said)
-        if (dictation?.certain == true) return onScreen(jobId, ScreenJob(said, dictation), spoken)
+        if (dictation != null && (dictation.certain || namesFieldHere(jobId, dictation))) return onScreen(jobId, ScreenJob(said, dictation), spoken)
         if (Dictation.lostItsVerb(said)) typeWhatHeSaysNext(jobId, said, spoken)?.let { return it }
 
         val apps = fetchApps()
@@ -881,7 +893,7 @@ private class CommandSession(
             IntentDecision.Kind.READ_MESSAGES -> {
                 val reader = notificationReader()
                 val who = normalizeLabel(said).substringAfterLast(" from ", "").ifEmpty { null }
-                readNotifications(who, spoken) { reader.pickMentioned(said, it) }
+                readNotifications(who, spoken) { reader.pickToRead(said, it) }
             }
             IntentDecision.Kind.REPLY -> replyTo(said, spoken)
             IntentDecision.Kind.TYPE_WORDS ->
@@ -920,13 +932,20 @@ private class CommandSession(
         return act(jobId, more, spoken, earlier = said)
     }
 
+    /** "Put two tickets in the message box" is dictation when there is such a box. */
+    private suspend fun namesFieldHere(
+        jobId: String,
+        dictation: Dictation,
+    ) = screenLoop(jobId).look()?.let { dictation.on(Fields.on(it)).field } != null
+
     /** Null when there is no field to type into, so typing can't be what he wants. */
     private suspend fun typeWhatHeSaysNext(
         jobId: String,
         said: String,
         spoken: Boolean,
     ): JobResult? {
-        if (screenLoop(jobId).look()?.let { Fields.on(it) }.isNullOrEmpty()) return null
+        val loop = screenLoop(jobId)
+        val asked = loop.look()?.takeIf { Fields.on(it).isNotEmpty() } ?: return null
         wantsWords = true
         val answer =
             try {
@@ -935,6 +954,7 @@ private class CommandSession(
                 wantsWords = false
             }
         val words = (answer as? Answer.Text)?.text?.takeIf { it.isNotBlank() } ?: return JobResult.Cancelled
+        if (loop.returnsTo(asked) == null) return failed(CommandLoop.CHANGED_WHILE_TYPING, spoken)
         return onScreen(jobId, ScreenJob(said, Dictation.of(words, Dictation.fieldAtEnd(said))), spoken)
     }
 
@@ -944,7 +964,7 @@ private class CommandSession(
     ): JobResult {
         val reader = notificationReader()
         val result =
-            reader.replyWithConfirmation(pick = { reader.pickMentioned(said, it) }, show = { sayReply(it, aloud = false) }) { item ->
+            reader.replyWithConfirmation(pick = { reader.pickToAnswer(said, it) }, show = { sayReply(it, aloud = false) }) { item ->
                 reader.wordsFor(said, item) ?: run {
                     wantsWords = true
                     try {
@@ -1005,7 +1025,10 @@ private class CommandSession(
                 JobResult.Done(message)
             }
             is LoopOutcome.Stuck -> failed(outcome.message, spoken)
-            LoopOutcome.Cancelled -> JobResult.Cancelled
+            LoopOutcome.Cancelled -> {
+                sayReply("The phone stopped that, so it isn't finished.", aloud = spoken)
+                JobResult.Cancelled
+            }
         }
 
     private fun failed(

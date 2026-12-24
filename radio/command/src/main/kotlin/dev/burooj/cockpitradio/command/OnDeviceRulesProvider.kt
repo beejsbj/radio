@@ -22,6 +22,8 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
         // "Put" has too many other meanings to type what follows it without a model
         if (Dictation.read(request.utterance) != null && !text.startsWith("put ")) return IntentDecision(IntentDecision.Kind.TYPE_WORDS)
 
+        if (staysOnScreen(text)) return IntentDecision(IntentDecision.Kind.SCREEN_TASK)
+
         val settings = request.apps.firstOrNull { normalizeLabel(it.name) == "settings" }
         val words = text.split(' ').toSet()
         val opened = OPEN_RE.matchEntire(text)?.groupValues?.get(1)
@@ -44,11 +46,20 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
 
     override suspend fun decideStep(request: StepRequest): DecisionResult<StepDecision> {
         val injection = request.snapshot.elements.any { !it.password && INJECTION_RE.containsMatchIn(it.safeLabel) }
-        val goal = if (request.needsField) FIELD_OPENERS else wordsOf(request.goal) - normalizeLabel(request.appName).split(' ').toSet()
-        val done = !request.needsField && request.tapped.lastOrNull()?.let { fit(wordsOf(it), goal) >= 1.0 } == true
+        val said = normalizeLabel(request.goal)
+        val toTap = TAP_RE.findAll(said).lastOrNull()?.let { said.substring(it.range.last + 1) }
+        val here = normalizeLabel(request.appName).split(' ').toSet()
+        val goal = wordsOf(said) - here
+        // In "open Sound and tap Ringtone" both lead there, and Ringtone is the end of it
+        val end = wordsOf(toTap ?: said) - here
+        // A page he wants to see has to open. A button he wants tapped only has to be tapped
+        val done = !request.needsField && (request.opened || toTap != null) && request.tapped.lastOrNull()?.let { fit(wordsOf(it), end) >= 1.0 } == true
+
+        fun fits(control: Control) =
+            listOf(goal, end).maxOf { maxOf(fit(wordsOf(control.title), it), fit(wordsOf(control.label), it) * IN_DETAILS) }
         val best =
             request.controls
-                .map { it to maxOf(fit(wordsOf(it.title), goal), fit(wordsOf(it.label), goal) * IN_DETAILS) }
+                .map { it to if (request.needsField) opensField(it) else fits(it) }
                 .filter { it.second >= HALF }
                 .maxByOrNull { it.second }
                 ?.first
@@ -65,6 +76,12 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
         val plain = InstantCommands.plain(request.said)
         val startsOver = InstantCommands.match(request.said) != null || plain.substringBefore(' ') in COMMAND_WORDS
         return DecisionResult.Ok(if (startsOver) AnswerReading.NewRequest else AnswerReading.Other)
+    }
+
+    /** "Compose" or "New note", but not a longer row that happens to mention a message. */
+    private fun opensField(control: Control): Double {
+        val words = wordsOf(control.title)
+        return if (words.size > 2) 0.0 else fit(FIELD_OPENERS, words)
     }
 
     /** How much of [goal] is in [label]. */
@@ -113,6 +130,7 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
 
         private val OPEN_RE = Regex("^(?:open|launch|start|bring up|pull up|switch to|check|show)(?: up| me)? (?:the |my )?(.+)$")
 
+        private val TAP_RE = Regex("^(?:(?:please|now|just|can you|could you) )*(?:tap|click|press|select|choose)\\b|\\b(?:and|then) (?:tap|click|press|select|choose)\\b")
         private val ON_THIS_PHONE_RE = Regex("\\b(?:in|on) (?:the|my|this) phone$")
         private val APP_AT_END_RE = Regex("\\b(?:in|and|on|inside) (?:the |my )?([a-z0-9 ]+)$")
 
@@ -148,12 +166,16 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
 
         fun isVague(plainText: String): Boolean = VAGUE_RE.matches(plainText.trim())
 
+        /** "Tap on Messages" is about what is on the screen, not about the app of that name. */
+        fun staysOnScreen(plainText: String): Boolean = TAP_RE.containsMatchIn(plainText)
+
         /** The app in "find the battery page in Settings". "In" is often heard as "and". "On my phone" is not the Phone app. */
         fun appAtEnd(
             text: String,
             apps: List<InstalledApp>,
         ): InstalledApp? {
             val norm = normalizeLabel(text)
+            if (staysOnScreen(norm)) return null
             if (ON_THIS_PHONE_RE.containsMatchIn(norm)) return null
             val name = APP_AT_END_RE.find(norm)?.groupValues?.get(1) ?: return null
             // The last of them: "look in my files and settings" is about Settings

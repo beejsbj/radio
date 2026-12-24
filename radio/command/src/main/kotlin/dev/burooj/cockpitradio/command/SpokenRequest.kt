@@ -9,8 +9,9 @@ data class TypedWords(
 /**
  * "Type …", and what follows it. Read once, from what he first said, so that no later answer can end up in a field.
  *
- * A place is split off the end only when it ends in a word such as "box" or "field", or when it is the label of a field
- * on the screen. Otherwise every word is kept: "type see you on Friday" is not about a field called Friday.
+ * A place is split off the end only when it is surely a field, such as "into the box" or "in the text field", or when it
+ * is one that is on the screen. Otherwise every word is kept: "type see you on Friday" is not about a field called
+ * Friday, and "type it's in the box" is not about a field at all.
  *
  * @property certain false when "write", "enter" or "put" may mean something else, as in "put the phone on silent".
  */
@@ -27,8 +28,8 @@ data class Dictation(
             val text = words.substring(0, at.range.first).trim()
             val place = words.substring(at.range.last + 1).trim()
             if (text.isEmpty() || place.isEmpty()) continue
-            val into = at.groupValues[1].equals("into", ignoreCase = true)
-            if (endsInFieldWord(place) || fields.any { isCalled(it, place, into) }) return TypedWords(text.unquoted(), fieldName(place))
+            val into = at.isInto()
+            if (isField(place, into, fields) || fields.any { isCalled(it, place, into) }) return TypedWords(text.unquoted(), fieldName(place))
         }
         return TypedWords(words.unquoted())
     }
@@ -37,8 +38,12 @@ data class Dictation(
         private const val POLITE = "(?:(?:please|now|okay|ok|hey|and|just|can you|could you|would you|will you)[, ]+)*"
         private val START = Regex("^$POLITE(type|write(?: down)?|enter|put)[:,]?\\s+(.+)$", RegexOption.IGNORE_CASE)
         private val QUOTED = Regex("^[\"“](.+?)[\"”](?:\\s+(?:into|in|inside|on)\\s+(.+))?$")
+        private val IT_GOES_IN = Regex("^$POLITE(?:type|write|enter|put) (?:it|that|them) (?:into|in|on) (.+)$", RegexOption.IGNORE_CASE)
         private val PLACE = Regex("\\s+(into|in|inside|on)\\s+", RegexOption.IGNORE_CASE)
         private val FIELD_WORDS = setOf("field", "box", "bar", "input", "editor", "area")
+
+        /** These are things as well: a bar to meet in, a box to put it in, the area he lives in. */
+        private val THINGS = setOf("box", "bar", "area")
         private val NOT_A_NAME = FIELD_WORDS + setOf("the", "my", "this", "that", "a", "an", "text", "here", "there", "one")
         private val INTO_A_FIELD =
             Regex("\\binto (?:(?:the|my|this|that|a) )?(?:[a-z0-9]+ ){0,2}(?:${FIELD_WORDS.joinToString("|")})$")
@@ -49,10 +54,15 @@ data class Dictation(
             val words = found.groupValues[2].trim()
             val quote = QUOTED.matchEntire(words.trimEnd('.', '!', '?'))
             val quoted = quote?.let { q -> TypedWords(q.groupValues[1], q.groupValues[2].takeIf { it.isNotBlank() }?.let(::fieldName)) }
-            val namesField = PLACE.findAll(words).lastOrNull()?.let { endsInFieldWord(words.substring(it.range.last + 1)) } == true
+            val namesField = PLACE.findAll(words).lastOrNull()?.let { isField(words.substring(it.range.last + 1), it.isInto(), emptyList()) } == true
             val certain = found.groupValues[1].equals("type", ignoreCase = true) || quoted != null || namesField
             return Dictation(words, quoted, certain)
         }
+
+        fun isCertain(said: String): Boolean = read(said)?.certain == true
+
+        /** "The second one" out of "type it in the second one". */
+        fun placeForIt(said: String): String? = IT_GOES_IN.matchEntire(said.trim())?.groupValues?.get(1)
 
         /** Exactly these words, his answer to "What should I type?". */
         fun of(
@@ -81,7 +91,20 @@ data class Dictation(
         fun fieldAtEnd(said: String): String? =
             INTO_A_FIELD.find(InstantCommands.plain(said))?.let { fieldName(it.value.removePrefix("into ")) }
 
-        private fun endsInFieldWord(place: String) = normalizeLabel(place).substringAfterLast(' ') in FIELD_WORDS
+        private fun MatchResult.isInto() = groupValues[1].equals("into", ignoreCase = true)
+
+        private fun isField(
+            place: String,
+            into: Boolean,
+            fields: List<ScreenElement>,
+        ): Boolean {
+            val words = normalizeLabel(place).split(' ')
+            val last = words.last()
+            if (last !in FIELD_WORDS) return false
+            if (into || last !in THINGS || "text" in words || "input" in words) return true
+            val name = fieldName(place) ?: return fields.any { last in normalizeLabel("${it.desc} ${Fields.id(it)}").split(' ') }
+            return fields.any { Fields.fits(it, name) }
+        }
 
         /**
          * A field's text may be its hint or what he wrote in it, and Android doesn't say which. So it only counts after
@@ -128,7 +151,7 @@ internal object Fields {
         name: String?,
     ): Pick {
         if (fields.isEmpty()) return Pick.None
-        val fits = if (name == null) fields else fields.filter { field -> name.split(' ').all { it in wordsOf(field) } }
+        val fits = if (name == null) fields else fields.filter { fits(it, name) }
         return fits.singleOrNull()?.let(Pick::One) ?: Pick.Unclear(fits.ifEmpty { fields }, named = fits.isNotEmpty())
     }
 
@@ -139,6 +162,11 @@ internal object Fields {
     }
 
     fun id(field: ScreenElement): String = field.resId.substringAfterLast('/').replace('_', ' ')
+
+    fun fits(
+        field: ScreenElement,
+        name: String,
+    ): Boolean = name.split(' ').all { it in wordsOf(field) }
 
     private fun wordsOf(field: ScreenElement) = normalizeLabel("${field.desc} ${id(field)} ${field.text}").split(' ').toSet()
 

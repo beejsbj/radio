@@ -75,8 +75,8 @@ object AppMatcher {
 
         val normalizedApps = apps.map { app -> app to normalizeLabel(app.name) }
 
-        // 1. Exact label match.
-        for (v in variants) {
+        // 1. Exact label match, first with nothing left out: "App Manager" is not the Manager app.
+        for (v in listOf(raw, raw.removePrefix("the ").removePrefix("my ")) + variants) {
             val exact =
                 normalizedApps
                     .filter { (_, label) ->

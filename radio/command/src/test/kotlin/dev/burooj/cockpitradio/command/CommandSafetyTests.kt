@@ -109,7 +109,7 @@ class CommandSafetyTests {
             mapOf(
                 "tell Sam that Anna is running late" to ("rs" to "Anna is running late"),
                 "answer Anna I'm fine with it" to ("ra" to "I'm fine with it"),
-                "let Sam know" to ("rs" to "know"),
+                "let Sam know I'm outside" to ("rs" to "I'm outside"),
                 "write back to Anna's message and say see you at two" to ("ra" to "see you at two"),
                 "tell Sam that's great" to ("rs" to "that's great"),
             )

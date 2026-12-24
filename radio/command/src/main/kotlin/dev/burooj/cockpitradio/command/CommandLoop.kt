@@ -89,7 +89,12 @@ class CommandLoop(
         val walk = Walk(job, configProvider())
         var next: suspend () -> Turn = { walk.goOn() }
         while (true) {
-            val turn = withTimeoutOrNull(configProvider().timeoutMs) { next() } ?: return LoopOutcome.Stuck(walk.sorry("I ran out of time"))
+            val turn =
+                try {
+                    withTimeoutOrNull(configProvider().timeoutMs) { next() } ?: return LoopOutcome.Stuck(walk.sorry("I ran out of time"))
+                } catch (_: CallStopped) {
+                    return LoopOutcome.Cancelled
+                }
             when (turn) {
                 is Turn.End -> return turn.outcome
                 is Turn.Ask -> {
@@ -120,9 +125,12 @@ class CommandLoop(
         /** An app opens where he last left it, so only a page that was tapped open is known to start at its top. */
         private var fromTop = false
         private var arrivedAt: List<String>? = null
-        private var typeInto: ScreenElement? = null
         private val goalWords = normalizeLabel(job.goal).split(' ').toSet()
         private var where: String? = job.app?.name
+
+        /** What a model is told. The words to type stay on the phone. */
+        private val lookingFor =
+            job.dictation?.let { "find a text field to type in${it.on().field?.let { name -> ", called $name" }.orEmpty()}" } ?: job.goal
 
         suspend fun goOn(): Turn {
             while (steps < cfg.maxSteps) {
@@ -145,10 +153,11 @@ class CommandLoop(
             val decision =
                 providers.decideStep(
                     StepRequest(
-                        goal = job.goal,
+                        goal = lookingFor,
                         snapshot = screen,
                         controls = controls,
                         tapped = tapped.toList(),
+                        opened = path.lastOrNull() == tapped.lastOrNull(),
                         appName = where.orEmpty(),
                         needsField = job.dictation != null,
                     ),
@@ -170,7 +179,11 @@ class CommandLoop(
                         else ->
                             Turn.Ask("Did you mean ${those.joinToString(" or ") { it.title }}?", those.map { Option(it.element.id, it.title) }) { answer ->
                                 val picked = those.firstOrNull { answer == Answer.Picked(it.element.id) }
-                                if (picked == null) Turn.End(LoopOutcome.Cancelled) else askThenTap(screen, picked, decision.isRisky) ?: goOn()
+                                if (picked == null) {
+                                    Turn.End(LoopOutcome.Cancelled)
+                                } else {
+                                    ifStillThere(screen, picked) { now, same -> askThenTap(now, same, decision.isRisky) ?: goOn() }
+                                }
                             }
                     }
                 }
@@ -186,18 +199,36 @@ class CommandLoop(
                 when {
                     // Accessibility says that there is a switch, but not which way it is. Tapping one that is already right undoes it
                     control.isSwitch -> "I can't see whether ${control.title} is on or off. Shall I tap it?"
-                    risky && !phoneAsks(control.title) -> "Tap “${control.title}”${where?.let { " in $it" }.orEmpty()}?"
+                    (risky || OnDeviceRulesProvider.isRiskyLabel(control.title)) && !phoneWillAsk(control) -> "Tap “${control.title}”${where?.let { " in $it" }.orEmpty()}?"
                     else -> return tap(screen, control)
                 }
             return Turn.Ask(question, listOf(Option.YES, Option.NO)) { answer ->
                 if (answer != Answer.Picked(Option.YES.id)) {
                     Turn.End(LoopOutcome.Done("Okay, I didn't tap ${control.title}."))
                 } else {
-                    val end = tap(screen, control)
-                    // Nothing on the screen says that a switch went over, so looking for it would only tap it back
-                    end ?: if (control.isSwitch) Turn.End(LoopOutcome.Done("Tapped ${control.title}.")) else goOn()
+                    ifStillThere(screen, control) { now, same -> tap(now, same) ?: goOn() }
                 }
             }
+        }
+
+        /**
+         * The phone tools read a row and the line under it as one label, and a long label as content they don't ask
+         * about. So the question is only left to them when the button's own words are all they will see.
+         */
+        private fun phoneWillAsk(control: Control) = listOf(control.element.text, control.element.desc).any { it.isNotBlank() && phoneAsks(it) }
+
+        /**
+         * His answer is about the control he was asked about. The screen may have changed since, and Android gives the
+         * same ID to whatever is in the same place on another page.
+         */
+        private suspend fun ifStillThere(
+            asked: ScreenSnapshot,
+            control: Control,
+            then: suspend (ScreenSnapshot, Control) -> Turn,
+        ): Turn {
+            fun same(screen: ScreenSnapshot) = Controls.on(screen).firstOrNull { it.element.id == control.element.id && it.label == control.label }
+            val now = returnsTo(asked) { same(it) != null } ?: return stuck("The screen changed, so I didn't tap ${control.title}.")
+            return then(now, same(now) ?: control)
         }
 
         private suspend fun tap(
@@ -207,15 +238,17 @@ class CommandLoop(
             onProgress("Tapping ${control.title}")
             val res = act("click_node", buildJsonObject { put("node_id", control.element.id) })
             when (res) {
-                is ToolResult.Cancelled -> return Turn.End(LoopOutcome.Cancelled)
                 is ToolResult.Declined -> return Turn.End(LoopOutcome.Done("Okay, I didn't tap ${control.title}."))
-                is ToolResult.Failed -> {
+                is ToolResult.Failed, is ToolResult.Cancelled -> {
+                    if (control.isSwitch) return stuck("I couldn't tap ${control.title}.")
                     tried += control.title
                     return null
                 }
                 is ToolResult.Done -> Unit
             }
             tapped += control.title
+            // Nothing on the screen says that a switch went over, so looking for it would only tap it back
+            if (control.isSwitch) return Turn.End(LoopOutcome.Done("Tapped ${control.title}."))
             if (settle(screen) != null) {
                 path += control.title
                 newPage(fromTop = true)
@@ -252,10 +285,14 @@ class CommandLoop(
             }
             // Out of a wrong turn, or off the page this app happened to be on
             val canGoBack = backs < MOST_BACKS && (path.isNotEmpty() || job.app != null && Controls.on(screen).any(::isUp))
-            if (!canGoBack) return stuck(sorry("I couldn't find that"))
+            if (!canGoBack) {
+                // Only worth saying about what he asked for, not about a wrong guess
+                val dead = tapped.lastOrNull()?.takeIf { it != path.lastOrNull() && goalWords.containsAll(normalizeLabel(it).split(' ')) }
+                return stuck(if (dead != null) "I tapped $dead, but nothing changed on the screen." else sorry("I couldn't find that"))
+            }
             onProgress("Going back")
             backs++
-            if (act("press_back", buildJsonObject {}) is ToolResult.Cancelled) return Turn.End(LoopOutcome.Cancelled)
+            act("press_back", buildJsonObject {})
             settle(screen)
             val wrong = path.removeLastOrNull()
             // What was tapped on the wrong page goes with it
@@ -283,9 +320,7 @@ class CommandLoop(
                     put("node_id", list.id)
                     put("direction", direction)
                 }
-            val res = act("scroll_node", args)
-            if (res is ToolResult.Cancelled) throw CancellationException("Scrolling was cancelled")
-            return if (res is ToolResult.Done) settle(from)?.takeIf { labels(it) != labels(from) } else null
+            return if (act("scroll_node", args) is ToolResult.Done) settle(from)?.takeIf { labels(it) != labels(from) } else null
         }
 
         private fun listIn(screen: ScreenSnapshot): ScreenElement? =
@@ -301,16 +336,16 @@ class CommandLoop(
         ): Turn? {
             val fields = Fields.on(screen)
             val typed = dictation.on(fields)
-            typeInto?.let { chosen -> fields.firstOrNull { it.id == chosen.id }?.let { return type(it, typed.text) } }
             return when (val pick = Fields.pick(fields, typed.field)) {
                 is Fields.Pick.One -> type(pick.field, typed.text)
-                is Fields.Pick.Unclear -> whichField(pick, typed)
+                is Fields.Pick.Unclear -> whichField(screen, pick, typed)
                 Fields.Pick.None ->
                     if (tapped.size >= MOST_TAPS_TO_A_FIELD) stuck("I couldn't find anywhere to type that, so I haven't typed it.") else null
             }
         }
 
         private fun whichField(
+            screen: ScreenSnapshot,
             pick: Fields.Pick.Unclear,
             typed: TypedWords,
         ): Turn {
@@ -323,8 +358,11 @@ class CommandLoop(
             val options = if (single != null) listOf(Option.YES, Option.NO) else shown.mapIndexed { at, field -> Option(field.id, names[at]) }
             return Turn.Ask(question, options) { answer ->
                 val field = if (single != null) single.takeIf { answer == Answer.Picked(Option.YES.id) } else shown.firstOrNull { answer == Answer.Picked(it.id) }
-                typeInto = field
-                if (field == null) Turn.End(LoopOutcome.Done("Okay, I didn't type anything.")) else type(field, typed.text)
+                when {
+                    field == null -> Turn.End(LoopOutcome.Done("Okay, I didn't type anything."))
+                    returnsTo(screen) { now -> Fields.on(now).any { it.isStill(field) } } == null -> stuck(CHANGED_WHILE_TYPING)
+                    else -> type(field, typed.text)
+                }
             }
         }
 
@@ -333,7 +371,7 @@ class CommandLoop(
             text: String,
         ): Turn {
             onProgress("Typing")
-            if (act("click_node", buildJsonObject { put("node_id", field.id) }) is ToolResult.Cancelled) return Turn.End(LoopOutcome.Cancelled)
+            act("click_node", buildJsonObject { put("node_id", field.id) })
             val args =
                 buildJsonObject {
                     put("node_id", field.id)
@@ -341,9 +379,8 @@ class CommandLoop(
                 }
             return when (act("type_append_text", args)) {
                 is ToolResult.Done -> Turn.End(LoopOutcome.Typed(text))
-                is ToolResult.Cancelled -> Turn.End(LoopOutcome.Cancelled)
                 is ToolResult.Declined -> Turn.End(LoopOutcome.Done("Okay, I didn't type it."))
-                is ToolResult.Failed -> stuck("I couldn't type into that field.")
+                is ToolResult.Failed, is ToolResult.Cancelled -> stuck("I couldn't type into that field.")
             }
         }
 
@@ -378,6 +415,23 @@ class CommandLoop(
                 onActiveCall(null)
             }
         return (res as? ToolResult.Done)?.let { ScreenParser.parse(it.text) }
+    }
+
+    /** The page he was asked about on [asked], once it is in front again. Null when it doesn't come back or no longer [holds]. */
+    suspend fun returnsTo(
+        asked: ScreenSnapshot,
+        holds: (ScreenSnapshot) -> Boolean = { true },
+    ): ScreenSnapshot? {
+        // The shade or a dialog that he answered in may still be closing
+        val budget = configProvider().settleTimeoutMs * 2
+        var waited = 0L
+        while (true) {
+            look()?.takeIf { it.samePlace(asked) && holds(it) }?.let { return it }
+            if (waited >= budget) return null
+            val pause = minOf(LOOK_EVERY_MS, budget - waited)
+            delay(pause)
+            waited += pause
+        }
     }
 
     /** Waits for the page to change from [before], and then for it to come to rest. Null when it stays as it was. */
@@ -417,23 +471,34 @@ class CommandLoop(
                 onActiveCall(null)
             }
         onToolCall(call, res)
+        if (res is ToolResult.Cancelled) {
+            currentCoroutineContext().ensureActive()
+            throw CallStopped()
+        }
         return res
     }
 
-    private companion object {
-        const val LOOK_EVERY_MS = 250L
-        const val MOST_SCROLLS = 10
-        const val MOST_BACKS = 3
-        const val MOST_CHOICES = 4
-        const val MOST_TAPS_TO_A_FIELD = 2
+    /** The phone stopped a call, and he didn't stop the job. */
+    private class CallStopped : Exception()
+
+    companion object {
+        const val CHANGED_WHILE_TYPING = "The screen changed, so I didn't type anything."
+        private const val LOOK_EVERY_MS = 250L
+        private const val MOST_SCROLLS = 10
+        private const val MOST_BACKS = 3
+        private const val MOST_CHOICES = 4
+        private const val MOST_TAPS_TO_A_FIELD = 2
 
         /** From here a page is worth showing him when nothing better was found. */
-        const val CLOSE = 0.3
-        val SIDEWAYS = listOf("Pager", "HorizontalScrollView")
-        val UP = setOf("navigate up", "back", "go back")
+        private const val CLOSE = 0.3
+        private val SIDEWAYS = listOf("Pager", "HorizontalScrollView")
+        private val UP = setOf("navigate up", "back", "go back")
 
-        fun isUp(control: Control) = normalizeLabel(control.title) in UP
+        private fun ScreenElement.isStill(other: ScreenElement) =
+            id == other.id && className == other.className && desc == other.desc && text == other.text && resId == other.resId
 
-        fun isSearch(control: Control) = normalizeLabel(control.title).let { it == "search" || it.startsWith("search ") }
+        private fun isUp(control: Control) = normalizeLabel(control.title) in UP
+
+        private fun isSearch(control: Control) = normalizeLabel(control.title).let { it == "search" || it.startsWith("search ") }
     }
 }
