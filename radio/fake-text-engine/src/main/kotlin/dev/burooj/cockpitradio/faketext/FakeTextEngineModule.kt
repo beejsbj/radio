@@ -15,6 +15,7 @@ import dev.burooj.cockpitradio.contract.ToolResult
 import dev.burooj.cockpitradio.contract.fakes.FakeEngine
 import dev.burooj.cockpitradio.contract.fakes.FakeSession
 import dev.burooj.cockpitradio.contract.result
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -44,6 +45,21 @@ object FakeTextEngineModule {
         }
 }
 
+private const val SLOW_MS = 7_000L
+
+/** About a minute aloud, for hearing gaps and talking over it. */
+private const val LONG_REPLY =
+    "The forecast for the harbour is mostly calm tomorrow, with light wind from the west and a small chance of rain after lunch. " +
+        "An umbrella might be useful if you plan to walk home in the evening. " +
+        "The ferry runs every twenty minutes until nine, and after that it runs once an hour. " +
+        "There is a craft market near the old pier, open from ten until four, with about forty stalls and a small stage for music. " +
+        "Parking is free on the upper level, but the lower level fills up early. " +
+        "If you would rather stay indoors, the library has a new exhibition of old maps, and the café beside it bakes bread every morning. " +
+        "The museum is closed on Mondays, though its garden stays open until sunset. " +
+        "Buses leave from the north gate, and the last one back is a little after eleven. " +
+        "In the evening there is a concert in the park, and people usually bring blankets and something warm to drink. " +
+        "The week after looks colder, so this is a good moment to go."
+
 private suspend fun FakeSession.runDemoText(
     raw: String,
     aloud: Boolean,
@@ -71,6 +87,11 @@ private suspend fun FakeSession.runDemoText(
                     is Answer.Text -> "You answered."
                 }
             reply(msg, aloud = aloud)
+        }
+        "long reply" in lower -> reply(LONG_REPLY, aloud = aloud)
+        "slow reply" in lower -> {
+            delay(SLOW_MS)
+            reply("That took a while.", aloud = aloud)
         }
         else -> reply("You said: $text", aloud = aloud)
     }
