@@ -4,23 +4,27 @@ import android.content.Context
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.runBlocking
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotEquals
-import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 
 @Timeout(30)
 class AdbClientManagerTest {
@@ -69,6 +73,91 @@ class AdbClientManagerTest {
 
             assertEquals("2000\n", output)
             assertFalse(globalSettings.containsKey(AdbClientManager.PROOF_SETTING), "proof value is cleaned up")
+        }
+    }
+
+    @Test
+    fun `sends accents, emoji and other scripts as they are`() {
+        FakeAdbd { answer(it) }.use { adbd ->
+            val manager = manager(MemoryStateStore(lastConnectPort = adbd.port))
+            val commands = listOf("echo café", "echo “hi”", "echo 😀", "ls /sdcard/کشمیر")
+
+            runBlocking { commands.forEach { manager.runShell(it) } }
+
+            assertEquals(commands, adbd.commands.filter { it in commands })
+        }
+    }
+
+    @Test
+    fun `a command cut off without an exit code ends`() {
+        FakeAdbd { command ->
+            if (command == "cut") {
+                accept()
+                write(shellPacket(ShellV2Stream.ID_STDOUT, "half".toByteArray()))
+                closeStream()
+            } else {
+                answer(command)
+            }
+        }.use { adbd ->
+            val manager = manager(MemoryStateStore(lastConnectPort = adbd.port))
+            runBlocking {
+                val stream = manager.openShell("cut")
+                delay(200) // the close arrives while there is still something to read
+                val reading = async(Dispatchers.IO) { runCatching { stream.readAll() } }
+                val result = withTimeoutOrNull(3_000) { reading.await() }
+                stream.close() // lets a stuck reader go, so the test can end
+                assertTrue(result?.exceptionOrNull() is IOException, "still reading: $result")
+            }
+        }
+    }
+
+    @Test
+    fun `tidying up never reconnects`() {
+        FakeAdbd { answer(it) }.use { adbd ->
+            val manager = manager(MemoryStateStore(lastConnectPort = adbd.port))
+            val result = runCatching { runBlocking { manager.runShell("kill", onlyIfConnected = true) } }
+            assertTrue(result.exceptionOrNull() is IOException, result.toString())
+            assertEquals(emptyList<String>(), adbd.commands)
+
+            runBlocking {
+                manager.runShell("first")
+                manager.runShell("kill", onlyIfConnected = true)
+            }
+            assertEquals(1, adbd.commands.count { it == "kill" })
+        }
+    }
+
+    @Test
+    fun `giving up on a command that never ends returns at once`() {
+        val started = CountDownLatch(1)
+        FakeAdbd { command ->
+            if (command == "endless") {
+                accept()
+                started.countDown()
+            } else {
+                answer(command)
+            }
+        }.use { adbd ->
+            val manager = manager(MemoryStateStore(lastConnectPort = adbd.port))
+            runBlocking {
+                val job = launch(Dispatchers.IO) { manager.runShell("endless", timeoutMs = 60_000) }
+                assertTrue(started.await(5, TimeUnit.SECONDS))
+                delay(100)
+                withTimeout(3_000) { job.cancelAndJoin() }
+                manager.runShell("next")
+            }
+        }
+    }
+
+    @Test
+    fun `a listener that claims a huge packet size costs no memory`() {
+        FakeAdbd(maxData = Int.MAX_VALUE) { answer(it) }.use { adbd ->
+            val manager = manager(MemoryStateStore(lastConnectPort = adbd.port))
+            runBlocking {
+                // Each open command has a buffer of the agreed size.
+                val open = List(8) { manager.openShell("id -u") }
+                open.forEach { it.close() }
+            }
         }
     }
 

@@ -340,7 +340,12 @@ public class AdbConnection implements Closeable {
                         case AdbProtocol.A_CNXN: {
                             synchronized (AdbConnection.this) {
                                 mProtocolVersion = msg.arg0;
-                                mMaxData = msg.arg1;
+                                // Radio: buffers of this size are allocated for each stream, so a listener can't
+                                // be allowed to name any number it likes.
+                                if (msg.arg1 <= 0) {
+                                    throw new IOException("The peer allows no data: " + msg.arg1);
+                                }
+                                mMaxData = Math.min(msg.arg1, AdbProtocol.getMaxData(mApi));
                                 mConnectionEstablished = true;
                                 AdbConnection.this.notifyAll();
                             }

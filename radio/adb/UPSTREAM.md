@@ -21,4 +21,7 @@ Each is marked `Radio:` in the code.
 - **Time limits** on connecting and on every read while pairing. Failed attempts close their socket.
 - **No signature without TLS** unless the caller allows it (`setAllowPlainAuth`).
 - **A closed stream lets go of its buffer** (up to 1 MB) at once.
+- **Commands with accents, emoji or other scripts work.** Upstream sized the packet by characters.
+- **A stream closed without a last packet ends** instead of making its reader wait for ever.
+- **The packet size a peer names is capped** at what this Android version uses.
 - Version checks for Android older than 12 are gone, and the peer's details are no longer logged.

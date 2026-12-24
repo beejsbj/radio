@@ -15,8 +15,10 @@ import io.github.muntashirakon.adb.AdbPairingRequiredException
 import io.github.muntashirakon.adb.AdbStream
 import io.github.muntashirakon.adb.AdbStreamRefusedException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -322,24 +324,35 @@ class AdbClientManager(
     /**
      * Starts [command] at most once. Throws [AdbOutcomeUnknownException] when the connection broke
      * after the request may have reached adbd, because running it again could run it twice.
+     *
+     * With [onlyIfConnected] it never connects or repairs, which could switch Wireless debugging back on.
      */
-    suspend fun openShell(command: String): ShellV2Stream =
+    suspend fun openShell(
+        command: String,
+        onlyIfConnected: Boolean = false,
+    ): ShellV2Stream =
         withContext(Dispatchers.IO) {
             connectionLock.withLock {
                 keyStore.currentError()?.let { throw IOException(AdbAvailability.KeyError(it).unavailableMessage()) }
                 if (!stateStore.paired) throw IOException(AdbAvailability.NotPaired().unavailableMessage())
-                connectLocked()
-                val stream = startLocked("shell,v2,raw:$command", mayRetry = true)
+                if (!onlyIfConnected) {
+                    connectLocked()
+                } else if (!isConnectedLocked()) {
+                    throw IOException("ADB is not connected")
+                }
+                val stream = startLocked("shell,v2,raw:$command", mayRetry = !onlyIfConnected)
                 ShellV2Stream(AdbStreamInput(stream), stream)
             }
         }
+
+    private fun isConnectedLocked() = activePort != null && manager.isConnected
 
     /**
      * Leaves a proven connection to this phone's adbd in place, repairing the port if it has moved.
      * A live connection is kept whatever a port check would say: other commands are running on it.
      */
     private suspend fun connectLocked() {
-        if (activePort != null && manager.isConnected) return
+        if (isConnectedLocked()) return
         val target = resolveConnectPort()
         if (target == null) {
             repairAndConnectLocked(excluding = emptySet())
@@ -392,15 +405,20 @@ class AdbClientManager(
     suspend fun runShell(
         command: String,
         timeoutMs: Long = DEFAULT_RUN_SHELL_TIMEOUT_MS,
+        onlyIfConnected: Boolean = false,
     ): String =
         withContext(Dispatchers.IO) {
-            val stream = openShell(command)
+            val stream = openShell(command, onlyIfConnected)
             val timedOut = AtomicBoolean(false)
+            // Closing the stream is what ends a blocked read, so it happens when the caller gives up too.
             val watchdog =
-                launch {
-                    delay(timeoutMs)
-                    timedOut.set(true)
-                    stream.close()
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        delay(timeoutMs)
+                        timedOut.set(true)
+                    } finally {
+                        stream.close()
+                    }
                 }
             try {
                 stream.use { s ->
@@ -412,6 +430,7 @@ class AdbClientManager(
                     response.output
                 }
             } catch (e: Exception) {
+                ensureActive() // the caller gave up: that closed the stream, so it is no failure of the command
                 if (timedOut.get()) {
                     throw IOException("ADB command timed out after ${timeoutMs}ms", e)
                 }

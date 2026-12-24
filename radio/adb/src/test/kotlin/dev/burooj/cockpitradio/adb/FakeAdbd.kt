@@ -41,6 +41,7 @@ internal enum class FakeAuth { NONE, SIGNATURE, TLS }
  */
 internal class FakeAdbd(
     private val auth: FakeAuth = FakeAuth.NONE,
+    private val maxData: Int = 1024 * 1024,
     private val onOpen: FakeStream.(command: String) -> Unit,
 ) : AutoCloseable {
     private val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
@@ -101,7 +102,7 @@ internal class FakeAdbd(
         }
     }
 
-    private fun hello(socket: Socket) = send(socket, CNXN, SKIP_CHECKSUM, 1024 * 1024, "device::\u0000".toByteArray())
+    private fun hello(socket: Socket) = send(socket, CNXN, SKIP_CHECKSUM, maxData, "device::\u0000".toByteArray())
 
     private fun acceptTls(plain: Socket): Socket {
         val tls =

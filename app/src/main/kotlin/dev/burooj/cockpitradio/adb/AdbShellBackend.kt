@@ -111,8 +111,10 @@ class AdbShellBackend
                 if (pgid != null) {
                     scope.launch {
                         val kill = "kill -9 -$pgid 2>/dev/null || true"
-                        runCatching { adbClientManager.runShell(kill, timeoutMs = KILL_TIMEOUT_MS) }
-                            .onFailure { Log.d(TAG, "ADB could not kill pgid $pgid: ${it.message}") }
+                        // Tidying up must not reconnect: that could switch Wireless debugging back on.
+                        runCatching {
+                            adbClientManager.runShell(kill, timeoutMs = KILL_TIMEOUT_MS, onlyIfConnected = true)
+                        }.onFailure { Log.d(TAG, "ADB could not kill pgid $pgid: ${it.message}") }
                     }
                 }
             }
