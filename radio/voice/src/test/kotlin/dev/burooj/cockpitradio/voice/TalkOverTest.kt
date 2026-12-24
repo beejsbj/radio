@@ -231,4 +231,17 @@ class TalkOverTest {
         assertEquals(Verdict.DROP, gate.heard("Please stop.", true))
         assertEquals(listOf("fade", "stop"), done)
     }
+
+    @Test
+    fun `stop is still only a stop when its last word is settled long after Radio went quiet`() {
+        for ((said, verdict) in listOf("Stop." to Verdict.DROP, "Stop and tell me about Friday." to Verdict.PASS)) {
+            cutIn()
+            gate.heard("stop", false)
+            now += OwnVoice.ROOM_TAIL_MS
+            feed(20, -1f)
+            assertEquals(State.OPEN, gate.state)
+            gate.turnEnded()
+            assertEquals(verdict, gate.heard(said, true), said)
+        }
+    }
 }

@@ -62,6 +62,9 @@ class TalkOver(
     private var ignoring = 0
     private var turnOpen = false
 
+    /** This turn stopped the reply, even if Radio has been quiet for so long since that it is [State.OPEN] again. */
+    private var stoppedReply = false
+
     @get:Synchronized
     var state = State.OPEN
         private set
@@ -141,6 +144,7 @@ class TalkOver(
     @Synchronized
     fun turnStarted() {
         turnOpen = true
+        if (state != State.CUT_IN) stoppedReply = false
         if (state == State.OPEN) voiceInTurn = 0
     }
 
@@ -158,7 +162,8 @@ class TalkOver(
         text: String,
         final: Boolean,
     ): Verdict {
-        val replyOver = !ownVoice.talking() && state != State.CUT_IN
+        val cutIn = state == State.CUT_IN || stoppedReply
+        val replyOver = !ownVoice.talking() && !cutIn
         val kind = if (isOwnVoice(text) && !clearVoice(text)) null else OverlapClassifier.classify(text)
         val nothing = text.isBlank() || kind == null
         if (!nothing) anyWords = true
@@ -184,7 +189,7 @@ class TalkOver(
                 Verdict.PASS
             }
 
-            kind == OverlapClassifier.Kind.BACKCHANNEL && state != State.CUT_IN -> {
+            kind == OverlapClassifier.Kind.BACKCHANNEL && !cutIn -> {
                 bringBack("just listening")
                 Verdict.DROP
             }
@@ -195,7 +200,7 @@ class TalkOver(
             }
 
             // Barely a voice and barely a word: what was left of Radio's own voice, or a noise.
-            OverlapClassifier.wordCount(text) < SURE_WORDS && framesWithVoice < SURE_VOICE && state != State.CUT_IN -> {
+            OverlapClassifier.wordCount(text) < SURE_WORDS && framesWithVoice < SURE_VOICE && !cutIn -> {
                 bringBack("not sure")
                 Verdict.DROP
             }
@@ -209,6 +214,7 @@ class TalkOver(
 
     private fun startDeciding(trusted: Boolean) {
         voiceTrusted = trusted
+        stoppedReply = false
         state = State.DECIDING
         framesDeciding = 0
         framesWithVoice = 0
@@ -281,6 +287,7 @@ class TalkOver(
         if (state != State.DECIDING && state != State.DEAF) return
         Log.i(TAG, "reply stopped: $why, after ${framesDeciding * FRAME_MS} ms")
         state = State.CUT_IN
+        stoppedReply = true
         ownVoice.controls?.stop()
     }
 
