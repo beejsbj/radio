@@ -792,4 +792,26 @@ class RadioHomeControllerTest {
             }
             assertEquals(1, talk.voiceOut.said.size)
         }
+
+    @Test
+    fun `cut off, a tool that finishes with no answer after it doesn't leave Radio working for ever`() =
+        runTest {
+            val talk =
+                talk {
+                    delay(5_000)
+                    useTool("battery")
+                }
+            talk.controller.onTalkTapped()
+            runCurrent()
+            talk.voiceIn.speak("what time does the")
+            talk.voiceIn.speak("you cut me off")
+            advanceTimeBy(6_000)
+            assertEquals(RadioPhase.LISTENING, talk.controller.uiState.value.phase)
+
+            // Without a cut, he is still waiting for the answer.
+            talk.voiceIn.speak("what time does the ferry leave")
+            advanceTimeBy(6_000)
+            assertEquals(RadioPhase.THINKING, talk.controller.uiState.value.phase)
+            talk.controller.endSession()
+        }
 }

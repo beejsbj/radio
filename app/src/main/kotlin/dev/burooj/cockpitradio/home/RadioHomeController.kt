@@ -799,7 +799,9 @@ class RadioHomeController(
                 state.entries.map { entry ->
                     if (entry.id == entryId) entry.copy(status = status) else entry
                 }
-            state.copy(entries = updated, doing = null)
+            // After he cut an answer off, nothing more may come to say that Radio is done.
+            val over = lastTurnInterrupted && !answerPending && speaking.isEmpty() && state.phase == RadioPhase.THINKING
+            state.copy(entries = updated, doing = null, phase = if (over) state.atRest() else state.phase)
         }
         persist()
     }

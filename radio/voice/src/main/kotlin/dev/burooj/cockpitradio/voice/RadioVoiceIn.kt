@@ -279,7 +279,7 @@ class RadioVoiceIn(
                                     echo.newSpeaker()
                                     talkOver.newSpeaker()
                                 }
-                                echo.clean(sound, played)
+                                echo.clean(sound, played, ownVoice.talking())
                             }
                             samplesRead += read
 

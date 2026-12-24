@@ -47,6 +47,7 @@ class EchoCancellerTest {
         canceller: EchoCanceller,
         mic: FloatArray,
         played: FloatArray,
+        talking: Boolean = true,
     ): Result {
         canceller.restart()
         var before = 0.0
@@ -55,7 +56,7 @@ class EchoCancellerTest {
         for (at in 0..mic.size - EchoCanceller.BLOCK step EchoCanceller.BLOCK) {
             val block = mic.copyOfRange(at, at + EchoCanceller.BLOCK)
             block.forEach { before += it * it }
-            canceller.clean(block, played.copyOfRange(at, at + EchoCanceller.BLOCK))
+            canceller.clean(block, played.copyOfRange(at, at + EchoCanceller.BLOCK), talking)
             block.forEach { after += it * it }
             scores += canceller.talkOver
         }
@@ -153,7 +154,7 @@ class EchoCancellerTest {
         val verdicts = mutableSetOf<TalkOver.Verdict>()
         for (at in 0..mic.size - EchoCanceller.BLOCK step EchoCanceller.BLOCK) {
             val block = mic.copyOfRange(at, at + EchoCanceller.BLOCK)
-            canceller.clean(block, played.copyOfRange(at, at + EchoCanceller.BLOCK))
+            canceller.clean(block, played.copyOfRange(at, at + EchoCanceller.BLOCK), talking = true)
             gate.next(block, canceller.talkOver, canceller.trusted)
             if (gate.state == TalkOver.State.DECIDING) verdicts += gate.heard("or wait until Friday", false)
         }
@@ -171,6 +172,24 @@ class EchoCancellerTest {
                 change(canceller)
                 assertEquals(setOf(TalkOver.Verdict.WAIT), ownWords(canceller, lateMs), "$lateMs ms, ${change.name}")
             }
+        }
+    }
+
+    @Test
+    fun `short sounds earn no trust, so a late echo of Radio's words still isn't taken for him`() {
+        for (lateMs in listOf(100, 200, 250, 300, 400, 500)) {
+            val played = FloatArray(6 * rate)
+            for ((at, sound) in listOf(0 to Sound.LISTENING, 2 to Sound.WORKING, 4 to Sound.STILL_WORKING)) {
+                val notes = Sounds.notes(sound)
+                for (i in 0 until notes.size * 2 / 3) played[at * rate + i] = notes[i * 3 / 2] / 32768f
+            }
+            val late = lateMs * rate / 1_000
+            val mic = FloatArray(played.size) { i -> if (i >= late) played[i - late] * 0.5f else 0f }
+            val canceller = EchoCanceller()
+            run(canceller, mic, played, talking = false)
+            assertFalse(canceller.trusted, "$lateMs ms")
+            assertFalse(canceller.learned, "$lateMs ms")
+            assertFalse(TalkOver.Verdict.PASS in ownWords(canceller, lateMs), "$lateMs ms")
         }
     }
 }
