@@ -434,6 +434,26 @@ class CommandTapTests {
         assertEquals(1, phone.tapped.distinct().size)
     }
 
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            "check my phone and tap ok |", "look at the phone and tap ok |", "open my phone and tap ok |", "go to this phone and tap ok |", "read the messages and tap reply |",
+            "show the messages and press reply |", "find the phone number and tap call |", "wait for messages and tap ok |",
+            "open phone and tap keypad | Phone", "open the phone app and tap keypad | Phone", "go to messages and tap compose | Messages", "open my messages and tap compose | Messages",
+            "please open Messages then press compose | Messages", "launch settings and tap battery | Settings",
+        ],
+    )
+    fun `only an app he wants opened is where he wants the tap, offline`(
+        said: String,
+        app: String?,
+    ) = runBlocking {
+        val installed = listOf("Phone", "Messages", "Settings").map { InstalledApp("com.example.$it", it) }
+        val intent = (OnDeviceRulesProvider().decideIntent(IntentRequest(said, installed)) as DecisionResult.Ok).value
+        assertEquals(IntentDecision.Kind.SCREEN_TASK, intent.kind)
+        assertEquals(app?.let { "com.example.$it" }, intent.targetPackage)
+    }
+
     // "Put … in the search box", before there is one
 
     private fun shop() =

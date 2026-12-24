@@ -331,6 +331,21 @@ class CommandWhomTests {
         }
     }
 
+    /** Only Google and Samsung call an app "Messages". Anywhere else he means what is in the app. */
+    @ParameterizedTest
+    @CsvSource(
+        "read Teams messages, Microsoft Teams", "check WhatsApp messages, WhatsApp Business", "read WhatsApp notifications, WhatsApp Business", "read Teams chat, Microsoft Teams",
+        "read Google messages, Google Messages", "read Samsung messages, Samsung Messages",
+    )
+    fun `finds the messages in an app that he calls by a part of its name`(
+        said: String,
+        app: String,
+    ) = talkTo(inbox(from("Felix", "the parcel is here", app = app)), headset = true, providers = read) {
+        say(said)
+        ended()
+        assertEquals("From Felix: the parcel is here", aloud.joinToString("").trim())
+    }
+
     @ParameterizedTest
     @ValueSource(strings = ["reply on Google Chat saying hi", "reply to Felix on Google Chat saying hi"])
     fun `answers nothing from an app that only shares a word with the one he names`(said: String) {

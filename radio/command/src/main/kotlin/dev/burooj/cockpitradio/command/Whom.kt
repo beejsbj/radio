@@ -333,8 +333,10 @@ internal class Sentence(
     /** Where the name of an app ends when [at] is in it: at "Messages" in "from Google Messages", and at "Google" in "my Google messages". */
     private fun nameGoesOn(at: Int): Int {
         val first = (at downTo 0).first { it == 0 || !isApp(it - 1) }
-        val goesOn = text(at + 1) in APP_NAMES || (text(at + 1) in A_MESSAGE && text(first - 1) !in WHICH)
-        return if (goesOn) at + 1 else at
+        val next = text(at + 1)
+        // Others have no app called Messages, so "Teams messages" are what is in Teams
+        val brand = text(at) in setOf("google", "samsung") && (next in setOf("chat", "phone") || (next in A_MESSAGE && text(first - 1) !in WHICH))
+        return if (brand || next == "news") at + 1 else at
     }
 
     /** Whoever is named at [at]: the longest name, and those that sound the same before those that are only close. */
@@ -424,13 +426,13 @@ internal class Sentence(
 
         val JOINING = setOf("and", "or")
 
-        /** Ordinary words that are apps as well. */
-        val APP_NAMES = setOf("chat", "news", "phone")
-
-        /** What stands before "WhatsApp messages" when he means his messages, and not an app of that name. */
+        /** What stands before "Google messages" when he means his messages, and not an app of that name. */
         val WHICH = THE + LAST + setOf("any", "all", "new", "recent", "unread", "some")
 
-        /** What he has to do and where he is going, in "I have to leave" and "I'm going to work". Nobody's name, and nobody he could mean. */
+        /**
+         * What he has to do and where he is going, in "I have to leave" and "I'm going to work". Nobody's name, and nobody he
+         * could mean. No need to add to it: with any other word he is asked, and that is all.
+         */
         val AFTER_TO =
             setOf("leave", "work", "sleep", "eat", "meet", "call", "talk", "speak", "help", "stay", "drive", "pay", "buy", "pick", "bring", "finish", "start", "stop") +
                 setOf("try", "clean", "walk", "run", "take", "make", "put", "keep", "think", "join", "visit", "play", "watch", "learn", "study", "use", "move", "turn") +

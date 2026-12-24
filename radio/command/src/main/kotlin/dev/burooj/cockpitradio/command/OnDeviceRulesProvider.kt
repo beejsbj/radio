@@ -122,6 +122,8 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
 
         private val TAP_RE = Regex("^(?:(?:please|now|just|can you|could you) )*(?:tap|click|press|select|choose)\\b|\\b(?:and|then) (?:tap|click|press|select|choose)\\b")
         private val ON_THIS_PHONE_RE = Regex("\\b(?:in|on) (?:the|my|this) phone$")
+        private val THIS_PHONE_RE = Regex("\\b(?:the|my|this) phone\\b(?! app\\b)")
+        private val APP_TO_OPEN_RE = Regex("\\b(?:open|launch|switch to|go to) (?:the |my )?")
         private val APP_AT_END_RE = Regex("\\b(?:in|and|on|inside) (?:the |my )?([a-z0-9 ]+)$")
 
         private val SETTINGS_WORDS =
@@ -182,13 +184,14 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
         fun toTap(plainText: String): String? =
             TAP_RE.findAll(plainText).lastOrNull()?.let { plainText.substring(it.range.last + 1).trim().removePrefix("on ") }
 
-        /** Settings in "open settings and tap battery", by all of its name. */
+        /** Settings in "open settings and tap battery", by all of its name. "My phone" is the one in his hand. */
         private fun appBeforeTap(
             plainText: String,
             apps: List<InstalledApp>,
         ): InstalledApp? {
-            val before = TAP_RE.findAll(plainText).lastOrNull()?.let { plainText.substring(0, it.range.first) }.orEmpty()
-            return apps.filter { " $before ".contains(" ${normalizeLabel(it.name)} ") }.maxByOrNull { it.name.length }
+            val before = TAP_RE.findAll(plainText).lastOrNull()?.let { plainText.substring(0, it.range.first) }.orEmpty().replace(THIS_PHONE_RE, "") + " "
+            val opened = APP_TO_OPEN_RE.findAll(before).lastOrNull()?.let { before.substring(it.range.last + 1) } ?: return null
+            return apps.filter { opened.startsWith("${normalizeLabel(it.name)} ") }.maxByOrNull { it.name.length }
         }
 
         /** The app in "find the battery page in Settings". "In" is often heard as "and". "On my phone" is not the Phone app. */
