@@ -207,6 +207,90 @@ class CommandWhomTests {
             assertEquals("From Felix: the parcel is here", aloud.joinToString("").trim())
         }
 
+    // "To" and a word that may be a name, when he hasn't said who it is for
+
+    /** Anna has written, and "I'm late to Tom" may be for Tom or be the whole message. Only he can tell. */
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "I'm late to Felix", "see you there to felix", "I need to reschedule", "I have to head out", "I'm on my way to the supermarket", "I'm too tired to cook",
+            "I'm driving to Berlin tomorrow", "I gave it to Felix's sister",
+        ],
+    )
+    fun `asks once, with his exact words and the one who gets them, when a name may be in them`(words: String) {
+        for (lead in listOf("reply", "answer saying", "send a reply that")) {
+            for (yes in listOf(true, false)) {
+                val phone = inbox(from("Anna", at = 9), from("Battery", at = 10).replace(Regex(""","actions":.*]"""), ""))
+                talkTo(phone, providers = reply) {
+                    say("$lead $words")
+                    val question = question()
+                    assertEquals("Reply “$words” to to-Anna?", question.text)
+                    say(if (yes) "yes" else "no")
+                    ended()
+                }
+                assertEquals(if (yes) listOf("to-Anna" to words) else emptyList(), phone.replied)
+                assertEquals(1, phone.asked.size)
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "reply I'm late to Felix, Felix", "reply saying I'm late to felix, Felix Brandt", "reply I'm late to Marta, Maria", "answer that I'm late to the hiking group, Hiking: Sam",
+        "reply to the last message saying I'm late to Felix, Felix",
+    )
+    fun `sends nothing when the name in it is somebody else who has written`(
+        said: String,
+        other: String,
+    ) {
+        val phone = inbox(from("Anna", at = 9), from(other, at = 1))
+        talkTo(phone, providers = reply) {
+            say(said)
+            assertTrue(ended() is JobResult.Failed)
+            assertEquals("I couldn't tell who that is for. Say who first, and then the message.", aloud.last())
+        }
+        assertEquals(emptyList<Any>(), phone.replied)
+        assertEquals(emptyList<Any>(), phone.asked)
+    }
+
+    /** Felix only called, so there is nothing of his to answer, and Anna mustn't get it instead. */
+    @Test
+    fun `sends nothing when the name in it is all of a notification that can't be answered`() {
+        for (said in listOf("reply I'm late to Felix", "reply I'm going to Anna and then to Felix")) {
+            val phone = inbox(from("Anna", at = 9), from("Felix", at = 1).replace(Regex(""","actions":.*]"""), ""))
+            talkTo(phone, providers = reply) {
+                say(said)
+                assertTrue(ended() is JobResult.Failed)
+            }
+            assertEquals(emptyList<Any>(), phone.replied)
+        }
+    }
+
+    /** A word in "Your supermarket order" is nobody's name. */
+    @Test
+    fun `a word in the title of a notification that can't be answered is no name`() {
+        val phone = inbox(from("Anna", at = 9), from("Your supermarket order", at = 1).replace(Regex(""","actions":.*]"""), ""))
+        talkTo(phone, providers = reply) {
+            say("reply I'm on my way to the supermarket")
+            question()
+            say("yes")
+            ended()
+        }
+        assertEquals(listOf("to-Anna" to "I'm on my way to the supermarket"), phone.replied)
+    }
+
+    @Test
+    fun `asks when the name in it is the one who gets it`() {
+        val phone = inbox(from("Felix Brandt", at = 9), from("Felix Brandt", at = 1))
+        talkTo(phone, providers = reply) {
+            say("reply to the last message saying I'm late to Felix")
+            question()
+            say("yes")
+            ended()
+        }
+        assertEquals(listOf("to-Felix Brandt" to "I'm late to Felix"), phone.replied)
+    }
+
     /** "Google" alone may be any of its apps, but "Google Chat" is not Google Voice. */
     @ParameterizedTest
     @ValueSource(

@@ -229,6 +229,22 @@ class PhoneJudgeTest {
             assertEquals("Reply “on my way”? The screen shows who it is for.", asked.aloud)
         }
 
+    /** "I'm late to Tom" may be for Tom, so he has to look, also when he turned the questions before sending off. */
+    @Test
+    fun `a reply that may be for somebody else is always asked about, and says to look`() =
+        runTest {
+            suspend fun reply(harmless: Boolean?) =
+                judge.judge("notification_reply", args("action_id" to "a1", "text" to "I'm late to Tom"), CallerKnows(harmless = harmless))
+            sender = "Anna Example"
+            for (setting in listOf(true, false)) {
+                askFirst = setting
+                val asked = reply(harmless = false).asked()
+                assertEquals("Reply “I'm late to Tom” to Chat, Anna Example?", asked.question)
+                assertEquals("Reply “I'm late to Tom”? I'm not sure who that is for. The screen shows who gets it.", asked.aloud)
+            }
+            assertEquals(Verdict.Free, reply(harmless = null))
+        }
+
     /** Some apps give a screen reader the whole row of a chat as one label, message and all. */
     @ParameterizedTest
     @ValueSource(strings = ["Mia, the doctor called, 9:41", "Mia the doctor called", "Unread message from Mia about what the doctor said"])

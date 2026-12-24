@@ -67,7 +67,7 @@ data class Page(
 
 /**
  * A phone with a few pages, which keeps what was done to it. Rows are built like Samsung's: the words can't be tapped. It
- * asks before a tap by the real rule, and before a reply it asks nothing.
+ * asks before a tap by the real rule, and before a reply only when it has to whatever his setting is.
  */
 class FakePhone(
     private val apps: Map<String, String>,
@@ -89,6 +89,9 @@ class FakePhone(
     val tapped = mutableListOf<String>()
     val typed = mutableListOf<Pair<String, String>>()
     val replied = mutableListOf<Pair<String, String>>()
+
+    /** What it asked before a reply. */
+    val asked = mutableListOf<String>()
 
     /** Whom each reply was said to be for, in his words. */
     val whom = mutableListOf<String?>()
@@ -115,12 +118,16 @@ class FakePhone(
         if (call.name in cancelled) return ToolResult.Cancelled(mayHaveActed = true)
         if (call.name in failing) return ToolResult.Failed(Failure(Failure.Kind.OTHER, "it broke"))
         val here = pages.getValue(page)
-        var asked: String? = null
+        var agreed: String? = null
         when (call.name) {
             "list_apps" -> return ToolResult.Done(apps.entries.joinToString(",", "[", "]") { """{"package_id":"${it.key}","name":"${it.value}"}""" })
             "notification_list" -> return ToolResult.Done(notifications)
             "get_screen_state" -> return ToolResult.Done(draw(here))
             "notification_reply" -> {
+                if (call.knows.harmless == false) {
+                    asked += "Reply “${call.arg("text")}” to ${call.arg("action_id")}?"
+                    if (!questions.confirm(asked.last())) return ToolResult.Declined
+                }
                 replied += call.arg("action_id") to call.arg("text")
                 whom += call.knows.whom
             }
@@ -142,7 +149,7 @@ class FakePhone(
                     val row = here.rows[at]
                     TapRisk.doubt(here.tapRow(at), call.knows.harmless)?.let { doubt ->
                         if (!questions.confirm("Tap “${doubt.label}” in ${here.title}?")) return ToolResult.Declined
-                        asked = doubt.row.title
+                        agreed = doubt.row.title
                         if (pages.getValue(page) != here) return ToolResult.Failed(Failure(Failure.Kind.CHANGED, "It changed while I was asking, so I did nothing"))
                     }
                     tapped += row
@@ -154,7 +161,7 @@ class FakePhone(
             }
             "type_append_text" -> typed += here.fields[call.arg("node_id").removePrefix("field").toInt()] to call.arg("text")
         }
-        return ToolResult.Done("ok", tapped = asked)
+        return ToolResult.Done("ok", tapped = agreed)
     }
 
     private fun draw(page: Page): String =

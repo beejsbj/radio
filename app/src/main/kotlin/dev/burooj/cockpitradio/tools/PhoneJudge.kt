@@ -57,7 +57,7 @@ internal class PhoneJudge
                 "swipe" -> atPoints(still(listOfNotNull(arguments.point("x1", "y1"), arguments.point("x2", "y2"))), knows.harmless)
                 "custom_gesture" -> atPoints(arguments.paths().flatMap(::still), knows.harmless)
                 "click_node", "long_click_node", "tap_node", "perform_node_action" -> onNode(tool, arguments, knows.harmless)
-                "notification_action", "notification_reply" -> onNotification(tool, arguments, knows.whom)
+                "notification_action", "notification_reply" -> onNotification(tool, arguments, knows)
                 "send_intent" -> intent(arguments)
                 else -> byName(tool, arguments)
             }
@@ -171,7 +171,7 @@ internal class PhoneJudge
         private suspend fun onNotification(
             tool: String,
             arguments: JsonObject,
-            whom: String?,
+            knows: CallerKnows,
         ): Verdict {
             if (!inbox.notificationProvider.isReady()) return Verdict.Free
             val id = arguments.text("action_id")
@@ -185,7 +185,9 @@ internal class PhoneJudge
             return when {
                 tool == "notification_reply" -> {
                     val reply = "Reply “${arguments.text("text").orEmpty().short()}”"
-                    ask("$reply to $from?", target, aloud = reply + toWhom(whom.orEmpty(), notification.title.orEmpty()))
+                    val doubtful = knows.harmless == false
+                    val whom = if (doubtful) "? I'm not sure who that is for. The screen shows who gets it." else toWhom(knows.whom.orEmpty(), notification.title.orEmpty())
+                    ask("$reply to $from?", target, aloud = reply + whom, always = doubtful)
                 }
                 TapRisk.inLabel(action.title) ->
                     ask("Press “${action.title}” for $from?", target, aloud = "Press “${action.title}”? $WHO_IS_SHOWN")

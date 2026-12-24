@@ -46,7 +46,7 @@ class SentenceTests {
     /** {who} comes last, where it may be whom it is for as well as part of what he wants to say. */
     private val nameLast =
         listOf(
-            "reply I'm late to {who}", "reply see you there to {who}", "answer yes I can to {who}", "respond sounds good to {who}", "reply back I'm late to my {who}",
+            "reply I'm late to {who}", "reply see you there to {who}", "answer yes I can to {who}", "respond okay then to {who}", "reply back I'm late to my {who}",
             "send a reply saying I'm late to {who}", "reply with okay to {who}", "reply that {other} is late to {who}", "reply I'm late to {who} on Chat",
             "answer see you at eight to {who} and {other}", "please reply I can't come to {who} please", "reply we are late to {who}'s group",
         )
@@ -114,7 +114,7 @@ class SentenceTests {
             }
         }
 
-    /** Nothing marks where what he wants to say ends, so nobody gets it, whether that name has written or not. */
+    /** Nothing marks where what he wants to say ends, so it is never certain, whether that name has written or not. */
     @Test
     fun `a name at the end is never passed over for whoever has written`() {
         for (template in nameLast) {
@@ -122,12 +122,69 @@ class SentenceTests {
                 val (who, other) = names.shuffled(random).take(2)
                 for (said in listOf(template.about(who, other), template.about(who, other).lowercase())) {
                     for (inbox in listOf(listOf(message("Anna")), listOf(message(other)), listOf(message(who)), listOf(message("Anna"), message("$who Pine", 2)))) {
-                        val whom = Sentence(said, inbox).toAnswer().whom
-                        assertTrue(whom is Whom.Unclear || whom is Whom.Absent, "$said: $whom")
+                        val meant = Sentence(said, inbox).toAnswer()
+                        val whom = meant.whom as Whom.Anybody
+                        assertTrue(whom.doubtful, said)
+                        assertEquals(inbox.filter { it.title.startsWith(who) }, whom.mentioned, said)
+                        assertTrue(said.endsWith(meant.words!!) && who.lowercase() in meant.words.lowercase(), "$said: ${meant.words}")
                     }
                 }
             }
         }
+    }
+
+    private enum class Goes { STRAIGHT, ASKED, REFUSED }
+
+    /** What becomes of [words] as an answer to Anna, the only one who has written. It never changes them. */
+    private fun goes(
+        lead: String,
+        words: String,
+    ): Goes {
+        val meant = Sentence("$lead $words", listOf(message("Anna"))).toAnswer()
+        val whom = meant.whom as? Whom.Anybody ?: return Goes.REFUSED
+        assertEquals(words, meant.words)
+        return if (whom.doubtful) Goes.ASKED else Goes.STRAIGHT
+    }
+
+    /** Written down before any of them was tried. */
+    private val everyday =
+        listOf(
+            "I'll be there in ten minutes", "running a bit late", "sounds good to me", "I can't make it tonight", "happy to help", "I'll talk to you later", "I'm about to leave",
+            "I'm heading to the airport", "it was nice to see you", "looking forward to it", "we need to talk", "I forgot to call the plumber", "I have to pick up the kids",
+            "can we move it to Thursday", "I'll bring it to the party", "don't forget to lock the door", "the train is stuck so I'm late", "I'd like to cancel", "I'm not able to come",
+            "thanks to you it worked", "please remind me to water the plants", "I'm driving to Berlin tomorrow", "I'm listening to a podcast", "we're going to grandma's",
+            "I'll send it to the landlord", "sorry to hear that", "yes to pizza", "it's time to go", "give my love to everyone", "what time do you want to meet", "I'd prefer to reschedule",
+            "I'm allergic to peanuts", "the kids want to swim", "no need to worry", "I moved the meeting to three", "from nine to five", "see you on Friday", "congratulations to both of you",
+            "I'm close to finishing", "I gave it to Daniel",
+            "happy birthday", "no problem", "good luck to you all",
+            // From the review
+            "I need to reschedule", "I have to head out", "I'm on my way to the supermarket", "I'm too tired to cook",
+        )
+
+    @ParameterizedTest
+    @ValueSource(strings = ["reply saying", "reply that", "send a reply saying", "answer with"])
+    fun `an everyday answer is never refused, and is asked about when it may name somebody`(lead: String) {
+        val all = everyday.groupBy { goes(lead, it) }
+        assertEquals(null, all[Goes.REFUSED])
+        assertEquals(29, all[Goes.STRAIGHT]?.size, "$all")
+        assertEquals(18, all[Goes.ASKED]?.size, "$all")
+    }
+
+    /**
+     * Without "saying", the first word may be a name that wasn't heard right, as in "answer Priya I'm late". So one that
+     * isn't known here is taken for somebody who hasn't written.
+     */
+    @Test
+    fun `without a word like saying, an everyday answer is only refused for how it begins`() {
+        val all = everyday.groupBy { goes("reply", it) }
+        assertEquals(listOf(23, 15), listOf(all[Goes.STRAIGHT]?.size, all[Goes.ASKED]?.size), "$all")
+        assertEquals(
+            listOf(
+                "running a bit late", "sounds good to me", "happy to help", "looking forward to it", "the train is stuck so I'm late", "please remind me to water the plants", "yes to pizza",
+                "the kids want to swim", "from nine to five",
+            ),
+            all[Goes.REFUSED],
+        )
     }
 
     @ParameterizedTest
