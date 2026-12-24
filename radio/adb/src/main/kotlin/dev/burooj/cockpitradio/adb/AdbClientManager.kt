@@ -10,8 +10,10 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
+import io.github.muntashirakon.adb.AdbNotConnectedException
 import io.github.muntashirakon.adb.AdbPairingRequiredException
 import io.github.muntashirakon.adb.AdbStream
+import io.github.muntashirakon.adb.AdbStreamRefusedException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -51,7 +53,9 @@ internal object AdbPortResolver {
             buildList {
                 if (mdnsPort != null) add(mdnsPort to AdbPortSource.MDNS)
                 if (fixedTcpPort != null && fixedPortMatchesBoot) add(fixedTcpPort to AdbPortSource.TCP_FIXED)
-                if (lastConnectPort != null) add(lastConnectPort to AdbPortSource.LAST_KNOWN)
+                // The fixed port is also the last known one, and a reboot ends it in both roles.
+                val endedByReboot = lastConnectPort == fixedTcpPort && !fixedPortMatchesBoot
+                if (lastConnectPort != null && !endedByReboot) add(lastConnectPort to AdbPortSource.LAST_KNOWN)
             }
         val seen = mutableSetOf<Int>()
         for ((port, source) in candidates) {
@@ -109,6 +113,9 @@ class AdbClientManager(
     private val portReachable: (Int) -> Boolean = ::isLocalAdbPortReachable,
     private val readGlobalSetting: (String) -> String? = { key ->
         Settings.Global.getString(context.applicationContext.contentResolver, key)
+    },
+    private val writeGlobalSetting: (String, String?) -> Boolean = { key, value ->
+        Settings.Global.putString(context.applicationContext.contentResolver, key, value)
     },
 ) {
     private val appContext = context.applicationContext
@@ -191,7 +198,7 @@ class AdbClientManager(
     }
 
     private fun probeAvailability(): AdbAvailability {
-        val keyErr = keyStore.lastError
+        val keyErr = keyStore.currentError()
         if (keyErr != null) return AdbAvailability.KeyError(keyErr)
         if (!stateStore.paired) return AdbAvailability.NotPaired()
         val resolved = resolveConnectPort()
@@ -232,8 +239,9 @@ class AdbClientManager(
                 repairNow()
             }
             cachedAvailability = probeAvailability()
-            if (cachedAvailability.isReady && !isWriteSecureSettingsGranted()) {
+            if (cachedAvailability.isReady) {
                 grantWriteSecureSettings()
+                keepAuthorizations()
             }
             emitStatus()
             snapshot()
@@ -283,8 +291,7 @@ class AdbClientManager(
                     if (!grantedSecureSettings) {
                         grantedSecureSettings = grantWriteSecureSettings().isSuccess
                     }
-                    // Avoid automatic 7-day revocation of wireless debugging authorizations.
-                    runCatching { runShell("settings put global adb_allowed_connection_time 0") }
+                    keepAuthorizations()
                 }
                 cachedAvailability = probeAvailability()
                 emitStatus()
@@ -301,7 +308,7 @@ class AdbClientManager(
     /** Connects, repairing if needed, and returns the port, or null when that is not possible right now. */
     private suspend fun repairNow(): Int? =
         connectionLock.withLock {
-            if (!stateStore.paired || keyStore.lastError != null) return@withLock null
+            if (!stateStore.paired || keyStore.currentError() != null) return@withLock null
             runCatching {
                 connectLocked()
                 activePort
@@ -315,7 +322,7 @@ class AdbClientManager(
     suspend fun openShell(command: String): ShellV2Stream =
         withContext(Dispatchers.IO) {
             connectionLock.withLock {
-                keyStore.lastError?.let { throw IOException(AdbAvailability.KeyError(it).unavailableMessage()) }
+                keyStore.currentError()?.let { throw IOException(AdbAvailability.KeyError(it).unavailableMessage()) }
                 if (!stateStore.paired) throw IOException(AdbAvailability.NotPaired().unavailableMessage())
                 connectLocked()
                 val stream = startLocked("shell,v2,raw:$command", mayRetry = true)
@@ -323,8 +330,12 @@ class AdbClientManager(
             }
         }
 
-    /** Leaves a proven connection to this phone's adbd in place, repairing the port if it has moved. */
+    /**
+     * Leaves a proven connection to this phone's adbd in place, repairing the port if it has moved.
+     * A live connection is kept whatever a port check would say: other commands are running on it.
+     */
     private suspend fun connectLocked() {
+        if (activePort != null && manager.isConnected) return
         val target = resolveConnectPort()
         if (target == null) {
             repairAndConnectLocked(excluding = emptySet())
@@ -352,18 +363,21 @@ class AdbClientManager(
     ): AdbStream =
         try {
             openLocked(destination, OPEN_TIMEOUT_MS)
-        } catch (e: IllegalStateException) {
-            // libadb checks the connection before it sends anything, so nothing started.
+        } catch (e: AdbNotConnectedException) {
+            // Nothing was sent, so this is the one failure that is safe to try again.
             resetClientLocked()
-            if (!mayRetry) throw IOException("ADB is not connected: ${e.message}", e)
+            if (!mayRetry) throw e
             connectLocked()
             startLocked(destination, mayRetry = false)
+        } catch (e: AdbStreamRefusedException) {
+            // adbd said no to this one command. The connection still works and others are using it.
+            throw IOException("ADB refused to start the command, so it did not run", e)
         } catch (e: IOException) {
             resetClientLocked()
             throw AdbOutcomeUnknownException(e)
         }
 
-    /** libadb can miss adbd's reply to an open and then wait for ever, so every open is bounded. */
+    /** adbd can stop answering without closing the connection, so every open is bounded. */
     private suspend fun openLocked(
         destination: String,
         timeoutMs: Long,
@@ -464,19 +478,63 @@ class AdbClientManager(
             }
         }
 
+    /**
+     * Forgets Radio's key and puts back the authorization expiry it changed. When the key file cannot
+     * be deleted Radio stays paired and says so, because the same key would come back next time.
+     */
     suspend fun clearKeyAndState() {
         withContext(Dispatchers.IO) {
             connectionLock.withLock {
                 resetClientLocked()
                 connectMdns.stop()
                 connectMdns.clearCachedPort()
-                keyStore.clear()
+                try {
+                    keyStore.clear()
+                } catch (e: IOException) {
+                    Log.w(TAG, "Could not clear the ADB key", e)
+                    stateStore.lastError = "The key was not cleared: ${e.message}"
+                    emitStatus()
+                    return@withLock
+                }
+                val oldExpiry = stateStore.savedAuthExpiry
+                val restored = oldExpiry == null || writeSetting(AUTH_EXPIRY_KEY, oldExpiry.ifEmpty { null })
                 stateStore.clear()
+                if (!restored) {
+                    stateStore.savedAuthExpiry = oldExpiry
+                    stateStore.lastError = "The key is cleared, but Radio could not put $AUTH_EXPIRY_KEY back."
+                }
                 cachedAvailability = AdbAvailability.NotPaired()
                 emitStatus()
             }
         }
     }
+
+    /**
+     * Stops Android from dropping Radio's key 7 days after pairing: it counts from the pairing, not the
+     * last use, for Wireless debugging. The setting covers every computer, so the old value is kept for
+     * [clearKeyAndState].
+     */
+    private suspend fun keepAuthorizations() {
+        val current = runCatching { readGlobalSetting(AUTH_EXPIRY_KEY) }.getOrNull()
+        if (current == NEVER_EXPIRES) return
+        val written =
+            writeSetting(AUTH_EXPIRY_KEY, NEVER_EXPIRES) ||
+                runCatching { runShell("settings put global $AUTH_EXPIRY_KEY $NEVER_EXPIRES") }.isSuccess
+        if (!written) {
+            stateStore.lastError =
+                "Android will forget Radio's ADB key 7 days after pairing: $AUTH_EXPIRY_KEY was not set."
+        } else if (stateStore.savedAuthExpiry == null) {
+            stateStore.savedAuthExpiry = current.orEmpty()
+        }
+    }
+
+    private fun writeSetting(
+        key: String,
+        value: String?,
+    ): Boolean =
+        runCatching { writeGlobalSetting(key, value) }
+            .onFailure { Log.w(TAG, "Could not write $key", it) }
+            .getOrDefault(false)
 
     /**
      * Best-effort boot hook: tries to re-enable wireless debugging (`adb_wifi_enabled = 1`)
@@ -598,8 +656,11 @@ class AdbClientManager(
         port: Int,
         source: AdbPortSource = sourceForPort(port),
     ) {
-        if (activePort == port && manager.isConnected) return
-        connectProvenLocked(port, RadioAdbConnectionManager.CONNECT_TIMEOUT_MS)
+        connectProvenLocked(
+            port,
+            RadioAdbConnectionManager.CONNECT_TIMEOUT_MS,
+            fixedPort = source == AdbPortSource.TCP_FIXED,
+        )
         stateStore.lastConnectPort = port
         stateStore.lastError = null
         cachedAvailability = AdbAvailability.Ready(port, source)
@@ -615,12 +676,15 @@ class AdbClientManager(
     private suspend fun connectProvenLocked(
         port: Int,
         timeoutMs: Long,
+        fixedPort: Boolean = false,
     ) {
         resetClientLocked()
         manager.setConnectTimeoutMs(timeoutMs)
+        // Only adbd's fixed port has a reason to ask for a signature outside TLS.
+        manager.setAllowPlainAuth(fixedPort)
         var proven = false
         try {
-            check(manager.connect(LOOPBACK, port)) { "Could not connect to local adbd at 127.0.0.1:$port" }
+            check(runInterruptible { manager.connect(LOOPBACK, port) }) { "Could not connect to local adbd at 127.0.0.1:$port" }
             val nonce = UUID.randomUUID().toString()
             readShellLocked("settings put global $PROOF_SETTING $nonce")
             check(readGlobalSetting(PROOF_SETTING) == nonce) {
@@ -678,6 +742,8 @@ class AdbClientManager(
         const val DEFAULT_FIXED_TCP_PORT = 5555
         const val ADB_WIFI_ENABLED_KEY = "adb_wifi_enabled"
         const val PROOF_SETTING = "radio_adb_proof"
+        const val AUTH_EXPIRY_KEY = "adb_allowed_connection_time"
+        private const val NEVER_EXPIRES = "0"
         private const val TAG = "RadioAdbClient"
         private const val PAIRING_CODE_LENGTH = 6
         private const val POST_PAIR_DISCOVERY_TIMEOUT_MS = 2_000L

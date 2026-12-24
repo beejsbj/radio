@@ -30,6 +30,7 @@ public abstract class AbsAdbConnectionManager implements Closeable {
     private long mTimeout = Long.MAX_VALUE;
     private TimeUnit mTimeoutUnit = TimeUnit.MILLISECONDS;
     private boolean mThrowOnUnauthorised = false;
+    private boolean mAllowPlainAuth = true;
 
     /**
      * Return generated/stored private key.
@@ -126,6 +127,13 @@ public abstract class AbsAdbConnectionManager implements Closeable {
     }
 
     /**
+     * Radio: whether the next connection may answer an authentication request that comes without TLS.
+     */
+    public void setAllowPlainAuth(boolean allow) {
+        mAllowPlainAuth = allow;
+    }
+
+    /**
      * Get whether to throw {@link AdbAuthenticationFailedException} if the daemon rejects the first authentication
      * attempt.
      *
@@ -183,6 +191,8 @@ public abstract class AbsAdbConnectionManager implements Closeable {
                     .setApi(mApi)
                     .setKeyPair(getAdbKeyPair())
                     .setDeviceName(Objects.requireNonNull(getDeviceName()))
+                    .setConnectTimeoutMs((int) Math.min(getTimeout(), Integer.MAX_VALUE))
+                    .setAllowPlainAuth(mAllowPlainAuth)
                     .build();
             return mAdbConnection.connect(mTimeout, mTimeoutUnit, mThrowOnUnauthorised);
         }
@@ -215,6 +225,8 @@ public abstract class AbsAdbConnectionManager implements Closeable {
                     .setApi(mApi)
                     .setKeyPair(getAdbKeyPair())
                     .setDeviceName(Objects.requireNonNull(getDeviceName()))
+                    .setConnectTimeoutMs((int) Math.min(getTimeout(), Integer.MAX_VALUE))
+                    .setAllowPlainAuth(mAllowPlainAuth)
                     .build();
             return mAdbConnection.connect(mTimeout, mTimeoutUnit, mThrowOnUnauthorised);
         }
@@ -249,13 +261,9 @@ public abstract class AbsAdbConnectionManager implements Closeable {
     public AdbStream openStream(String destination) throws IOException, InterruptedException {
         synchronized (mLock) {
             if (mAdbConnection != null && mAdbConnection.isConnected()) {
-                try {
-                    return mAdbConnection.open(destination);
-                } catch (AdbPairingRequiredException e) {
-                    throw new IllegalStateException(e);
-                }
+                return mAdbConnection.open(destination);
             }
-            throw new IOException("Not connected to ADB.");
+            throw new AdbNotConnectedException();
         }
     }
 

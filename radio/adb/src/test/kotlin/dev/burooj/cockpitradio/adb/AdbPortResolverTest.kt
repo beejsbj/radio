@@ -50,6 +50,19 @@ class AdbPortResolverTest {
     }
 
     @Test
+    fun `skips the fixed port after a reboot even as the last known port`() {
+        val result =
+            AdbPortResolver.chooseReachable(
+                mdnsPort = null,
+                fixedTcpPort = 5555,
+                fixedPortMatchesBoot = false,
+                lastConnectPort = 5555,
+                isReachable = { true },
+            )
+        assertNull(result)
+    }
+
+    @Test
     fun `never guesses port 5555 when Radio did not switch it on`() {
         val result =
             AdbPortResolver.chooseReachable(

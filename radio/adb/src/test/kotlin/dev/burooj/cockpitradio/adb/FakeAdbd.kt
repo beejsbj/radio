@@ -8,7 +8,15 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.KeyStore
+import java.security.PublicKey
+import java.security.cert.X509Certificate
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.thread
 
 private const val CNXN = 0x4e584e43
@@ -19,20 +27,32 @@ private const val WRTE = 0x45545257
 private const val SKIP_CHECKSUM = 0x01000001
 private const val HEADER = 24
 
-/** libadb can miss a reply that arrives before it starts waiting for it, so replies wait a moment. */
-private const val REPLY_DELAY_MS = 30L
+private const val AUTH = 0x48545541
+private const val STLS = 0x534c5453
+private const val STLS_VERSION = 0x01000000
+
+/** What a [FakeAdbd] asks for before it says hello. */
+internal enum class FakeAuth { NONE, SIGNATURE, TLS }
 
 /**
  * A listener on 127.0.0.1 that speaks enough ADB for the real libadb to connect to it without any
- * key, which is also what a hostile app could do. [onOpen] answers each shell command.
+ * key, which is also what a hostile app could do. [onOpen] answers each shell command. With
+ * [FakeAuth.TLS] it switches to TLS first, as Wireless debugging does, and notes who connected.
  */
 internal class FakeAdbd(
+    private val auth: FakeAuth = FakeAuth.NONE,
     private val onOpen: FakeStream.(command: String) -> Unit,
 ) : AutoCloseable {
     private val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
     private val sockets = CopyOnWriteArrayList<Socket>()
     val port: Int = server.localPort
     val commands = CopyOnWriteArrayList<String>()
+
+    /** The public key of every TLS client, in the order they connected. */
+    val clientKeys = CopyOnWriteArrayList<PublicKey>()
+
+    /** How many tokens a client signed without TLS. */
+    val signatures = AtomicInteger()
 
     init {
         thread(isDaemon = true) {
@@ -44,9 +64,10 @@ internal class FakeAdbd(
         }
     }
 
-    private fun serve(socket: Socket) {
+    private fun serve(plain: Socket) {
         try {
-            val input = DataInputStream(socket.getInputStream())
+            var socket = plain
+            var input = DataInputStream(socket.getInputStream())
             var nextId = 1
             while (true) {
                 val header = ByteArray(HEADER).also(input::readFully)
@@ -55,8 +76,19 @@ internal class FakeAdbd(
                 val arg0 = fields.int
                 fields.int
                 val payload = ByteArray(fields.int).also(input::readFully)
-                if (command == CNXN) {
-                    send(socket, CNXN, SKIP_CHECKSUM, 1024 * 1024, "device::\u0000".toByteArray())
+                if (command == CNXN && auth == FakeAuth.TLS) {
+                    send(socket, STLS, STLS_VERSION, 0)
+                } else if (command == STLS) {
+                    socket = acceptTls(plain)
+                    input = DataInputStream(socket.getInputStream())
+                    hello(socket)
+                } else if (command == CNXN && auth == FakeAuth.SIGNATURE) {
+                    send(socket, AUTH, 1, 0, ByteArray(20))
+                } else if (command == AUTH) {
+                    signatures.incrementAndGet()
+                    hello(socket)
+                } else if (command == CNXN) {
+                    hello(socket)
                 } else if (command == OPEN) {
                     val service = String(payload).trimEnd('\u0000').removePrefix("shell,v2,raw:")
                     commands += service
@@ -67,6 +99,21 @@ internal class FakeAdbd(
         } catch (_: IOException) {
             // The client hung up.
         }
+    }
+
+    private fun hello(socket: Socket) = send(socket, CNXN, SKIP_CHECKSUM, 1024 * 1024, "device::\u0000".toByteArray())
+
+    private fun acceptTls(plain: Socket): Socket {
+        val tls =
+            serverTls().socketFactory.createSocket(plain, plain.inetAddress.hostAddress, plain.port, true) as SSLSocket
+        tls.useClientMode = false
+        tls.needClientAuth = true
+        tls.startHandshake()
+        clientKeys +=
+            tls.session.peerCertificates
+                .first()
+                .publicKey
+        return tls
     }
 
     private fun send(
@@ -91,10 +138,10 @@ internal class FakeAdbd(
         private val localId: Int,
         private val remoteId: Int,
     ) {
-        fun accept() {
-            Thread.sleep(REPLY_DELAY_MS)
-            send(socket, OKAY, localId, remoteId)
-        }
+        fun accept() = send(socket, OKAY, localId, remoteId)
+
+        /** What adbd does with a service it does not offer. */
+        fun refuse() = send(socket, CLSE, 0, remoteId)
 
         fun write(bytes: ByteArray) = send(socket, WRTE, localId, remoteId, bytes)
 
@@ -117,6 +164,29 @@ internal class FakeAdbd(
         server.close()
         sockets.forEach { runCatching { it.close() } }
     }
+}
+
+private fun serverTls(): SSLContext {
+    val identity = testKeyStore().loadOrCreateIdentity()
+    val keys = KeyStore.getInstance("PKCS12").apply { load(null) }
+    keys.setKeyEntry("server", identity.privateKey, CharArray(0), arrayOf(identity.certificate))
+    val managers =
+        KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(keys, CharArray(0)) }
+    val acceptAnyone =
+        object : X509TrustManager {
+            override fun checkClientTrusted(
+                chain: Array<X509Certificate>,
+                authType: String,
+            ) = Unit
+
+            override fun checkServerTrusted(
+                chain: Array<X509Certificate>,
+                authType: String,
+            ) = Unit
+
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        }
+    return SSLContext.getInstance("TLSv1.3").apply { init(managers.keyManagers, arrayOf(acceptAnyone), null) }
 }
 
 internal fun shellPacket(

@@ -15,7 +15,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UnsupportedEncodingException;
-import java.net.ConnectException;
+import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.security.PrivateKey;
 import java.security.cert.Certificate;
@@ -98,6 +98,11 @@ public class AdbConnection implements Closeable {
     private volatile boolean mAbortOnUnauthorised;
 
     /**
+     * Radio: whether to sign a token for a peer that does not use TLS. See {@link Builder#setAllowPlainAuth(boolean)}.
+     */
+    private volatile boolean mAllowPlainAuth = true;
+
+    /**
      * Whether the first authentication attempt failed and {@link #mAbortOnUnauthorised} was {@code true}.
      */
     private volatile boolean mAuthorisationFailed;
@@ -170,7 +175,7 @@ public class AdbConnection implements Closeable {
                                        @NonNull Certificate certificate, int api)
             throws IOException {
         return create(host, port, new KeyPair(Objects.requireNonNull(privateKey), Objects.requireNonNull(certificate)),
-                api);
+                api, 0);
     }
 
     /**
@@ -181,26 +186,30 @@ public class AdbConnection implements Closeable {
      */
     @WorkerThread
     @NonNull
-    static AdbConnection create(@NonNull String host, int port, @NonNull KeyPair keyPair, int api) throws IOException {
-        return new AdbConnection(host, port, keyPair, api);
+    static AdbConnection create(@NonNull String host, int port, @NonNull KeyPair keyPair, int api, int connectTimeoutMs)
+            throws IOException {
+        return new AdbConnection(host, port, keyPair, api, connectTimeoutMs);
     }
 
     /**
      * Internal constructor to initialize some internal state
      */
     @WorkerThread
-    private AdbConnection(@NonNull String host, int port, @NonNull KeyPair keyPair, int api) throws IOException {
+    private AdbConnection(@NonNull String host, int port, @NonNull KeyPair keyPair, int api, int connectTimeoutMs)
+            throws IOException {
         this.mHost = Objects.requireNonNull(host);
         this.mPort = port;
         this.mApi = api;
         this.mProtocolVersion = AdbProtocol.getProtocolVersion(mApi);
         this.mMaxData = AdbProtocol.getMaxData(api);
         this.mKeyPair = Objects.requireNonNull(keyPair);
+        // Radio: a listener with a full backlog must not hold us for the kernel's own timeout of minutes.
+        this.mSocket = new Socket();
         try {
-            this.mSocket = new Socket(host, port);
-        } catch (Throwable th) {
-            //noinspection UnnecessaryInitCause
-            throw (IOException) new IOException().initCause(th);
+            mSocket.connect(new InetSocketAddress(host, port), connectTimeoutMs);
+        } catch (IOException e) {
+            mSocket.close();
+            throw e;
         }
         this.mPlainInputStream = mSocket.getInputStream();
         this.mPlainOutputStream = mSocket.getOutputStream();
@@ -262,7 +271,7 @@ public class AdbConnection implements Closeable {
                                     waitingStream.readyForWrite();
 
                                     // Notify an open/write
-                                    waitingStream.notify();
+                                    waitingStream.notifyAll();
                                 } else if (msg.command == AdbProtocol.A_WRTE) {
                                     // Got some data from our partner
                                     waitingStream.addPayload(msg.payload);
@@ -278,20 +287,18 @@ public class AdbConnection implements Closeable {
                             break;
                         }
                         case AdbProtocol.A_STLS: {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.GINGERBREAD) {
-                                sendPacket(AdbProtocol.generateStls());
+                            sendPacket(AdbProtocol.generateStls());
 
-                                SSLContext sslContext = SslUtils.getSslContext(mKeyPair);
-                                SSLSocket tlsSocket = (SSLSocket) sslContext.getSocketFactory()
-                                        .createSocket(mSocket, mHost, mPort, true);
-                                tlsSocket.startHandshake();
-                                Log.d(TAG, "Handshake succeeded.");
+                            SSLContext sslContext = SslUtils.getSslContext(mKeyPair);
+                            SSLSocket tlsSocket = (SSLSocket) sslContext.getSocketFactory()
+                                    .createSocket(mSocket, mHost, mPort, true);
+                            tlsSocket.startHandshake();
+                            Log.d(TAG, "Handshake succeeded.");
 
-                                synchronized (AdbConnection.this) {
-                                    mTlsInputStream = tlsSocket.getInputStream();
-                                    mTlsOutputStream = tlsSocket.getOutputStream();
-                                    mIsTls = true;
-                                }
+                            synchronized (AdbConnection.this) {
+                                mTlsInputStream = tlsSocket.getInputStream();
+                                mTlsOutputStream = tlsSocket.getOutputStream();
+                                mIsTls = true;
                             }
                             break;
                         }
@@ -301,6 +308,12 @@ public class AdbConnection implements Closeable {
                             }
                             if (msg.arg0 != AdbProtocol.ADB_AUTH_TOKEN) {
                                 break;
+                            }
+                            // Radio: a signature over a token we did not choose is good on any adbd that knows
+                            // this key, so an impostor could pass on adbd's own token and use the answer.
+                            if (!mAllowPlainAuth) {
+                                throw new IOException("The service on port " + mPort + " asked for an ADB signature"
+                                        + " without TLS, so it is not Wireless debugging");
                             }
                             byte[] packet;
                             // This is an authentication challenge
@@ -342,7 +355,7 @@ public class AdbConnection implements Closeable {
                     }
                 } catch (Exception e) {
                     mConnectionException = e;
-                    e.printStackTrace();
+                    Log.d(TAG, "Connection thread ended: " + e);
                     // The cleanup is taken care of by a combination of this thread and close()
                     break;
                 }
@@ -468,40 +481,58 @@ public class AdbConnection implements Closeable {
      * @param destination The destination to open on the target
      * @return AdbStream object corresponding to the specified destination
      * @throws UnsupportedEncodingException If the destination cannot be encoded to UTF-8
-     * @throws IOException                  If the stream fails while sending the packet
+     * @throws AdbNotConnectedException     If there is no connection, so nothing was sent
+     * @throws AdbStreamRefusedException    If the peer turned the destination down, so nothing started
+     * @throws IOException                  If the connection broke after the request may have been sent
      * @throws InterruptedException         If we are unable to wait for the connection to finish
-     * @throws AdbPairingRequiredException  If ADB lacks pairing
      */
     @NonNull
-    public AdbStream open(@NonNull String destination)
-            throws IOException, InterruptedException, AdbPairingRequiredException {
-        int localId = ++mLastLocalId;
+    public AdbStream open(@NonNull String destination) throws IOException, InterruptedException {
+        byte[] openPacket;
+        AdbStream stream;
+        int localId;
 
-        if (!mConnectAttempted) {
-            throw new IllegalStateException("connect() must be called first");
+        // Radio: registering the stream under the lock that the connection thread takes to clean up means that it
+        // either sees this stream or has already marked the connection as gone. Nothing can wait for ever.
+        synchronized (this) {
+            if (!mConnectionEstablished) {
+                throw new AdbNotConnectedException();
+            }
+            localId = ++mLastLocalId;
+            openPacket = AdbProtocol.generateOpen(localId, Objects.requireNonNull(destination));
+            // Add this stream to this list of half-open streams
+            stream = new AdbStream(this, localId, mMaxData);
+            mOpenedStreams.put(localId, stream);
         }
 
-        waitForConnection(Long.MAX_VALUE, TimeUnit.MILLISECONDS);
+        boolean opened = false;
+        try {
+            // Send OPEN
+            sendPacket(openPacket);
 
-        // Add this stream to this list of half-open streams
-        AdbStream stream = new AdbStream(this, localId);
-        mOpenedStreams.put(localId, stream);
+            // Wait for the connection thread to receive the OKAY. Radio: upstream waited without looking first, so
+            // a reply that beat it here was lost and the caller waited for ever.
+            synchronized (stream) {
+                while (!stream.isAccepted() && !stream.isClosed()) {
+                    stream.wait();
+                }
+            }
 
-        // Send OPEN
-        sendPacket(AdbProtocol.generateOpen(localId, Objects.requireNonNull(destination)));
-
-        // Wait for the connection thread to receive the OKAY
-        synchronized (stream) {
-            stream.wait();
+            if (stream.isRefused()) {
+                throw new AdbStreamRefusedException();
+            }
+            if (!stream.isAccepted()) {
+                throw new IOException("The ADB connection broke while opening a stream");
+            }
+            opened = true;
+            return stream;
+        } finally {
+            if (!opened) forgetStream(localId);
         }
+    }
 
-        // Check if the OPEN request was rejected
-        if (stream.isClosed()) {
-            mOpenedStreams.remove(localId);
-            throw new ConnectException("Stream open actively rejected by remote peer.");
-        }
-
-        return stream;
+    void forgetStream(int localId) {
+        mOpenedStreams.remove(localId);
     }
 
     private boolean waitForConnection(long timeout, @NonNull TimeUnit unit)
@@ -529,7 +560,8 @@ public class AdbConnection implements Closeable {
                             }
                         }
                     }
-                    throw new IOException("Connection failed");
+                    // Radio: say why. Upstream dropped the cause.
+                    throw new IOException("Connection failed", connectionException);
                 }
             }
         }
@@ -597,6 +629,8 @@ public class AdbConnection implements Closeable {
         private Certificate mCertificate;
         private KeyPair mKeyPair;
         private String mDeviceName;
+        private int mConnectTimeoutMs;
+        private boolean mAllowPlainAuth = true;
 
         public Builder() {
         }
@@ -645,6 +679,23 @@ public class AdbConnection implements Closeable {
         }
 
         /**
+         * Radio: how long the socket itself may take to connect. 0 waits as long as the kernel does.
+         */
+        Builder setConnectTimeoutMs(int timeoutMs) {
+            this.mConnectTimeoutMs = timeoutMs;
+            return this;
+        }
+
+        /**
+         * Radio: whether to answer the older sign-this-token authentication, which adbd uses only on a fixed TCP port.
+         * Wireless debugging always switches to TLS first, where nobody can pass our answer on.
+         */
+        Builder setAllowPlainAuth(boolean allow) {
+            this.mAllowPlainAuth = allow;
+            return this;
+        }
+
+        /**
          * Set generated/stored private key.
          */
         public Builder setPrivateKey(PrivateKey privateKey) {
@@ -677,7 +728,8 @@ public class AdbConnection implements Closeable {
                 }
                 mKeyPair = new KeyPair(mPrivateKey, mCertificate);
             }
-            AdbConnection adbConnection = create(mHost, mPort, mKeyPair, mApi);
+            AdbConnection adbConnection = create(mHost, mPort, mKeyPair, mApi, mConnectTimeoutMs);
+            adbConnection.mAllowPlainAuth = mAllowPlainAuth;
             if (mDeviceName != null) {
                 adbConnection.setDeviceName(mDeviceName);
             }

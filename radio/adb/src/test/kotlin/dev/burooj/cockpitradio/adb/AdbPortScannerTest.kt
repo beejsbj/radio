@@ -1,5 +1,6 @@
 package dev.burooj.cockpitradio.adb
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -220,6 +221,28 @@ class AdbPortScannerTest {
                 )
             assertTrue(result is AdbRepairResult.Failed)
             assertEquals(3_000L, (result as AdbRepairResult.Failed).elapsedMs)
+        }
+
+    @Test
+    fun `self-repair cuts off a probe that outlasts the budget`() =
+        runBlocking {
+            val startedAt = System.currentTimeMillis()
+            val result =
+                AdbSelfRepair.repair(
+                    budgetMs = 300L,
+                    isWifiConnected = { true },
+                    isAdbWifiEnabled = { true },
+                    hasWriteSecureSettings = { true },
+                    enableAdbWifi = { true },
+                    awaitMdnsPort = { null },
+                    scanOpenPorts = { _, _, _ -> listOf(40001) },
+                    tryTlsConnect = {
+                        delay(10_000L)
+                        RepairTlsProbeResult.Connected
+                    },
+                )
+            assertTrue(result is AdbRepairResult.Failed)
+            assertTrue(System.currentTimeMillis() - startedAt < 5_000L)
         }
 
     @Test

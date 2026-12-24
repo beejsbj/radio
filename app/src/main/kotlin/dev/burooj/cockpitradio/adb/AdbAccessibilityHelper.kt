@@ -19,15 +19,17 @@ object AdbAccessibilityHelper {
         val pkg = root.packageName?.toString()
         if (pkg != PairingCodeExtractor.SETTINGS_PACKAGE) return
         val texts = mutableListOf<String>()
-        collectTexts(root, texts)
+        collectTexts(root, texts, budget = MAX_NODES)
         AdbPairingObserver.onWindowTexts(pkg, texts)
     }
 
+    /** Visits at most [budget] nodes, with or without text, and returns how many are left. */
     private fun collectTexts(
-        node: AccessibilityNodeInfo?,
+        node: AccessibilityNodeInfo,
         out: MutableList<String>,
-    ) {
-        if (node == null || out.size >= MAX_NODES) return
+        budget: Int,
+    ): Int {
+        var left = budget - 1
         node.text
             ?.toString()
             ?.takeIf { it.isNotBlank() }
@@ -37,13 +39,15 @@ object AdbAccessibilityHelper {
             ?.takeIf { it.isNotBlank() }
             ?.let(out::add)
         for (i in 0 until node.childCount) {
+            if (left <= 0) break
             val child = node.getChild(i) ?: continue
             try {
-                collectTexts(child, out)
+                left = collectTexts(child, out, left)
             } finally {
                 @Suppress("DEPRECATION")
                 child.recycle()
             }
         }
+        return left
     }
 }

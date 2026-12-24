@@ -62,6 +62,12 @@ class SecureAdbKeyStore(
     @Volatile
     private var cachedIdentity: AdbIdentity? = null
 
+    /** [lastError], after trying again: the Keystore can fail for a moment, as it does early after boot. */
+    fun currentError(): String? {
+        if (lastError != null) runCatching { loadOrCreateIdentity() }
+        return lastError
+    }
+
     fun hasStoredKey(): Boolean = synchronized(lock) { blobStore.read() != null }
 
     fun readPrivateKeyPem(): ByteArray? =
@@ -196,9 +202,10 @@ class FileAdbKeyBlobStore(
     }
 
     override fun clear() {
-        if (targetFile.exists()) targetFile.delete()
         val tmp = File(targetFile.parentFile, "${targetFile.name}.tmp")
-        if (tmp.exists()) tmp.delete()
+        for (file in listOf(targetFile, tmp)) {
+            if (file.exists() && !file.delete()) throw IOException("Could not delete ${file.name}")
+        }
     }
 
     private companion object {

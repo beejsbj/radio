@@ -105,11 +105,13 @@ class AdbShellBackend
             }
 
             return SpawnedShell(pipeIn, exit) { pgid ->
-                val alreadyExited = exit.isCompleted
                 activeStreams.remove(processId)?.let { runCatching { it.close() } }
-                if (!alreadyExited && pgid != null) {
+                // Also after the command ended: this is how its background children are stopped. Usually
+                // there are none, and then kill has nothing to do, which is not a failure.
+                if (pgid != null) {
                     scope.launch {
-                        runCatching { adbClientManager.runShell("kill -9 -$pgid", timeoutMs = KILL_TIMEOUT_MS) }
+                        val kill = "kill -9 -$pgid 2>/dev/null || true"
+                        runCatching { adbClientManager.runShell(kill, timeoutMs = KILL_TIMEOUT_MS) }
                             .onFailure { Log.d(TAG, "ADB could not kill pgid $pgid: ${it.message}") }
                     }
                 }

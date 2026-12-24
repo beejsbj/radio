@@ -42,6 +42,18 @@ class ShellV2StreamTest {
     }
 
     @Test
+    fun `keeps a character that is split between packets`() {
+        val euro = "€".toByteArray()
+        val out = ByteArrayOutputStream()
+        out.write(packet(ShellV2Stream.ID_STDOUT, euro.copyOfRange(0, 1)))
+        out.write(packet(ShellV2Stream.ID_STDERR, "warn".toByteArray()))
+        out.write(packet(ShellV2Stream.ID_STDOUT, euro.copyOfRange(1, euro.size)))
+        out.write(packet(ShellV2Stream.ID_EXIT, byteArrayOf(0)))
+
+        assertEquals("€", ShellV2Stream(ByteArrayInputStream(out.toByteArray())) {}.readAll().output)
+    }
+
+    @Test
     fun `reassembles fragmented header and payload and skips zero-byte reads`() {
         val out = ByteArrayOutputStream()
         out.write(packet(ShellV2Stream.ID_STDOUT, "ok\n".toByteArray()))

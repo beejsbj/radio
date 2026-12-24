@@ -3,18 +3,17 @@
 package io.github.muntashirakon.adb;
 
 import android.annotation.SuppressLint;
-import android.os.Build;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.annotation.RequiresApi;
 
 import java.io.Closeable;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.lang.reflect.Method;
+import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -34,7 +33,6 @@ import javax.net.ssl.SSLSocket;
 
 // https://github.com/aosp-mirror/platform_system_core/blob/android-11.0.0_r1/adb/pairing_connection/pairing_connection.cpp
 // Also based on Shizuku's implementation
-@RequiresApi(Build.VERSION_CODES.GINGERBREAD)
 public final class PairingConnectionCtx implements Closeable {
     public static final String TAG = PairingConnectionCtx.class.getSimpleName();
 
@@ -60,6 +58,13 @@ public final class PairingConnectionCtx implements Closeable {
     private final SSLContext mSslContext;
     private final Role mRole = Role.Client;
 
+    /**
+     * Radio: the longest wait for the connection, and for each read after it.
+     */
+    private static final int TIMEOUT_MS = 5_000;
+
+    @Nullable
+    private Socket mSocket;
     private DataInputStream mInputStream;
     private DataOutputStream mOutputStream;
     private PairingAuthCtx mPairingAuthCtx;
@@ -127,12 +132,17 @@ public final class PairingConnectionCtx implements Closeable {
             socket = sslServerSocket.accept();
             // TODO: Write automated test scripts after removing Conscrypt dependency.
         } else { // role == Role.Client
-            socket = new Socket(mHost, mPort);
+            // Radio: a listener that never answers must not hold up pairing, and everything that waits for it.
+            socket = new Socket();
+            mSocket = socket;
+            socket.connect(new InetSocketAddress(mHost, mPort), TIMEOUT_MS);
+            socket.setSoTimeout(TIMEOUT_MS);
         }
         socket.setTcpNoDelay(true);
 
         // We use custom SSLContext to allow any SSL certificates
         SSLSocket sslSocket = (SSLSocket) mSslContext.getSocketFactory().createSocket(socket, mHost, mPort, true);
+        sslSocket.setSoTimeout(TIMEOUT_MS);
         sslSocket.startHandshake();
         Log.d(TAG, "Handshake succeeded.");
 
@@ -161,18 +171,12 @@ public final class PairingConnectionCtx implements Closeable {
             Class<?> conscryptClass;
             if (SslUtils.isCustomConscrypt()) {
                 conscryptClass = Class.forName("org.conscrypt.Conscrypt");
-            } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                // Although support for conscrypt has been added in Android 5.0 (Lollipop),
-                // TLS1.3 isn't supported until Android 9 (Pie).
-                throw new SSLException("TLSv1.3 isn't supported on your platform. Use custom Conscrypt library instead.");
             } else {
                 conscryptClass = Class.forName("com.android.org.conscrypt.Conscrypt");
             }
             Method exportKeyingMaterial = conscryptClass.getMethod("exportKeyingMaterial", SSLSocket.class,
                     String.class, byte[].class, int.class);
             return (byte[]) exportKeyingMaterial.invoke(null, sslSocket, EXPORTED_KEY_LABEL, null, length);
-        } catch (SSLException e) {
-            throw e;
         } catch (Throwable th) {
             throw new SSLException(th);
         }
@@ -268,24 +272,27 @@ public final class PairingConnectionCtx implements Closeable {
             return false;
         }
 
-        PeerInfo theirPeerInfo = PeerInfo.readFrom(ByteBuffer.wrap(decryptedMsg));
-        Log.d(TAG, theirPeerInfo.toString());
+        PeerInfo.readFrom(ByteBuffer.wrap(decryptedMsg));
         return true;
     }
 
     @Override
     public void close() {
         Arrays.fill(mPswd, (byte) 0);
-        try {
-            mInputStream.close();
-        } catch (IOException ignore) {
-        }
-        try {
-            mOutputStream.close();
-        } catch (IOException ignore) {
-        }
-        if (mState != State.Ready) {
+        // Radio: after a failed connect or handshake there are no streams yet, but there is a socket.
+        closeQuietly(mInputStream);
+        closeQuietly(mOutputStream);
+        closeQuietly(mSocket);
+        if (mPairingAuthCtx != null) {
             mPairingAuthCtx.destroy();
+        }
+    }
+
+    private static void closeQuietly(@Nullable Closeable closeable) {
+        if (closeable == null) return;
+        try {
+            closeable.close();
+        } catch (IOException ignore) {
         }
     }
 

@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.net.InetSocketAddress
@@ -74,6 +76,7 @@ class LocalAdbMdns internal constructor(
     private val callbackExecutor = Executors.newSingleThreadExecutor()
 
     private val lock = Any()
+    private val lookups = Mutex()
     private var running = false
     private var activeListener: NsdManager.DiscoveryListener? = null
     private var serviceName: String? = null
@@ -134,7 +137,7 @@ class LocalAdbMdns internal constructor(
 
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
                 Log.d(TAG, "mDNS service found: ${serviceInfo.serviceName} ($serviceType)")
-                handleServiceFound(serviceInfo)
+                handleServiceFound(this, serviceInfo)
             }
 
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {
@@ -225,21 +228,25 @@ class LocalAdbMdns internal constructor(
     suspend fun awaitPort(
         timeoutMs: Long,
         stopAfter: Boolean = true,
-    ): Int? {
-        _port.value?.takeIf { portInUse(it) }?.let { return it }
-        restart()
-        return try {
-            withTimeoutOrNull(timeoutMs) {
-                port.filterNotNull().first()
-            }
-        } finally {
-            if (stopAfter) {
-                stop()
+    ): Int? =
+        withTimeoutOrNull(timeoutMs) {
+            // One at a time: a lookup that ends would stop the discovery another is waiting on.
+            lookups.withLock {
+                _port.value?.takeIf { portInUse(it) }?.let { return@withLock it }
+                clearCachedPort()
+                restart()
+                try {
+                    port.filterNotNull().first()
+                } finally {
+                    if (stopAfter) stop()
+                }
             }
         }
-    }
 
-    private fun handleServiceFound(info: NsdServiceInfo) {
+    private fun handleServiceFound(
+        listener: NsdManager.DiscoveryListener,
+        info: NsdServiceInfo,
+    ) {
         val manager = nsdManager ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val cb =
@@ -262,15 +269,18 @@ class LocalAdbMdns internal constructor(
 
                     override fun onServiceInfoCallbackUnregistered() = Unit
                 }
+            // Registered under the lock, so stop() either sees this callback or keeps it from starting.
             synchronized(lock) {
+                if (activeListener !== listener) return
                 callbacks.remove(info.serviceName)?.let { old ->
                     runCatching { manager.unregisterServiceInfoCallback(old) }
                 }
-                callbacks[info.serviceName] = cb
+                runCatching { manager.registerServiceInfoCallback(info, callbackExecutor, cb) }
+                    .onSuccess { callbacks[info.serviceName] = cb }
             }
-            runCatching { manager.registerServiceInfoCallback(info, callbackExecutor, cb) }
         } else {
             synchronized(lock) {
+                if (activeListener !== listener) return
                 resolveQueue.addLast(info)
                 resolveNextLocked(manager)
             }
@@ -313,7 +323,7 @@ class LocalAdbMdns internal constructor(
         }
     }
 
-    private fun onResolved(
+    internal fun onResolved(
         name: String,
         hostAddresses: Set<String>,
         resolvedPort: Int,

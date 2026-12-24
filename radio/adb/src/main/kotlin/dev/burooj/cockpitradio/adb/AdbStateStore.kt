@@ -10,6 +10,9 @@ interface AdbStateStore {
     var fixedTcpBootId: String?
     var lastError: String?
 
+    /** What Android's authorization expiry was before Radio changed it: "" for unset, null for unchanged. */
+    var savedAuthExpiry: String?
+
     fun clear()
 }
 
@@ -64,6 +67,13 @@ class SharedPreferencesAdbStateStore(
                 }.apply()
         }
 
+    override var savedAuthExpiry: String?
+        get() = prefs.getString(KEY_SAVED_AUTH_EXPIRY, null)
+        set(value) {
+            // putString(null) removes the key.
+            prefs.edit().putString(KEY_SAVED_AUTH_EXPIRY, value).apply()
+        }
+
     override fun clear() {
         prefs.edit().clear().apply()
     }
@@ -75,6 +85,7 @@ class SharedPreferencesAdbStateStore(
         const val KEY_FIXED_TCP_PORT = "fixed_tcp_port"
         const val KEY_FIXED_TCP_BOOT_ID = "fixed_tcp_boot_id"
         const val KEY_LAST_ERROR = "last_error"
+        const val KEY_SAVED_AUTH_EXPIRY = "saved_auth_expiry"
         const val MIN_PORT = 1
         const val MAX_PORT = 65535
     }

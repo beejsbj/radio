@@ -5,6 +5,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.net.BindException
@@ -198,12 +199,16 @@ object AdbSelfRepair {
 
         var authRejectedCount = rejectedBefore
 
+        suspend fun probe(port: Int): RepairTlsProbeResult =
+            withTimeoutOrNull(remaining()) { tryTlsConnect(port) }
+                ?: RepairTlsProbeResult.Failed("ran out of time on port $port")
+
         // Step 1: Try mDNS briefly (always stops discovery & releases MulticastLock inside awaitMdnsPort).
         val mdnsBudget = minOf(MDNS_WAIT_MS, remaining())
         if (mdnsBudget > 0L) {
             val mdnsPort = awaitMdnsPort(mdnsBudget)
             if (mdnsPort != null && mdnsPort in 1..65535 && tried.add(mdnsPort)) {
-                when (tryTlsConnect(mdnsPort)) {
+                when (probe(mdnsPort)) {
                     RepairTlsProbeResult.Connected -> {
                         return AdbRepairResult.Recovered(mdnsPort, AdbPortSource.MDNS, elapsed())
                     }
@@ -230,7 +235,7 @@ object AdbSelfRepair {
             for (port in openPorts) {
                 if (remaining() <= 0L) break
                 if (!tried.add(port)) continue
-                when (tryTlsConnect(port)) {
+                when (probe(port)) {
                     RepairTlsProbeResult.Connected -> {
                         return AdbRepairResult.Recovered(port, AdbPortSource.PORT_SCAN, elapsed())
                     }

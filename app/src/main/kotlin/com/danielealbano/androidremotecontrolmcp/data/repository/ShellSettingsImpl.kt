@@ -101,7 +101,7 @@ class ShellSettingsImpl
         }
 
         override suspend fun syncShizukuProvider() {
-            dataStore.edit { prefs -> shizukuProviderSwitch.setEnabled(prefs[SHELL_ELEVATION_ENABLED_KEY] ?: false) }
+            dataStore.edit { prefs -> shizukuProviderSwitch.setEnabled(prefs[SHELL_ELEVATION_ENABLED_KEY] ?: true) }
         }
 
         override suspend fun getShizukuHelperFailedVersion(): Long? {

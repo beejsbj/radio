@@ -173,7 +173,7 @@ class AdbPairingService : Service() {
             if (port == null) {
                 pairingInFlight.set(false)
                 val msg = "No Wireless debugging pairing port found. Keep the pairing dialog open and try again."
-                notificationManager.notify(NOTIFICATION_ID, buildResultNotification(success = false, message = msg))
+                notificationManager.notify(NOTIFICATION_ID, buildEnterCodeNotification(msg))
                 return@launch
             }
             val result = AdbRuntime.getManager(this@AdbPairingService).pair(code, port)
@@ -186,11 +186,11 @@ class AdbPairingService : Service() {
                         } else {
                             getString(R.string.radio_adb_pair_succeeded)
                         }
-                    stopPairingSession(buildResultNotification(success = true, message = text))
+                    stopPairingSession(buildSuccessNotification(text))
                 },
                 onFailure = { error ->
                     val msg = getString(R.string.radio_adb_pair_failed, error.message ?: "unknown error")
-                    notificationManager.notify(NOTIFICATION_ID, buildResultNotification(success = false, message = msg))
+                    notificationManager.notify(NOTIFICATION_ID, buildEnterCodeNotification(msg))
                 },
             )
         }
@@ -221,13 +221,17 @@ class AdbPairingService : Service() {
         notificationManager.createNotificationChannel(channel)
     }
 
-    private fun buildWaitingNotification(port: Int?): Notification {
-        val text =
+    private fun buildWaitingNotification(port: Int?): Notification =
+        buildEnterCodeNotification(
             if (port != null) {
                 getString(R.string.radio_adb_pair_found_port, port)
             } else {
                 getString(R.string.radio_adb_pair_waiting)
-            }
+            },
+        )
+
+    /** Takes a code and can be cancelled. A failed attempt shows this too, so the next try needs no restart. */
+    private fun buildEnterCodeNotification(text: String): Notification {
         val remoteInput =
             RemoteInput
                 .Builder(KEY_PAIRING_CODE)
@@ -282,15 +286,11 @@ class AdbPairingService : Service() {
             .setOngoing(true)
             .build()
 
-    private fun buildResultNotification(
-        success: Boolean,
-        message: String,
-    ): Notification =
+    private fun buildSuccessNotification(message: String): Notification =
         NotificationCompat
             .Builder(this, CHANNEL_ID)
-            .setSmallIcon(
-                if (success) android.R.drawable.stat_notify_sync else android.R.drawable.stat_notify_error,
-            ).setContentTitle(getString(R.string.radio_adb_pair_title))
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setContentTitle(getString(R.string.radio_adb_pair_title))
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setAutoCancel(true)

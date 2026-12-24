@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.adb
 
 import io.github.muntashirakon.adb.AdbStream
+import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.EOFException
 import java.io.IOException
@@ -101,16 +102,19 @@ class ShellV2Stream(
     }
 
     fun readAll(): ShellV2Result {
-        val stdout = StringBuilder()
-        val stderr = StringBuilder()
+        // Decoded once at the end: a packet can stop in the middle of a character.
+        val stdout = ByteArrayOutputStream()
+        val stderr = ByteArrayOutputStream()
         while (true) {
             when (val packet = read()) {
-                is ShellV2Packet.StdOut -> stdout.append(String(packet.payload, Charsets.UTF_8))
-                is ShellV2Packet.StdError -> stderr.append(String(packet.payload, Charsets.UTF_8))
-                is ShellV2Packet.Exit -> return ShellV2Result(stdout.toString(), stderr.toString(), packet.exitCode)
+                is ShellV2Packet.StdOut -> stdout.write(packet.payload)
+                is ShellV2Packet.StdError -> stderr.write(packet.payload)
+                is ShellV2Packet.Exit -> return ShellV2Result(stdout.text(), stderr.text(), packet.exitCode)
             }
         }
     }
+
+    private fun ByteArrayOutputStream.text(): String = String(toByteArray(), Charsets.UTF_8)
 
     private fun readExact(count: Int): ByteArray? {
         val buffer = ByteArray(count)

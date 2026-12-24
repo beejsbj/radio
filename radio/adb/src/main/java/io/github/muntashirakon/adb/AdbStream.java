@@ -56,18 +56,28 @@ public class AdbStream implements Closeable {
     private volatile boolean mPendingClose;
 
     /**
+     * Radio: whether the peer accepted the OPEN. {@link #mIsClosed} alone cannot say, because a short command can be
+     * accepted, finish and be closed before anyone looks.
+     */
+    private volatile boolean mAccepted;
+
+    /**
+     * Radio: whether the peer sent the CLOSE, rather than the connection breaking.
+     */
+    private volatile boolean mClosedByPeer;
+
+    /**
      * Creates a new AdbStream object on the specified AdbConnection
      * with the given local ID.
      *
      * @param adbConnection AdbConnection that this stream is running on
      * @param localId       Local ID of the stream
      */
-    AdbStream(AdbConnection adbConnection, int localId)
-            throws IOException, InterruptedException, AdbPairingRequiredException {
+    AdbStream(AdbConnection adbConnection, int localId, int maxData) {
         this.mAdbConnection = adbConnection;
         this.mLocalId = localId;
         this.mReadQueue = new ConcurrentLinkedQueue<>();
-        this.mReadBuffer = (ByteBuffer) ByteBuffer.allocate(adbConnection.getMaxData()).flip();
+        this.mReadBuffer = (ByteBuffer) ByteBuffer.allocate(maxData).flip();
         this.mWriteReady = new AtomicBoolean(false);
         this.mIsClosed = false;
     }
@@ -116,13 +126,26 @@ public class AdbStream implements Closeable {
      * Called by the connection thread to indicate the stream is okay to send data.
      */
     void readyForWrite() {
+        mAccepted = true;
         mWriteReady.set(true);
+    }
+
+    boolean isAccepted() {
+        return mAccepted;
+    }
+
+    /**
+     * Whether the peer turned the OPEN down, which means that the service never started.
+     */
+    boolean isRefused() {
+        return !mAccepted && mClosedByPeer;
     }
 
     /**
      * Called by the connection thread to notify that the stream was closed by the peer.
      */
     void notifyClose(boolean closedByPeer) {
+        if (closedByPeer) mClosedByPeer = true;
         // We don't call close() because it sends another CLSE
         if (closedByPeer && !mReadQueue.isEmpty()) {
             // The remote peer closed the stream, but we haven't finished reading the remaining data
@@ -267,6 +290,8 @@ public class AdbStream implements Closeable {
             notifyClose(false);
         }
 
+        // Radio: each stream holds a buffer of up to 1 MB, so let go of it now.
+        mAdbConnection.forgetStream(mLocalId);
         mAdbConnection.sendPacket(AdbProtocol.generateClose(mLocalId, mRemoteId));
     }
 

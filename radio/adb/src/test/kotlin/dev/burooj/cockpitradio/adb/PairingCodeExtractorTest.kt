@@ -66,6 +66,17 @@ class PairingCodeExtractorTest {
     }
 
     @Test
+    fun `does not take six digits in the device name for a code`() {
+        val texts =
+            listOf(
+                "Wireless debugging",
+                "Device name, Phone 123456, IP address and port, 192.0.2.10:44059, Paired devices",
+                "Pair device with pairing code, Pair new devices using six-digit code",
+            )
+        assertNull(PairingCodeExtractor.extract(PairingCodeExtractor.SETTINGS_PACKAGE, texts))
+    }
+
+    @Test
     fun `does not treat pairing dialog port as connect port`() {
         val texts = listOf("Pair with device", "Wi‑Fi pairing code", "482910", "192.0.2.10:41559")
         assertNull(PairingCodeExtractor.extractConnectPort(PairingCodeExtractor.SETTINGS_PACKAGE, texts))

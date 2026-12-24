@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.io.IOException
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -102,6 +103,16 @@ class AdbKeyStorageTest {
         assertFalse(store.hasStoredKey())
         assertNull(store.readPrivateKeyPem())
         assertNull(store.lastError)
+    }
+
+    @Test
+    fun `clear fails loudly when the key cannot be deleted`() {
+        // A directory with something in it cannot be deleted either.
+        val file = File(tempDir, "adb_key.enc").apply { mkdirs() }
+        File(file, "stuck").writeText("x")
+        val store = SecureAdbKeyStore(FileAdbKeyBlobStore(file), InMemoryAesGcmCipher())
+
+        assertThrows(IOException::class.java) { store.clear() }
     }
 
     @Test

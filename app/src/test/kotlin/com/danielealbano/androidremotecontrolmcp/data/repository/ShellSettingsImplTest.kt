@@ -95,15 +95,15 @@ class ShellSettingsImplTest {
     fun `syncShizukuProvider applies the stored elevation switch`() =
         testScope.runTest {
             settings.syncShizukuProvider()
-            verify(exactly = 1) { switch.setEnabled(false) }
-
-            dataStore.edit { it[SHELL_ELEVATION_ENABLED_KEY] = true }
-            settings.syncShizukuProvider()
             verify(exactly = 1) { switch.setEnabled(true) }
 
             dataStore.edit { it[SHELL_ELEVATION_ENABLED_KEY] = false }
             settings.syncShizukuProvider()
-            verify(exactly = 2) { switch.setEnabled(false) }
+            verify(exactly = 1) { switch.setEnabled(false) }
+
+            dataStore.edit { it[SHELL_ELEVATION_ENABLED_KEY] = true }
+            settings.syncShizukuProvider()
+            verify(exactly = 2) { switch.setEnabled(true) }
         }
 
     @Test

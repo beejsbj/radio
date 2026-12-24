@@ -10,15 +10,8 @@ data class ExtractedPairingInfo(
  * from the visible text nodes of an Android Settings pairing dialog.
  */
 object PairingCodeExtractor {
+    /** Not plain "pairing code": the main screen has that too, next to a device name that may hold 6 digits. */
     private val DIALOG_MARKERS =
-        listOf(
-            "pair with device",
-            "wi-fi pairing code",
-            "wi\u2011fi pairing code",
-            "wifi pairing code",
-            "pairing code",
-        )
-    private val PAIRING_DIALOG_ONLY_MARKERS =
         listOf(
             "pair with device",
             "wi-fi pairing code",
@@ -71,7 +64,7 @@ object PairingCodeExtractor {
         val cleaned = texts.map { it.trim() }.filter { it.isNotEmpty() }
         if (cleaned.isEmpty()) return null
         val lowerJoined = cleaned.joinToString("\n").lowercase()
-        if (PAIRING_DIALOG_ONLY_MARKERS.any { lowerJoined.contains(it) }) return null
+        if (DIALOG_MARKERS.any { lowerJoined.contains(it) }) return null
         if (!lowerJoined.contains("wireless debugging")) return null
         return cleaned.firstNotNullOfOrNull { line ->
             ENDPOINT_REGEX
