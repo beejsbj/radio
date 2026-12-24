@@ -60,7 +60,7 @@ data class Page(
 
     /** The row put together as the phone tools do it, from the picture, the title and the line under it. */
     fun tapRow(at: Int): TapRow {
-        val (names, under) = listOfNotNull(icons[rows[at]], rows[at], below(at)).splitAtTitle { it != icons[rows[at]] }
+        val (names, under) = listOfNotNull(icons[rows[at]], rows[at], below(at)).splitAtTitle { words -> words.takeUnless { it == icons[rows[at]] } }
         return TapRow(names, under)
     }
 }

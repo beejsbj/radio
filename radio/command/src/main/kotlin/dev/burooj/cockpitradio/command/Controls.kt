@@ -44,10 +44,10 @@ object Controls {
         val used = mutableSetOf<String>()
         return tappable.mapNotNull { element ->
             val (own, parts) = inside.getValue(element).partition { it === element }
-            val (named, smaller) = parts.splitAtTitle { it.text.isNotBlank() }
+            val (named, smaller) = parts.splitAtTitle { it.text }
             val names = (own + named).flatMap { it.labels() }.distinct().ifEmpty { listOfNotNull(element.nameFromId()) }
             val said = (names + smaller.mapNotNull { it.words() }).distinct()
-            val called = (own + named.filter { it.text.isNotBlank() }).firstNotNullOfOrNull { it.words() } ?: said.firstOrNull() ?: return@mapNotNull null
+            val called = (own + named.filter { it.text.isNotBlank() }.takeLast(1)).firstNotNullOfOrNull { it.words() } ?: said.firstOrNull() ?: return@mapNotNull null
             val title = called.take(TITLE_LENGTH)
             val details = (said - called).joinToString(", ").take(DETAILS_LENGTH)
             val label = if (details.isEmpty()) title else "$title ($details)"

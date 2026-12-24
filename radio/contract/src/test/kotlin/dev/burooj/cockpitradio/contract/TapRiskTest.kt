@@ -124,10 +124,30 @@ class TapRiskTest {
 
     @Test
     fun `the names of a row go on up to the first text`() {
-        val (names, under) = listOf("icon", "badge", "TITLE", "LINE", "icon").splitAtTitle { it == it.uppercase() }
-        assertEquals(listOf("icon", "badge", "TITLE"), names)
+        val (names, under) = listOf("icon", "icon", "TITLE", "LINE", "icon").splitAtTitle { text -> text.takeIf { it == it.uppercase() } }
+        assertEquals(listOf("icon", "icon", "TITLE"), names)
         assertEquals(listOf("LINE", "icon"), under)
-        assertEquals(listOf("icon") to emptyList<String>(), listOf("icon").splitAtTitle { false })
+        assertEquals(listOf("icon") to emptyList<String>(), listOf("icon").splitAtTitle { null })
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["New", "NEW", "new!", "3", "99+", "2 new", "Beta", "•", " "])
+    fun `a badge before the title is not the title, and what sends money is asked about`(badge: String) {
+        val (names, under) = listOf(badge, "Send money", "To anyone").splitAtTitle { it }
+        assertEquals(listOf(badge, "Send money") to listOf("To anyone"), names to under)
+        for (harmless in listOf(true, null)) assertEquals("Send money", TapRisk.doubt(TapRow(names, under), harmless)?.label)
+        assertEquals(listOf(badge) to emptyList<String>(), listOf(badge).splitAtTitle { it })
+        // It could be a message too
+        assertNull(TapRow(listOf(badge, "the doctor called")).aloud)
+    }
+
+    /** In a list of chats the line under the name is the message, whatever it begins with. */
+    @ParameterizedTest
+    @ValueSource(strings = ["Mia", "7:30", "New list", "Newton", "2024", "Room 3", "3 chairs", "❤️", "611"])
+    fun `a title that only looks a little like a badge is the title`(title: String) {
+        val (names, under) = listOf(title, "send me the file").splitAtTitle { it }
+        assertEquals(listOf(title) to listOf("send me the file"), names to under)
+        assertNull(TapRisk.doubt(TapRow(names, under), harmless = true))
     }
 
     @ParameterizedTest

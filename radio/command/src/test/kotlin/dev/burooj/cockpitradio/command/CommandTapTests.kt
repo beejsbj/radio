@@ -40,6 +40,12 @@ class CommandTapTests {
                 ?: StepDecision(StepAction.NOT_HERE)
         }
 
+    /** A model that taps the only row there is, once. */
+    private fun onlyRow(harmless: Boolean = false) =
+        Reads(IntentDecision.Kind.SCREEN_TASK) { request ->
+            if (request.tapped.isEmpty()) StepDecision(StepAction.CLICK_NODE, targetNodeId = request.controls.single().element.id, harmless = harmless) else StepDecision(StepAction.DONE, there = 1.0)
+        }
+
     @ParameterizedTest
     @ValueSource(
         strings = [
@@ -335,14 +341,38 @@ class CommandTapTests {
 
     /** The phone tools read the screen after Command does, and he says yes to what they saw. */
     @Test
+    fun `says all of what was tapped when it only begins like what it meant to tap`() {
+        val phone = phone("a" to row("Delete"), "b" to row("Delete all"))
+        phone.before = { if (it.name == "click_node") phone.goTo("b") }
+        talkTo(phone, providers = listOf(onlyRow())) {
+            say("tap delete")
+            assertEquals("Tap “Delete all” in Page?", question().text)
+            say("yes")
+            ended()
+            assertEquals("Tapped Delete all.", shown.last())
+        }
+        assertEquals(listOf("Delete all"), phone.tapped)
+    }
+
+    /** "New" is only a badge, and the row is about sending money. */
+    @ParameterizedTest
+    @ValueSource(strings = ["offline", "doubted", "vouched for"])
+    fun `a badge before the title doesn't stand for the row`(how: String) {
+        val phone = phone("a" to row("New", "Send money"))
+        talkTo(phone, providers = if (how == "offline") emptyList() else listOf(onlyRow(harmless = how == "vouched for"))) {
+            say("tap send money")
+            assertEquals("Tap “Send money” in Page?", question().text)
+            say("no")
+            ended()
+        }
+        assertEquals(emptyList<String>(), phone.tapped)
+    }
+
+    @Test
     fun `says what was tapped, and not what it meant to tap`() {
         val phone = phone("a" to row("Archive chat"), "b" to row("Leave group"))
         phone.before = { if (it.name == "click_node") phone.goTo("b") }
-        val model =
-            Reads(IntentDecision.Kind.SCREEN_TASK) { request ->
-                if (request.tapped.isEmpty()) StepDecision(StepAction.CLICK_NODE, targetNodeId = request.controls.single().element.id) else StepDecision(StepAction.DONE, there = 1.0)
-            }
-        talkTo(phone, providers = listOf(model)) {
+        talkTo(phone, providers = listOf(onlyRow())) {
             say("archive the chat")
             assertTrue("Leave group" in question().text)
             say("yes")

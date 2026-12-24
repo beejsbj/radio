@@ -226,7 +226,7 @@ class CommandLoop(
             // The tools look for themselves, and he said yes to what they saw
             val title =
                 when (res) {
-                    is ToolResult.Done -> res.tapped?.takeUnless { control.title in it } ?: control.title
+                    is ToolResult.Done -> res.tapped?.takeUnless { it == control.row.title } ?: control.title
                     is ToolResult.Declined, is ToolResult.Cancelled -> return declined(control)
                     is ToolResult.Failed -> {
                         val heSaidYes = hePicked || control.isSwitch || !harmless

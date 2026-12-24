@@ -28,10 +28,10 @@ data class TapRow(
 
     /**
      * [title], for where others can hear it. Null when it may say more than what the row is called: in a list of chats
-     * the message can be in the name, as in "Mia, the doctor called".
+     * the message can be in the name, as in "Mia, the doctor called". What comes after a badge may be one as well.
      */
     val aloud: String?
-        get() = title.takeUnless { names.any { saysMore(it) || isPartOfAnother(it) } }
+        get() = title.takeUnless { names.any { saysMore(it) || isPartOfAnother(it) || (it != names.last() && BADGE.matches(it)) } }
 
     private fun isPartOfAnother(name: String) = names.any { it != name && name in it }
 
@@ -49,16 +49,19 @@ data class TapRow(
 
         /** What holds the parts together when a screen reader gets a whole row as one label. */
         private val PARTS = Regex("[,;•·|\\n]|[.:!?](?:\\s|$)|…\\s")
+
+        /** A count or a mark in front of the title, such as "3", "99+" or "New". It isn't what the row is called. */
+        internal val BADGE = Regex("[\\p{P}\\s]*(?:\\d{1,2}\\+?\\s*)?(?:new|beta|updated|unread)?[\\p{P}\\s]*", RegexOption.IGNORE_CASE)
         private val YES = Regex("^(?:yes|no|ok|okay), ", RegexOption.IGNORE_CASE)
     }
 }
 
 /**
- * Splits what is inside a row into what names it, for [TapRow.names], and the smaller lines. An icon's name can come
- * before the title, so the names go on up to the first text.
+ * Splits what is inside a row into what names it, for [TapRow.names], and the smaller lines. An icon's name or a badge
+ * can come before the title, so the names go on up to the first [text] that is more than a badge.
  */
-fun <T> List<T>.splitAtTitle(hasText: (T) -> Boolean): Pair<List<T>, List<T>> {
-    val title = indexOfFirst(hasText)
+fun <T> List<T>.splitAtTitle(text: (T) -> String?): Pair<List<T>, List<T>> {
+    val title = indexOfFirst { !TapRow.BADGE.matches(text(it).orEmpty().trim()) }
     return if (title < 0) this to emptyList() else take(title + 1) to drop(title + 1)
 }
 

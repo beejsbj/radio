@@ -144,11 +144,14 @@ class ScreenTargetTest {
         fun row(vararg inside: AccessibilityNodeData) = node("row", 200, clickable = true, children = inside.toList())
         val title = node("title", 200, text = "Leave group")
         val under = node("under", 200, text = "You can come back")
+
+        fun badge(text: String) = node("badge", 200, text = text)
         val rows =
             listOf(
                 row(title), row(title, under), row(icon("Info"), title, under), row(title, icon("Info")), row(icon("Photo"), icon("Info"), title), row(icon("Info")),
                 row(title.copy(contentDescription = "Ends it for everyone"), under), row(node("box", 200, children = listOf(icon("Info"), title)), under),
                 row(under).copy(contentDescription = "Leave group"), node("row", 200, text = "Info", clickable = true).copy(contentDescription = "Leave group"),
+                row(badge("New"), title, under), row(icon("Info"), badge("3"), title, under), row(title, badge("New")), row(badge("3")),
             )
         for (row in rows) {
             val window = screen(row.copy(enabled = true))
@@ -161,6 +164,20 @@ class ScreenTargetTest {
             // What a model is shown of it
             assertTrue(target.row.names.all { it in control.label }, control.label)
         }
+    }
+
+    @Test
+    fun `a badge before the title doesn't hide what the row does`() {
+        val apart = node("row", 200, clickable = true, children = listOf(node("badge", 200, text = "New"), node("title", 200, text = "Send money"), node("under", 200, text = "To anyone")))
+        val inOneLabel = node("row", 200, text = "New\nSend money\nTo anyone", clickable = true)
+        for (row in listOf(apart, inOneLabel)) {
+            assertEquals(TapRow(listOf("New", "Send money"), listOf("To anyone")), listOf(row).target()?.row)
+            assertEquals("Send money", listOf(row).target().risk())
+        }
+        // The message in a list of chats, with how many are unread
+        val chat = node("row", 200, clickable = true, children = listOf(node("badge", 200, text = "3"), node("title", 200, text = "Mia"), node("under", 200, text = "send me the file")))
+        assertEquals(TapRow(listOf("3", "Mia"), listOf("send me the file")), listOf(chat).target()?.row)
+        assertEquals(null, listOf(chat).target().risk())
     }
 
     @Test

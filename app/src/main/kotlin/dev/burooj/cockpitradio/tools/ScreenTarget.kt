@@ -95,12 +95,12 @@ internal data class ScreenTarget(
             node: AccessibilityNodeData,
         ): TapRow {
             // Some apps put the title and the line under it into one label
-            val own = (button.ownLabels() + node.ownLabels()).distinct().map { label -> label.lines().filter(String::isNotBlank).map(String::trim) }
+            val own = (button.ownLabels() + node.ownLabels()).distinct().map { label -> label.lines().filter(String::isNotBlank).map(String::trim).splitAtTitle { it } }
             val inside = button.children.flatMap { it.all() }.filter { it !== node && it.ownLabels().isNotEmpty() }
-            val (names, smaller) = inside.splitAtTitle { !it.text.isNullOrBlank() }
+            val (names, smaller) = inside.splitAtTitle { it.text }
             return TapRow(
-                names = (own.map { it.first() } + names.flatMap { it.ownLabels() }).distinct(),
-                under = own.flatMap { it.drop(1) } + smaller.filterNot { it.takesTouch() }.flatMap { it.ownLabels() }.distinct(),
+                names = (own.flatMap { it.first } + names.flatMap { it.ownLabels() }).distinct(),
+                under = own.flatMap { it.second } + smaller.filterNot { it.takesTouch() }.flatMap { it.ownLabels() }.distinct(),
                 id = button.resourceId?.substringAfterLast('/'),
                 isButton = button.className?.endsWith("Button") == true,
             )
