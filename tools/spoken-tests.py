@@ -800,7 +800,8 @@ class PhoneSession:
         self.discover_clock_package()
 
     def clear_radio_logs(self) -> None:
-        self.adb("logcat", "-c", timeout=5)
+        if self.adb("logcat", "-c", timeout=5).returncode != 0:
+            raise RuntimeError("could not clear Radio's log, so an old line could count as new")
 
     def read_radio_logs(self) -> str:
         res = self.adb("logcat", "-d", "-s", *RADIO_LOG_TAGS, timeout=8)
@@ -1567,6 +1568,8 @@ def main(argv: list[str] | None = None) -> int:
     if RESTORE_FILE.is_file():
         # An earlier run was cut off. Its snapshot holds the real settings; a new one would save the changed ones.
         print("An earlier run left the phone changed. Restoring it first.")
+        for sig in STOP_SIGNALS:
+            signal.signal(sig, _note_stop_signal)
         if restore_from_snapshot_file() != 0:
             return 2
 

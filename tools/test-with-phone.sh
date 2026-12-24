@@ -109,6 +109,18 @@ rc=$?
 check "losing the connection stops the command (got $rc)" [ "$rc" -ne 0 ]
 check "and says why" grep -q "lost the phone lock" "$tmp/e.err"
 
+# The connection dies while a stopped command is still cleaning up: 10 s from then, not the rest of the 25.
+./with-phone.sh bash -c "trap '' TERM; echo \$\$ > '$tmp/h'; while :; do sleep 1; done" 2>"$tmp/h.err" &
+script=$!
+wait_for "$tmp/h"
+kill -TERM "$script"
+sleep 2
+pkill -9 -f "ssh .*$(basename "$RADIO_PHONE_LOCK")"
+before=$(date +%s)
+wait "$script"
+took=$(($(date +%s) - before))
+check "a lock lost while stopping leaves about 10 s (took $took)" [ "$took" -le 14 ] && check "and says so" grep -q "lost the phone lock" "$tmp/h.err"
+
 # The same under a command that takes its time: 10 s, and nothing but its own words in the output.
 ./with-phone.sh bash -c "trap '' TERM; echo \$\$ > '$tmp/g'; while :; do sleep 1; done" >"$tmp/g.out" 2>/dev/null &
 script=$!

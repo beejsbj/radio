@@ -30,7 +30,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/with-phone.XXXXXX") || exit 70
 mkfifo "$tmp/to" "$tmp/from" || exit 70
 
 holder= watcher= cmd= status=
-grace_s=25
+stop_by=0
 
 descendants() { # pid
     local child
@@ -40,14 +40,18 @@ descendants() { # pid
     done
 }
 
-# TERM these processes, then kill -9 whatever is left after the grace.
+# TERM these processes, then kill -9 whatever is left at stop_by.
 stop_pids() { # pid...
-    local pid alive i
+    local pid alive
     kill -TERM "$@" 2>/dev/null
-    for ((i = 0; i < grace_s * 5; i++)); do
+    while [ "$SECONDS" -lt "$stop_by" ]; do
         alive=
         for pid in "$@"; do kill -0 "$pid" 2>/dev/null && alive=1; done
         [ -z "$alive" ] && return
+        if ! kill -0 "$holder" 2>/dev/null && [ "$stop_by" -gt $((SECONDS + 10)) ]; then
+            echo "with-phone: lost the phone lock on $host while stopping" >&2
+            stop_by=$((SECONDS + 10))
+        fi
         # Keeps the lock. Not the builtin: bash 3.2 would print the unsent dots later, once the connection is gone.
         { /bin/echo . >&3; } 2>/dev/null
         sleep 0.2 3>&-
@@ -58,10 +62,14 @@ stop_pids() { # pid...
 # The command goes first and alone: it may still need its children to put the phone back. Then what it left behind.
 stop_command() {
     local rest
+    stop_by=$((SECONDS + 25)) # one limit for all of it
     rest=$(descendants "$cmd")
     stop_pids "$cmd"
     # shellcheck disable=SC2086 # one pid per word
-    if [ -n "$rest" ]; then stop_pids $rest; fi
+    if [ -n "$rest" ]; then
+        if [ "$stop_by" -lt $((SECONDS + 2)) ]; then stop_by=$((SECONDS + 2)); fi
+        stop_pids $rest
+    fi
 }
 
 cleanup() {
@@ -134,7 +142,6 @@ script=$$
         if [ -e "$tmp/stop" ] || ! kill -0 "$script" 2>/dev/null; then stop_all; fi
         if ! kill -0 "$holder" 2>/dev/null || ! { /bin/echo . >&3; } 2>/dev/null; then
             echo "with-phone: lost the phone lock on $host; stopping the command" >&2
-            grace_s=10
             stop_all
         fi
         sleep 1 3>&-
