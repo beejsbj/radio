@@ -80,6 +80,18 @@ sleep 1
 check "TERM gives 143 (got $rc), stops the command" gone "$(cat "$tmp/d")"
 check "TERM frees the lock" lock_free
 
+# A command that needs time to put things back gets it, with the lock held, and its children go too.
+./with-phone.sh bash -c "trap 'sleep 4; echo done > \"$tmp/f.done\"; exit 0' TERM; sleep 61 & echo \$! > '$tmp/f'; wait" &
+script=$!
+wait_for "$tmp/f"
+kill -TERM "$script"
+sleep 2
+check "the lock is held while a stopped command cleans up" lock_held
+wait "$script"
+check "a stopped command finishes cleaning up" [ -s "$tmp/f.done" ]
+check "and what it left running is stopped" gone "$(cat "$tmp/f")"
+check "and the lock comes free" lock_free
+
 # The SSH connection dies under a running command.
 ./with-phone.sh sh -c "echo \$\$ > '$tmp/e'; exec sleep 60" 2>"$tmp/e.err" &
 script=$!

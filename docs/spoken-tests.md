@@ -34,7 +34,9 @@ python3 tools/spoken-tests.py --scripts 3 --break-tool type_append_text --mac-vo
 python3 tools/spoken-tests.py --restore
 ```
 
-The runner automatically takes the phone lock **once** through `tools/with-phone.sh`, finds the S10 by model (`SM-G973W`, preferring USB, then wireless TLS, then wireless TCP when duplicate transports point to the same device) without printing its serial, refuses any other phone, installs APKs via `adb push` + `pm install -r -d` (avoids wireless ADB streaming stalls), always removes `spoken-test-app` (`Pine Note` and `Pine Notes`), turns Play Protect's check of adb installs off for the run (a new test APK otherwise waits on an on-screen question), and restores Mac volume, phone volume, screen timeout, stay-on setting, accessibility services, notification listeners, and temp files on exit, failure, Ctrl-C, or `SIGTERM`. It uses plain `adb` only and never leaves an `agent-device` session open. If a run is hard-killed with `SIGKILL` or interrupted mid-`pm install`, `--restore` finishes restoring from `~/.cache/cockpit-radio/spoken-tests/active-restore.json`. That file is deleted only once every setting is back. While it exists, the next run restores from it before doing anything else.
+The runner automatically takes the phone lock **once** through `tools/with-phone.sh`, finds the S10 by model (`SM-G973W`, preferring USB, then wireless TLS, then wireless TCP when duplicate transports point to the same device) without printing its serial, refuses any other phone, installs APKs via `adb push` + `pm install -r -d` (avoids wireless ADB streaming stalls), always removes `spoken-test-app` (`Pine Note` and `Pine Notes`), turns Play Protect's check of adb installs off for the run (a new test APK otherwise waits on an on-screen question), and restores Mac volume, phone volume, screen timeout, stay-on setting, accessibility services, notification listeners, and temp files on exit, failure, Ctrl-C, `SIGTERM` or a closed terminal. A stopped run gets 25 seconds from `with-phone.sh` to do that, and the lock is held until it has. It uses plain `adb` only and never leaves an `agent-device` session open. If a run is hard-killed with `SIGKILL` or interrupted mid-`pm install`, `--restore` finishes restoring from `~/.cache/cockpit-radio/spoken-tests/active-restore.json`. That file is deleted only once every setting is back. While it exists, the next run restores from it before doing anything else. If the file is damaged, nothing is restored and the run says so.
+
+A run starts only once every setting it may change has been read. If one can't be, it stops with nothing changed.
 
 ## Before a script runs
 
@@ -72,9 +74,13 @@ Verdicts:
 
 - `PASS`: real phone state passed all checks (and exact payload matched for `exact_words` scripts).
 - `FAIL_HEARD_WRONG`: real state checks passed, but an `exact_words` script did not match the exact spoken wording.
-- `FAIL_DID_WRONG`: at least one real phone-state check failed.
-- `FAIL_NOT_PROVEN`: only for a silent run. Nothing happened, but the microphone wasn't reading sound the whole time or a test app's state couldn't be read.
-- `NOT_RUN`: script is waiting on another issue or engine (`--engine command` is reserved for #113).
+- `FAIL_DID_WRONG`: the words were heard exactly and at least one real phone-state check failed.
+- `FAIL_HEARD_AND_DID_WRONG`: words were misheard and a check failed. The mishearing is the likely cause.
+- `FAIL_HEARD_SPEECH`: only for a silent run. Nothing changed on the phone, but Radio heard words in the room.
+- `FAIL_NOT_PROVEN`: the run can't tell. The phone dropped, Radio stopped listening, or some state couldn't be read. In a silent run, also when the microphone wasn't reading sound the whole time.
+- `NOT_RUN`: the script is waiting on another issue or engine (`--engine command` is reserved for #113), or the run stopped before reaching it. The report gives the reason.
+
+When the phone or Radio's voice is lost, the run stops there and the scripts left are `NOT_RUN`. The report names the Radio build it tested (version and install time).
 
 ## Privacy rules built into the runner
 

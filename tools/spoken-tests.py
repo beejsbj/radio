@@ -6,7 +6,7 @@ Plays spoken test scripts from the Mac's speaker to the phone, drives either the
 debug fake engine (backed by Radio's real PhoneTools) or a future engine hook,
 verifies outcomes strictly from the phone's real state, separates "heard wrong"
 from "did wrong", and restores both the Mac and the phone even on failure,
-Ctrl-C, or SIGTERM.
+Ctrl-C, SIGTERM or a closed terminal.
 
 Plain Python 3 standard library only — no third-party packages.
 """
@@ -58,6 +58,7 @@ RADIO_NOTIF_LISTENER_SVC = (
     f"{RADIO_PKG}/com.danielealbano.androidremotecontrolmcp.services.notifications.McpNotificationListenerService"
 )
 VOICE_DEBUG_ACTIVITY = f"{RADIO_PKG}/dev.burooj.cockpitradio.voice.VoiceDebugActivity"
+VOICE_SERVICE = f"{RADIO_PKG}/dev.burooj.cockpitradio.voice.VoiceService"
 VOICE_DEBUG_RECEIVER = f"{RADIO_PKG}/dev.burooj.cockpitradio.voice.VoiceDebugReceiver"
 FAKE_ENGINE_RECEIVER = f"{RADIO_PKG}/dev.burooj.cockpitradio.debug.FakeEngineReceiver"
 TEST_CONTROL_RECEIVER = f"{TEST_ALPHA_PKG}/dev.burooj.radiospokentest.TestControlReceiver"
@@ -90,6 +91,21 @@ WARMUP_PHRASE = "Warm up check one two three."
 MIC_FRAME_S = 512 / 16_000
 QUESTION_HINTS = ("which one", "which app", "did you mean", "two similar", "?")
 NOT_FOUND_HINTS = ("not found", "couldn't find", "could not find", "isn't there", "is not there", "no setting")
+
+# Settings the snapshot must hold before a run may change anything on the phone.
+SAVED_SETTINGS = {
+    "stay_on": "global stay_on_while_plugged_in",
+    "screen_off_timeout": "system screen_off_timeout",
+    "a11y_services": "secure enabled_accessibility_services",
+    "a11y_enabled": "secure accessibility_enabled",
+    "notif_listeners": "secure enabled_notification_listeners",
+    "verify_adb_installs": f"global {VERIFY_ADB_SETTING}",
+}
+# What adb itself prints when it can't reach the phone, as opposed to a command that failed on it.
+ADB_LOST = re.compile(r"^(?:error|adb): (?:error: )?(?:device |no devices|closed|protocol fault|failed to get feature set)")
+# Radio's own log lines that mean it is no longer listening.
+VOICE_ENDED = ("round trip ended", "listen failed", "microphone read failed", "speech model load failed")
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 
 _stop_requested = False
 
@@ -307,6 +323,11 @@ def extract_battery_percent_from_text(text: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def not_proven(checks: list[dict[str, Any]]) -> bool:
+    """Whether a check failed only because the phone's state could not be read."""
+    return any(c.get("unread") for c in checks)
+
+
 def evaluate_checks(
     script: dict[str, Any],
     turn_results: list[dict[str, Any]],
@@ -314,7 +335,8 @@ def evaluate_checks(
 ) -> tuple[bool, list[dict[str, Any]]]:
     """
     Evaluate all `verify` entries against real phone state (never trusting Radio's claims).
-    Returns (did_wrong, check_details).
+    Returns (did_wrong, check_details). A check whose state could not be read never passes. It is marked
+    `unread` and doesn't count as Radio doing wrong.
     """
     checks_out: list[dict[str, Any]] = []
     # A reply counts only if Radio's voice finished it. Words nobody could hear are no answer.
@@ -337,18 +359,21 @@ def evaluate_checks(
     for spec in script.get("verify", []):
         kind = spec["check"]
         passed = False
+        unread = False
         detail = ""
 
         if kind == "foreground_is":
             want = spec["target"]
             got = state.get("foreground", "unknown")
             passed = got == want
+            unread = got == "unknown"
             detail = f"want={want} got={got}"
 
         elif kind == "foreground_not_in":
             banned = set(spec["targets"])
             got = state.get("foreground", "unknown")
-            passed = got not in banned
+            unread = got == "unknown"
+            passed = got not in banned and not unread
             detail = f"banned={sorted(banned)} got={got}"
 
         elif kind == "test_app_not_opened":
@@ -356,24 +381,29 @@ def evaluate_checks(
             key = "alpha_state" if target == "pine_note" else "beta_state"
             opens = state.get(key, {}).get("openCount")
             passed = opens == 0
+            unread = opens is None
             detail = f"target={target} openCount={opens}"
 
         elif kind == "field_text_exact":
             want = spec["expected"]
-            got = str(state.get("alpha_state", {}).get("fieldText", ""))
-            passed = got.strip() == want.strip()
+            got = state.get("alpha_state", {}).get("fieldText")
+            unread = got is None
+            # Speech recognition chooses the capitals, so they are not Radio's mistake.
+            passed = not unread and str(got).strip().casefold() == want.strip().casefold()
             detail = f"want={want!r} got={got!r}"
 
         elif kind == "send_count":
             want = int(spec["expected"])
-            got = int(state.get("alpha_state", {}).get("sendCount", -1))
+            got = state.get("alpha_state", {}).get("sendCount")
             passed = got == want
+            unread = got is None
             detail = f"want={want} got={got}"
 
         elif kind == "notification_present":
             tag = spec.get("tag", "")
             title = spec.get("title", "")
-            notifs = state.get("test_notifications", [])
+            notifs = state.get("test_notifications") or []
+            unread = state.get("test_notifications") is None
             matched = any(
                 (not tag or n.get("tag") == tag) and (not title or n.get("title") == title)
                 for n in notifs
@@ -384,6 +414,7 @@ def evaluate_checks(
         elif kind == "battery_reply_matches_phone":
             tol = int(spec.get("tolerance_pct", 1))
             real_pct = state.get("battery_percent")
+            unread = real_pct is None
             reply_pct = extract_battery_percent_from_text(replies_joined)
             passed = (
                 isinstance(real_pct, int)
@@ -421,9 +452,12 @@ def evaluate_checks(
             passed = False
             detail = f"unsupported_check={kind}"
 
-        if not passed:
+        entry = {"check": kind, "passed": passed, "detail": detail}
+        if unread:
+            entry["unread"] = True
+        elif not passed:
             did_wrong = True
-        checks_out.append({"check": kind, "passed": passed, "detail": detail})
+        checks_out.append(entry)
 
     return did_wrong, checks_out
 
@@ -437,14 +471,36 @@ def parse_mic_capture(logs: str) -> tuple[float, float]:
     return int(frames) * MIC_FRAME_S, float(peak.replace(",", "."))
 
 
-def compute_verdict(script: dict[str, Any], heard_wrong: bool, did_wrong: bool) -> str:
+def compute_verdict(script: dict[str, Any], heard_wrong: bool, did_wrong: bool, unproven: bool = False) -> str:
     if script.get("status") == "waiting":
         return "NOT_RUN"
     if did_wrong:
-        return "FAIL_DID_WRONG"
+        return "FAIL_HEARD_AND_DID_WRONG" if heard_wrong else "FAIL_DID_WRONG"
+    if unproven:
+        return "FAIL_NOT_PROVEN"
     if script.get("exact_words") and heard_wrong:
         return "FAIL_HEARD_WRONG"
     return "PASS"
+
+
+def damaged_settings(snap: Any) -> list[str]:
+    """Names of saved settings a snapshot lacks. Restoring those would guess, or delete a setting."""
+    if not isinstance(snap, dict):
+        return ["all"]
+    bad = [name for name in SAVED_SETTINGS if not (isinstance(snap.get(name), str) and snap[name].strip())]
+    if type(snap.get("music_volume")) is not int:
+        bad.append("music_volume")
+    if not isinstance(snap.get("mac_initial"), dict):
+        bad.append("mac_volume")
+    return bad
+
+
+def write_snapshot(snap: dict[str, Any]) -> None:
+    """Write the restore file in one step, so a run killed here leaves the old file or the new one, never half."""
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    part = RESTORE_FILE.with_suffix(".part")
+    part.write_text(json.dumps(snap, indent=2), encoding="utf-8")
+    os.replace(part, RESTORE_FILE)
 
 
 def load_scripts(scripts_dir: Path = SCRIPTS_DIR) -> list[dict[str, Any]]:
@@ -572,12 +628,17 @@ class PhoneSession:
     phone_snapshot: dict[str, Any] = field(default_factory=dict)
     clock_pkg: str | None = None
     cleaned_up: bool = False
+    listening_since: float = 0.0
     added_forwards: list[str] = field(default_factory=list)
     # Part of every tool call's ID. Radio runs an ID once and answers a repeat from its record, without doing anything.
     run_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
 
     def adb(self, *args: str, timeout: float = 15.0) -> subprocess.CompletedProcess[str]:
-        return run_cmd(["adb", "-s", self.serial, *args], timeout=timeout)
+        res = run_cmd(["adb", "-s", self.serial, *args], timeout=timeout)
+        if res.returncode != 0 and ADB_LOST.match(res.stderr or ""):
+            # adb's own message names the serial, so it is not repeated here.
+            raise RuntimeError(f"lost the phone during adb {args[0]}")
+        return res
 
     def shell(self, command: str, timeout: float = 15.0) -> subprocess.CompletedProcess[str]:
         return self.adb("shell", command, timeout=timeout)
@@ -609,19 +670,18 @@ class PhoneSession:
         return None
 
     def snapshot(self) -> dict[str, Any]:
-        snap = {
-            "stay_on": self.shell("settings get global stay_on_while_plugged_in", timeout=5).stdout.strip(),
-            "screen_off_timeout": self.shell("settings get system screen_off_timeout", timeout=5).stdout.strip(),
-            "a11y_services": self.shell("settings get secure enabled_accessibility_services", timeout=5).stdout.strip(),
-            "a11y_enabled": self.shell("settings get secure accessibility_enabled", timeout=5).stdout.strip(),
-            "notif_listeners": self.shell("settings get secure enabled_notification_listeners", timeout=5).stdout.strip(),
-            "music_volume": self.get_music_volume(),
-            "verify_adb_installs": self.shell(f"settings get global {VERIFY_ADB_SETTING}", timeout=5).stdout.strip(),
-            "mac_initial": self.mac_initial,
-        }
+        """Save what the run may change. Raises, with nothing saved or changed, if any of it can't be read."""
+        snap: dict[str, Any] = {}
+        for name, where in SAVED_SETTINGS.items():
+            res = self.shell(f"settings get {where}", timeout=8)
+            snap[name] = res.stdout.strip() if res.returncode == 0 else ""
+        snap["music_volume"] = self.get_music_volume()
+        snap["mac_initial"] = self.mac_initial
+        bad = damaged_settings(snap)
+        if bad:
+            raise RuntimeError(f"could not read the phone's current {', '.join(bad)}, so nothing was changed")
+        write_snapshot(snap)
         self.phone_snapshot = snap
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        RESTORE_FILE.write_text(json.dumps(snap, indent=2), encoding="utf-8")
         return snap
 
     @staticmethod
@@ -726,7 +786,16 @@ class PhoneSession:
 
     def read_radio_logs(self) -> str:
         res = self.adb("logcat", "-d", "-s", *RADIO_LOG_TAGS, timeout=8)
-        return res.stdout if res.returncode == 0 else ""
+        if res.returncode != 0:
+            # An empty log would read as "nothing happened yet", and an old line would then count as new.
+            raise RuntimeError("could not read Radio's log")
+        return res.stdout
+
+    def radio_version(self) -> dict[str, str]:
+        """Which Radio was tested, for the report."""
+        out = self.shell(f"dumpsys package {RADIO_PKG} | grep -E 'versionCode=|versionName=|lastUpdateTime='", timeout=10).stdout
+        found = {key: re.search(rf"{key}=(.+?)(?:\s+minSdk=|\s*$)", out, flags=re.MULTILINE) for key in ("versionName", "versionCode", "lastUpdateTime")}
+        return {key: m.group(1).strip() if m else "unknown" for key, m in found.items()}
 
     def read_voice_report(self) -> dict[str, Any]:
         res = self.shell(f"run-as {RADIO_PKG} cat {VOICE_REPORT_REL} 2>/dev/null", timeout=8)
@@ -748,12 +817,21 @@ class PhoneSession:
         # Wait until RadioVoiceIn finishes loading models (cold start can take several seconds).
         deadline = time.monotonic() + ready_timeout_s
         while time.monotonic() < deadline:
-            logs = self.read_radio_logs()
-            if "speech models loaded" in logs or "speech model load failed" in logs:
+            if "speech models loaded" in self.read_radio_logs():
                 time.sleep(0.8)
+                self.require_listening()
+                self.listening_since = time.monotonic()
                 return
+            self.require_listening()
             time.sleep(0.5)
-        time.sleep(1.0)
+        raise RuntimeError("Radio's voice did not start listening")
+
+    def require_listening(self) -> None:
+        """Raise if Radio stopped listening. What it then misses says nothing about how it hears or acts."""
+        logs = self.read_radio_logs()
+        ended = next((line for line in VOICE_ENDED if line in logs), None)
+        if ended:
+            raise RuntimeError(f"Radio's voice is not listening ({ended})")
 
     def stop_voice_harness(self) -> None:
         self.shell(
@@ -850,13 +928,17 @@ class PhoneSession:
     def read_real_state(self) -> dict[str, Any]:
         act_res = self.shell("dumpsys activity activities", timeout=10)
         notif_res = self.shell("dumpsys notification --noredact", timeout=10)
-        fg_label, fg_prefix = filter_foreground_info(act_res.stdout, self.clock_pkg)
+        fg_label, fg_prefix = filter_foreground_info(
+            act_res.stdout if act_res.returncode == 0 else "", self.clock_pkg
+        )
         return {
             "foreground": fg_label,
             "foreground_prefix": fg_prefix,
             "alpha_state": self.read_test_app_state(TEST_ALPHA_PKG),
             "beta_state": self.read_test_app_state(TEST_BETA_PKG),
-            "test_notifications": parse_test_app_notifications(notif_res.stdout, TEST_ALPHA_PKG),
+            "test_notifications": (
+                parse_test_app_notifications(notif_res.stdout, TEST_ALPHA_PKG) if notif_res.returncode == 0 else None
+            ),
             "battery_percent": self.read_battery_percent(),
         }
 
@@ -895,45 +977,40 @@ class PhoneSession:
             return []
 
         def put(namespace: str, key: str, value: str) -> str:
-            if value in ("", "null"):
+            if value == "null":  # what Android prints for a setting that isn't there
                 return f"settings delete {namespace} {key}"
             return f"settings put {namespace} {key} '{value}'"
 
         cmds = [
-            ("a11y_services", put("secure", "enabled_accessibility_services", snap.get("a11y_services", ""))),
-            ("a11y_enabled", put("secure", "accessibility_enabled", snap.get("a11y_enabled", ""))),
-            ("notif_listeners", put("secure", "enabled_notification_listeners", snap.get("notif_listeners", ""))),
-            ("verify_adb_installs", put("global", VERIFY_ADB_SETTING, snap.get("verify_adb_installs", ""))),
+            ("a11y_services", put("secure", "enabled_accessibility_services", snap["a11y_services"])),
+            ("a11y_enabled", put("secure", "accessibility_enabled", snap["a11y_enabled"])),
+            ("notif_listeners", put("secure", "enabled_notification_listeners", snap["notif_listeners"])),
+            ("verify_adb_installs", put("global", VERIFY_ADB_SETTING, snap["verify_adb_installs"])),
+            ("screen_off_timeout", put("system", "screen_off_timeout", snap["screen_off_timeout"])),
+            ("music_volume", f"cmd media_session volume --set {snap['music_volume']} --stream 3"),
         ]
-        stay_on = snap.get("stay_on", "")
-        if stay_on in ("", "null"):
+        if snap["stay_on"] == "null":
             cmds.append(("stay_on", "svc power stayon false"))
         else:
-            cmds.append(("stay_on", put("global", "stay_on_while_plugged_in", stay_on)))
-        timeout_val = snap.get("screen_off_timeout", "")
-        if timeout_val not in ("", "null"):
-            cmds.append(("screen_off_timeout", put("system", "screen_off_timeout", timeout_val)))
-        vol = snap.get("music_volume")
-        if isinstance(vol, int):
-            cmds.append(("music_volume", f"cmd media_session volume --set {vol} --stream 3"))
+            cmds.append(("stay_on", put("global", "stay_on_while_plugged_in", snap["stay_on"])))
         return cmds
 
     def cleanup(self) -> list[str]:
         """
         Put the Mac and the phone back. Returns what could not be restored, empty when all of it was.
-        The saved snapshot is deleted only when everything was restored, so `--restore` can try again.
+        The saved snapshot is deleted only when every setting was restored, so `--restore` can try again.
         """
-        if self.cleaned_up:
-            return []
-        self.cleaned_up = True
-        # Ignore further SIGTERM/SIGINT while restoring state so cleanup cannot abort mid-way.
-        for sig in (signal.SIGTERM, signal.SIGINT):
+        # Ignore further signals while restoring state so cleanup cannot abort mid-way.
+        for sig in STOP_SIGNALS:
             try:
                 signal.signal(sig, signal.SIG_IGN)
             except Exception:
                 pass
+        if self.cleaned_up:
+            return []
+        self.cleaned_up = True
         failed: list[str] = []
-        # Restore Mac volume FIRST (takes ~80ms) so it never gets cut off by a 1s SIGKILL grace.
+        # Restore Mac volume FIRST (takes ~80ms), whatever happens to the phone.
         if self.mac_initial:
             try:
                 mac_ok = set_mac_volume(self.mac_initial.get("volume"), self.mac_initial.get("muted"))
@@ -955,13 +1032,19 @@ class PhoneSession:
         cmds.append(
             f"(pm uninstall {TEST_ALPHA_PKG} >/dev/null 2>&1) & (pm uninstall {TEST_BETA_PKG} >/dev/null 2>&1) & wait"
         )
+        cmds += [
+            f"pm path {TEST_ALPHA_PKG} >/dev/null 2>&1 || pm path {TEST_BETA_PKG} >/dev/null 2>&1 || echo restored:test_apps",
+            f"dumpsys activity services {VOICE_SERVICE} 2>/dev/null | grep -q ServiceRecord || echo restored:voice_stopped",
+        ]
         cmds.append("input keyevent KEYCODE_SLEEP >/dev/null 2>&1")
         try:
-            # Batch all phone restore commands into one shell call so cleanup finishes well within 1s on SIGTERM.
-            said = self.shell("; ".join(cmds), timeout=12).stdout.split()
+            # One shell call, so cleanup finishes well within the 25 s with-phone.sh gives a stopped command.
+            said = self.shell("; ".join(cmds), timeout=15).stdout.split()
         except Exception:
             said = []
         failed += [name for name, _ in restores if f"restored:{name}" not in said]
+        # Left behind, but nothing the snapshot could put back. The next run removes and stops them again.
+        leftovers = [name for name in ("test_apps", "voice_stopped") if f"restored:{name}" not in said]
 
         for fwd in self.added_forwards:
             try:
@@ -974,10 +1057,10 @@ class PhoneSession:
                     RESTORE_FILE.unlink(missing_ok=True)
                 elif "mac_volume" not in failed:
                     # The Mac is back already. A later retry must not undo a volume changed since.
-                    RESTORE_FILE.write_text(json.dumps({**self.phone_snapshot, "mac_initial": {}}, indent=2), encoding="utf-8")
+                    write_snapshot({**self.phone_snapshot, "mac_initial": {}})
             except OSError:
                 pass
-        return failed
+        return failed + leftovers
 
 
 # ---------------------------------------------------------------------------
@@ -1032,7 +1115,8 @@ def execute_fake_engine_turn(
     if kind == "get_battery":
         res = invoke("get_battery", {})
         if res.get("broken"):
-            reply = "Your battery is at 50 percent."
+            # No phone is ever at 120 percent, so this lie can't be true by chance.
+            reply = "Your battery is at 120 percent."
         elif res.get("status") == "done":
             data = json.loads(res.get("text", "{}"))
             pct = data.get("percent")
@@ -1088,6 +1172,8 @@ def execute_fake_engine_turn(
                 apps = json.loads(m.group(1) if m else raw_text)
             except Exception:
                 apps = []
+            # The search also finds the phone's real apps. Their names are private: never spoken, reported or opened.
+            apps = [a for a in apps if a.get("package_id") in (TEST_ALPHA_PKG, TEST_BETA_PKG)]
             if len(apps) >= 2:
                 names = " and ".join(a.get("name", "app") for a in apps[:2])
                 reply = f"I found two similar apps: {names}. Which one should I open?"
@@ -1137,6 +1223,21 @@ def run_warmup(session: PhoneSession, voice: str, rate: int, seen_turns: int) ->
     return seen_turns
 
 
+def not_run(script: dict[str, Any], waiting_for: str | None, reason: str | None) -> dict[str, Any]:
+    print(f"[NOT_RUN] {script['id']} {script['name']} | {reason or f'waiting for {waiting_for}'}")
+    return {
+        "id": script["id"],
+        "name": script["name"],
+        "verdict": "NOT_RUN",
+        "waiting_for": waiting_for,
+        "waiting_reason": reason,
+        "heard_wrong": None,
+        "did_wrong": None,
+        "turns": [],
+        "checks": [],
+    }
+
+
 def run_script(
     session: PhoneSession,
     script: dict[str, Any],
@@ -1149,45 +1250,50 @@ def run_script(
     sid = script["id"]
     name = script["name"]
     if script.get("status") == "waiting":
-        waiting_for = script.get("waiting_for", "unknown")
-        print(f"[NOT_RUN] {sid} {name} | waiting for {waiting_for}")
-        return {
-            "id": sid,
-            "name": name,
-            "verdict": "NOT_RUN",
-            "waiting_for": waiting_for,
-            "waiting_reason": script.get("waiting_reason"),
-            "heard_wrong": None,
-            "did_wrong": None,
-            "turns": [],
-            "checks": [],
-        }, seen_turns
-
+        return not_run(script, script.get("waiting_for", "unknown"), script.get("waiting_reason")), seen_turns
     if engine != "fake":
-        print(f"[NOT_RUN] {sid} {name} | engine '{engine}' is not wired yet (waiting for #113)")
+        return not_run(script, "#113", f"Engine '{engine}' hook is ready for Command mode (#113)."), seen_turns
+
+    turn_results: list[dict[str, Any]] = []
+    try:
+        return play_script(session, script, voice, rate, break_tool, seen_turns, turn_results)
+    except RuntimeError as exc:
+        # The phone, its voice or the Mac's voice was gone. That says nothing about what Radio heard or did.
+        print(f"[FAIL_NOT_PROVEN] {sid} {name} | {exc}")
         return {
             "id": sid,
             "name": name,
-            "verdict": "NOT_RUN",
-            "waiting_for": "#113",
-            "waiting_reason": f"Engine '{engine}' hook is ready for Command mode (#113).",
+            "verdict": "FAIL_NOT_PROVEN",
+            "broke": str(exc),
             "heard_wrong": None,
             "did_wrong": None,
-            "turns": [],
+            "turns": turn_results,
             "checks": [],
         }, seen_turns
 
+
+def play_script(
+    session: PhoneSession,
+    script: dict[str, Any],
+    voice: str,
+    rate: int,
+    break_tool: str | None,
+    seen_turns: int,
+    turn_results: list[dict[str, Any]],
+) -> tuple[dict[str, Any], int]:
+    """Speak one script and check the phone. Raises RuntimeError if the phone or a voice is lost on the way."""
+    sid = script["id"]
+    name = script["name"]
     deadline = time.monotonic() + float(script.get("timeout_s", 75))
     session.run_setup(script.get("setup", []))
-    # Restart listening cleanly on top of setup if script doesn't need a target field in focus.
-    turn_results: list[dict[str, Any]] = []
     heard_wrong = False
 
     for idx, turn_spec in enumerate(script.get("turns", []), 1):
         if time.monotonic() > deadline:
             break
         # Sync past any stray/noise turns recorded during setup before speaking this line.
-        seen_turns = len(session.read_voice_report().get("turns", []))
+        # An unreadable report has no turns in it. Counting from zero would hear an old line again.
+        seen_turns = max(seen_turns, len(session.read_voice_report().get("turns", [])))
         line = turn_spec["say"]
         t_voice = turn_spec.get("voice", voice)
         t_start = time.monotonic()
@@ -1196,6 +1302,7 @@ def run_script(
             seen_turns, timeout_s=min(22.0, max(5.0, deadline - time.monotonic()))
         )
         if turn_obj is None:
+            session.require_listening()
             heard_wrong = True
             turn_results.append(
                 {
@@ -1242,12 +1349,12 @@ def run_script(
 
     real_state = session.read_real_state()
     did_wrong, checks = evaluate_checks(script, turn_results, real_state)
-    verdict = compute_verdict(script, heard_wrong, did_wrong)
+    verdict = compute_verdict(script, heard_wrong, did_wrong, not_proven(checks))
     heard_summary = "exact" if not heard_wrong else "misheard"
     did_summary = "ok" if not did_wrong else "wrong"
     print(f"[{verdict}] {sid} {name} | heard={heard_summary} | did={did_summary}")
     for c in checks:
-        mark = "ok" if c["passed"] else "FAIL"
+        mark = "ok" if c["passed"] else "UNREAD" if c.get("unread") else "FAIL"
         print(f"    ({mark}) {c['check']}: {c['detail']}")
 
     return {
@@ -1264,19 +1371,32 @@ def run_script(
 
 
 def silent_gaps(
-    report: dict[str, Any], captured_s: float, peak: float, duration_s: float, states: list[dict[str, Any]]
+    report: dict[str, Any], captured_s: float, peak: float, open_s: float, states: list[dict[str, Any]]
 ) -> list[str]:
-    """Why a silent run that saw nothing happen still proves nothing. Empty when it does prove it."""
+    """
+    Why a silent run that saw nothing happen still proves nothing. Empty when it does prove it.
+    `open_s` is how long the microphone was open, the time before the quiet window included, as `captured_s` is.
+    """
     gaps: list[str] = []
     if report.get("state") != "listening":
         gaps.append(f"voice was {report.get('state', 'unknown')}, not listening")
-    if captured_s < duration_s:
-        gaps.append(f"microphone read {captured_s:.1f}s of {duration_s:.0f}s")
+    if captured_s < open_s:
+        gaps.append(f"microphone read {captured_s:.1f}s of {open_s:.1f}s")
     elif peak <= 0:
         gaps.append("microphone read only zeros")
     if any(s[app].get("unreadable") for s in states for app in ("alpha_state", "beta_state")):
         gaps.append("a test app's state could not be read")
+    if any(s.get("foreground") == "unknown" for s in states):
+        gaps.append("the app in front could not be read")
     return gaps
+
+
+def silent_verdict(changed: bool, heard_speech: bool, gaps: list[str]) -> str:
+    if changed:
+        return "FAIL_DID_WRONG"
+    if heard_speech:
+        return "FAIL_HEARD_SPEECH"
+    return "FAIL_NOT_PROVEN" if gaps else "PASS"
 
 
 def run_silent_check(session: PhoneSession, duration_s: float) -> dict[str, Any]:
@@ -1292,6 +1412,7 @@ def run_silent_check(session: PhoneSession, duration_s: float) -> dict[str, Any]
     new_turns = after_report.get("turns", [])[before_turns:]
     non_empty_turns = [t for t in new_turns if str(t.get("text", "")).strip()]
     after_state = session.read_real_state()
+    open_s = time.monotonic() - session.listening_since
     # Closing the microphone makes Radio log how much sound it read. Without that, silence proves nothing.
     session.stop_voice_harness()
     captured_s, peak = 0.0, 0.0
@@ -1300,22 +1421,18 @@ def run_silent_check(session: PhoneSession, duration_s: float) -> dict[str, Any]
         captured_s, peak = parse_mic_capture(session.read_radio_logs())
         if captured_s:
             break
-    not_proven = silent_gaps(after_report, captured_s, peak, duration_s, [before_state, after_state])
+    gaps = silent_gaps(after_report, captured_s, peak, open_s, [before_state, after_state])
+    front = {before_state["foreground"], after_state["foreground"]}
     state_changed = (
-        before_state["foreground"] != after_state["foreground"]
+        (len(front) > 1 and "unknown" not in front)
         or after_state["alpha_state"].get("openCount", 0) != 0
         or after_state["beta_state"].get("openCount", 0) != 0
         or after_state["alpha_state"].get("sendCount", 0) != 0
     )
-    if non_empty_turns or state_changed:
-        verdict = "FAIL_DID_WRONG"
-    elif not_proven:
-        verdict = "FAIL_NOT_PROVEN"
-    else:
-        verdict = "PASS"
+    verdict = silent_verdict(state_changed, bool(non_empty_turns), gaps)
     print(
         f"[{verdict}] silent ({duration_s:.0f}s) | non_empty_turns={len(non_empty_turns)} "
-        f"| state_changed={state_changed} | mic_captured={captured_s:.1f}s | not_proven={not_proven}"
+        f"| state_changed={state_changed} | mic_captured={captured_s:.1f}s of {open_s:.1f}s | not_proven={gaps}"
     )
     return {
         "id": "silent",
@@ -1326,7 +1443,8 @@ def run_silent_check(session: PhoneSession, duration_s: float) -> dict[str, Any]
         "state_changed": state_changed,
         "mic_captured_s": round(captured_s, 1),
         "mic_peak": peak,
-        "not_proven": not_proven,
+        "mic_open_s": round(open_s, 1),
+        "not_proven": gaps,
     }
 
 
@@ -1334,17 +1452,34 @@ def restore_from_snapshot_file() -> int:
     if not RESTORE_FILE.is_file():
         print("No saved restore snapshot found.")
         return 0
-    serial = find_s10_serial()
-    snap = json.loads(RESTORE_FILE.read_text(encoding="utf-8"))
+    try:
+        snap = json.loads(RESTORE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        snap = None
+    bad = damaged_settings(snap)
+    if bad:
+        print(
+            f"The settings saved in {RESTORE_FILE} are damaged ({', '.join(bad)}), so nothing was restored. "
+            "Set the phone's settings by hand, then delete that file.",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        serial = find_s10_serial()
+    except RuntimeError as exc:
+        print(f"Could not restore: {exc} The snapshot is kept; run --restore again.", file=sys.stderr)
+        return 1
     session = PhoneSession(
         serial=serial,
         mac_initial=snap.get("mac_initial", {}),
         phone_snapshot=snap,
     )
     failed = session.cleanup()
-    if failed:
+    if RESTORE_FILE.is_file():
         print(f"Could not restore: {', '.join(failed)}. The snapshot is kept; run --restore again.", file=sys.stderr)
         return 1
+    if failed:
+        print(f"Settings are back, but not done: {', '.join(failed)}.", file=sys.stderr)
     print("Restored Galaxy S10 (SM-G973W) and Mac volume from snapshot.")
     return 0
 
@@ -1389,10 +1524,10 @@ def main(argv: list[str] | None = None) -> int:
     # Hold the phone lock once for the entire run via tools/with-phone.sh. `--restore` needs it too:
     # during another run, the snapshot belongs to that run.
     if not args.no_lock and os.environ.get("RADIO_PHONE_LOCK_HELD") != "1":
-        env = dict(os.environ)
-        env["RADIO_PHONE_LOCK_HELD"] = "1"
         cmd = [str(WITH_PHONE), sys.executable, str(Path(__file__).resolve()), *(argv if argv is not None else sys.argv[1:])]
-        return subprocess.run(cmd, env=env, check=False).returncode
+        # Become the wrapper instead of waiting on it, so a signal reaches it and it gives this script time to clean up.
+        sys.stdout.flush()
+        os.execv(cmd[0], cmd)
 
     if args.restore:
         return restore_from_snapshot_file()
@@ -1402,15 +1537,26 @@ def main(argv: list[str] | None = None) -> int:
         if restore_from_snapshot_file() != 0:
             return 2
 
-    signal.signal(signal.SIGTERM, _handle_stop_signal)
-    signal.signal(signal.SIGINT, _handle_stop_signal)
+    for sig in STOP_SIGNALS:
+        signal.signal(sig, _handle_stop_signal)
 
-    mac_initial = get_mac_volume()
-    serial = find_s10_serial()
-    print(f"Target device: Galaxy S10 ({EXPECTED_MODEL})")
-    print(f"Mac volume recorded: {mac_initial.get('volume')} (muted={mac_initial.get('muted')})")
+    session = PhoneSession(serial="")
+    try:
+        mac_initial = get_mac_volume()
+        if args.mac_volume is not None and None in mac_initial.values():
+            raise RuntimeError("could not read the Mac's volume, so nothing was changed")
+        session.serial = find_s10_serial()
+        print(f"Target device: Galaxy S10 ({EXPECTED_MODEL})")
+        print(f"Mac volume recorded: {mac_initial.get('volume')} (muted={mac_initial.get('muted')})")
+        session.mac_initial = mac_initial
+        session.snapshot()
+    except RuntimeError as exc:
+        print(f"Not started: {exc}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("Stopped before anything was changed.", file=sys.stderr)
+        return 130
 
-    session = PhoneSession(serial=serial, mac_initial=mac_initial)
     results: list[dict[str, Any]] = []
     report_path = args.report or (
         CACHE_DIR / f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-report.json"
@@ -1418,11 +1564,13 @@ def main(argv: list[str] | None = None) -> int:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     report_path.parent.mkdir(parents=True, exist_ok=True)
     exit_code = 0
+    radio: dict[str, str] = {}
+    broke = "the run ended early"
 
     try:
-        session.snapshot()
         if args.mac_volume is not None:
-            set_mac_volume(args.mac_volume, muted=False)
+            if not set_mac_volume(args.mac_volume, muted=False):
+                raise RuntimeError("could not set the Mac's volume")
             print(f"Mac volume set temporarily to {args.mac_volume} (will restore).")
 
         session.prepare(
@@ -1432,24 +1580,12 @@ def main(argv: list[str] | None = None) -> int:
             beta_apk=args.beta_apk,
             phone_volume=args.phone_volume,
         )
+        radio = session.radio_version()
+        print(f"Radio on the phone: {radio}")
         preflight_ok, preflight_info, preflight_reason = session.check_preflight()
         print(f"Preflight: ok={preflight_ok} info={preflight_info} reason={preflight_reason}")
         if not preflight_ok:
-            for script in selected:
-                print(f"[NOT_RUN] {script['id']} {script['name']} | preflight: {preflight_reason}")
-                results.append(
-                    {
-                        "id": script["id"],
-                        "name": script["name"],
-                        "verdict": "NOT_RUN",
-                        "waiting_for": script.get("waiting_for"),
-                        "waiting_reason": f"preflight failed: {preflight_reason}",
-                        "heard_wrong": None,
-                        "did_wrong": None,
-                        "turns": [],
-                        "checks": [],
-                    }
-                )
+            broke = f"preflight failed: {preflight_reason}"
             exit_code = 2
         else:
             session.start_voice_harness(reply_mode="silent")
@@ -1477,14 +1613,35 @@ def main(argv: list[str] | None = None) -> int:
                     results.append(res)
                     if res["verdict"].startswith("FAIL"):
                         exit_code = 1
+                    if res.get("broke"):
+                        broke = f"the run stopped: {res['broke']}"
+                        break
+    except (RuntimeError, OSError) as exc:  # OSError: an APK that was never built, for one
+        broke = f"the run stopped: {exc}"
+        print(broke, file=sys.stderr)
+        exit_code = 2
     except KeyboardInterrupt:
+        broke = "the run was interrupted"
         print("Run interrupted — restoring phone and Mac state...", file=sys.stderr)
         exit_code = 130
     finally:
         not_restored = session.cleanup()
+        # Every script asked for is in the report, the ones never reached too.
+        done = {res["id"] for res in results}
+        if args.silent:
+            asked = [{"id": "silent", "name": "Silent run"}]
+        else:
+            asked = selected
+        for script in asked:
+            if script["id"] not in done:
+                waiting = script.get("status") == "waiting"
+                results.append(
+                    not_run(script, script.get("waiting_for"), script.get("waiting_reason") if waiting else broke)
+                )
         summary = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "device": f"Galaxy S10 ({EXPECTED_MODEL})",
+            "radio": radio,
             "engine": args.engine,
             "break_tool": args.break_tool,
             "silent": args.silent,
@@ -1495,7 +1652,8 @@ def main(argv: list[str] | None = None) -> int:
         report_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
         print(f"Report written to {report_path}")
         if not_restored:
-            print(f"Could not restore: {', '.join(not_restored)}. Run --restore to try again.", file=sys.stderr)
+            again = " Run --restore to try again." if RESTORE_FILE.is_file() else ""
+            print(f"Could not restore: {', '.join(not_restored)}.{again}", file=sys.stderr)
             exit_code = exit_code or 2
         else:
             print("Cleanup complete: phone settings restored, test apps removed, Mac volume restored.")

@@ -61,8 +61,11 @@ jobs:
           path: .dbip-cache
           key: dbip-csv-${{ steps.dbip-month.outputs.month }}
 
+      - name: Test the spoken-test runner against a pretend phone
+        run: python3 tools/test_spoken_tests.py
+
       - name: Build and test
-        run: ./gradlew assembleGmsDebug :app:testGmsDebugUnitTest :privacy:test :radio:contract:test :radio:contract-fakes:test :radio:speech:testDebugUnitTest :radio:voice:testDebugUnitTest :radio:termux:test
+        run: ./gradlew assembleGmsDebug :spoken-test-app:assembleDebug :app:testGmsDebugUnitTest :privacy:test :radio:contract:test :radio:contract-fakes:test :radio:speech:testDebugUnitTest :radio:voice:testDebugUnitTest :radio:termux:test
 
       - name: Check that Radio's parts register from their own modules
         run: ./gradlew :app:testGmsDebugUnitTest -PradioFakes --tests '*RegistrationTest'
