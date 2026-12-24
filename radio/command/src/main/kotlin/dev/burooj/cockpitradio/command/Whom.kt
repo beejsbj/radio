@@ -1,0 +1,438 @@
+package dev.burooj.cockpitradio.command
+
+import java.text.Normalizer
+
+/** Whose messages he means. */
+internal sealed interface Whom {
+    /** Those from whom he named. */
+    data class Named(
+        val items: List<NotificationItem>,
+    ) : Whom
+
+    /** Close to whom he named, but not quite: "Ines Weber" when Ines Costa has written. Only he knows whether it is them. */
+    data class Perhaps(
+        val heard: String,
+        val items: List<NotificationItem>,
+    ) : Whom
+
+    /** He named somebody who hasn't written. */
+    data class Absent(
+        val name: String,
+    ) : Whom
+
+    /** He named nobody, as in "read my messages" or "reply to that". */
+    data class Anybody(
+        val items: List<NotificationItem>,
+    ) : Whom
+
+    /** It is for somebody, and there is no telling for whom. */
+    data object Unclear : Whom
+}
+
+/**
+ * @property count how many of the last ones, when he says so.
+ * @property words what he wants to say to them, exactly as he said it. Null when he doesn't say.
+ */
+internal data class Meant(
+    val whom: Whom,
+    val count: Int? = null,
+    val words: String? = null,
+)
+
+/**
+ * Works out whose messages [said] is about, starting from who has written.
+ *
+ * Up to what he wants to say, every word has to be accounted for: it is an ordinary one, the name of the app, or a name
+ * on one of the notifications. The first that is none of these is taken for somebody who hasn't written. So a word that
+ * nobody thought of ends in "nothing from them" or in a question, and never in somebody else's message.
+ */
+internal class Sentence(
+    private val said: String,
+    private val items: List<NotificationItem>,
+) {
+    /**
+     * @property ending "s" in "Tom's", "m" in "I'm".
+     * @property start where he goes on from this word, with an opening quote.
+     */
+    private class Word(
+        val text: String,
+        val ending: String,
+        val start: Int,
+        val end: Int,
+        val capital: Boolean,
+    )
+
+    private class Sender(
+        val item: NotificationItem,
+    ) {
+        val parts = wordsIn(item.title).map { it.text }.filter { it !in NOT_NAMES && it.any(Char::isLetter) }
+
+        /** A group, or a person in one. A part of such a name is not the name of whoever reads the answer. */
+        val isShared = SHARED.containsMatchIn(item.title)
+    }
+
+    /** @property end the word after the name. */
+    private class Hit(
+        val items: List<NotificationItem>,
+        val end: Int,
+        val sure: Boolean,
+    )
+
+    private val words = wordsIn(said)
+    private val senders = items.map(::Sender)
+    private val apps = items.flatMap { item -> wordsIn(item.appName).map { it.text } }.toSet()
+
+    /** "What did Tom say", "any messages", "read my last three messages". */
+    fun toRead(): Meant {
+        val app = words.indices.filter { isApp(it) && named(it) == null }
+        val count = words.indices.firstNotNullOfOrNull(::lastOnes)
+        val first =
+            words.indices.firstOrNull { !isKnown(it) || named(it) != null && isSurelyName(it) }
+                // "Did Will write" has nobody else in it
+                ?: words.indices.firstOrNull { named(it) != null }
+                ?: return Meant(Whom.Anybody(items.inApp(app)), count)
+        // "The funny message from Tom" is Tom's, and so is the one about Anna from Tom
+        val from = (first + 1..words.lastIndex).filter { text(it) in setOf("from", "by") }.map { if (text(it + 1) in THE) it + 2 else it + 1 }
+        val at = from.firstOrNull { (named(first) == null || text(first - 1) == "about") && (named(it) != null || !isKnown(it)) } ?: first
+        val hit = named(at) ?: return Meant(Whom.Absent(text(at)), count)
+        val more = moreOfAName(at, hit) { last -> text(last + 1) in WRITING || words.getOrNull(last)?.ending == "s" }
+        return Meant(more?.let { Whom.Perhaps(heard(at, it), hit.items) } ?: whom(at, hit, app), count)
+    }
+
+    /** "Tell Tom that Anna is late" is for Tom, or for nobody when he hasn't written. Never for Anna. */
+    fun toAnswer(): Meant {
+        // Not the "let" in "let me text Tom"
+        val verb =
+            words.indices.firstOrNull { text(it) in ANSWERING && words[it].ending.isEmpty() && !(text(it) == "let" && text(it + 1) in setOf("me", "us")) }
+                ?: return Meant(Whom.Unclear)
+        greeting(verb)?.let { return it }
+        // What follows "say" is what to say
+        if (text(verb) == "say" && text(verb + 1) != "to") return Meant(Whom.Unclear)
+        var at = verb + 1
+        val app = mutableListOf<Int>()
+        while (at < words.size) {
+            named(at)?.let { return answerTo(verb, at, it, app) }
+            when {
+                isApp(at) -> app += at++
+                text(at) in THEM -> return answerToNobody(verb, at, content(verb, at + 1), app)
+                pointsAtMessage(at) -> at++
+                saying(verb, at) != null -> return answerToNobody(verb, at, saying(verb, at)!!, app)
+                text(at) in ADDRESS && words[at].ending.isEmpty() -> at++
+                // What he wants to say doesn't begin after "to the", so this says to whom, and not in words known here
+                isKnown(at) && at > verb + 1 && text(at - 1) in setOf("to", "for", "from", "the") -> return Meant(Whom.Unclear)
+                isKnown(at) -> return answerToNobody(verb, at, at, app)
+                else -> return Meant(Whom.Absent(text(at)))
+            }
+        }
+        return answerToNobody(verb, at, at, app)
+    }
+
+    /** What he called the one who wrote [item]. Null when he didn't say their name, whatever was made of it. */
+    fun nameSaid(item: NotificationItem): String? {
+        val sender = Sender(item)
+        val at = words.indices.firstOrNull { run(sender, it, ::soundsSame) != null } ?: return null
+        return heard(at, run(sender, at, ::soundsSame)!!)
+    }
+
+    private fun answerTo(
+        verb: Int,
+        at: Int,
+        hit: Hit,
+        appsBefore: List<Int>,
+    ): Meant {
+        val on = text(hit.end) in ON
+        val named = if (text(hit.end + 1) in THE) hit.end + 2 else hit.end + 1
+        val app = if (on) (named..words.lastIndex).takeWhile(::isApp) else emptyList()
+        var end = app.lastOrNull()?.plus(1) ?: hit.end
+        if (app.isNotEmpty() && text(end) == "app") end++
+        end = afterGroup(at, end)
+        val count = (verb until at).firstNotNullOfOrNull(::lastOnes)?.let { 1 }
+
+        // "Reply to Tom on Signal saying hi", when there is nothing from Signal
+        val elsewhere = on && app.isEmpty() && !isKnown(hit.end + 1) && saying(verb, hit.end + 2) != null
+        val more = if (elsewhere) hit.end + 2 else moreOfAName(at, hit) { last -> saying(verb, last + 1) != null || goesOn(verb, last + 1) }
+        if (more != null) {
+            // A word that may not be part of the name is kept
+            val isName = words[hit.end - 1].ending == "s" || text(more) == "know" || words[more - 1].capital || text(hit.end) in JOINING
+            val from = if (more > hit.end && isName && goesOn(verb, more)) content(verb, more) else saying(verb, more) ?: afterGroup(at, hit.end)
+            return Meant(Whom.Perhaps(heard(at, more), hit.items), count, wordsFrom(from))
+        }
+
+        val another = if (text(end) in JOINING) named(end + 1) else null
+        if (another != null) return Meant(Whom.Named(hit.items + another.items), null, wordsFrom(content(verb, another.end)))
+        return Meant(whom(at, hit, appsBefore + app), count, wordsFrom(content(verb, end)))
+    }
+
+    /** Whom he means is over, because what he wants to say begins with "I", or "let them" goes on with "know". */
+    private fun goesOn(
+        verb: Int,
+        at: Int,
+    ) = text(at) in setOf("i", "im", "we") || (text(verb) == "let" && text(at) == "know")
+
+    /** "The hiking group" and "the hiking chat" are both called Hiking. */
+    private fun afterGroup(
+        at: Int,
+        end: Int,
+    ) = if ((text(at - 1) in THE || words[end - 1].ending == "s") && text(end) in setOf("group", "chat")) end + 1 else end
+
+    private fun answerToNobody(
+        verb: Int,
+        at: Int,
+        from: Int,
+        app: List<Int>,
+    ): Meant {
+        val address = (verb..at).map(::text)
+        val answers = text(verb) in setOf("reply", "respond", "answer") || address.any { it in setOf("reply", "answer", "response", "back") }
+        // A new message has to be for somebody, and so has one about something
+        val clear = (answers || text(at) in THEM) && text(at) != "about" && (0 until verb).all { isKnown(it) && named(it) == null }
+        if (!clear) return Meant(Whom.Unclear)
+        return Meant(Whom.Anybody(items.inApp(app)), (verb..at).firstNotNullOfOrNull(::lastOnes)?.let { 1 }, wordsFrom(from))
+    }
+
+    /** "Say hi to Tom" has it the other way round. Only for words that can't be anything else. */
+    private fun greeting(verb: Int): Meant? {
+        val from = if (text(verb + 1) in A) verb + 2 else verb + 1
+        val to = greetingEnd(from)?.takeIf { text(it) == "to" } ?: return null
+        val at = (to + 1..words.lastIndex).firstOrNull { text(it) !in ADDRESS || named(it) != null } ?: return null
+        val hit = named(at) ?: return Meant(if (isKnown(at)) Whom.Unclear else Whom.Absent(text(at)))
+        val more = moreOfAName(at, hit) { false }
+        val whom = more?.let { Whom.Perhaps(heard(at, it), hit.items) } ?: whom(at, hit, emptyList())
+        return Meant(whom, words = said.substring(words[from].start, words[to - 1].end).takeIf { hit.end == words.size })
+    }
+
+    private fun greetingEnd(from: Int): Int? =
+        GREETINGS.map { it.split(' ') }.filter { greeting -> greeting.indices.all { text(from + it) == greeting[it] } }.maxOfOrNull { from + it.size }
+
+    /** Where what he wants to say begins, after the name. */
+    private fun content(
+        verb: Int,
+        end: Int,
+    ): Int {
+        var at = end
+        val lead = text(verb)
+        if (lead == "let" && text(at) == "know") at++
+        if (text(at) == "back" && (lead !in TELLING || saying(verb, at + 1) != null)) at++
+        // "Reply to Tom's message yes", "send Tom a quick message saying yes", but not "tell Tom message me later"
+        val message = (at..at + 3).firstOrNull { text(it) in A_MESSAGE }
+        if (message != null) {
+            val his = words[end - 1].ending == "s" && (at until message).all { text(it) in LAST }
+            if (his || (lead !in TELLING && saying(verb, message + 1) != null)) at = message + 1
+        }
+        val from = saying(verb, at) ?: at
+        // "Send Tom a thank you"
+        return if (lead !in TELLING && text(from) in A && greetingEnd(from + 1) == words.size) from + 1 else from
+    }
+
+    /** The word after "saying", "that", "and tell her", when one of these is at [at]. */
+    private fun saying(
+        verb: Int,
+        at: Int,
+    ): Int? {
+        // "Tell Tom that's great" says "that's great", and "tell Tom to say hi" all of it
+        fun bare(
+            index: Int,
+            vararg any: String,
+        ) = text(index) in any && words[index].ending.isEmpty()
+        val telling = text(verb) in TELLING
+        val from = if (bare(at, "and") || (!telling && bare(at, "to"))) at + 1 else at
+        val says = bare(from, "say", "saying", "asking") || (bare(from, "tell", "telling") && text(from + 1) in THEM)
+        if (says && (from > at || !telling)) {
+            val them = if (text(from + 1) in THEM) from + 2 else from + 1
+            return if (bare(them, "that")) them + 1 else them
+        }
+        return if (bare(at, "that") || (!telling && bare(at, "with"))) at + 1 else null
+    }
+
+    /**
+     * Where a longer name than the one on the phone ends: "Ines Weber" or "Ines and Tom". A capital letter or [ends]
+     * tells it from what he wants to say, and when in doubt he is asked.
+     */
+    private fun moreOfAName(
+        at: Int,
+        hit: Hit,
+        ends: (Int) -> Boolean,
+    ): Int? {
+        if (!hit.sure) return hit.end
+        if (words[hit.end - 1].ending == "s") return relation(hit.end)
+        val joined = text(hit.end) in JOINING
+        val next = if (joined) hit.end + 1 else hit.end
+        if (next > words.lastIndex || isKnown(next) || named(next) != null) return null
+        val last = if (ends(next + 1) && !isKnown(next + 1)) next + 1 else next
+        return (last + 1).takeIf { joined || words[next].capital || ends(last) }
+    }
+
+    /** The word after "sister" in "Tom's sister", who isn't Tom. Null when it is about his message. */
+    private fun relation(from: Int): Int? {
+        val next = (from..words.lastIndex).firstOrNull { text(it) !in LAST && text(it) !in setOf("new", "recent") } ?: return null
+        val hisMessage = words[next].ending.isEmpty() && text(next + 1) in A_MESSAGE
+        return (next + 1).takeIf { !isKnown(next) && !hisMessage }
+    }
+
+    private fun whom(
+        at: Int,
+        hit: Hit,
+        app: List<Int>,
+    ): Whom = hit.items.inApp(app).let { if (it.isEmpty()) Whom.Absent(text(at)) else Whom.Named(it) }
+
+    private fun List<NotificationItem>.inApp(app: List<Int>) =
+        if (app.isEmpty()) this else filter { item -> wordsIn(item.appName).any { part -> app.any { text(it) == part.text } } }
+
+    /** Whoever is named at [at]: the longest name, and those that sound the same before those that are only close. */
+    private fun named(at: Int): Hit? {
+        if (at > words.lastIndex) return null
+        for (same in listOf(::soundsSame, ::soundsClose)) {
+            val runs = senders.mapNotNull { sender -> run(sender, at, same)?.let { sender to it } }
+            val end = runs.maxOfOrNull { it.second } ?: continue
+            val longest = runs.filter { it.second == end }.map { it.first }
+            val sure = longest.filter { !it.isShared || sizeOf(it, at, end) == it.parts.size }
+            return Hit(sure.ifEmpty { longest }.map { it.item }, end, sure.isNotEmpty() && same == ::soundsSame)
+        }
+        return null
+    }
+
+    private fun sizeOf(
+        sender: Sender,
+        at: Int,
+        end: Int,
+    ) = sender.parts.count { part -> (at until end).any { soundsSame(text(it), part) } }
+
+    /** Where the name of [sender] ends when it begins at [at]. "Anna" and "Smith" are both enough for Anna Smith. */
+    private fun run(
+        sender: Sender,
+        at: Int,
+        same: (String, String) -> Boolean,
+    ): Int? {
+        var part = sender.parts.indexOfFirst { same(text(at), it) }
+        if (part < 0) return null
+        var end = at + 1
+        while (end < words.size && words[end - 1].ending.isEmpty()) {
+            part = (part + 1..sender.parts.lastIndex).firstOrNull { same(text(end), sender.parts[it]) } ?: break
+            end++
+        }
+        // Somebody may be called Will or Said. A capital letter says so, or else it takes all of the name
+        return end.takeIf { isSurelyName(at) || end - at == sender.parts.size }
+    }
+
+    private fun isSurelyName(at: Int) = !isOrdinary(at) || (at > 0 && words[at].capital)
+
+    /** "Messages" is only the app of that name in "on Messages". */
+    private fun isApp(at: Int): Boolean = at >= 0 && text(at) in apps && (!isOrdinary(at) || text(at - 1) in ON || (text(at - 1) in THE && text(at - 2) in ON) || isApp(at - 1))
+
+    private fun isOrdinary(at: Int) = text(at) in ORDINARY || text(at) in ADDRESS
+
+    private fun isKnown(at: Int) = at > words.lastIndex || isOrdinary(at) || isApp(at) || text(at).all(Char::isDigit)
+
+    /** "That" in "reply to that" and "answer that last one", and "second" in "the second one". */
+    private fun pointsAtMessage(at: Int): Boolean {
+        val isThat = text(at) == "that"
+        if (!isThat && text(at) !in setOf("first", "second", "third")) return false
+        val what = text((at + 1..words.lastIndex).firstOrNull { text(it) !in LAST } ?: -1)
+        return (isThat && text(at - 1) == "to") || what in A_MESSAGE || what in setOf("one", "ones")
+    }
+
+    /** How many he means by "the last three messages". One for "the latest", and null for "last night". */
+    private fun lastOnes(at: Int): Int? {
+        if (text(at) !in LAST) return null
+        val count = InstantCommands.parseNumber(text(at + 1))?.takeIf { text(at + 1) !in A && text(at + 1) != "one" }
+        val what = text(if (count == null) at + 1 else at + 2)
+        return (count ?: 1).takeIf { what.isEmpty() || what in A_MESSAGE || what in setOf("one", "ones", "thing", "things", "from", "new") }
+    }
+
+    private fun text(at: Int): String = words.getOrNull(at)?.text.orEmpty()
+
+    private fun heard(
+        at: Int,
+        end: Int,
+    ): String = said.substring(words[at].start, words[end - 1].end).trim('"', '“', '”', '‘', ',', ' ')
+
+    private fun wordsFrom(at: Int): String? = words.getOrNull(at)?.let { said.substring(it.start).trim() }?.ifEmpty { null }
+
+    private companion object {
+        val WORD = Regex("([\\p{L}\\p{M}\\p{N}]+)(?:['’](s|m|ll|re|ve|d|t)(?!\\p{L}))?", RegexOption.IGNORE_CASE)
+        val SHARED = Regex("[,&@+|/•:]|\\s[-–—]\\s|\\band\\b|['’]s\\b", RegexOption.IGNORE_CASE)
+        val ACCENTS = Regex("\\p{M}+")
+
+        val A = setOf("a", "an", "my")
+        val THE = A + "the"
+        val ON = setOf("on", "in", "via", "through")
+        val THEM = setOf("them", "him", "her")
+        val LAST = setOf("last", "latest", "newest")
+
+        val JOINING = setOf("and", "or")
+        val A_MESSAGE = setOf("message", "messages", "text", "texts", "note", "reply", "answer", "response", "notification", "notifications")
+        val NOT_NAMES = setOf("the", "and", "new", "message", "messages", "notification", "notifications", "from", "you", "your")
+
+        /** Whom he answers follows one of these. */
+        val ANSWERING = setOf("tell", "reply", "respond", "answer", "text", "message", "let", "ask", "send", "write", "say", "inform")
+
+        /** After these comes a person, and then what he wants to say, with nothing in between but "that". */
+        val TELLING = setOf("tell", "let", "ask", "inform")
+
+        /** What may stand before the name. */
+        val ADDRESS =
+            ANSWERING + A_MESSAGE + LAST + ON +
+                setOf("to", "back", "the", "a", "an", "my", "me", "please", "just", "also", "from", "of", "for", "at", "over", "new", "recent", "quick", "short", "little") +
+                setOf("one", "ones", "this", "these", "uh", "um")
+
+        val WRITING =
+            setOf("say", "says", "said", "saying", "write", "writes", "wrote", "written", "send", "sent", "text", "texted", "message", "messaged") +
+                setOf("want", "wants", "wanted", "reply", "replied", "answer", "answered", "ask", "asked", "asking", "tell", "told", "mean", "meant", "need", "needs")
+
+        val GREETINGS =
+            setOf("hi", "hello", "hey", "thanks", "thank you", "yes", "no", "okay", "ok", "sure", "sorry", "congratulations", "congrats", "good luck") +
+                setOf("good night", "good morning", "happy birthday", "bye", "goodbye", "no problem", "no thanks")
+
+        /** Words that are nobody's name. One that is missing here only makes him say it again. */
+        val ORDINARY =
+            WRITING + THEM + setOf("i", "im", "we", "you", "your", "it", "its", "he", "she", "they", "us", "our", "his", "their", "that", "those", "who", "whom") +
+                setOf("read", "reads", "check", "show", "hear", "listen", "find", "open", "see", "look", "give", "go", "over", "out", "loud", "aloud", "up", "off") +
+                setOf("what", "which", "when", "where", "why", "how", "whether", "if", "is", "are", "was", "were", "am", "be", "been", "being", "do", "does", "did") +
+                setOf("don", "doesn", "didn", "isn", "has", "have", "had", "can", "could", "would", "should", "won", "couldn", "get", "gets", "got", "come", "came") +
+                setOf("comes", "coming", "arrive", "arrived", "waiting", "miss", "missed", "happen", "happened", "happening", "going", "anything", "something") +
+                setOf("nothing", "everything", "anyone", "anybody", "someone", "somebody", "nobody", "everyone", "everybody", "all", "any", "some", "more", "most", "other", "another") +
+                setOf("unread", "important", "news", "thing", "things", "chat", "chats", "inbox", "about", "and", "or", "but", "so", "then", "again", "now", "today") +
+                setOf("yesterday", "tonight", "tomorrow", "yet", "already", "still", "ever", "since", "here", "there", "with", "not", "yes", "no", "ok", "okay") +
+                setOf("sure", "thanks", "thank", "sorry", "great", "good", "fine", "hi", "hello", "hey", "bye", "radio", "phone", "like", "ahead", "know") +
+                setOf("will", "may", "oh", "um", "uh", "hmm", "well", "wait", "actually", "while", "away", "busy", "asleep", "before", "after", "until") +
+                setOf("morning", "afternoon", "evening", "night", "week", "weekend", "day", "hour", "hours", "minute", "minutes", "ago", "latest") +
+                setOf("maybe", "perhaps", "probably", "hopefully", "unfortunately", "sadly", "finally", "soon", "later", "because", "unless", "once") +
+                setOf("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "christmas", "easter") +
+                setOf("two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "first", "second", "third")
+
+        fun wordsIn(text: String): List<Word> {
+            val found = WORD.findAll(text).toList()
+            return found.mapIndexed { at, word ->
+                val before = found.getOrNull(at - 1)?.range?.last ?: -1
+                // An opening quote goes with the word after it
+                val start = (word.range.first downTo before + 1).takeWhile { it == word.range.first || !text[it].isWhitespace() }.last()
+                val letters = word.groups[1]!!
+                Word(plain(letters.value), word.groupValues[2].lowercase(), if (start <= before) word.range.first else start, letters.range.last + 1, letters.value[0].isUpperCase())
+            }
+        }
+
+        fun plain(word: String) = Normalizer.normalize(word.lowercase(), Normalizer.Form.NFD).replace(ACCENTS, "")
+
+        /** Speech recognition can't hear the difference between Sara and Sarah, or Eric and Erik, so there is none. */
+        fun soundsSame(
+            said: String,
+            name: String,
+        ) = said.isNotEmpty() && (said == name || sound(said) == sound(name))
+
+        private val SILENT_H = Regex("(?<=[aeiou])h(?![aeiou])")
+        private val DOUBLED = Regex("(\\p{L})\\1")
+        private val HARD_C = Regex("ck|c(?![eihy])")
+
+        private fun sound(word: String) = word.replace(SILENT_H, "").replace(DOUBLED, "$1").replace(HARD_C, "k").replace("ph", "f")
+
+        /** One letter off, as in "Marta" for Maria. That may be a mistake in hearing, or somebody else. */
+        fun soundsClose(
+            said: String,
+            name: String,
+        ): Boolean {
+            if (said.length < 4 || name.length < 4 || said[0] != name[0] || said in ORDINARY || said in ADDRESS) return false
+            val same = said.commonPrefixWith(name).length
+            val (rest, other) = said.drop(same) to name.drop(same)
+            return rest.drop(1) == other.drop(1) || rest.drop(1) == other || rest == other.drop(1)
+        }
+    }
+}

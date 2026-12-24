@@ -1,0 +1,217 @@
+package dev.burooj.cockpitradio.command
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
+import kotlin.random.Random
+
+/** The rule behind [Sentence], tried on names and sentences that nobody wrote a case for. */
+class SentenceTests {
+    private fun message(
+        from: String,
+        at: Long = 1,
+        app: String = "Chat",
+    ) = NotificationItem("$from$at", "com.example.chat", app, from, "hello", "", at, "to-$from")
+
+    private val random = Random(113)
+    private val starts = listOf("Br", "Kl", "Zor", "Vim", "Qua", "Dro", "Yel", "Fen", "Ost", "Gli")
+    private val ends = listOf("onka", "ettu", "imba", "ulo", "arrix", "obbe", "ynda", "ezzo", "ukka", "olph")
+
+    /** Names nobody has. */
+    private val names = starts.flatMap { start -> ends.map { start + it } }.shuffled(random)
+
+    /** {who} is whom it is for, and {other} is somebody else who comes up in it. */
+    private val toSend =
+        listOf(
+            "tell {who} that {other} is here", "tell {who} {other} is here", "let {who} know {other} called", "ask {who} whether {other} is coming",
+            "reply to {who} saying {other} is late", "reply to {who} on Chat saying {other} is late", "reply to {who} with {other} is late",
+            "answer {who} {other} has it", "respond to {who} that {other} has it", "text {who} back that {other} has it", "message {who} about {other}",
+            "send {who} a message saying ask {other}", "send a message to {who} saying ask {other}", "send a quick text to {who} and tell them {other} is here",
+            "write {who} a note that {other} left", "write back to {who}'s message and say {other} left", "say hi to {who} from {other}",
+            "say thank you to {who} and {other}", "please can you tell {who} {other} says hi", "hey radio text {who} I'm with {other}",
+            "reply to the last message from {who} saying {other} is late", "reply on Chat to {who} saying {other} is late",
+            "I want to tell {who} that {other} is here", "let me answer {who} that {other} is here", "inform {who} that {other} is out",
+        )
+
+    private val toRead =
+        listOf(
+            "what did {who} say about {other}", "read {who}'s message about {other}", "read the last message from {who} about {other}", "did {who} write that {other} is late",
+            "any news from {who} or {other}", "what does {who} want from me and {other}", "has {who} answered {other}", "read me what {who} sent {other}",
+            "is there something from {who} on Chat about {other}", "check whether {who} texted me and {other}", "read the message about {other} from {who}", "what's {who} saying to {other}",
+        )
+
+    private fun String.about(
+        who: String,
+        other: String,
+    ) = replace("{who}", who).replace("{other}", other)
+
+    private fun Sentence.whom(template: String) = (if (template in toSend) toAnswer() else toRead()).whom
+
+    /** Runs [check] on every sentence with many names, as speech recognition writes them: with capital letters and without. */
+    private fun each(check: (template: String, said: String, who: String, other: String) -> Unit) {
+        for (template in toSend + toRead) {
+            repeat(TRIES) {
+                val (who, other) = names.shuffled(random).take(2)
+                val said = template.about(who, other)
+                check(template, said, who, other)
+                check(template, said.lowercase(), who, other)
+            }
+        }
+    }
+
+    @Test
+    fun `whoever hasn't written is never taken for somebody else who comes up`() =
+        each { template, said, who, other ->
+            for (inbox in listOf(listOf(message(other)), listOf(message("$other Pine"), message("Anna Berg", 2)), listOf(message("Pine Club"), message(other)))) {
+                assertEquals(Whom.Absent(who.lowercase()), Sentence(said, inbox).whom(template), said)
+            }
+        }
+
+    @Test
+    fun `whoever has written is found, and nobody else with them`() =
+        each { template, said, who, other ->
+            val his = message("$who Pine")
+            when (val whom = Sentence(said, listOf(message(other, 9), his)).whom(template)) {
+                is Whom.Named -> assertEquals(his, whom.items.first(), said)
+                is Whom.Perhaps -> assertEquals(listOf(his), whom.items, said)
+                else -> error("$said: $whom")
+            }
+        }
+
+    /** A word that nobody thought of, wherever it stands, ends in "nothing from them". It never makes the next name count. */
+    @Test
+    fun `an unknown word before the name doesn't lead to somebody else`() =
+        each { template, said, _, other ->
+            val name = template.split(' ').indexOfFirst { "{who}" in it }
+            val words = said.split(' ').toMutableList()
+            words.add(random.nextInt(name + 1), "gromp")
+            val twisted = words.joinToString(" ")
+            val whom = Sentence(twisted, listOf(message(other))).whom(template)
+            assertTrue(whom is Whom.Absent || whom is Whom.Unclear, "$twisted: $whom")
+        }
+
+    /** "Tell Tom's sister" is not for Tom. */
+    @Test
+    fun `somebody who is only known through whoever has written is asked about`() =
+        each { template, _, who, other ->
+            for (relation in listOf("sister", "gromp", "flat mate", "new gromp")) {
+                val said = template.about("$who's $relation", other)
+                for (words in listOf(said, said.lowercase())) {
+                    val whom = Sentence(words, listOf(message(who))).whom(template)
+                    assertTrue(whom !is Whom.Named && whom !is Whom.Anybody, "$words: $whom")
+                }
+            }
+        }
+
+    @Test
+    fun `what is sent is the end of what he said, without the name it is for`() =
+        each { template, said, who, other ->
+            if (template !in toSend) return@each
+            val words = Sentence(said, listOf(message(who))).toAnswer().words ?: return@each
+            assertTrue(said.endsWith(words) || words in said.lowercase() && "say" in said, "$said: $words")
+            assertTrue(who.lowercase() !in words.lowercase(), "$said: $words")
+        }
+
+    /** Without a headset this is all that tells him it is the wrong one. */
+    @Test
+    fun `the name that is said back is his own word for whoever gets it`() =
+        each { template, said, who, other ->
+            val sentence = Sentence(said, listOf(message("$who Pine"), message("Anna Berg")))
+            assertEquals(who.lowercase(), sentence.nameSaid(message("$who Pine"))?.lowercase(), said)
+            assertEquals(null, sentence.nameSaid(message("Anna Berg")), said)
+        }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "reply to that saying Felix is late", "tell them Felix is late", "answer the last message saying Felix is late", "reply saying Felix is late",
+            "text back that Felix is late", "write back and say Felix is late", "let him know Felix is late", "send a reply saying Felix is late",
+        ],
+    )
+    fun `when he names nobody the name in his words is not whom it is for`(said: String) {
+        val meant = Sentence(said, listOf(message("Felix"), message("Hanna", 2))).toAnswer()
+        assertEquals(2, (meant.whom as Whom.Anybody).items.size)
+        assertEquals("Felix is late", meant.words)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["tell everyone Felix is late", "send a message that Felix is late", "say Felix is late", "write that down", "message about Felix", "Felix wants an answer, say yes", "reply to the chat with Nadia saying Felix is late", "reply for the other Felix saying hi"])
+    fun `asks nobody and sends nothing when there is no telling`(said: String) = assertEquals(Whom.Unclear, Sentence(said, listOf(message("Felix"))).toAnswer().whom)
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "read my messages", "um read my messages please", "what did I miss while I was asleep", "any new messages since this morning", "what's new",
+            "did anyone write to me last night", "read everything that came in today", "could you check my notifications", "is there anything important",
+        ],
+    )
+    fun `reads all of it when he names nobody`(said: String) = assertEquals(2, (Sentence(said, listOf(message("Felix"), message("Hanna"))).toRead().whom as Whom.Anybody).items.size)
+
+    @ParameterizedTest
+    @ValueSource(strings = ["tell Will I'm late", "tell Will Smith I'm late", "text Will that I'm late", "will you tell Will I'm late"])
+    fun `finds somebody whose name is an ordinary word`(said: String) {
+        val meant = Sentence(said, listOf(message("Will Smith"), message("Hanna"))).toAnswer()
+        assertEquals("Will Smith", (meant.whom as Whom.Named).items.single().title)
+        assertEquals("I'm late", meant.words)
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            "what will Felix do | Felix", "will Felix come | Felix", "what did Felix say, will he come | Felix", "did Will write | Will", "will Will come | Will",
+            "read the message from Will | Will", "what does Will say about Felix | Will",
+        ],
+    )
+    fun `an ordinary word is only a name when nobody else is named`(
+        said: String,
+        who: String,
+    ) = assertEquals(who, (Sentence(said, listOf(message("Will"), message("Felix"))).toRead().whom as Whom.Named).items.single().title)
+
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            "reply to the second one saying okay | okay", "answer the first message with sounds good | sounds good", "answer Felix with a yes | yes", "answer Felix with a yes from me | a yes from me",
+            "tell uh Felix I'm late | I'm late", "tell the hiking group I'm in | I'm in", "tell Felix Friday works | Friday works", "tell Felix maybe I'm late | maybe I'm late",
+            "tell Felix Moor I'm late | I'm late", "tell Felix Dinner is ready | Dinner is ready", "tell Felix second place is great | second place is great",
+            "tell Sam's group I'm in | I'm in", "let Felix Moor know I'm late | I'm late", "let felix moor know i'm late | i'm late", "let Felix and dad know I'm late | I'm late",
+            "tell Felix and dad I'm late | I'm late", "tell Felix and bring snacks | and bring snacks",
+        ],
+    )
+    fun `keeps every word he wants to say, and none that says to whom`(
+        said: String,
+        words: String,
+    ) = assertEquals(words, Sentence(said, listOf(message("Felix Brandt"), message("Hiking: Sam"))).toAnswer().words)
+
+    @ParameterizedTest
+    @ValueSource(strings = ["tell Felix or Hanna I'm late", "tell Felix and Hanna I'm late"])
+    fun `both are named when he names two who have written`(said: String) {
+        val meant = Sentence(said, listOf(message("Felix"), message("Hanna"), message("Jo"))).toAnswer()
+        assertEquals(listOf("Felix", "Hanna"), (meant.whom as Whom.Named).items.map { it.title })
+        assertEquals("I'm late", meant.words)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["tell ines weber i'm late", "tell Ines Weber I'm late", "tell ines weber we are late", "tell Ines Weber that I'm late", "tell ines weber that i'm late"])
+    fun `a longer name than the one on the phone is asked about, also without capital letters`(said: String) =
+        assertTrue(Sentence(said, listOf(message("Ines Costa"))).toAnswer().whom is Whom.Perhaps)
+
+    /** [Whom.Perhaps] asks him. Two spellings of one sound are the same name, and one letter off may not be. */
+    @Test
+    fun `tells names that sound the same from names that only look alike`() {
+        val same = listOf("Sara" to "Sarah", "Erik" to "Eric", "Philip" to "Phillip", "Filip" to "Philip", "José" to "Jose", "Anna" to "Ana")
+        val alike = listOf("Marta" to "Maria", "Jonas" to "Jonah", "Karin" to "Karim", "Lena" to "Lene")
+        val apart = listOf("Tom" to "Tim", "Sam" to "Pam", "Hanna" to "Johanna", "Ben" to "Benjamin", "Lena" to "Magdalena")
+        for ((said, sender) in same) assertTrue(Sentence("tell $said yes", listOf(message(sender))).toAnswer().whom is Whom.Named, "$said $sender")
+        for ((said, sender) in alike) assertTrue(Sentence("tell $said yes", listOf(message(sender))).toAnswer().whom is Whom.Perhaps, "$said $sender")
+        for ((said, sender) in apart) assertTrue(Sentence("tell $said yes", listOf(message(sender))).toAnswer().whom is Whom.Absent, "$said $sender")
+    }
+
+    private companion object {
+        const val TRIES = 20
+    }
+}
