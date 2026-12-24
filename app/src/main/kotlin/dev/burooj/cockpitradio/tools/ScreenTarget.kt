@@ -5,6 +5,7 @@ import com.danielealbano.androidremotecontrolmcp.services.accessibility.BoundsDa
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.WindowData
 import dev.burooj.cockpitradio.contract.PageBar
 import dev.burooj.cockpitradio.contract.TapRow
+import dev.burooj.cockpitradio.contract.splitAtTitle
 
 private const val OVERLAY = "ACCESSIBILITY_OVERLAY"
 private const val TOP_BAR = 0.15f
@@ -96,12 +97,10 @@ internal data class ScreenTarget(
             // Some apps put the title and the line under it into one label
             val own = (button.ownLabels() + node.ownLabels()).distinct().map { label -> label.lines().filter(String::isNotBlank).map(String::trim) }
             val inside = button.children.flatMap { it.all() }.filter { it !== node && it.ownLabels().isNotEmpty() }
-            // An icon's name can come before the title, so the title is the first text
-            val title = inside.indexOfFirst { !it.text.isNullOrBlank() }.let { if (it < 0) inside.lastIndex else it }
-            val smaller = inside.drop(title + 1).filterNot { it.takesTouch() }
+            val (names, smaller) = inside.splitAtTitle { !it.text.isNullOrBlank() }
             return TapRow(
-                names = (own.map { it.first() } + inside.take(title + 1).map { it.ownLabels().first() }).distinct(),
-                under = own.flatMap { it.drop(1) } + smaller.map { it.ownLabels().first() },
+                names = (own.map { it.first() } + names.flatMap { it.ownLabels() }).distinct(),
+                under = own.flatMap { it.drop(1) } + smaller.filterNot { it.takesTouch() }.flatMap { it.ownLabels() }.distinct(),
                 id = button.resourceId?.substringAfterLast('/'),
                 isButton = button.className?.endsWith("Button") == true,
             )

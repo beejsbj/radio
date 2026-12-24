@@ -151,17 +151,23 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
                 setOf("number", "legal", "tips", "user", "manual", "navigation", "bar", "gestures", "weather", "calendar", "clock", "alarm", "alarms", "timer") +
                 setOf("stopwatch", "calculator", "camera", "gallery", "photo", "photos", "pictures", "album", "albums", "video", "videos", "music", "library") +
                 setOf("file", "files", "folder", "folders", "downloads", "documents", "notes", "contact", "contacts", "messages", "chat", "chats", "inbox") +
-                setOf("mail", "email", "browser", "map", "maps", "profile", "history", "favorites", "favourites", "recent", "recents", "list", "lists")
+                setOf("mail", "email", "browser", "map", "maps", "profile", "history", "favorites", "favourites", "recent", "recents", "list", "lists") +
+                setOf("google", "samsung", "modes", "routines", "aod", "parental", "controls", "calls", "updates", "posts", "starred", "archived") +
+                setOf("playlist", "playlists", "episodes", "podcasts", "songs", "artists", "genres", "channels", "events", "bookmarks", "widgets", "ringer")
+
+        /** These only show something, though a word in them can also be an order or a call for help. */
+        internal val PLAIN_PHRASES = setOf("software update", "system update", "safety and emergency", "see all", "see more", "show all", "show more", "view all", "view more")
 
         private val COMMAND_WORDS =
             setOf("open", "launch", "find", "show", "take", "read", "reply", "type", "tap", "press", "scroll", "turn", "set", "go", "look", "check")
 
         /**
-         * True when every word of the title names an ordinary place on a phone, such as "Sounds and vibration". Any other
-         * word may stand for something that can't be undone, so then he is asked.
+         * True when every word of everything it is called names an ordinary place on a phone, such as "Sounds and
+         * vibration". Any other word may stand for something that can't be undone, so then he is asked.
          */
-        fun isPlainPlace(row: TapRow): Boolean =
-            row.names.isNotEmpty() && normalizeLabel(row.names.first()).split(' ').all { it in PLAIN_PLACES } && row.under.none(TapRisk::inName)
+        fun isPlainPlace(row: TapRow): Boolean = row.names.isNotEmpty() && row.names.all(::isPlain) && row.under.none(TapRisk::inName)
+
+        private fun isPlain(name: String) = normalizeLabel(name).let { it in PLAIN_PHRASES || it.split(' ').all(PLAIN_PLACES::contains) }
 
         fun looksTooBig(plainText: String): Boolean {
             if (TOO_BIG_RE.containsMatchIn(plainText)) return true

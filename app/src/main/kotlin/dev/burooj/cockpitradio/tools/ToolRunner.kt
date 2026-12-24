@@ -53,12 +53,14 @@ internal sealed interface Verdict {
      * @property target what the yes is about. The yes holds only while this stays equal.
      * @property bound the arguments that act on exactly that target, when the call's own could find another.
      * @property aloud what to say instead of [question] where others can hear it.
+     * @property tapped what the question calls the thing to tap, for [ToolResult.Done.tapped].
      */
     data class Ask(
         val question: String,
         val target: Any,
         val bound: JsonObject? = null,
         val aloud: String? = null,
+        val tapped: String? = null,
     ) : Verdict
 
     data class Refuse(
@@ -225,6 +227,7 @@ internal class ToolRunner(
         val request = run.request
         if (!request.allowed()) return gone(request)
         var saidYes = false
+        var tapped: String? = null
         var arguments = request.arguments
         when (val verdict = judge.judge(request.tool.name, request.arguments, request.knows)) {
             Verdict.Free -> {}
@@ -243,6 +246,7 @@ internal class ToolRunner(
                 }
                 if (!request.allowed()) return gone(request)
                 saidYes = true
+                tapped = verdict.tapped
                 arguments = verdict.bound ?: arguments
             }
         }
@@ -252,7 +256,9 @@ internal class ToolRunner(
             if (id != null && !request.onlyReads) journal.began(id, request.fingerprint)
             run.began = true
         }
-        return act(request, arguments, saidYes)
+        val outcome = act(request, arguments, saidYes)
+        val done = outcome.result as? ToolResult.Done
+        return if (done == null || tapped == null) outcome else Outcome(done.copy(tapped = tapped), outcome.raw)
     }
 
     /** Null when nobody answered in time. */

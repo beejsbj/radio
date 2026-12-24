@@ -1,11 +1,11 @@
 package dev.burooj.cockpitradio.command
 
-import dev.burooj.cockpitradio.contract.Answer
 import dev.burooj.cockpitradio.contract.CallerKnows
 import dev.burooj.cockpitradio.contract.Option
 import dev.burooj.cockpitradio.contract.PhoneTools
 import dev.burooj.cockpitradio.contract.Questions
 import dev.burooj.cockpitradio.contract.ToolResult
+import dev.burooj.cockpitradio.contract.picks
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
@@ -261,7 +261,7 @@ class NotificationReader(
         if (choices.numbered) show(numberedList(latest))
         val options = if (orNeither) choices.options + NEITHER else choices.options
         val answer = questions.ask(text = choices.prompt, options = options, freeText = false)
-        return latest.firstOrNull { answer == Answer.Picked(it.notificationId) }
+        return latest.firstOrNull { answer.picks(it.notificationId) }
     }
 
     private fun List<NotificationItem>.latest(count: Int) = sortedByDescending { it.timestamp }.take(count.coerceAtMost(MOST_READ))

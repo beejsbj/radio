@@ -56,7 +56,8 @@ data class ToolCall(
  *
  * @property harmless for a tap: whether whoever chose it says that it does no harm. False makes the tools ask him first,
  * whatever the button says and whatever his setting is. Null when the engine has no opinion.
- * @property whom for a reply: whom he named, in his own words, so that the question can say it out loud.
+ * @property whom for a reply: whom he named, in his own words. The question says it out loud, and also when that isn't
+ * all of the name on the notification.
  */
 data class CallerKnows(
     val harmless: Boolean? = null,
@@ -76,10 +77,15 @@ sealed interface ToolEvent {
 
 /** How a call ended. Only [Done] means the action happened. */
 sealed interface ToolResult {
-    /** @property text the whole output, including what came as [ToolEvent.Output]. */
+    /**
+     * @property text the whole output, including what came as [ToolEvent.Output].
+     * @property tapped what he said yes to, for a tap he was asked about. The screen may have changed since the caller
+     * looked, so this is what to tell him.
+     */
     data class Done(
         val text: String,
         val images: List<Image> = emptyList(),
+        val tapped: String? = null,
     ) : ToolResult
 
     data class Failed(

@@ -114,9 +114,17 @@ data class Option(
     }
 }
 
+/** True when this is [option], [guessed][Answer.Picked.guessed] or not. */
+fun Answer.picks(option: String): Boolean = this is Answer.Picked && optionId == option
+
 sealed interface Answer {
+    /**
+     * @property guessed a model read it out of what he said. That is good enough to go on with, but it isn't his yes to
+     * something that needs one.
+     */
     data class Picked(
         val optionId: String,
+        val guessed: Boolean = false,
     ) : Answer
 
     data class Text(

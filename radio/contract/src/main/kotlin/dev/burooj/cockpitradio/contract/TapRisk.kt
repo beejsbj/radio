@@ -22,10 +22,44 @@ data class TapRow(
      */
     fun steady(): TapRow = copy(under = under.map { if (MONEY.containsMatchIn(it)) it else it.replace(NUMBER, "#") })
 
-    private companion object {
-        val NUMBER = Regex("\\d+(?:[.,:]\\d+)*")
-        val MONEY = Regex("\\p{Sc}|\\b[A-Z]{3}\\b")
+    /** All of its [names], without those that are part of another. */
+    val title: String
+        get() = names.filterNot(::isPartOfAnother).joinToString(", ").ifEmpty { id?.replace('_', ' ') ?: "this" }
+
+    /**
+     * [title], for where others can hear it. Null when it may say more than what the row is called: in a list of chats
+     * the message can be in the name, as in "Mia, the doctor called".
+     */
+    val aloud: String?
+        get() = title.takeUnless { names.any { saysMore(it) || isPartOfAnother(it) } }
+
+    private fun isPartOfAnother(name: String) = names.any { it != name && name in it }
+
+    private fun saysMore(name: String): Boolean {
+        val label = name.replace(YES, "")
+        return label.length > MOST_LETTERS || PARTS.containsMatchIn(label) || (!isButton && label.split(' ').size > MOST_WORDS)
     }
+
+    internal companion object {
+        /** Longer text is content, such as a headline or a chat line, not a button's label. */
+        const val MOST_WORDS = 5
+        private const val MOST_LETTERS = 60
+        private val NUMBER = Regex("\\d+(?:[.,:]\\d+)*")
+        private val MONEY = Regex("\\p{Sc}|\\b[A-Z]{3}\\b")
+
+        /** What holds the parts together when a screen reader gets a whole row as one label. */
+        private val PARTS = Regex("[,;•·|\\n]|[.:!?](?:\\s|$)|…\\s")
+        private val YES = Regex("^(?:yes|no|ok|okay), ", RegexOption.IGNORE_CASE)
+    }
+}
+
+/**
+ * Splits what is inside a row into what names it, for [TapRow.names], and the smaller lines. An icon's name can come
+ * before the title, so the names go on up to the first text.
+ */
+fun <T> List<T>.splitAtTitle(hasText: (T) -> Boolean): Pair<List<T>, List<T>> {
+    val title = indexOfFirst(hasText)
+    return if (title < 0) this to emptyList() else take(title + 1) to drop(title + 1)
 }
 
 /**
@@ -50,19 +84,14 @@ object TapRisk {
     private val leadingMarks = Regex("^[^\\p{L}]+")
     private val spaces = Regex("\\s+")
 
-    /** Long text is content, such as a headline or a chat line, not a button's label. */
-    private const val MOST_WORDS = 5
-
-    /**
-     * What to ask him about.
-     *
-     * @property label for the screen.
-     * @property title the same without the smaller lines, which may be private.
-     */
+    /** What to ask him about. @property line the smaller line that made it ask, which may be private. */
     data class Doubt(
-        val label: String,
-        val title: String = label,
-    )
+        val row: TapRow,
+        val line: String? = null,
+    ) {
+        /** For the screen. */
+        val label get() = if (line == null) row.title else "${row.title}: $line"
+    }
 
     /**
      * Null when the tap can go ahead.
@@ -73,15 +102,14 @@ object TapRisk {
         row: TapRow,
         harmless: Boolean?,
     ): Doubt? {
-        val title = row.names.firstOrNull() ?: row.id?.replace('_', ' ') ?: "this"
-        row.names.firstOrNull { inLabel(it, row.isButton) }?.let { return Doubt(it) }
+        row.names.firstOrNull { inLabel(it, row.isButton) }?.let { return Doubt(row.copy(names = listOf(it))) }
         // Only what wipes something. The line under a name in a list of chats often starts with "send me …"
-        row.under.firstOrNull { wiping.matches(plain(it)) }?.let { return Doubt("$title: $it", title) }
-        if (row.names.isEmpty() && row.id != null && inName(row.id)) return Doubt(title)
+        row.under.firstOrNull { wiping.matches(plain(it)) }?.let { return Doubt(row, it) }
+        if (row.names.isEmpty() && row.id != null && inName(row.id)) return Doubt(row)
         return when (harmless) {
             null -> null
-            true -> title.takeIf { row.names.any { anywhere.containsMatchIn(normal(it)) } }?.let(::Doubt)
-            false -> Doubt(title)
+            true -> Doubt(row).takeIf { row.names.any { anywhere.containsMatchIn(normal(it)) } }
+            false -> Doubt(row)
         }
     }
 
@@ -97,7 +125,7 @@ object TapRisk {
         isButton: Boolean = false,
     ): Boolean {
         val plain = plain(text)
-        return (isButton || plain.split(' ').size <= MOST_WORDS) && button.matches(plain)
+        return (isButton || plain.split(' ').size <= TapRow.MOST_WORDS) && button.matches(plain)
     }
 
     /** For names made of words, such as `delete_file`, `btn_send` or `SEND_MESSAGE`. */

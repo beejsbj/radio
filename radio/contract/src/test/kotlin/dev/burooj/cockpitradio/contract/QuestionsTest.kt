@@ -80,6 +80,17 @@ class QuestionsTest {
         }
 
     @Test
+    fun `a yes that a model read out of his words is no yes`() =
+        runTest {
+            val sending = async { questions.confirm("Send it?") }
+            runCurrent()
+            questions.answer(askedId(), Answer.Picked(Option.YES.id, guessed = true))
+            assertFalse(sending.await())
+            assertTrue(Answer.Picked("once", guessed = true).picks("once"))
+            assertFalse(Answer.Text("once").picks("once"))
+        }
+
+    @Test
     fun `free text is taken when there are no options, and isn't printed`() =
         runTest {
             val bot = async { questions.ask("Which password?", secret = true) }

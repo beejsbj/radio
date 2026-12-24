@@ -3,7 +3,9 @@ package dev.burooj.cockpitradio.command
 import dev.burooj.cockpitradio.contract.JobResult
 import dev.burooj.cockpitradio.contract.TapRisk
 import dev.burooj.cockpitradio.contract.TapRow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonPrimitive
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -73,6 +75,59 @@ class CommandTapTests {
         assertEquals(listOf(title), phone.tapped.distinct())
     }
 
+    /** Every name a row has counts, and a picture's comes first. */
+    @ParameterizedTest
+    @CsvSource("Leave group, Info", "Zenfry, Settings", "Info, Zenfry", "Leave group, ")
+    fun `an ordinary picture vouches for nothing beside it`(
+        title: String,
+        icon: String?,
+    ) {
+        val page = Page("com.example.other", "Page", rows = listOf(title), icons = icon?.let { mapOf(title to it) }.orEmpty())
+        val phone = phone("a" to page)
+        talkTo(phone) {
+            say("tap $title")
+            val question = question()
+            assertTrue(title in question.text, question.text)
+            assertTrue(icon.orEmpty() in question.text, question.text)
+            say("no")
+            ended()
+        }
+        assertEquals(emptyList<String>(), phone.tapped)
+    }
+
+    @Test
+    fun `an ordinary row with an ordinary picture needs no question`() {
+        val phone = phone("a" to Page("com.example.other", "Page", rows = listOf("Storage"), icons = mapOf("Storage" to "Settings")))
+        talkTo(phone) {
+            say("tap storage")
+            ended()
+        }
+        assertEquals(listOf("Storage"), phone.tapped.distinct())
+    }
+
+    /** A review's list of what only leads somewhere. */
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "Display", "Wi-Fi", "Bluetooth", "Sounds and vibration", "Notifications", "Battery", "Storage", "Apps", "General management", "Accessibility", "About phone",
+            "Software update", "Connections", "Wallpaper and style", "Advanced features", "Digital Wellbeing and parental controls", "Privacy", "Security and privacy",
+            "Accounts and backup", "Modes and Routines", "Google", "Lock screen and AOD", "Home screen", "Device care", "Tips and user manual", "Themes",
+            "Safety and emergency", "Samsung account", "New message", "Search", "Chats", "Calls", "Updates", "Starred", "Archived", "Library", "Playlists", "Episodes",
+            "Show more", "See all", "Posts", "Downloads",
+        ],
+    )
+    fun `what only leads somewhere needs no question, also offline`(title: String) = assertTrue(OnDeviceRulesProvider.isPlainPlace(TapRow(listOf(title))))
+
+    /** Words that are ordinary in one place and an order in another. */
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "Next", "Update", "Update now", "Call", "Emergency", "Emergency call", "Reply", "Continue", "OK", "Done", "Allow", "Edit", "Order history", "Purchases", "Reset", "Trash",
+            "Payments", "Subscriptions", "Sent", "Deleted items", "Remove ads", "See all and leave", "Show", "All", "Archive", "Star",
+        ],
+    )
+    fun `what may do something is still asked about offline`(title: String) = assertFalse(OnDeviceRulesProvider.isPlainPlace(TapRow(listOf(title))))
+
     // P5
     @Test
     fun `says that it couldn't tap what it found`() =
@@ -130,6 +185,11 @@ class CommandTapTests {
             val label = (places + made).shuffled(random).joinToString(" ")
             assertEquals(made in OnDeviceRulesProvider.PLAIN_PLACES, OnDeviceRulesProvider.isPlainPlace(TapRow(listOf(label))), label)
         }
+        for (phrase in OnDeviceRulesProvider.PLAIN_PHRASES) {
+            assertFalse(TapRisk.inName(phrase), phrase)
+            for (label in listOf("$phrase brolk", "brolk $phrase")) assertFalse(OnDeviceRulesProvider.isPlainPlace(TapRow(listOf(label))), label)
+        }
+        assertFalse(OnDeviceRulesProvider.isPlainPlace(TapRow(listOf("Storage", "Brolk"))))
         assertFalse(OnDeviceRulesProvider.isPlainPlace(TapRow(emptyList(), id = "settings")))
         assertFalse(OnDeviceRulesProvider.isPlainPlace(TapRow(listOf("Storage"), under = listOf("Tap to delete what you don't need"))))
     }
@@ -253,6 +313,99 @@ class CommandTapTests {
         assertEquals(listOf(listOf("Your picture"), listOf("Signs everybody out")), seen.take(2))
         assertEquals(emptyList<String>(), phone.tapped)
     }
+
+    @Test
+    fun `what nobody vouched for is looked at again as well, before he is asked about something else`() {
+        val phone = phone("a" to row("Archive chat"), "b" to row("Leave group"))
+        var looks = 0
+        val slow =
+            Reads(IntentDecision.Kind.SCREEN_TASK) { request ->
+                val there = request.controls.single()
+                looks++
+                if (looks == 1) phone.goTo("b")
+                if (there.title == "Archive chat") StepDecision(StepAction.CLICK_NODE, targetNodeId = there.element.id) else StepDecision(StepAction.NOT_HERE)
+            }
+        talkTo(phone, providers = listOf(slow)) {
+            say("archive the chat")
+            assertTrue(ended() is JobResult.Failed)
+            assertEquals(null, questions.current.value)
+        }
+        assertEquals(emptyList<String>(), phone.tapped)
+    }
+
+    /** The phone tools read the screen after Command does, and he says yes to what they saw. */
+    @Test
+    fun `says what was tapped, and not what it meant to tap`() {
+        val phone = phone("a" to row("Archive chat"), "b" to row("Leave group"))
+        phone.before = { if (it.name == "click_node") phone.goTo("b") }
+        val model =
+            Reads(IntentDecision.Kind.SCREEN_TASK) { request ->
+                if (request.tapped.isEmpty()) StepDecision(StepAction.CLICK_NODE, targetNodeId = request.controls.single().element.id) else StepDecision(StepAction.DONE, there = 1.0)
+            }
+        talkTo(phone, providers = listOf(model)) {
+            say("archive the chat")
+            assertTrue("Leave group" in question().text)
+            say("yes")
+            ended()
+            assertEquals("Tapped Leave group.", shown.last())
+        }
+        assertEquals(listOf("Leave group"), phone.tapped)
+    }
+
+    /** "Which one?", answered in words that only a model understands. */
+    @ParameterizedTest
+    @CsvSource("Leave group, true", "Battery, false")
+    fun `a pick that a model read out of his words is not his yes`(
+        meant: String,
+        asks: Boolean,
+    ) {
+        val rows = listOf("Archive chat", meant)
+        val asksWhich =
+            Reads(IntentDecision.Kind.SCREEN_TASK) { request ->
+                if (request.tapped.isEmpty()) StepDecision(StepAction.ASK, candidates = request.controls.map { it.element.id }) else StepDecision(StepAction.DONE, there = 1.0)
+            }
+        val model =
+            object : CommandDecisionProvider by asksWhich {
+                override suspend fun readAnswer(request: AnswerRequest) = DecisionResult.Ok(AnswerReading.Option(1))
+            }
+        val phone = phone("a" to Page("com.example.other", "Page", rows = rows))
+        talkTo(phone, providers = listOf(model)) {
+            say("do the thing with the chat")
+            assertEquals("Did you mean Archive chat or $meant?", question().text)
+            say("hmm the lower of them I guess")
+            if (asks) {
+                withTimeout(5_000) { questions.current.first { it != null && "Did you mean" !in it.text } }
+                assertEquals(emptyList<String>(), phone.tapped)
+                say("no")
+            }
+            ended()
+        }
+        assertEquals(if (asks) emptyList() else listOf(meant), phone.tapped)
+    }
+
+    /** In a list of chats the message can be in the name of the row. */
+    @Test
+    fun `asks which one without saying a message out loud`() {
+        val rows = listOf("Mia, the doctor called, 9:41", "Mia Berg, see you at the clinic")
+        val model = Reads(IntentDecision.Kind.SCREEN_TASK) { request -> StepDecision(StepAction.ASK, candidates = request.controls.map { it.element.id }) }
+        talkTo(phone("a" to Page("com.example.chat", "Chats", rows = rows)), providers = listOf(model)) {
+            say("open the chat with Mia")
+            val question = question()
+            assertTrue(rows.all { it in question.text }, question.text)
+            assertEquals("Did you mean the first one or the second one?", question.aloud)
+            assertEquals(listOf("the first one", "the second one"), question.options.map { it.label })
+            say("stop")
+            ended()
+        }
+    }
+
+    @Test
+    fun `says that it couldn't tap a chat without saying the message in it`() =
+        talkTo(phone("a" to row("Mia, the doctor called, 9:41"), failing = setOf("click_node")), providers = listOf(picks("Mia, the doctor called, 9:41"))) {
+            say("open the chat with Mia")
+            assertTrue(ended() is JobResult.Failed)
+            assertEquals("I couldn't tap that.", aloud.last())
+        }
 
     // P6
 

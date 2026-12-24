@@ -18,6 +18,7 @@ import dev.burooj.cockpitradio.contract.SessionStart
 import dev.burooj.cockpitradio.contract.ToolResult
 import dev.burooj.cockpitradio.contract.WorkRequest
 import dev.burooj.cockpitradio.contract.Worker
+import dev.burooj.cockpitradio.contract.picks
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -555,7 +556,7 @@ private class CommandSession(
             reading == AnswerReading.NewRequest -> false
             !stillOpen -> true
             question.freeText -> start.questions.answer(question.id, Answer.Text(text))
-            reading is AnswerReading.Option -> options.getOrNull(reading.index)?.let(::pick) ?: false
+            reading is AnswerReading.Option -> options.getOrNull(reading.index)?.let { start.questions.answer(question.id, Answer.Picked(it.id, guessed = true)) } ?: false
             else -> {
                 sayReply(if (yesOrNo) "Sorry, was that a yes or a no?" else "Sorry, which one? ${options.joinToString(" or ") { it.label }}?", aloud = true)
                 true
@@ -1048,7 +1049,7 @@ private class CommandSession(
                 options = shown.map { Option(it.packageId, it.name) } + if (shown.size == 1) listOf(NEITHER) else emptyList(),
                 freeText = false,
             )
-        return shown.firstOrNull { answer == Answer.Picked(it.packageId) }
+        return shown.firstOrNull { answer.picks(it.packageId) }
     }
 
     private suspend fun fetchApps(): List<InstalledApp> {

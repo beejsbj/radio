@@ -33,7 +33,7 @@ class TapRiskTest {
     fun `asks about every label that nobody vouches for, whatever is under it`() {
         for (label in unheardOf + listOf("OK", "Löschen", "続ける", "…")) {
             for (row in listOf(row(label), row(label, "More about this"), row(label, "a line of more than five words, like most of them"))) {
-                assertEquals(label, TapRisk.doubt(row, harmless = false)?.title)
+                assertEquals(label, TapRisk.doubt(row, harmless = false)?.row?.title)
             }
         }
         assertNotNull(TapRisk.doubt(TapRow(emptyList(), id = "btn_go"), harmless = false))
@@ -69,7 +69,7 @@ class TapRiskTest {
     )
     fun `the line under a risky row doesn't hide it`(title: String) {
         for (under in listOf("Now", "Everything you kept here is gone for good after that")) {
-            assertEquals(title, TapRisk.doubt(row(title, under), harmless = null)?.title)
+            assertEquals(title, TapRisk.doubt(row(title, under), harmless = null)?.row?.title)
         }
     }
 
@@ -87,7 +87,47 @@ class TapRiskTest {
     @Test
     fun `the line that made it ask is on the screen, and the title alone is for out loud`() {
         val doubt = TapRisk.doubt(row("Old photos", "Deletes them after thirty days"), harmless = null)
-        assertEquals(TapRisk.Doubt("Old photos: Deletes them after thirty days", "Old photos"), doubt)
+        assertEquals("Old photos: Deletes them after thirty days", doubt?.label)
+        assertEquals("Old photos", doubt?.row?.aloud)
+    }
+
+    /** "Info" alone would hide that the row beside the picture leaves the group. */
+    @Test
+    fun `all the names of a row are in the question, each once`() {
+        val doubt = TapRisk.doubt(TapRow(listOf("Info", "Leave group")), harmless = false)
+        assertEquals("Info, Leave group", doubt?.label)
+        assertEquals("Info, Leave group", doubt?.row?.aloud)
+        assertEquals("Mia, the doctor called", TapRow(listOf("Mia, the doctor called", "Mia")).title)
+        assertEquals("Empty trash", TapRisk.doubt(TapRow(listOf("Bin", "Empty trash")), harmless = false)?.label)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["Leave group", "Yes, delete", "Factory data reset", "Wi-Fi", "OK", "Unlock front door", "Sign in & security", "Alarm 9:41", "Rename…"])
+    fun `a label is said out loud`(label: String) = assertEquals(label, TapRow(listOf(label)).aloud)
+
+    /** Invented rows of chats, as apps put them together for a screen reader. */
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "Mia, the doctor called", "Mia: the doctor called", "Mia. The doctor called.", "Mia · the doctor called", "Mia\nthe doctor called", "Mia the doctor called about the results",
+            "2 unread messages, Mia, see you", "Mia is it serious?", "Mia; the doctor called", "Averylongnamewithoutanyspacesatallthatgoesonandonandonandonandon",
+        ],
+    )
+    fun `a label with a message in it is only shown`(label: String) {
+        assertNull(TapRow(listOf(label)).aloud)
+        assertNull(TapRow(listOf("Photo", label)).aloud)
+        assertEquals(label, TapRow(listOf(label)).title)
+    }
+
+    @Test
+    fun `a label that has the title in it is the whole row, and is only shown`() = assertNull(TapRow(listOf("Mia the doctor called", "Mia")).aloud)
+
+    @Test
+    fun `the names of a row go on up to the first text`() {
+        val (names, under) = listOf("icon", "badge", "TITLE", "LINE", "icon").splitAtTitle { it == it.uppercase() }
+        assertEquals(listOf("icon", "badge", "TITLE"), names)
+        assertEquals(listOf("LINE", "icon"), under)
+        assertEquals(listOf("icon") to emptyList<String>(), listOf("icon").splitAtTitle { false })
     }
 
     @ParameterizedTest

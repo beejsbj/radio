@@ -17,6 +17,7 @@ import dev.burooj.cockpitradio.contract.Tool
 import dev.burooj.cockpitradio.contract.ToolCall
 import dev.burooj.cockpitradio.contract.ToolEvent
 import dev.burooj.cockpitradio.contract.ToolResult
+import dev.burooj.cockpitradio.contract.splitAtTitle
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,8 +53,16 @@ data class Page(
     val status: String? = null,
     /** What he has already written in a field. */
     val drafts: Map<String, String> = emptyMap(),
+    /** What the picture before a row is called, for a screen reader. */
+    val icons: Map<String, String> = emptyMap(),
 ) {
     fun below(row: Int) = details["$row"] ?: details[rows[row]]
+
+    /** The row put together as the phone tools do it, from the picture, the title and the line under it. */
+    fun tapRow(at: Int): TapRow {
+        val (names, under) = listOfNotNull(icons[rows[at]], rows[at], below(at)).splitAtTitle { it != icons[rows[at]] }
+        return TapRow(names, under)
+    }
 }
 
 /**
@@ -85,6 +94,9 @@ class FakePhone(
     val whom = mutableListOf<String?>()
     val calls = mutableListOf<String>()
 
+    /** What happens on the phone just before a call gets there. */
+    var before: (ToolCall) -> Unit = {}
+
     override fun call(call: ToolCall): Flow<ToolEvent> = flow { emit(ToolEvent.Finished(run(call))) }
 
     override fun cancel(callId: String) = Unit
@@ -98,10 +110,12 @@ class FakePhone(
 
     private suspend fun run(call: ToolCall): ToolResult {
         calls += call.name
+        before(call)
         if (call.name in slow) delay(60_000)
         if (call.name in cancelled) return ToolResult.Cancelled(mayHaveActed = true)
         if (call.name in failing) return ToolResult.Failed(Failure(Failure.Kind.OTHER, "it broke"))
         val here = pages.getValue(page)
+        var asked: String? = null
         when (call.name) {
             "list_apps" -> return ToolResult.Done(apps.entries.joinToString(",", "[", "]") { """{"package_id":"${it.key}","name":"${it.value}"}""" })
             "notification_list" -> return ToolResult.Done(notifications)
@@ -126,8 +140,9 @@ class FakePhone(
                 if (id.startsWith("row")) {
                     val at = id.removePrefix("row").toInt()
                     val row = here.rows[at]
-                    TapRisk.doubt(TapRow(listOf(row), listOfNotNull(here.below(at))), call.knows.harmless)?.let { doubt ->
+                    TapRisk.doubt(here.tapRow(at), call.knows.harmless)?.let { doubt ->
                         if (!questions.confirm("Tap “${doubt.label}” in ${here.title}?")) return ToolResult.Declined
+                        asked = doubt.row.title
                         if (pages.getValue(page) != here) return ToolResult.Failed(Failure(Failure.Kind.CHANGED, "It changed while I was asking, so I did nothing"))
                     }
                     tapped += row
@@ -139,7 +154,7 @@ class FakePhone(
             }
             "type_append_text" -> typed += here.fields[call.arg("node_id").removePrefix("field").toInt()] to call.arg("text")
         }
-        return ToolResult.Done("ok")
+        return ToolResult.Done("ok", tapped = asked)
     }
 
     private fun draw(page: Page): String =
@@ -153,6 +168,7 @@ class FakePhone(
             page.rows.forEachIndexed { at, row ->
                 val top = 300 + at * 200
                 appendLine("row$at\tandroid.widget.LinearLayout\t-\t-\t-\t0,$top,1080,${top + 180}\ton,clk,ena")
+                page.icons[row]?.let { appendLine("icon$at\tandroid.widget.ImageView\t-\t$it\t-\t10,${top + 20},50,${top + 90}\ton,ena") }
                 appendLine("words$at\tandroid.widget.TextView\t$row\t-\ttitle\t60,${top + 20},900,${top + 90}\ton,ena")
                 page.below(at)?.let { appendLine("more$at\tandroid.widget.TextView\t$it\t-\tsummary\t60,${top + 100},900,${top + 170}\ton,ena") }
                 if (row in page.switches) appendLine("switch$at\tandroid.widget.Switch\t-\t-\t-\t920,${top + 20},1060,${top + 90}\ton,ena")

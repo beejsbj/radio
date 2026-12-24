@@ -27,6 +27,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 
 class PhoneJudgeTest {
     private var askFirst = true
@@ -196,5 +198,27 @@ class PhoneJudgeTest {
             assertEquals("Reply “on my way” to Tom?", reply("Tom").aloud)
             assertEquals("Reply “on my way”? The screen shows who it is for.", reply(null).aloud)
             for (whom in listOf("Tom", null)) assertEquals("Reply “on my way” to Chat, Tom Example?", reply(whom).question)
+        }
+
+    /** Some apps give a screen reader the whole row of a chat as one label, message and all. */
+    @ParameterizedTest
+    @ValueSource(strings = ["Mia, the doctor called, 9:41", "Mia the doctor called", "Unread message from Mia about what the doctor said"])
+    fun `a message in the name of a row is shown and not said`(label: String) =
+        runTest {
+            nodes = listOf(node("b", "Mia", under = "the doctor called").copy(contentDescription = label))
+            for (verdict in listOf(click(harmless = false).asked(), tap(harmless = false).asked())) {
+                assertTrue("doctor" in verdict.question, verdict.question)
+                assertEquals("Tap what the screen shows in test.chat?", verdict.aloud)
+            }
+        }
+
+    @Test
+    fun `a picture's name and the title are both in the question`() =
+        runTest {
+            val row = node("b", "Leave group", under = "You can come back")
+            nodes = listOf(row.copy(children = listOf(line("icon", "", 500).copy(text = null, contentDescription = "Info")) + row.children))
+            val asked = click(harmless = false).asked()
+            assertEquals("Tap “Info, Leave group” in test.chat?", asked.question)
+            assertEquals("Info, Leave group", asked.tapped)
         }
 }

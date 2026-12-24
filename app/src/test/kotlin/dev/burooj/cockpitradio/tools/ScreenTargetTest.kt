@@ -2,7 +2,11 @@ package dev.burooj.cockpitradio.tools
 
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.AccessibilityNodeData
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.BoundsData
+import com.danielealbano.androidremotecontrolmcp.services.accessibility.CompactTreeFormatter
+import com.danielealbano.androidremotecontrolmcp.services.accessibility.ScreenInfo
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.WindowData
+import dev.burooj.cockpitradio.command.Controls
+import dev.burooj.cockpitradio.command.ScreenParser
 import dev.burooj.cockpitradio.contract.TapRisk
 import dev.burooj.cockpitradio.contract.TapRow
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -127,6 +131,36 @@ class ScreenTargetTest {
         assertEquals(TapRow(listOf(title), listOf(under)), inOneLabel.target()?.row)
         assertEquals(TapRow(listOf("Bin", title), listOf(under)), withAnIcon.target()?.row)
         for (screen in listOf(apart, inOneLabel, withAnIcon)) assertEquals(title, screen.target().risk())
+    }
+
+    /**
+     * Command vouches for a row by what it read in the text of the screen, and the tools judge the row itself. When the
+     * two call it something else, one vouches for what the other never saw.
+     */
+    @Test
+    fun `Command and the phone tools call a row by the same names`() {
+        fun icon(name: String) = node("icon", 200).copy(contentDescription = name)
+
+        fun row(vararg inside: AccessibilityNodeData) = node("row", 200, clickable = true, children = inside.toList())
+        val title = node("title", 200, text = "Leave group")
+        val under = node("under", 200, text = "You can come back")
+        val rows =
+            listOf(
+                row(title), row(title, under), row(icon("Info"), title, under), row(title, icon("Info")), row(icon("Photo"), icon("Info"), title), row(icon("Info")),
+                row(title.copy(contentDescription = "Ends it for everyone"), under), row(node("box", 200, children = listOf(icon("Info"), title)), under),
+                row(under).copy(contentDescription = "Leave group"), node("row", 200, text = "Info", clickable = true).copy(contentDescription = "Leave group"),
+            )
+        for (row in rows) {
+            val window = screen(row.copy(enabled = true))
+            val text = CompactTreeFormatter().format(window.tree, "test", "Main", ScreenInfo(100, 1000, 420, "portrait"))
+            val control = Controls.on(ScreenParser.parse(text)).single()
+            val target = ScreenTarget.ofNode(listOf(window), "row")!!
+            assertEquals(target.row.names, control.row.names, text)
+            assertEquals(target.row.under, control.row.under, text)
+            assertTrue(control.title in target.row.names, text)
+            // What a model is shown of it
+            assertTrue(target.row.names.all { it in control.label }, control.label)
+        }
     }
 
     @Test

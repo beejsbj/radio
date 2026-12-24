@@ -6,8 +6,10 @@ import dev.burooj.cockpitradio.contract.Failure
 import dev.burooj.cockpitradio.contract.Option
 import dev.burooj.cockpitradio.contract.PhoneTools
 import dev.burooj.cockpitradio.contract.Questions
+import dev.burooj.cockpitradio.contract.TapRow
 import dev.burooj.cockpitradio.contract.ToolCall
 import dev.burooj.cockpitradio.contract.ToolResult
+import dev.burooj.cockpitradio.contract.picks
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
@@ -112,7 +114,7 @@ class CommandLoop(
         private val tried = mutableSetOf<String>()
 
         /** What was there and couldn't be tapped. */
-        private var untappable: String? = null
+        private var untappable: Control? = null
         private var steps = 0
         private var scrolls = 0
         private var backs = 0
@@ -182,10 +184,17 @@ class CommandLoop(
             screen: ScreenSnapshot,
             those: List<Control>,
         ): LoopOutcome? {
-            val answer = questions.ask("Did you mean ${those.joinToString(" or ") { it.title }}?", those.map { Option(it.element.id, it.title) }, freeText = false)
-            val picked = those.firstOrNull { answer == Answer.Picked(it.element.id) } ?: return LoopOutcome.Done("Okay, I didn't tap anything.")
+            fun question(names: List<String>) = "Did you mean ${names.joinToString(" or ")}?"
+            val sayable = those.all { it.aloud != null }
+            val names = if (sayable) those.map { it.title } else ORDINALS.take(those.size)
+            val shown = if (sayable) names else names.zip(those) { name, control -> "$name (“${control.title}”)" }
+            val options = those.mapIndexed { at, control -> Option(control.element.id, names[at]) }
+            val answer = questions.ask(question(shown), options, freeText = false, aloud = question(names).takeUnless { sayable })
+            val picked = those.firstOrNull { answer.picks(it.element.id) } ?: return LoopOutcome.Done("Okay, I didn't tap anything.")
             val now = stillThere(screen, picked) ?: return changed(picked)
-            return tap(now, picked, harmless = true, hePicked = true)
+            // What a model made of his answer is one more guess at what he wants
+            val hePicked = answer == Answer.Picked(picked.element.id)
+            return tap(now, picked, harmless = hePicked || OnDeviceRulesProvider.isPlainPlace(picked.row), hePicked = hePicked)
         }
 
         /**
@@ -203,30 +212,33 @@ class CommandLoop(
             var now = screen
             if (control.isSwitch) {
                 // Accessibility says that there is a switch, but not which way it is. Tapping one that is already right undoes it
-                if (!questions.confirm("I can't see whether ${control.title} is on or off. Shall I tap it?")) return declined(control)
+                fun question(name: String) = "I can't see whether $name is on or off. Shall I tap it?"
+                if (!questions.confirm(question(control.title), aloud = question("it").takeIf { control.aloud == null })) return declined(control)
                 now = stillThere(screen, control) ?: return changed(control)
-            } else if (harmless && !hePicked) {
-                // Choosing took a moment. Nobody said that whatever is there by now is harmless
+            } else if (!hePicked) {
+                // Choosing took a moment. Nobody said anything about whatever is there by now
                 now = look()?.takeIf { it.samePlace(screen) && it.has(control, screen) } ?: return null
             }
             onProgress("Tapping ${control.title}")
             val res = act("click_node", buildJsonObject { put("node_id", control.element.id) }, CallerKnows(harmless = harmless || control.isSwitch))
-            when (res) {
-                is ToolResult.Done -> Unit
-                is ToolResult.Declined, is ToolResult.Cancelled -> return declined(control)
-                is ToolResult.Failed -> {
-                    val heSaidYes = hePicked || control.isSwitch || !harmless
-                    if (heSaidYes) return if (res.failure.kind == Failure.Kind.CHANGED) changed(control) else couldNotTap(control.title)
-                    untappable = control.title
-                    tried += control.title
-                    return null
+            // The tools look for themselves, and he said yes to what they saw
+            val title =
+                when (res) {
+                    is ToolResult.Done -> res.tapped?.takeUnless { control.title in it } ?: control.title
+                    is ToolResult.Declined, is ToolResult.Cancelled -> return declined(control)
+                    is ToolResult.Failed -> {
+                        val heSaidYes = hePicked || control.isSwitch || !harmless
+                        if (heSaidYes) return if (res.failure.kind == Failure.Kind.CHANGED) changed(control) else couldNotTap(control)
+                        untappable = control
+                        tried += control.title
+                        return null
+                    }
                 }
-            }
-            tapped += control.title
+            tapped += title
             // Nothing on the screen says that a switch went over, so looking for it would only tap it back
-            if (control.isSwitch) return LoopOutcome.Done("Tapped ${control.title}.")
+            if (control.isSwitch) return LoopOutcome.Done("Tapped $title.")
             if (settle(now) != null) {
-                path += control.title
+                path += title
                 newPage(fromTop = true)
             } else {
                 tried += control.title
@@ -236,9 +248,9 @@ class CommandLoop(
 
         private fun declined(control: Control) = LoopOutcome.Done("Okay, I didn't tap ${control.title}.")
 
-        private fun changed(control: Control) = LoopOutcome.Stuck("The screen changed, so I didn't tap ${control.title}.")
+        private fun changed(control: Control) = LoopOutcome.Stuck("The screen changed, so I didn't tap ${control.aloud ?: "it"}.")
 
-        private fun couldNotTap(title: String) = LoopOutcome.Stuck("I couldn't tap $title.")
+        private fun couldNotTap(control: Control) = LoopOutcome.Stuck("I couldn't tap ${control.aloud ?: "that"}.")
 
         /**
          * The page he was asked about, when [control] is still on it. His answer is about that one, and Android gives the
@@ -272,7 +284,8 @@ class CommandLoop(
                 if (labels(top) != arrival) return null
             }
             if (there >= CLOSE && path.isNotEmpty()) {
-                return LoopOutcome.Done("This is the closest I found: ${path.last()}.", worthSaying = true)
+                val name = TapRow(listOf(path.last())).aloud
+                return LoopOutcome.Done("This is the closest I found${if (name == null) "" else ": $name"}.", worthSaying = true)
             }
             // Out of a wrong turn, or off the page this app happened to be on
             val canGoBack = backs < MOST_BACKS && (path.isNotEmpty() || job.app != null && Controls.on(screen).any(::isUp))
@@ -352,7 +365,7 @@ class CommandLoop(
             val options = if (single != null) listOf(Option.YES, Option.NO) else fields.mapIndexed { at, field -> Option(field.id, names[at]) }
             val shown = fields.mapIndexed { at, field -> names[at] + Fields.contents(field) }
             val answer = questions.ask(question(shown), options, freeText = false, aloud = question(names))
-            val field = if (single != null) single.takeIf { answer == Answer.Picked(Option.YES.id) } else fields.firstOrNull { answer == Answer.Picked(it.id) }
+            val field = if (single != null) single.takeIf { answer == Answer.Picked(Option.YES.id) } else fields.firstOrNull { answer.picks(it.id) }
             return when {
                 field == null -> LoopOutcome.Done("Okay, I didn't type anything.")
                 returnsTo(screen) { now -> Fields.on(now).any { it.isStill(field) } } == null -> LoopOutcome.Stuck(CHANGED_WHILE_TYPING)

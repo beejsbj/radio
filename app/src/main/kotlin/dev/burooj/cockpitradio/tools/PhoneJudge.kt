@@ -15,6 +15,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.burooj.cockpitradio.contract.CallerKnows
 import dev.burooj.cockpitradio.contract.Questions
 import dev.burooj.cockpitradio.contract.TapRisk
+import dev.burooj.cockpitradio.contract.TapRow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -25,7 +26,6 @@ import javax.inject.Inject
 private const val SYSTEM_UI = "com.android.systemui"
 private const val STILL_PX = 30f
 private const val MOST_QUOTED = 200
-private const val MOST_ALOUD = 60
 
 /**
  * Judges a call from the tool, its arguments and the button it taps, and from what an engine in the app
@@ -65,7 +65,8 @@ internal class PhoneJudge
             bound: JsonObject? = null,
             aloud: String? = null,
             always: Boolean = false,
-        ): Verdict = if (always || askFirst.on) Verdict.Ask(question, target, bound, aloud) else Verdict.Free
+            tapped: String? = null,
+        ): Verdict = if (always || askFirst.on) Verdict.Ask(question, target, bound, aloud, tapped) else Verdict.Free
 
         private fun byName(
             tool: String,
@@ -133,7 +134,7 @@ internal class PhoneJudge
             if (tool != "perform_node_action") return tapping(target, harmless, bound = bound)
             val action = arguments.text("action").orEmpty()
             return if (harmless == false || TapRisk.inLabel(action)) {
-                tapping(target, harmless, TapRisk.Doubt(action), bound = bound)
+                tapping(target, harmless, TapRisk.Doubt(TapRow(listOf(action))), bound = bound)
             } else {
                 Verdict.Free
             }
@@ -149,14 +150,15 @@ internal class PhoneJudge
             if (target == null || doubt == null) return Verdict.Free
             val where = "in ${appName(target.packageName)}?"
             val message = target.typed.singleOrNull { it.isNotBlank() }
-            // The smaller lines and the message may be private
-            val what = if (doubt.title.length > MOST_ALOUD) "Tap what the screen shows" else "Tap “${doubt.title}”"
+            // The smaller lines and the message may be private, and so may a name with a message in it
+            val what = doubt.row.aloud?.let { "Tap “$it”" } ?: "Tap what the screen shows"
             return ask(
                 "Tap “${doubt.label.short()}” $where${message?.let { "\n“${it.short()}”" }.orEmpty()}",
-                about to doubt.title,
+                about to doubt.row.names,
                 bound,
                 aloud = "$what $where${if (message == null) "" else " The screen shows the message."}",
                 always = harmless == false,
+                tapped = doubt.row.title,
             )
         }
 
