@@ -24,10 +24,11 @@ Any user name works. The status shows the phone's key, to compare with what `ssh
 
 - **Terminals and commands** run as the adb shell user, like `adb shell`. Output, errors, exit codes and input are kept apart, so pipes work in both directions.
 - **When ADB isn't ready**, they run as the Radio app instead, which may do much less, and say so first. The same happens when elevated commands are off, or set to ask each time.
-- **`scp` and `sftp`** run as the Radio app and start in the phone's shared storage. That needs Android's "all files" permission, which Radio gives itself through ADB. For other places, such as `/data/local/tmp`, use a command: `ssh ... 'cat > /data/local/tmp/tool' < tool`.
+- **`scp` and `sftp`** run as the Radio app and start in the phone's shared storage. They also reach Radio's own private files, as the `shell_exec` tool does. Shared storage needs Android's "all files" permission, which Radio gives itself through ADB. For other places, such as `/data/local/tmp`, use a command: `ssh ... 'cat > /data/local/tmp/tool' < tool`.
 
 ## Limits
 
+- An agent with the `shell_ssh` tool can add a key, and the key keeps working after that agent's own access is taken away. The keys are listed in **Settings > Shell**, where you can remove them. To stop agents from adding any, turn the tool off in **Settings > MCP Tools**.
 - It runs only while Radio's server runs, on the same network address. A server that listens on the phone only makes SSH listen on the phone only.
 - Login is by key only. Passwords and port forwarding are not offered.
 - An open login keeps the server from stopping after inactivity.
