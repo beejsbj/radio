@@ -499,6 +499,7 @@ dependencies {
     implementation(project(":radio:contract"))
     implementation(project(":radio:termux"))
     implementation(project(":radio:voice"))
+    implementation(project(":radio:wake"))
     if (radioFakes) {
         debugImplementation(project(":radio:fake-text-engine"))
         debugImplementation(project(":radio:fake-live-engine"))

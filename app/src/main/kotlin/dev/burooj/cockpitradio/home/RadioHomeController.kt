@@ -21,9 +21,13 @@ import dev.burooj.cockpitradio.contract.VoiceOut
 import dev.burooj.cockpitradio.contract.VoiceOutEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -83,6 +87,8 @@ class RadioHomeController(
     private var activeSessionTag: String = ""
     private var sessionJob: Job? = null
     private var voiceInJob: Job? = null
+    private var quietJob: Job? = null
+    private var startedByName = false
     private var activeReplyId: String? = null
     private var activeTurnEntryId: String? = null
     private var currentVoiceTurnId: String? = null
@@ -234,6 +240,48 @@ class RadioHomeController(
                 startListening(session, engine.audio)
             }
         }
+    }
+
+    /**
+     * He said "Hey [name]". A bot's name picks that bot; any other name means Radio, in the mode he uses now. A name
+     * misheard must never cost money, so for a mode that does, this uses Command.
+     *
+     * @return what stood in the way, to be said aloud: he may not be looking.
+     */
+    fun startByName(name: String): String? {
+        val state = _uiState.value
+        val withBot = state.modes.firstOrNull { mode -> mode.ready && !mode.costsMoney && mode.bots.any { it.name.equals(name, true) } }
+        when {
+            withBot != null -> {
+                if (withBot.id != state.selectedModeId) selectMode(withBot.id)
+                selectBot(withBot.bots.first { it.name.equals(name, true) }.id)
+            }
+
+            state.selectedMode?.costsMoney == true && !state.sessionOpen -> {
+                selectMode(MODE_COMMAND_ID)
+            }
+        }
+        if (speaking.isNotEmpty()) interrupt()
+        if (_uiState.value.muted) toggleMute()
+        if (voiceInJob == null) onTalkTapped()
+        startedByName = voiceInJob != null
+        stopWhenQuiet()
+        return _uiState.value.notice.takeIf { voiceInJob == null && activeEngine?.audio != AudioUse.OWNS_DEVICE }
+    }
+
+    /** A conversation started by voice ends by itself, so a misheard name doesn't leave the microphone open. */
+    private fun stopWhenQuiet() {
+        quietJob?.cancel()
+        if (!startedByName) return
+        quietJob =
+            scope.launch {
+                uiState.map { it.phase to it.heard }.distinctUntilChanged().collectLatest { (phase, _) ->
+                    if (phase != RadioPhase.LISTENING) return@collectLatest
+                    delay(QUIET_MS)
+                    stopListening()
+                    _uiState.update { it.copy(phase = RadioPhase.IDLE, doing = null, heard = "") }
+                }
+            }
     }
 
     /** Sends typed text. Always works even with no voice module installed. */
@@ -443,6 +491,9 @@ class RadioHomeController(
     }
 
     private fun stopListening() {
+        startedByName = false
+        quietJob?.cancel()
+        quietJob = null
         voiceInJob?.cancel()
         voiceInJob = null
         currentVoiceTurnId = null
@@ -762,4 +813,9 @@ class RadioHomeController(
     }
 
     private fun newId(prefix: String) = "$prefix-${UUID.randomUUID().toString().take(8)}"
+
+    private companion object {
+        /** Long enough to think of the next thing to say. */
+        const val QUIET_MS = 20_000L
+    }
 }

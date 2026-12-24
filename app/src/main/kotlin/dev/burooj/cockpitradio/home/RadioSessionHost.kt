@@ -1,0 +1,102 @@
+package dev.burooj.cockpitradio.home
+
+import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.burooj.cockpitradio.contract.Answer
+import dev.burooj.cockpitradio.contract.AudioUse
+import dev.burooj.cockpitradio.contract.Engine
+import dev.burooj.cockpitradio.contract.PhoneTools
+import dev.burooj.cockpitradio.contract.Questions
+import dev.burooj.cockpitradio.contract.VoiceIn
+import dev.burooj.cockpitradio.contract.VoiceOut
+import dev.burooj.cockpitradio.voice.MicrophoneOwnership
+import dev.burooj.cockpitradio.voice.Sounds
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.Optional
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * App-scoped owner of [RadioHomeController], so a conversation can start with Radio closed and outlives the screen.
+ *
+ * It has the same shape as the one in #113, which adds Command mode's own service to it.
+ */
+@Singleton
+class RadioSessionHost
+    @Inject
+    constructor(
+        @param:ApplicationContext private val context: Context,
+        engines: Set<@JvmSuppressWildcards Engine>,
+        tools: PhoneTools,
+        questions: Questions,
+        voiceIn: Optional<VoiceIn>,
+        private val voiceOut: Optional<VoiceOut>,
+        sounds: Sounds,
+    ) {
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+        private val controller =
+            RadioHomeController(
+                engines = engines,
+                tools = tools,
+                questions = questions,
+                voiceIn = voiceIn.orElse(null),
+                voiceOut = voiceOut.orElse(null),
+                store = ConversationStore(File(context.noBackupFilesDir, "radio-conversation.json")),
+                prefs = SharedPrefsEnginePrefs(context),
+                scope = scope,
+            )
+
+        val uiState: StateFlow<RadioUiState> = controller.uiState
+
+        init {
+            ConversationSounds(scope, controller.uiState, sounds::play)
+            // An engine that opens the microphone itself must find it free of wake listening.
+            val opensMicrophone = engines.filter { it.audio == AudioUse.OWNS_DEVICE }.map { it.id }.toSet()
+            scope.launch {
+                var reservation: Any? = null
+                controller.uiState.map { it.sessionOpen && it.selectedModeId in opensMicrophone }.distinctUntilChanged().collect { open ->
+                    reservation?.let(MicrophoneOwnership::endVoiceSession)
+                    reservation = if (open) MicrophoneOwnership.beginVoiceSession() else null
+                }
+            }
+        }
+
+        fun selectMode(modeId: String) = controller.selectMode(modeId)
+
+        fun selectBot(botId: String) = controller.selectBot(botId)
+
+        fun onTalkTapped() = controller.onTalkTapped()
+
+        /** He said "Hey [name]". */
+        fun startByName(name: String) {
+            val problem = controller.startByName(name) ?: return
+            voiceOut.ifPresent {
+                val id = "wake-${System.nanoTime()}"
+                it.say(id, problem)
+                it.end(id)
+            }
+        }
+
+        fun sendTyped(text: String) = controller.sendTyped(text)
+
+        fun answerQuestion(
+            questionId: String,
+            answer: Answer,
+        ) {
+            controller.answerQuestion(questionId, answer)
+        }
+
+        fun toggleMute() = controller.toggleMute()
+
+        fun interrupt() = controller.interrupt()
+
+        fun endSession() = controller.endSession()
+    }

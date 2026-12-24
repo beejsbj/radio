@@ -16,6 +16,8 @@ import dev.burooj.cockpitradio.contract.fakes.FakeVoiceIn
 import dev.burooj.cockpitradio.contract.fakes.FakeVoiceOut
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -387,5 +389,72 @@ class RadioHomeControllerTest {
             val store = store()
             store.save(listOf(ConversationEntry("t", EntryRole.TOOL, "open_app", status = STATUS_RUNNING)))
             assertEquals(STATUS_UNKNOWN, store.load().single().status)
+        }
+
+    private fun TestScope.named(voiceIn: FakeVoiceIn): RadioHomeController {
+        val otto = Bot("otto-id", "Otto")
+        val questions = Questions()
+        return RadioHomeController(
+            engines =
+                setOf(
+                    FakeEngine(id = "command", label = "Command", scope = backgroundScope) { },
+                    FakeEngine(id = "live", label = "Live", costsMoney = true, scope = backgroundScope) { },
+                    FakeEngine(id = "direct", label = "Direct", bots = listOf(Bot("rose-id", "Rose"), otto), scope = backgroundScope) { },
+                ),
+            tools = FakePhoneTools(questions, emptyList(), backgroundScope),
+            questions = questions,
+            voiceIn = voiceIn,
+            voiceOut = null,
+            store = store(),
+            prefs = MemoryEnginePrefs(),
+            scope = backgroundScope,
+        )
+    }
+
+    @Test
+    fun `a bot's name starts listening to that bot, and any other name keeps the mode`() =
+        runTest {
+            val controller = named(FakeVoiceIn())
+            assertNull(controller.startByName("otto"))
+            assertEquals("direct", controller.uiState.value.selectedModeId)
+            assertEquals("otto-id", controller.uiState.value.selectedBotId)
+            assertEquals(RadioPhase.LISTENING, controller.uiState.value.phase)
+
+            assertNull(controller.startByName("Radio"))
+            assertEquals("direct", controller.uiState.value.selectedModeId)
+            assertEquals(RadioPhase.LISTENING, controller.uiState.value.phase)
+        }
+
+    @Test
+    fun `a name never opens a mode that costs money`() =
+        runTest {
+            val controller = named(FakeVoiceIn())
+            controller.selectMode("live")
+            controller.startByName("Radio")
+            assertEquals("command", controller.uiState.value.selectedModeId)
+        }
+
+    @Test
+    fun `started by name, it stops after a while of quiet but not while he talks`() =
+        runTest {
+            val voiceIn = FakeVoiceIn()
+            val controller = named(voiceIn)
+            controller.startByName("Radio")
+            advanceTimeBy(15_000)
+            val turn = voiceIn.start()
+            voiceIn.heard(turn, "what", final = false)
+            advanceTimeBy(15_000)
+            assertEquals(RadioPhase.LISTENING, controller.uiState.value.phase)
+            advanceTimeBy(6_000)
+            assertEquals(RadioPhase.IDLE, controller.uiState.value.phase)
+        }
+
+    @Test
+    fun `started by hand, it listens until told to stop`() =
+        runTest {
+            val controller = named(FakeVoiceIn())
+            controller.onTalkTapped()
+            advanceTimeBy(120_000)
+            assertEquals(RadioPhase.LISTENING, controller.uiState.value.phase)
         }
 }

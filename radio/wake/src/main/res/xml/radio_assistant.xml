@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:recognitionService="audio.soniqo.speech.service.SpeechRecognitionService"
+    android:sessionService="dev.burooj.cockpitradio.wake.RadioAssistantSessionService"
+    android:supportsAssist="true" />
