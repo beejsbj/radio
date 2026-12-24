@@ -36,6 +36,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Pure JVM-friendly port selection logic, unit-tested independently from Android NsdManager.
+ *
+ * There is no guess at 5555: the fixed port is used only after Radio itself switched it on.
  */
 internal object AdbPortResolver {
     fun chooseReachable(
@@ -43,7 +45,6 @@ internal object AdbPortResolver {
         fixedTcpPort: Int?,
         fixedPortMatchesBoot: Boolean,
         lastConnectPort: Int?,
-        defaultFixedPort: Int,
         isReachable: (Int) -> Boolean,
     ): Pair<Int, AdbPortSource>? {
         val candidates =
@@ -51,7 +52,6 @@ internal object AdbPortResolver {
                 if (mdnsPort != null) add(mdnsPort to AdbPortSource.MDNS)
                 if (fixedTcpPort != null && fixedPortMatchesBoot) add(fixedTcpPort to AdbPortSource.TCP_FIXED)
                 if (lastConnectPort != null) add(lastConnectPort to AdbPortSource.LAST_KNOWN)
-                add(defaultFixedPort to AdbPortSource.TCP_FIXED)
             }
         val seen = mutableSetOf<Int>()
         for ((port, source) in candidates) {
@@ -219,7 +219,6 @@ class AdbClientManager(
             fixedTcpPort = stateStore.fixedTcpPort,
             fixedPortMatchesBoot = isFixedPortCurrentBoot(),
             lastConnectPort = stateStore.lastConnectPort,
-            defaultFixedPort = DEFAULT_FIXED_TCP_PORT,
             isReachable = portReachable,
         )
 

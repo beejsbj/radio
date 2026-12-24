@@ -13,7 +13,6 @@ class AdbPortResolverTest {
                 fixedTcpPort = 5555,
                 fixedPortMatchesBoot = true,
                 lastConnectPort = 40000,
-                defaultFixedPort = 5555,
                 isReachable = { true },
             )
         assertEquals(39111 to AdbPortSource.MDNS, result)
@@ -27,7 +26,6 @@ class AdbPortResolverTest {
                 fixedTcpPort = 5556,
                 fixedPortMatchesBoot = true,
                 lastConnectPort = 40000,
-                defaultFixedPort = 5555,
                 isReachable = { it == 5556 || it == 40000 },
             )
         assertEquals(5556 to AdbPortSource.TCP_FIXED, result)
@@ -42,7 +40,6 @@ class AdbPortResolverTest {
                 fixedTcpPort = 5556,
                 fixedPortMatchesBoot = false,
                 lastConnectPort = 40000,
-                defaultFixedPort = 5555,
                 isReachable = { port ->
                     probed += port
                     port == 40000
@@ -53,17 +50,16 @@ class AdbPortResolverTest {
     }
 
     @Test
-    fun `falls back to default fixed port 5555 when others are unreachable`() {
+    fun `never guesses port 5555 when Radio did not switch it on`() {
         val result =
             AdbPortResolver.chooseReachable(
                 mdnsPort = 39111,
                 fixedTcpPort = null,
                 fixedPortMatchesBoot = false,
                 lastConnectPort = 40000,
-                defaultFixedPort = 5555,
                 isReachable = { it == 5555 },
             )
-        assertEquals(5555 to AdbPortSource.TCP_FIXED, result)
+        assertNull(result)
     }
 
     @Test
@@ -74,7 +70,6 @@ class AdbPortResolverTest {
                 fixedTcpPort = 5555,
                 fixedPortMatchesBoot = true,
                 lastConnectPort = 5555,
-                defaultFixedPort = 5555,
                 isReachable = { false },
             )
         assertNull(result)
@@ -88,7 +83,6 @@ class AdbPortResolverTest {
             fixedTcpPort = 5555,
             fixedPortMatchesBoot = true,
             lastConnectPort = 5555,
-            defaultFixedPort = 5555,
             isReachable = {
                 probed += it
                 false
