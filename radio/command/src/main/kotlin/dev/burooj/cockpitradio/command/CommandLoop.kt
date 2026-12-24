@@ -69,6 +69,8 @@ class CommandLoop(
     private val onActiveCall: (String?) -> Unit = {},
     /** Whether the phone tools ask by themselves before tapping a button with this label. */
     private val phoneAsks: (String) -> Boolean = { false },
+    /** Brings an app to the front. False when it didn't come. */
+    private val bringUp: suspend (InstalledApp) -> Boolean = { false },
 ) {
     private sealed interface Turn {
         data class End(
@@ -103,6 +105,12 @@ class CommandLoop(
         private val cfg: CommandConfig,
     ) {
         private val tapped = mutableListOf<String>()
+
+        /** The taps that opened a page. The last one is the page on the screen. */
+        private val path = mutableListOf<String>()
+
+        /** The apps this job has been in. Going back to one of them is still on the way. */
+        private val apps = mutableSetOf<String>()
         private val tried = mutableSetOf<String>()
         private var steps = 0
         private var scrolls = 0
@@ -131,6 +139,7 @@ class CommandLoop(
 
         /** Null means look again. */
         private suspend fun step(screen: ScreenSnapshot): Turn? {
+            apps += screen.packageName
             if (arrivedAt == null) arrivedAt = labels(screen)
             val controls = Controls.on(screen).filter { it.title !in tried && !isBesideThePoint(it) }
             val decision =
@@ -207,7 +216,12 @@ class CommandLoop(
                 is ToolResult.Done -> Unit
             }
             tapped += control.title
-            if (settle(screen) != null) newPage(fromTop = true) else tried += control.title
+            if (settle(screen) != null) {
+                path += control.title
+                newPage(fromTop = true)
+            } else {
+                tried += control.title
+            }
             return null
         }
 
@@ -227,25 +241,32 @@ class CommandLoop(
                 val arrival = arrivedAt
                 var top = screen
                 for (up in 1..MOST_SCROLLS) top = scroll("up", top) ?: break
+                val wrongTurns = tried.toSet()
                 newPage(fromTop = true)
+                tried += wrongTurns
                 // When he left it at the top, all of it has been seen already
                 if (labels(top) != arrival) return null
             }
-            if (there >= CLOSE && tapped.isNotEmpty()) {
-                return Turn.End(LoopOutcome.Done("This is the closest I found: ${tapped.last()}.", worthSaying = true))
+            if (there >= CLOSE && path.isNotEmpty()) {
+                return Turn.End(LoopOutcome.Done("This is the closest I found: ${path.last()}.", worthSaying = true))
             }
             // Out of a wrong turn, or off the page this app happened to be on
-            val canGoBack = backs < MOST_BACKS && (tapped.isNotEmpty() || job.app != null && Controls.on(screen).any(::isUp))
+            val canGoBack = backs < MOST_BACKS && (path.isNotEmpty() || job.app != null && Controls.on(screen).any(::isUp))
             if (!canGoBack) return stuck(sorry("I couldn't find that"))
             onProgress("Going back")
             backs++
             if (act("press_back", buildJsonObject {}) is ToolResult.Cancelled) return Turn.End(LoopOutcome.Cancelled)
             settle(screen)
-            val wrong = tapped.removeLastOrNull()
+            val wrong = path.removeLastOrNull()
+            // What was tapped on the wrong page goes with it
+            while (tapped.isNotEmpty() && tapped.removeLastOrNull() != wrong) Unit
             newPage(fromTop = false)
             wrong?.let { tried += it }
-            if (look()?.packageName != screen.packageName) return stuck(sorry("I couldn't find that"))
-            return null
+            val front = look()?.packageName ?: return null
+            // Some pages in Settings belong to another app, and "back" from one of those can end up on the home screen
+            val onTheWay = front in apps || front == job.app?.packageId
+            if (onTheWay || job.app != null && bringUp(job.app)) return null
+            return stuck(sorry("I couldn't find that"))
         }
 
         /**
@@ -340,7 +361,7 @@ class CommandLoop(
         private fun stuck(message: String) = Turn.End(LoopOutcome.Stuck(message))
 
         /** What went wrong, where, and what was heard, because that is often what went wrong. */
-        fun sorry(what: String): String = "$what${where?.let { " in $it" }.orEmpty()}. I heard “${job.goal.trim()}”."
+        fun sorry(what: String): String = "$what${(job.app?.name ?: where)?.let { " in $it" }.orEmpty()}. I heard “${job.goal.trim()}”."
     }
 
     /** The screen now, or null when it can't be read. */

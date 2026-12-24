@@ -872,8 +872,11 @@ private class CommandSession(
             return if (opened is JobResult.Done) openApp(jobId, second, spoken) else opened
         }
         val intent = providers.decideIntent(IntentRequest(said, apps, earlier))
-        val app = apps.firstOrNull { it.packageId == intent.targetPackage }
-        return when (intent.kind) {
+        // The model can miss an app at the end of the sentence, where "in Settings" is often heard as "and settings"
+        val missed = intent.targetPackage == null && intent.kind in setOf(IntentDecision.Kind.SCREEN_TASK, IntentDecision.Kind.APP_MISSING)
+        val named = if (missed) OnDeviceRulesProvider.appAtEnd(said, apps) else null
+        val app = named ?: apps.firstOrNull { it.packageId == intent.targetPackage }
+        return when (if (named != null) IntentDecision.Kind.SCREEN_TASK else intent.kind) {
             IntentDecision.Kind.TOO_BIG -> tooBig(jobId, said, spoken)
             IntentDecision.Kind.READ_MESSAGES -> {
                 val reader = notificationReader()
@@ -981,6 +984,7 @@ private class CommandSession(
             },
             onActiveCall = { activeToolCallId = it },
             phoneAsks = phoneAsks,
+            bringUp = { bringUp(jobId, it) is JobResult.Done },
         )
 
     private suspend fun onScreen(

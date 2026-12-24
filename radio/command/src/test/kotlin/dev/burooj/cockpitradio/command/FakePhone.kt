@@ -40,6 +40,8 @@ data class Page(
     val below: String? = null,
     val leadsTo: Map<String, String> = emptyMap(),
     val switches: Set<String> = emptySet(),
+    /** Where "back" goes from here, when that isn't the page before. */
+    val backTo: String? = null,
 )
 
 /** A phone with a few pages, which keeps what was done to it. Rows are built like Samsung's: the words can't be tapped. */
@@ -88,7 +90,7 @@ class FakePhone(
                 val next = if (call.arg("direction") == "up") pages.entries.firstOrNull { it.value.below == page }?.key else here.below
                 page = next ?: return ToolResult.Failed(Failure(Failure.Kind.OTHER, "It is at the end"))
             }
-            "press_back" -> page = back.removeLastOrNull() ?: page
+            "press_back" -> page = here.backTo ?: back.removeLastOrNull() ?: page
             "click_node" -> {
                 val id = call.arg("node_id")
                 if (id.startsWith("words")) return ToolResult.Failed(Failure(Failure.Kind.OTHER, "Node is not clickable"))
@@ -219,4 +221,20 @@ fun talkTo(
     } finally {
         talk.close()
     }
+}
+
+/** A model that always reads a request as [kind], and works on the screen as [step] does. */
+class Reads(
+    private val kind: IntentDecision.Kind,
+    private val step: suspend (StepRequest) -> StepDecision = { StepDecision(StepAction.NOT_HERE) },
+) : CommandDecisionProvider {
+    override val id = "reads"
+    override val label = "Reads"
+    override val isHosted = false
+    override val trainsOnInput = false
+    override val allowsScreenText = true
+
+    override suspend fun decideIntent(request: IntentRequest) = DecisionResult.Ok(IntentDecision(kind))
+
+    override suspend fun decideStep(request: StepRequest) = DecisionResult.Ok(step(request))
 }

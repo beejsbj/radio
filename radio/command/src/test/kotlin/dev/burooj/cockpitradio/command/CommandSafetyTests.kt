@@ -131,19 +131,4 @@ class CommandSafetyTests {
             assertFalse((aloud + shown).any { "private story" in it })
             assertEquals(listOf("I couldn't find a notification from peter."), aloud)
         }
-
-    /** A model that always reads a request as [kind]. */
-    private class Reads(
-        private val kind: IntentDecision.Kind,
-    ) : CommandDecisionProvider {
-        override val id = "reads"
-        override val label = "Reads"
-        override val isHosted = false
-        override val trainsOnInput = false
-        override val allowsScreenText = true
-
-        override suspend fun decideIntent(request: IntentRequest) = DecisionResult.Ok(IntentDecision(kind))
-
-        override suspend fun decideStep(request: StepRequest) = DecisionResult.Ok(StepDecision(StepAction.NOT_HERE))
-    }
 }

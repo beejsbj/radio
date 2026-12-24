@@ -113,6 +113,7 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
 
         private val OPEN_RE = Regex("^(?:open|launch|start|bring up|pull up|switch to|check|show)(?: up| me)? (?:the |my )?(.+)$")
 
+        private val ON_THIS_PHONE_RE = Regex("\\b(?:in|on) (?:the|my|this) phone$")
         private val APP_AT_END_RE = Regex("\\b(?:in|and|on|inside) (?:the |my )?([a-z0-9 ]+)$")
 
         private val SETTINGS_WORDS =
@@ -147,12 +148,14 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
 
         fun isVague(plainText: String): Boolean = VAGUE_RE.matches(plainText.trim())
 
-        /** The app in "find the battery page in Settings". "In" is often heard as "and". */
+        /** The app in "find the battery page in Settings". "In" is often heard as "and". "On my phone" is not the Phone app. */
         fun appAtEnd(
             text: String,
             apps: List<InstalledApp>,
         ): InstalledApp? {
-            val name = APP_AT_END_RE.find(normalizeLabel(text))?.groupValues?.get(1) ?: return null
+            val norm = normalizeLabel(text)
+            if (ON_THIS_PHONE_RE.containsMatchIn(norm)) return null
+            val name = APP_AT_END_RE.find(norm)?.groupValues?.get(1) ?: return null
             // The last of them: "look in my files and settings" is about Settings
             val last = name.split(Regex(" (?:in|and|on|inside) (?:the |my )?")).last()
             return (AppMatcher.match(last, apps) as? AppMatch.Single)?.app

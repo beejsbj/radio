@@ -65,6 +65,7 @@ class SpokenRequestTests {
         notifications: String = """{"notifications":[]}""",
         failing: Set<String> = emptySet(),
         slow: Set<String> = emptySet(),
+        pages: Map<String, Page> = this.pages,
     ) = FakePhone(apps, pages, start, onOpen, notifications, failing, slow)
 
     // 1. Dictation keeps every word
@@ -230,6 +231,89 @@ class SpokenRequestTests {
         }
         assertEquals(1, phone.tapped.size, phone.tapped.toString())
     }
+
+    @ParameterizedTest
+    @CsvSource(
+        "find the about phone page and settings, SCREEN_TASK", "look for the about phone page and settings, APP_MISSING",
+        "show me about phone in the settings, SCREEN_TASK", "go to about phone in settings, APP_MISSING",
+    )
+    fun `opens the app he names even when the model missed it`(
+        said: String,
+        reading: IntentDecision.Kind,
+    ) {
+        val phone = phone()
+        talkTo(phone, providers = listOf(Reads(reading, ::byRules))) {
+            say(said)
+            assertTrue(ended() is JobResult.Done, aloud.toString())
+        }
+        assertEquals(listOf("Settings"), phone.opened)
+        assertEquals("about", phone.page)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["find the big photo on my phone", "is there a torch in this phone", "look for the newest file on the phone"])
+    fun `on my phone is not about the app called Phone`(said: String) {
+        val phoneApp = InstalledApp("com.example.dialer", "Phone")
+        assertEquals(null, OnDeviceRulesProvider.appAtEnd(said, listOf(phoneApp)))
+        assertEquals(phoneApp, OnDeviceRulesProvider.appAtEnd("find the keypad in the phone app", listOf(phoneApp)))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["", "home"])
+    fun `carries on after a wrong page that belonged to another app`(backTo: String) {
+        val phone =
+            phone(
+                pages =
+                    pages +
+                        mapOf(
+                            "settings" to pages.getValue("settings").copy(rows = listOf("Phone account"), leadsTo = mapOf("Phone account" to "account")),
+                            "account" to Page("com.example.account", "Account", rows = listOf("Sign in"), backTo = backTo.ifEmpty { null }),
+                        ),
+            )
+        talkTo(phone) {
+            say("find about phone in settings")
+            assertTrue(ended() is JobResult.Done, aloud.toString())
+        }
+        assertEquals("about", phone.page)
+        assertEquals(listOf("Phone account", "About phone"), phone.tapped)
+    }
+
+    @Test
+    fun `does not go back into the app over and over`() {
+        val phone =
+            phone(
+                pages =
+                    pages +
+                        mapOf(
+                            "settings" to Page(FakePhone.SETTINGS, "Settings", rows = listOf("Phone account"), leadsTo = mapOf("Phone account" to "account")),
+                            "account" to Page("com.example.account", "Account", rows = listOf("Sign in"), backTo = "home"),
+                        ),
+            )
+        talkTo(phone) {
+            say("find about phone in settings")
+            assertTrue(ended() is JobResult.Failed)
+            assertEquals("I couldn't find that in Settings. I heard “find about phone in settings”.", aloud.single())
+        }
+        assertEquals(1, phone.tapped.size, phone.tapped.toString())
+    }
+
+    @Test
+    fun `does not call a page the closest when tapping it opened nothing`() {
+        val phone = phone()
+        val model =
+            Reads(IntentDecision.Kind.SCREEN_TASK) { request ->
+                val row = request.controls.firstOrNull { it.title == "Connections" }
+                if (row != null) StepDecision(StepAction.CLICK_NODE, targetNodeId = row.element.id) else StepDecision(StepAction.NOT_HERE, there = 0.4)
+            }
+        talkTo(phone, providers = listOf(model)) {
+            say("find mobile hotspot in settings")
+            assertTrue(ended() is JobResult.Failed, shown.toString())
+            assertTrue(aloud.single().startsWith("I couldn't find that"), aloud.toString())
+        }
+        assertEquals(listOf("Connections"), phone.tapped)
+    }
+
+    private suspend fun byRules(request: StepRequest) = (OnDeviceRulesProvider().decideStep(request) as DecisionResult.Ok).value
 
     @ParameterizedTest
     @ValueSource(strings = ["open the clock and settings", "launch clock and settings please", "can you open clock and the settings"])
