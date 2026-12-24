@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="radio_adb_channel_name">Wireless debugging pairing</string>
+    <string name="radio_adb_channel_description">Lets you enter the 6-digit Wireless debugging pairing code for built-in ADB.</string>
+    <string name="radio_adb_pair_title">Pair built-in ADB</string>
+    <string name="radio_adb_pair_waiting">Open Developer options &gt; Wireless debugging &gt; Pair device with pairing code.</string>
+    <string name="radio_adb_pair_found_port">Pairing service found on port %1$d. Reply with the 6-digit pairing code.</string>
+    <string name="radio_adb_pair_reply_action">Enter code</string>
+    <string name="radio_adb_pair_reply_hint">6-digit code</string>
+    <string name="radio_adb_pair_cancel">Cancel</string>
+    <string name="radio_adb_pair_in_progress">Pairing with local adbd…</string>
+    <string name="radio_adb_pair_succeeded">Built-in ADB paired successfully.</string>
+    <string name="radio_adb_pair_succeeded_with_settings">Built-in ADB paired. Auto-enable on boot granted.</string>
+    <string name="radio_adb_pair_failed">Pairing failed: %1$s</string>
+    <string name="radio_adb_section_title">Built-in ADB</string>
+    <string name="radio_adb_action_pair">Pair</string>
+    <string name="radio_adb_action_stop_pairing">Cancel pairing</string>
+    <string name="radio_adb_action_refresh">Refresh</string>
+    <string name="radio_adb_action_tcpip">Enable fixed port 5555 (until reboot)</string>
+    <string name="radio_adb_tcpip_note">Off by default. Lasts until the next reboot. Other devices on the network can reach port 5555, but still need an approved ADB key.</string>
+    <string name="radio_adb_action_clear_key">Clear key</string>
+    <string name="radio_adb_elevation_description">Lets an MCP client and SSH logins run commands as the adb shell user. On by default.</string>
+
+    <string name="radio_tool_shell_status">Shell Status</string>
+    <string name="radio_action_shell_status">Checking shell access</string>
+    <string name="radio_tool_adb_connect">Shell ADB Connect</string>
+    <string name="radio_action_adb_connect">Connecting ADB</string>
+    <string name="radio_tool_adb_pair">Shell ADB Pair</string>
+    <string name="radio_action_adb_pair">Pairing ADB</string>
+    <string name="radio_tool_ssh">Shell SSH</string>
+    <string name="radio_action_ssh">Changing SSH settings</string>
+
+    <string name="radio_ssh_title">SSH</string>
+    <string name="radio_ssh_switch">Allow SSH logins</string>
+    <string name="radio_ssh_description">Lets a computer open a terminal on this phone and copy files with scp. Only the keys below can log in. Runs while the MCP server runs. Off by default.</string>
+    <string name="radio_ssh_needs_key">Add a key first: the one line of the .pub file on your computer.</string>
+    <string name="radio_ssh_waits_for_server">Starts with the MCP server.</string>
+    <string name="radio_ssh_listening">Listening on %1$s</string>
+    <string name="radio_ssh_host_key">This phone\'s key: %1$s</string>
+    <string name="radio_ssh_no_files">File copies cannot reach the phone\'s storage yet. Radio allows that itself once ADB is connected.</string>
+    <string name="radio_ssh_port">Port</string>
+    <string name="radio_ssh_port_save">Save</string>
+    <string name="radio_ssh_key_input">Public key</string>
+    <string name="radio_ssh_key_add">Add key</string>
+    <string name="radio_ssh_key_remove">Remove %1$s</string>
+    <string name="radio_ssh_log_login">SSH login from %1$s with the key %2$s</string>
+</resources>
