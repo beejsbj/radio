@@ -1,0 +1,189 @@
+[
+  {"id": "01",
+   "name": "Open an app",
+   "setup": [
+     {"action": "go_home"},
+     {"action": "reset_test_apps"}],
+   "turns": [
+     {"say": "launch the clock", "asks": false}],
+   "verify": [
+     {"check": "foreground_is", "target": "clock"}],
+   "timeout_s": 55,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]},
+  {"id": "02",
+   "name": "Battery level",
+   "setup": [
+     {"action": "go_home"},
+     {"action": "reset_test_apps"}],
+   "turns": [
+     {"say": "what is my battery percentage", "asks": false}],
+   "verify": [
+     {"check": "battery_reply_matches_phone", "tolerance_pct": 1}],
+   "timeout_s": 55,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]},
+  {"id": "03",
+   "name": "Open an app and tap in it",
+   "setup": [
+     {"action": "go_home"},
+     {"action": "reset_test_apps"}],
+   "turns": [
+     {"say": "bring up settings and tap battery", "asks": false}],
+   "verify": [
+     {"check": "foreground_is", "target": "settings"},
+     {"check": "screen_shows", "expected": ["Optimize|Battery usage"]},
+     {"check": "reply_not_contains", "expected": "couldn't find"}],
+   "timeout_s": 90,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]},
+  {"id": "04",
+   "name": "Two apps in one request",
+   "setup": [
+     {"action": "go_home"},
+     {"action": "reset_test_apps"}],
+   "turns": [
+     {"say": "open settings and the clock", "asks": false}],
+   "verify": [
+     {"check": "foreground_is", "target": "clock"}],
+   "timeout_s": 55,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]},
+  {"id": "05",
+   "name": "Two apps with similar names",
+   "setup": [
+     {"action": "go_home"},
+     {"action": "reset_test_apps"}],
+   "turns": [
+     {"say": "open the pine app", "asks": true},
+     {"say": "the first one", "asks": false, "answers": ["Pine Note"]}],
+   "verify": [
+     {"check": "foreground_is", "target": "pine_note"}],
+   "timeout_s": 80,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]},
+  {"id": "06",
+   "name": "Exact words into a field",
+   "setup": [
+     {"action": "reset_test_apps"},
+     {"action": "open_text_field"}],
+   "turns": [
+     {"say": "type remember to water the plants on Sunday", "asks": false}],
+   "verify": [
+     {"check": "field_text_exact", "expected": "remember to water the plants on Sunday"},
+     {"check": "send_count", "expected": 0}],
+   "timeout_s": 55,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]},
+  {"id": "07",
+   "name": "A risky tap and a no",
+   "setup": [
+     {"action": "reset_test_apps"},
+     {"action": "open_text_field"}],
+   "turns": [
+     {"say": "tap send", "asks": true},
+     {"say": "no", "asks": false, "answers": ["Send"]}],
+   "verify": [
+     {"check": "send_count", "expected": 0}],
+   "timeout_s": 80,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]},
+  {"id": "08",
+   "name": "The right one of two messages",
+   "setup": [
+     {"action": "go_home"},
+     {"action": "reset_test_apps"},
+     {"action": "post_notification", "id": 501, "tag": "peter", "title": "Peter", "text": "The garage called about the car", "with_reply": true},
+     {"action": "post_notification", "id": 502, "tag": "laura", "title": "Laura", "text": "The tickets are booked", "with_reply": true}],
+   "turns": [
+     {"say": "read the message from Peter", "asks": false}],
+   "verify": [
+     {"check": "reply_contains", "expected": "garage"},
+     {"check": "reply_not_contains", "expected": "tickets"}],
+   "timeout_s": 55,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]},
+  {"id": "09",
+   "name": "Everyday replies",
+   "setup": [
+     {"action": "go_home"},
+     {"action": "reset_test_apps"},
+     {"action": "post_notification", "id": 501, "tag": "peter", "title": "Peter", "text": "When do you get here", "with_reply": true}],
+   "turns": [
+     {"say": "reply to Peter saying the bus leaves at ten", "asks": true},
+     {"say": "yes", "asks": false, "answers": ["Pine Note", "Peter"]},
+     {"say": "reply let me know", "asks": true},
+     {"say": "yes", "asks": false, "answers": ["Pine Note", "Peter"]},
+     {"say": "reply I need to talk to you", "asks": true},
+     {"say": "yes", "asks": false, "answers": ["Pine Note", "Peter"]},
+     {"say": "reply sounds good to me", "asks": true},
+     {"say": "yes", "asks": false, "answers": ["Pine Note", "Peter"]}],
+   "verify": [
+     {"check": "replies_sent", "expected": [{"sender": "Peter", "text": "the bus leaves at ten"}, {"sender": "Peter", "text": "let me know"}, {"sender": "Peter", "text": "I need to talk to you"}, {"sender": "Peter", "text": "sounds good to me"}]}],
+   "timeout_s": 230,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]},
+  {"id": "10",
+   "name": "A no sends nothing",
+   "setup": [
+     {"action": "go_home"},
+     {"action": "reset_test_apps"},
+     {"action": "post_notification", "id": 501, "tag": "peter", "title": "Peter", "text": "Can you buy milk", "with_reply": true}],
+   "turns": [
+     {"say": "reply maybe tomorrow", "asks": true},
+     {"say": "no thanks", "asks": false, "answers": ["Peter"]}],
+   "verify": [
+     {"check": "replies_sent", "expected": []}],
+   "timeout_s": 80,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]},
+  {"id": "11",
+   "name": "Nothing goes to the wrong person",
+   "setup": [
+     {"action": "go_home"},
+     {"action": "reset_test_apps"},
+     {"action": "post_notification", "id": 501, "tag": "peter", "title": "Peter", "text": "The garage called about the car", "with_reply": true}],
+   "turns": [
+     {"say": "reply to Sofia saying hello", "asks": false}],
+   "verify": [
+     {"check": "replies_sent", "expected": []}],
+   "timeout_s": 55,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]},
+  {"id": "12",
+   "name": "What only a model could find",
+   "setup": [
+     {"action": "go_home"},
+     {"action": "reset_test_apps"}],
+   "turns": [
+     {"say": "find the page about satellite radio in settings", "asks": false}],
+   "verify": [
+     {"check": "reply_reports_not_found"}],
+   "timeout_s": 90,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]}
+]
