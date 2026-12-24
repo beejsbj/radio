@@ -18,6 +18,11 @@ class PlayedSound {
         val atNanos: Long,
     )
 
+    /** Goes up when a sound starts, and its place in time is worked out anew: [EchoCanceller.realign]. */
+    @Volatile
+    var starts = 0
+        private set
+
     /** Which speaker, headset or car Radio came out of last, or null until Android has said. */
     @Volatile
     var speaker: Int? = null
@@ -38,6 +43,7 @@ class PlayedSound {
     private var findSpeaker: () -> Int? = { null }
     private var speakerDue = true
 
+    /** From which sample of [written] on each volume counts. */
     private val gains = ArrayDeque<Pair<Long, Float>>()
 
     /** Sample index the next [read] starts at, once locked to the speaker's clock. */
@@ -49,7 +55,6 @@ class PlayedSound {
         owner: Any,
         rate: Int,
         volume: Float,
-        nowNanos: Long,
         speaker: () -> Int? = { null },
         position: () -> Heard?,
     ) {
@@ -62,7 +67,7 @@ class PlayedSound {
         reads = 0
         this.position = position
         gains.clear()
-        gains.addLast(nowNanos to volume)
+        gains.addLast(0L to volume)
     }
 
     /** False once another track started, or this one ended: [read] then knows nothing of it. */
@@ -82,14 +87,18 @@ class PlayedSound {
         for (v in out) ring[(written++ % RING).toInt()] = v
     }
 
+    /**
+     * The track plays at [volume] from [frame] on: the next one the speaker takes. What it took already comes out as loud
+     * as before, for about a sixth of a second on the S10. Taking that for quiet made Radio hear a stranger in itself.
+     */
     @Synchronized
     fun volume(
         owner: Any,
         volume: Float,
-        nowNanos: Long,
+        frame: Long,
     ) {
         if (owner !== this.owner) return
-        gains.addLast(nowNanos to volume)
+        gains.addLast(frame * MicCapture.SAMPLE_RATE / trackRate to volume)
         while (gains.size > MAX_GAINS) gains.removeFirst()
     }
 
@@ -123,9 +132,6 @@ class PlayedSound {
             cursor = -1
             return false
         }
-        val seconds = heard.frame.toDouble() / trackRate + (atNanos - heard.atNanos) / 1e9
-        val due = (seconds * MicCapture.SAMPLE_RATE).roundToLong() + LEAD
-        if (cursor < 0 || kotlin.math.abs(due - cursor) > RELOCK) cursor = due
         if (reads++ % CHECK_READS == 0) {
             phoneGain = phoneVolume()
             speakerDue = true
@@ -136,12 +142,22 @@ class PlayedSound {
                 speakerDue = false
             }
         }
-        val gain = phoneGain * (gains.lastOrNull { it.first <= atNanos }?.second ?: gains.firstOrNull()?.second ?: 1f)
+        if (heard.frame <= 0) {
+            // Nothing has come out yet, and until then Android's time for it is a guess that changes at every question.
+            cursor = -1
+            return false
+        }
+        val seconds = heard.frame.toDouble() / trackRate + (atNanos - heard.atNanos) / 1e9
+        val due = (seconds * MicCapture.SAMPLE_RATE).roundToLong() + LEAD
+        if (cursor < 0 || kotlin.math.abs(due - cursor) > RELOCK) {
+            cursor = due
+            starts++
+        }
         var any = false
         for (i in out.indices) {
             val at = cursor + i
             if (at < 0 || at >= written || at < written - RING) continue
-            val v = ring[(at % RING).toInt()] * gain
+            val v = ring[(at % RING).toInt()] * phoneGain * (gains.lastOrNull { it.first <= at } ?: gains.first()).second
             out[i] = v
             if (v != 0f) any = true
         }

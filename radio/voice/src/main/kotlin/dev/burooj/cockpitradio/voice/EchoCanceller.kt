@@ -5,7 +5,9 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Takes Radio's own voice out of what the microphone hears, and says when somebody is talking over it.
@@ -55,6 +57,17 @@ class EchoCanceller {
     private var explained = 0f
     private var blocksOfRadio = 0
 
+    // How far off the start of this sound is: see [realign].
+    private var knowsPath = false
+    private var looks = LOOK_BLOCKS.size
+    private var looked = 0
+    private var waited = 0
+    private var misses = 0
+    private val crossRe = FloatArray(BLOCK)
+    private val crossIm = FloatArray(BLOCK)
+    private var echoSum = 0f
+    private var micSum = 0f
+
     /**
      * Radio's own voice is being taken out, or doesn't reach the microphone, so what is left is somebody else. False
      * where the echo comes too late or changes too much, as it may in a car: a voice there can be Radio's own.
@@ -73,9 +86,6 @@ class EchoCanceller {
         require(mic.size == BLOCK && played.size == BLOCK)
         push(played)
         val cleaned = FloatArray(BLOCK)
-        subtract(working, mic, cleaned)
-        subtract(learning, mic, learningOut, keepEcho = false)
-
         for (k in 0 until BINS) {
             var p = 0f
             for (i in 0 until PARTS) p += refRe[i][k] * refRe[i][k] + refIm[i][k] * refIm[i][k]
@@ -83,19 +93,29 @@ class EchoCanceller {
         }
         val mean = power.average().toFloat()
         val radioSpeaks = mean * BINS > SILENCE
-        if (radioSpeaks) learn(mean)
+        subtract(working, mic, cleaned)
+        if (radioSpeaks && talking && lookForShift(mic)) subtract(working, mic, cleaned)
+        val aligned = looks > 0
+        subtract(learning, mic, learningOut, keepEcho = false)
+        if (radioSpeaks && aligned) learn(mean)
 
         learningError = 0.7f * learningError + 0.3f * energy(learningOut)
         workingError = 0.7f * workingError + 0.3f * energy(cleaned)
-        if (learningError < 0.7f * workingError) {
+        if (!aligned) {
+            // Neither can be judged yet.
+            learning.copyFrom(working)
+            learningError = workingError
+        } else if (learningError < 0.7f * workingError) {
             working.copyFrom(learning)
+            knowsPath = true
             workingError = learningError
         } else if (learningError > 1.5f * workingError) {
             learning.copyFrom(working)
             learningError = workingError
         }
         talkOver = detector.next(cleaned, echo)
-        if (radioSpeaks) {
+        if (!aligned) talkOver = minOf(talkOver, 0f)
+        if (radioSpeaks && aligned) {
             if (talking) explained += max(EXPLAINED_RATE, 1f / ++blocksOfRadio) * ((if (talkOver < 0.5f) 1f else 0f) - explained)
             if (toLearn > 0) {
                 // What is left of Radio's first second is Radio, not somebody talking over it.
@@ -114,6 +134,7 @@ class EchoCanceller {
         }
         lastRef.fill(0f)
         talkOver = -1f
+        realign()
         // Radio may come out of something else than last time.
         newSpeaker()
     }
@@ -144,6 +165,130 @@ class EchoCanceller {
         for (k in detector.leak.indices) detector.leak[k] = values[at++].coerceIn(Detector.LEAST_LEAK, 1f)
         learning.copyFrom(working)
         toLearn = 0
+        knowsPath = true
+        realign()
+    }
+
+    /**
+     * Radio's sound starts anew, a reply for example. Android says only within half a millisecond when it comes out, and
+     * a tenth of that is already too much: what was learned from the last reply then removes nothing. So the first few
+     * loud blocks show how far off it is this time ([lookForShift]).
+     */
+    fun realign() {
+        looks = if (knowsPath) 0 else LOOK_BLOCKS.size
+        startLook()
+        waited = 0
+        misses = 0
+    }
+
+    private fun startLook() {
+        looked = 0
+        crossRe.fill(0f)
+        crossIm.fill(0f)
+        echoSum = 0f
+        micSum = 0f
+    }
+
+    /** Compares the echo it expects with what the microphone hears. True when it moved what it has learned to match. */
+    private fun lookForShift(mic: FloatArray): Boolean {
+        if (looks == LOOK_BLOCKS.size) return false
+        val expected = energy(echo)
+        if (expected < LOUD) {
+            // No echo to go by, as with headphones: go on without.
+            if (looks == 0 && ++waited == LEARN_BLOCKS) looks = LOOK_BLOCKS.size
+            return false
+        }
+        // Both sounds are real, so one transform does for two.
+        echo.copyInto(re)
+        re.fill(0f, BLOCK)
+        mic.copyInto(im)
+        im.fill(0f, BLOCK)
+        Fft.forward(re, im)
+        for (k in 1 until BLOCK) {
+            val er = (re[k] + re[SIZE - k]) / 2
+            val ei = (im[k] - im[SIZE - k]) / 2
+            val mr = (im[k] + im[SIZE - k]) / 2
+            val mi = (re[SIZE - k] - re[k]) / 2
+            crossRe[k] += er * mr + ei * mi
+            crossIm[k] += er * mi - ei * mr
+        }
+        echoSum += expected
+        micSum += energy(mic)
+        if (++looked < LOOK_BLOCKS[looks]) return false
+
+        var best = 0f
+        var bestMatch = -1f
+        for (step in -FURTHEST * STEPS..FURTHEST * STEPS) {
+            val shift = step.toFloat() / STEPS
+            val match = matchAt(shift)
+            if (match > bestMatch) {
+                bestMatch = match
+                best = shift
+            }
+        }
+        startLook()
+        if (bestMatch < SAME_PATH) {
+            // The speaker may still be waking up, which on the S10 takes up to a third of a second, so it looks again.
+            // If that doesn't help, the phone was moved, or something covers the speaker: what it knew is of little use.
+            if (looks == 0) {
+                if (++misses < TRIES) return false
+                toLearn = LEARN_BLOCKS
+            }
+            looks++
+            return false
+        }
+        looks++
+        if (best == 0f) return false
+        working.shift(best)
+        learning.copyFrom(working)
+        learningError = workingError
+        return true
+    }
+
+    /** From -1 to 1: how alike the expected echo, [shift] samples later, and the microphone's sound are. */
+    private fun matchAt(shift: Float): Float {
+        var sum = 0.0
+        val turn = 2 * PI * shift / SIZE
+        for (k in 1 until BLOCK) sum += crossRe[k] * cos(turn * k) - crossIm[k] * sin(turn * k)
+        // Parseval: half the bins of a transform of SIZE hold half the energy.
+        return (2 * sum / SIZE / sqrt(echoSum.toDouble() * micSum + 1e-20)).toFloat()
+    }
+
+    private fun Filter.shift(samples: Float) {
+        val path = FloatArray(PARTS * BLOCK)
+        for (i in 0 until PARTS) {
+            this.re[i].copyInto(this@EchoCanceller.re)
+            this.im[i].copyInto(this@EchoCanceller.im)
+            toTime()
+            this@EchoCanceller.re.copyInto(path, i * BLOCK, 0, BLOCK)
+        }
+        val whole = samples.roundToInt()
+        val part = samples - whole
+        val kernel =
+            FloatArray(2 * KERNEL + 1) {
+                val x = it - KERNEL - part
+                val window = 0.5 + 0.5 * cos(PI * x / (KERNEL + 1))
+                (if (kotlin.math.abs(x) < 1e-6) 1.0 else sin(PI * x) / (PI * x) * window).toFloat()
+            }
+        val moved =
+            FloatArray(path.size) { n ->
+                var sum = 0f
+                for (j in kernel.indices) {
+                    val from = n - whole - (j - KERNEL)
+                    if (from in path.indices) sum += path[from] * kernel[j]
+                }
+                sum
+            }
+        for (i in 0 until PARTS) {
+            val re = this@EchoCanceller.re
+            val im = this@EchoCanceller.im
+            re.fill(0f)
+            im.fill(0f)
+            moved.copyInto(re, 0, i * BLOCK, (i + 1) * BLOCK)
+            Fft.forward(re, im)
+            re.copyInto(this.re[i], 0, 0, BINS)
+            im.copyInto(this.im[i], 0, 0, BINS)
+        }
     }
 
     private fun push(played: FloatArray) {
@@ -327,6 +472,17 @@ class EchoCanceller {
 
         /** One second. On the S10 most of the voice is gone by then. */
         private const val LEARN_BLOCKS = 32
+
+        /** It looks three times, each more exactly, at this many loud blocks. */
+        private val LOOK_BLOCKS = intArrayOf(4, 8, 16)
+        private const val TRIES = 3
+        private const val LOUD = 1e-3f
+
+        /** In samples: past a millisecond something else is wrong. */
+        private const val FURTHEST = 16
+        private const val STEPS = 8
+        private const val SAME_PATH = 0.5f
+        private const val KERNEL = 12
 
         /** Looks back over about three seconds of Radio talking, longer than most interruptions. */
         private const val EXPLAINED_RATE = 0.01f

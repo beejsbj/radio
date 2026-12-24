@@ -137,7 +137,7 @@ class ReplyPlayer(
             this.volume = volume
             track?.let {
                 it.setVolume(volume)
-                played.volume(this, volume, nanos())
+                played.volume(this, volume, it.head)
             }
         }
     }
@@ -213,7 +213,7 @@ class ReplyPlayer(
                 track = it
                 trackRate = rate
                 trackStart = written
-                played.startTrack(this, rate, volume, nanos(), it::speaker, it::heard)
+                played.startTrack(this, rate, volume, it::speaker, it::heard)
             }
         } catch (e: Exception) {
             fail("Audio output unavailable: ${e.message ?: e.javaClass.simpleName}")

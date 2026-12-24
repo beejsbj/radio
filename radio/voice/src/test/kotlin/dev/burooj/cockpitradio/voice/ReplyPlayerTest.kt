@@ -129,7 +129,7 @@ class ReplyPlayerTest {
             @Volatile var closed = false
             override val head: Long get() = written
 
-            override fun heard() = PlayedSound.Heard(0, startedAt)
+            override fun heard() = PlayedSound.Heard(16, startedAt + 1_000_000)
 
             override fun setVolume(volume: Float) = Unit
 

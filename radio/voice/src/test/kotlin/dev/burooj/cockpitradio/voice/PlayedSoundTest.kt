@@ -39,16 +39,18 @@ class PlayedSoundTest {
     fun `gives back what was playing at the moment asked for`() {
         val played = PlayedSound()
         val second = 1_000_000_000L
-        played.startTrack(this, 16_000, volume = 0.5f, nowNanos = 0) { PlayedSound.Heard(frame = 16_000, atNanos = second) }
+        played.startTrack(this, 16_000, volume = 0.5f) { PlayedSound.Heard(frame = 16_000, atNanos = second) }
         played.append(this, ShortArray(32_000) { (it % 1_000).toShort() }, 0, 32_000)
         val out = FloatArray(512)
         assertTrue(played.read(second / 2, out))
+        assertEquals(1, played.starts)
         val at = 8_000 + PlayedSound.LEAD
         assertEquals((at % 1_000) / 32_768f * 0.5f, out[0], 1e-6f)
         played.endTrack("a sound that had already lost its place")
         // The next frame follows on exactly, even if Android's timestamp is a little off.
         assertTrue(played.read(second / 2 + 32_050_000, out))
         assertEquals(((at + 512) % 1_000) / 32_768f * 0.5f, out[0], 1e-6f)
+        assertEquals(1, played.starts)
     }
 
     @Test
@@ -64,7 +66,7 @@ class PlayedSoundTest {
         val played = PlayedSound()
         val out = FloatArray(512)
         var speaker: Int? = null
-        played.startTrack(this, 16_000, volume = 1f, nowNanos = 0, speaker = { speaker }) { PlayedSound.Heard(0, 0) }
+        played.startTrack(this, 16_000, volume = 1f, speaker = { speaker }) { PlayedSound.Heard(0, 0) }
         played.read(0, out)
         assertEquals(null, played.speaker)
         speaker = 7
@@ -77,5 +79,46 @@ class PlayedSoundTest {
         played.read(0, out)
         played.endTrack(this)
         assertEquals(8, played.speaker)
+    }
+
+    @Test
+    fun `turning it down leaves the sound already on its way as loud as it was`() {
+        val played = PlayedSound()
+        val second = 1_000_000_000L
+        played.startTrack(this, 24_000, volume = 1f) { PlayedSound.Heard(frame = 24_000, atNanos = second) }
+        played.append(this, ShortArray(48_000) { 8_000 }, 0, 48_000)
+        // A second has been heard, and the speaker has taken 200 ms more than that.
+        played.volume(this, 0.25f, frame = 28_800)
+        val out = FloatArray(512)
+
+        fun loudnessAt(ms: Int): Float {
+            played.read(ms * second / 1_000, out)
+            return out[0] / (8_000 / 32_768f)
+        }
+        assertEquals(1f, loudnessAt(1_000), 0.02f)
+        assertEquals(1f, loudnessAt(1_150), 0.02f)
+        assertEquals(0.25f, loudnessAt(1_250), 0.02f)
+        // And a frame it changes in has both.
+        played.read(1_175 * second / 1_000, out)
+        assertEquals(1f, out.first() / (8_000 / 32_768f), 0.02f)
+        assertEquals(0.25f, out.last() / (8_000 / 32_768f), 0.02f)
+    }
+
+    @Test
+    fun `until the speaker has taken something, nothing has come out`() {
+        val played = PlayedSound()
+        var heard = PlayedSound.Heard(frame = 0, atNanos = 0)
+        played.startTrack(this, 16_000, volume = 1f) { heard }
+        played.append(this, ShortArray(16_000) { 8_000 }, 0, 16_000)
+        val out = FloatArray(512)
+        // Android gives frame 0 a new time at every question until the sound really starts.
+        for (block in 1L..5L) {
+            heard = PlayedSound.Heard(0, block * 32_000_000 - 5_000_000)
+            assertFalse(played.read(block * 32_000_000, out), "block $block")
+            assertTrue(out.all { it == 0f }, "block $block")
+        }
+        heard = PlayedSound.Heard(400, 200_000_000)
+        assertTrue(played.read(192_000_000, out))
+        assertEquals(1, played.starts)
     }
 }

@@ -246,6 +246,7 @@ class RadioVoiceIn(
                         echo.restart()
                         talkOver.reset()
                         var speaker = ownVoice.sound.speaker
+                        var starts = ownVoice.sound.starts
                         while (isActive) {
                             val read = openedSession.read(pcm16)
                             if (read < 0) {
@@ -271,6 +272,10 @@ class RadioVoiceIn(
                             if (read == EchoCanceller.BLOCK) {
                                 val at = openedSession.capturedAtNanos(samplesRead)
                                 if (at == null) played.fill(0f) else ownVoice.sound.read(at, played)
+                                if (ownVoice.sound.starts != starts) {
+                                    starts = ownVoice.sound.starts
+                                    echo.realign()
+                                }
                                 if (ownVoice.sound.speaker != speaker) {
                                     speaker = ownVoice.sound.speaker
                                     echo.newSpeaker()

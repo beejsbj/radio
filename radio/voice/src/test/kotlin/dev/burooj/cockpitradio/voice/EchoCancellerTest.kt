@@ -1,5 +1,6 @@
 package dev.burooj.cockpitradio.voice
 
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -48,6 +49,7 @@ class EchoCancellerTest {
         mic: FloatArray,
         played: FloatArray,
         talking: Boolean = true,
+        countedFrom: Int = 0,
     ): Result {
         canceller.restart()
         var before = 0.0
@@ -55,9 +57,9 @@ class EchoCancellerTest {
         val scores = mutableListOf<Float>()
         for (at in 0..mic.size - EchoCanceller.BLOCK step EchoCanceller.BLOCK) {
             val block = mic.copyOfRange(at, at + EchoCanceller.BLOCK)
-            block.forEach { before += it * it }
+            if (at >= countedFrom) block.forEach { before += it * it }
             canceller.clean(block, played.copyOfRange(at, at + EchoCanceller.BLOCK), talking)
-            block.forEach { after += it * it }
+            if (at >= countedFrom) block.forEach { after += it * it }
             scores += canceller.talkOver
         }
         return Result(10 * log10(before / after), scores)
@@ -192,4 +194,74 @@ class EchoCancellerTest {
             assertFalse(TalkOver.Verdict.PASS in ownWords(canceller, lateMs), "$lateMs ms")
         }
     }
+
+    @Test
+    fun `a reply that comes out a moment earlier or later than the last is taken out just as well`() {
+        val first = voice(1, 12, 0.5f)
+        val next = voice(3, 4, 0.5f)
+        for (late in listOf(-9, -2, -1, 1, 3, 8)) {
+            val canceller = EchoCanceller()
+            run(canceller, room(first), first)
+            val echo = room(next)
+            val mic = FloatArray(echo.size) { echo.getOrElse(it - late) { 0f } }
+            val result = run(canceller, mic, next, countedFrom = rate / 2)
+            assertTrue(result.removedDb > 15, "$late samples: removed ${result.removedDb} dB")
+            assertEquals(0, fades(result.scores), "$late samples")
+        }
+    }
+
+    @Test
+    fun `finding the start of a reply doesn't hide a voice in the rest of it`() {
+        val first = voice(1, 12, 0.5f)
+        val next = voice(3, 4, 0.5f)
+        val canceller = EchoCanceller()
+        run(canceller, room(first), first)
+        val him = voice(7, 4, 0.1f)
+        val mic = room(next).also { for (i in rate until it.size) it[i] += him[i] }
+        assertTrue(fades(run(canceller, mic, next).scores) > 0)
+    }
+
+    @Test
+    fun `it keeps what it knows until it has found the start of the next sound`() {
+        val first = voice(1, 12, 0.5f)
+        val next = voice(3, 4, 0.5f)
+        val block = EchoCanceller.BLOCK
+        val noise = Random(9)
+        val hum = { (noise.nextFloat() - 0.5f) * 0.0005f }
+        for (cutOff in 1..8) {
+            // The end of it is cut off, which only the filter that is always learning takes to heart.
+            val canceller = EchoCanceller()
+            val mic = room(first)
+            for (i in 1..cutOff * block) mic[mic.size - i] = hum()
+            run(canceller, mic, first)
+            val known = path(canceller)
+            canceller.realign()
+            // And then a sound that never came out: the speaker was told to play it, and the microphone heard nothing.
+            repeat(3) { n ->
+                canceller.clean(FloatArray(block) { hum() }, first.copyOfRange(rate + n * block, rate + (n + 1) * block), true)
+            }
+            assertArrayEquals(known, path(canceller), "cut off by $cutOff blocks")
+            val result = run(canceller, room(next), next, countedFrom = rate / 2)
+            assertTrue(result.removedDb > 15, "removed ${result.removedDb} dB, cut off by $cutOff blocks")
+        }
+    }
+
+    @Test
+    fun `a speaker that is still waking up doesn't make it forget the room`() {
+        val first = voice(1, 12, 0.5f)
+        val next = voice(3, 4, 0.5f)
+        for (silent in listOf(1, 2, 3)) {
+            val canceller = EchoCanceller()
+            run(canceller, room(first), first)
+            val mic = room(next)
+            val loudFrom = mic.indices.first { mic[it] * mic[it] > 1e-4f }
+            // In tenths of a second.
+            mic.fill(0f, 0, loudFrom + silent * rate / 10)
+            run(canceller, mic.copyOf(rate), next.copyOf(rate))
+            assertTrue(canceller.learned, "silent for $silent tenths")
+        }
+    }
+
+    /** What it knows of the speaker and room, without how much usually stays behind. */
+    private fun path(canceller: EchoCanceller) = canceller.save().let { it.copyOf(it.size - 8 * Float.SIZE_BYTES) }
 }
