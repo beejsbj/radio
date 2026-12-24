@@ -23,10 +23,7 @@ class ConversationSoundsTest {
         runCurrent()
     }
 
-    private fun TestScope.start() {
-        ConversationSounds(backgroundScope, state) { played += it }
-        runCurrent()
-    }
+    private fun TestScope.start(): ConversationSounds = ConversationSounds(backgroundScope, state) { played += it }.also { runCurrent() }
 
     @Test
     fun `a long wait is never silent`() =
@@ -65,5 +62,33 @@ class ConversationSoundsTest {
             advanceTimeBy(10_000)
             phase(RadioPhase.IDLE)
             assertEquals(emptyList<Sound>(), played)
+        }
+
+    @Test
+    fun `called by name, it says it's listening only once he stops for it, never over his words`() =
+        runTest {
+            val sounds = start()
+            sounds.calledByName = true
+            phase(RadioPhase.LISTENING)
+            assertEquals(emptyList<Sound>(), played)
+            advanceTimeBy(600)
+            assertEquals(listOf(Sound.LISTENING), played)
+            phase(RadioPhase.IDLE)
+            played.clear()
+
+            sounds.calledByName = true
+            phase(RadioPhase.LISTENING)
+            advanceTimeBy(100)
+            state.value = state.value.copy(heIsSpeaking = true)
+            advanceTimeBy(5_000)
+            state.value = state.value.copy(heIsSpeaking = false)
+            phase(RadioPhase.THINKING)
+            assertEquals(listOf(Sound.WORKING), played)
+            phase(RadioPhase.IDLE)
+            played.clear()
+
+            // Tapped, he is waiting for it.
+            phase(RadioPhase.LISTENING)
+            assertEquals(listOf(Sound.LISTENING), played)
         }
 }

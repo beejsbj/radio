@@ -814,4 +814,19 @@ class RadioHomeControllerTest {
             assertEquals(RadioPhase.THINKING, talk.controller.uiState.value.phase)
             talk.controller.endSession()
         }
+
+    @Test
+    fun `it shows whether he is speaking`() =
+        runTest {
+            val talk = talk { }
+            talk.controller.startByName("Radio")
+            runCurrent()
+            assertFalse(talk.controller.uiState.value.heIsSpeaking)
+            val turn = talk.voiceIn.start()
+            runCurrent()
+            assertTrue(talk.controller.uiState.value.heIsSpeaking)
+            talk.voiceIn.heard(turn, "hello there", final = true)
+            runCurrent()
+            assertFalse(talk.controller.uiState.value.heIsSpeaking)
+        }
 }

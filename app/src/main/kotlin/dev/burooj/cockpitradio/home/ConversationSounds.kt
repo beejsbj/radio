@@ -6,7 +6,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Turns a spoken conversation's changes into sounds. A typed one stays silent.
@@ -15,13 +17,17 @@ import kotlinx.coroutines.launch
  */
 class ConversationSounds(
     scope: CoroutineScope,
-    states: Flow<RadioUiState>,
+    private val states: Flow<RadioUiState>,
     private val play: (Sound) -> Unit,
 ) {
     private var before = RadioPhase.IDLE
 
     /** Between Radio starting to listen and stopping again. */
     private var spoken = false
+
+    /** Set before a conversation he started by saying Radio's name. */
+    @Volatile
+    var calledByName = false
 
     init {
         scope.launch {
@@ -39,7 +45,7 @@ class ConversationSounds(
         }
     }
 
-    private fun changed(
+    private suspend fun changed(
         from: RadioPhase,
         state: RadioUiState,
     ) {
@@ -47,7 +53,10 @@ class ConversationSounds(
             RadioPhase.LISTENING -> {
                 if (!spoken) {
                     spoken = true
-                    play(Sound.LISTENING)
+                    // Often he says the name and goes straight on, and the sound would drown his first words.
+                    val waits = !calledByName || withTimeoutOrNull(PAUSE_MS) { states.first { it.heIsSpeaking } } == null
+                    calledByName = false
+                    if (waits) play(Sound.LISTENING)
                 } else if (from == RadioPhase.THINKING && state.finishedSilently()) {
                     play(Sound.DONE)
                 }
@@ -80,5 +89,8 @@ class ConversationSounds(
 
     private companion object {
         const val WAIT_MS = 2_000L
+
+        /** After the name. If he goes straight on, speech is found within a tenth of a second. */
+        const val PAUSE_MS = 500L
     }
 }

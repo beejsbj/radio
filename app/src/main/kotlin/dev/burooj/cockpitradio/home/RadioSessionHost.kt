@@ -65,8 +65,9 @@ class RadioSessionHost
 
         val uiState: StateFlow<RadioUiState> = controller.uiState
 
+        private val conversationSounds = ConversationSounds(scope, controller.uiState, sounds::play)
+
         init {
-            ConversationSounds(scope, controller.uiState, sounds::play)
             // An engine that opens the microphone itself must find it free of wake listening.
             val opensMicrophone = engines.filter { it.audio == AudioUse.OWNS_DEVICE }.map { it.id }.toSet()
             scope.launch {
@@ -94,7 +95,9 @@ class RadioSessionHost
 
         /** He said "Hey [name]". */
         fun startByName(name: String) {
+            conversationSounds.calledByName = true
             val problem = controller.startByName(name) ?: return
+            conversationSounds.calledByName = false
             voiceOut.ifPresent {
                 val id = "wake-${System.nanoTime()}"
                 it.say(id, problem)

@@ -57,6 +57,8 @@ data class RadioUiState(
     val muted: Boolean = false,
     val spentUsd: Double? = null,
     val voiceAvailable: Boolean = false,
+    /** He is speaking, though maybe no words have been made out yet. */
+    val heIsSpeaking: Boolean = false,
 ) {
     val selectedMode: ModeItem?
         get() = modes.firstOrNull { it.id == selectedModeId } ?: modes.firstOrNull()
@@ -97,8 +99,9 @@ class RadioHomeController(
     /** The engine is working on something he said or typed. The screen can't tell: it shows "Listening" while he talks. */
     private var answerPending = false
 
-    /** He is speaking, though maybe no words have been made out yet. */
-    private var midSentence = false
+    private var midSentence: Boolean
+        get() = _uiState.value.heIsSpeaking
+        set(speaking) = _uiState.update { it.copy(heIsSpeaking = speaking) }
 
     /** The last turn the engine was sent, and whether its answer was cut short. */
     private var lastTurnId: String? = null
