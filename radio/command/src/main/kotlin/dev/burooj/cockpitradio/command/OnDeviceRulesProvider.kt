@@ -20,7 +20,7 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
 
     private fun read(request: IntentRequest): IntentDecision {
         val text = InstantCommands.plain(request.utterance)
-        if (REPLY_RE.containsMatchIn(text)) return IntentDecision(IntentDecision.Kind.REPLY)
+        if (isMessage(text)) return IntentDecision(IntentDecision.Kind.REPLY)
         if (looksTooBig(text)) return IntentDecision(IntentDecision.Kind.TOO_BIG)
         if (isVague(text)) return IntentDecision(IntentDecision.Kind.ASK)
         // "Put" has too many other meanings to type what follows it without a model
@@ -187,6 +187,18 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
         /** "Messages" in "tap on messages". That is something on the screen, not the app of that name. */
         fun toTap(plainText: String): String? =
             TAP_RE.findAll(plainText).lastOrNull()?.let { plainText.substring(it.range.last + 1).trim().removePrefix("on ") }
+
+        /** The button called exactly what he wants tapped. */
+        fun calledToTap(
+            said: String,
+            controls: List<Control>,
+        ): Control? {
+            val name = toTap(InstantCommands.plain(said))?.removePrefix("the ")?.removeSuffix(" button") ?: return null
+            return controls.firstOrNull { normalizeLabel(it.title) == name }
+        }
+
+        /** True when the words are a message for whoever wrote, whatever a model made of them. */
+        fun isMessage(plainText: String): Boolean = REPLY_RE.containsMatchIn(plainText)
 
         /** Settings in "open settings and tap battery", by all of its name. "My phone" is the one in his hand. */
         private fun appBeforeTap(

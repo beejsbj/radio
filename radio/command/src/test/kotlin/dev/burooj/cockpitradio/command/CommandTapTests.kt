@@ -488,6 +488,37 @@ class CommandTapTests {
         assertEquals(app?.let { "com.example.$it" }, intent.targetPackage)
     }
 
+    /** A model that calls everything done as soon as it sees it. */
+    private val seesIt = Reads(IntentDecision.Kind.SCREEN_TASK) { StepDecision(StepAction.DONE, there = 1.0) }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["tap send", "tap the send button", "please press Send.", "click on send"])
+    fun `a button he wants tapped isn't done because it is there`(said: String) {
+        val phone = phone("a" to Page("com.example.other", "Page", rows = listOf("Attach", "SEND")))
+        talkTo(phone, providers = listOf(seesIt)) {
+            say(said)
+            assertTrue("SEND" in question().text)
+            assertEquals(emptyList<String>(), phone.tapped)
+            say("yes")
+            assertEquals("Tapped SEND.", (ended() as JobResult.Done).text)
+        }
+        assertEquals(listOf("SEND"), phone.tapped)
+    }
+
+    @ParameterizedTest
+    @CsvSource("tap battery, Battery usage", "show me the send button, SEND", "find send, SEND")
+    fun `what he only wants to see is done when it is there`(
+        said: String,
+        row: String,
+    ) {
+        val phone = phone("a" to Page("com.example.other", "Battery", rows = listOf(row)))
+        talkTo(phone, providers = listOf(seesIt)) {
+            say(said)
+            assertEquals("That's on the screen now.", (ended() as JobResult.Done).text)
+        }
+        assertEquals(emptyList<String>(), phone.tapped)
+    }
+
     // "Put … in the search box", before there is one
 
     private fun shop() =

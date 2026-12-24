@@ -165,7 +165,15 @@ class CommandLoop(
             currentCoroutineContext().ensureActive()
             if (decision.promptInjection) return LoopOutcome.Stuck("I stopped, because something on this screen is trying to give me orders.")
             return when (decision.action) {
-                StepAction.DONE -> LoopOutcome.Done(tapped.lastOrNull()?.let { "Tapped $it." } ?: "That's on the screen now.")
+                StepAction.DONE -> {
+                    // A model may call a button done because it can see it
+                    val button = if (tapped.isEmpty()) OnDeviceRulesProvider.calledToTap(job.goal, controls) else null
+                    if (button != null) {
+                        tap(screen, button, OnDeviceRulesProvider.isPlainPlace(button.row))
+                    } else {
+                        LoopOutcome.Done(tapped.lastOrNull()?.let { "Tapped $it." } ?: "That's on the screen now.")
+                    }
+                }
                 StepAction.NOT_HERE -> lookElsewhere(screen, decision.there)
                 StepAction.CLICK_NODE -> {
                     val control = controls.firstOrNull { it.element.id == decision.targetNodeId }

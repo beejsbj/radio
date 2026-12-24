@@ -855,7 +855,12 @@ private class CommandSession(
                 // "Put cheap flights in the search box" may be dictation once there is such a box
                 onScreen(jobId, ScreenJob(said, dictation, app), spoken)
             }
-            IntentDecision.Kind.ASK -> if (asApp != null) noSuchApp(asApp, spoken) else askAgain(jobId, said, spoken, earlier)
+            IntentDecision.Kind.ASK ->
+                when {
+                    asApp != null -> noSuchApp(asApp, spoken)
+                    OnDeviceRulesProvider.isMessage(InstantCommands.plain(said)) -> replyTo(said, spoken)
+                    else -> askAgain(jobId, said, spoken, earlier)
+                }
         }
     }
 

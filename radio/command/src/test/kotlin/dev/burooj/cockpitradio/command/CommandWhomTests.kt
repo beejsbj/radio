@@ -288,6 +288,30 @@ class CommandWhomTests {
         assertEquals(listOf("to-Felix" to words), phone.replied)
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["tell Felix I will bring dessert", "let Felix know I will bring dessert", "reply to Felix I will bring dessert"])
+    fun `a message is a message when the model isn't sure what he wants`(said: String) {
+        val phone = inbox(from("Felix"))
+        talkTo(phone, providers = listOf(Reads(IntentDecision.Kind.ASK))) {
+            say(said)
+            ended()
+        }
+        assertEquals(listOf("to-Felix" to "I will bring dessert"), phone.replied)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["tell me about it", "Felix with the dessert"])
+    fun `asks what he wants when the model isn't sure and it is no message either`(said: String) {
+        val phone = inbox(from("Felix"))
+        talkTo(phone, providers = listOf(Reads(IntentDecision.Kind.ASK))) {
+            say(said)
+            assertTrue("What would you like me to do?" in question().text)
+            say("never mind")
+            ended()
+        }
+        assertEquals(emptyList<Any>(), phone.replied)
+    }
+
     /** These are for Radio, and not for whoever wrote. */
     @ParameterizedTest
     @ValueSource(strings = ["tell me more", "let me see the photos", "let us know more"])
