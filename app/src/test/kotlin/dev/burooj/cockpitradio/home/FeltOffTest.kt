@@ -22,7 +22,7 @@ class FeltOffTest {
     @Test
     fun `marks survive a restart, and a half-written line only loses itself`() {
         val file = File(dir, "marks/felt-off.jsonl")
-        val mark = FeltOffMark(atMs = 5, kind = FeltOff.Kind.CUT_OFF, build = "1.0", modeId = "command", phase = "SPEAKING", turnWaitMs = 700)
+        val mark = FeltOffMark(5, FeltOff.Kind.CUT_OFF, build = "1.0", modeId = "command", phase = "SPEAKING", turnWaitMs = 700)
         FeltOffMarks(file).add(mark).getOrThrow()
         file.appendText("{\"atMs\":6,\n")
         FeltOffMarks(file).add(mark.copy(atMs = 7)).getOrThrow()

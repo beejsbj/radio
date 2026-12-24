@@ -43,6 +43,7 @@ import dev.burooj.cockpitradio.wake.WakeSettingsCard
 @Composable
 fun RadioRoot(settingsContent: @Composable () -> Unit) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showNames by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     // Android lets listening begin only while Radio is on screen.
     LifecycleResumeEffect(Unit) {
@@ -51,7 +52,7 @@ fun RadioRoot(settingsContent: @Composable () -> Unit) {
     }
 
     if (showSettings) {
-        BackHandler { showSettings = false }
+        BackHandler { if (showNames) showNames = false else showSettings = false }
         Column(modifier = Modifier.fillMaxSize()) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -82,8 +83,12 @@ fun RadioRoot(settingsContent: @Composable () -> Unit) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
-            WakeSettingsCard()
-            settingsContent()
+            WakeSettingsCard(
+                expanded = showNames,
+                onExpand = { showNames = it },
+                modifier = if (showNames) Modifier.weight(1f) else Modifier,
+            )
+            if (!showNames) settingsContent()
         }
     } else {
         RadioHomeScreen(onOpenSettings = { showSettings = true })

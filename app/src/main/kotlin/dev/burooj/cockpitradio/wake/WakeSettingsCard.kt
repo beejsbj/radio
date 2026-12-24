@@ -11,11 +11,20 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -32,6 +41,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -53,9 +64,11 @@ private fun WakeWhen.label() =
         WakeWhen.OFF -> "Off"
     }
 
-/** When Radio listens for its name, and which names. At the top of Settings, folded away. */
+/** When Radio listens for its name, and which names. At the top of Settings; [expanded], it takes the whole page. */
 @Composable
 fun WakeSettingsCard(
+    expanded: Boolean,
+    onExpand: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: WakeSettingsViewModel = hiltViewModel(),
 ) {
@@ -63,7 +76,6 @@ fun WakeSettingsCard(
     val context = LocalContext.current
     val whenToListen by settings.whenToListen.collectAsStateWithLifecycle()
     val added by settings.added.collectAsStateWithLifecycle()
-    var expanded by rememberSaveable { mutableStateOf(false) }
     val askPermission =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { WakeService.start(context) }
 
@@ -81,8 +93,17 @@ fun WakeSettingsCard(
     }
 
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = modifier.fillMaxWidth()) {
-        Column {
-            Surface(onClick = { expanded = !expanded }, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column(
+            if (expanded) {
+                // Room for the keyboard, so "Add" stays in reach.
+                Modifier
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                    .verticalScroll(rememberScrollState())
+            } else {
+                Modifier
+            },
+        ) {
+            Surface(onClick = { onExpand(!expanded) }, color = MaterialTheme.colorScheme.surfaceContainerLow) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -152,6 +173,15 @@ private fun Names(
     var heardAs by rememberSaveable { mutableStateOf("") }
     val usable = WakeSpelling.clean(name).isNotEmpty()
 
+    fun add() {
+        if (!usable) return
+        val known = WakeSettings.named(name.trim())
+        val typed = heardAs.split(',').map { it.trim() }.filter { WakeSpelling.clean(it).isNotEmpty() }
+        onAdd(known.copy(heardAs = (known.heardAs + typed).distinct()))
+        name = ""
+        heardAs = ""
+    }
+
     Column(
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -177,24 +207,19 @@ private fun Names(
             onValueChange = { name = it },
             label = { Text("Another name") },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { add() }),
             modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
             value = heardAs,
             onValueChange = { heardAs = it },
-            label = { Text("What it sounds like, if Radio mishears it") },
+            label = { Text("Or sounds like (if misheard)") },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { add() }),
             modifier = Modifier.fillMaxWidth(),
         )
-        TextButton(
-            enabled = usable,
-            onClick = {
-                val known = WakeSettings.named(name.trim())
-                val typed = heardAs.split(',').map { it.trim() }.filter { WakeSpelling.clean(it).isNotEmpty() }
-                onAdd(known.copy(heardAs = (known.heardAs + typed).distinct()))
-                name = ""
-                heardAs = ""
-            },
-        ) { Text("Add") }
+        TextButton(enabled = usable, onClick = ::add) { Text("Add") }
     }
 }
