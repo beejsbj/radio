@@ -21,10 +21,10 @@ class WakePhrases(
         val meant = HashMap<String, WakeName>()
         for (name in names) {
             val spellings = name.spellings.map(WakeSpelling::clean).filter { it.isNotEmpty() }
-            // "Hey" is often heard as "he", and may run into the name.
-            val asSaid = spellings.map { "HEY $it" } + spellings.map { "HE $it" } + RUN_TOGETHER[WakeSpelling.clean(name.name)].orEmpty()
+            // "Hey" is often heard as "he", and may run into the name. Not with every spelling: "the auto..." is common.
+            val asSaid = spellings.map { "HEY $it" } + "HE ${WakeSpelling.clean(name.name)}" + RUN_TOGETHER[WakeSpelling.clean(name.name)].orEmpty()
             for (phrase in asSaid) {
-                if (phrases.size == MOST) break
+                if (phrases.size == MOST || spellings.isEmpty()) break
                 val tokens = spelling.tokens(phrase) ?: continue
                 if (!taken.add(tokens.toList())) continue
                 phrases += KeywordPhrase(phrase, tokens, acousticThreshold = THRESHOLD, contextBoost = BOOST)
@@ -37,7 +37,7 @@ class WakePhrases(
     companion object {
         private val RUN_TOGETHER = mapOf("CPR" to listOf("HAZY PR", "HAZY P R"))
 
-        // Measured on sixteen computer voices and two and a half hours of other speech: see the pull request for #116.
+        // Measured on the S10 with sixteen computer voices: see the pull request for #116.
         const val THRESHOLD = 0.1f
         const val BOOST = 1.5f
 

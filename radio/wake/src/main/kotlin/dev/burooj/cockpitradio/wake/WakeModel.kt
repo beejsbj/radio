@@ -11,12 +11,15 @@ class WakeModel private constructor(
     private val dir: File,
     val spelling: WakeSpelling,
 ) {
-    fun open(phrases: List<KeywordPhrase>): KeywordSpotter = KeywordSpotter(KeywordSpotterConfig(dir.path, phrases))
+    fun open(phrases: List<KeywordPhrase>): KeywordSpotter = KeywordSpotter(KeywordSpotterConfig(dir.path, phrases, SEARCH_WIDTH))
 
     companion object {
         /** Change this with the files in assets/wake. */
         private const val VERSION = "gigaspeech-3.3M-int8-2"
         private const val ASSETS = "wake"
+
+        /** On the S10, the default of 4 heard 100 of 224 recorded names and this 188, for the same work. */
+        private const val SEARCH_WIDTH = 16
 
         /** Slow the first time: call it off the main thread. */
         fun load(context: Context): WakeModel {
