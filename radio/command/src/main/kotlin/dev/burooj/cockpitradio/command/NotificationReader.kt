@@ -226,7 +226,8 @@ class NotificationReader(
                 put("action_id", item.replyActionId)
                 put("text", text)
             }
-        // His own word for them is only worth saying back when it can't be anybody else
+        // His own word for them is only worth saying back when it can't be anybody else. The phone tools say when it isn't
+        // the whole name
         val onlyOne = (meant.whom as? Whom.Named)?.items?.distinctBy { it.sender() }?.size == 1
         val knows = CallerKnows(whom = if (onlyOne) sentence.nameSaid(item) else null)
         return when (val res = tools.resultFor(newCall("notification_reply", args, knows), onActiveCall).unlessStopped()) {
@@ -307,7 +308,7 @@ class NotificationReader(
         const val MOST_READ = 5
         const val MOST_CHOICES = 3
         const val UNREAD = "I couldn't read your notifications"
-        const val UNCLEAR = "I couldn't tell who that is for."
+        const val UNCLEAR = "I couldn't tell who that is for. Say who first, and then the message."
         const val NOT_SENT = "Okay, I didn't send the reply."
 
         fun NotificationItem.sender() = title.ifBlank { appName }

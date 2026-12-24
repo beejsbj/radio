@@ -21,11 +21,14 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.floatOrNull
+import java.text.Normalizer
 import javax.inject.Inject
 
 private const val SYSTEM_UI = "com.android.systemui"
 private const val STILL_PX = 30f
 private const val MOST_QUOTED = 200
+private val WORD = Regex("[\\p{L}\\p{M}\\p{N}]+")
+private val ACCENTS = Regex("\\p{M}+")
 
 /**
  * Judges a call from the tool, its arguments and the button it taps, and from what an engine in the app
@@ -182,14 +185,31 @@ internal class PhoneJudge
             return when {
                 tool == "notification_reply" -> {
                     val reply = "Reply “${arguments.text("text").orEmpty().short()}”"
-                    // Without the name nobody would hear that it is the wrong one. He said this one out loud himself
-                    ask("$reply to $from?", target, aloud = if (whom == null) "$reply? $WHO_IS_SHOWN" else "$reply to $whom?")
+                    ask("$reply to $from?", target, aloud = reply + toWhom(whom.orEmpty(), notification.title.orEmpty()))
                 }
                 TapRisk.inLabel(action.title) ->
                     ask("Press “${action.title}” for $from?", target, aloud = "Press “${action.title}”? $WHO_IS_SHOWN")
                 else -> Verdict.Free
             }
         }
+
+        /**
+         * The end of the question as others may hear it, so with no name but the one he said out loud himself. "Tom" isn't
+         * all of "Surprise for Tom", and he has to hear that it may be somebody else.
+         */
+        private fun toWhom(
+            said: String,
+            name: String,
+        ): String {
+            val (his, all) = listOf(said, name).map { text -> WORD.findAll(plain(text)).map { it.value }.toSet() }
+            return when {
+                his.isEmpty() || !all.containsAll(his) -> "? $WHO_IS_SHOWN"
+                his == all -> " to $said?"
+                else -> " to somebody with “$said” in the name? The screen shows who."
+            }
+        }
+
+        private fun plain(text: String) = Normalizer.normalize(text.lowercase(), Normalizer.Form.NFD).replace(ACCENTS, "")
 
         private fun notificationTarget(
             notification: NotificationData,

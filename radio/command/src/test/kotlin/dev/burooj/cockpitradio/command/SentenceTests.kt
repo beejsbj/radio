@@ -43,6 +43,14 @@ class SentenceTests {
             "is there something from {who} on Chat about {other}", "check whether {who} texted me and {other}", "read the message about {other} from {who}", "what's {who} saying to {other}",
         )
 
+    /** {who} comes last, where it may be whom it is for as well as part of what he wants to say. */
+    private val nameLast =
+        listOf(
+            "reply I'm late to {who}", "reply see you there to {who}", "answer yes I can to {who}", "respond sounds good to {who}", "reply back I'm late to my {who}",
+            "send a reply saying I'm late to {who}", "reply with okay to {who}", "reply that {other} is late to {who}", "reply I'm late to {who} on Chat",
+            "answer see you at eight to {who} and {other}", "please reply I can't come to {who} please", "reply we are late to {who}'s group",
+        )
+
     private fun String.about(
         who: String,
         other: String,
@@ -105,6 +113,54 @@ class SentenceTests {
                 }
             }
         }
+
+    /** Nothing marks where what he wants to say ends, so nobody gets it, whether that name has written or not. */
+    @Test
+    fun `a name at the end is never passed over for whoever has written`() {
+        for (template in nameLast) {
+            repeat(TRIES) {
+                val (who, other) = names.shuffled(random).take(2)
+                for (said in listOf(template.about(who, other), template.about(who, other).lowercase())) {
+                    for (inbox in listOf(listOf(message("Anna")), listOf(message(other)), listOf(message(who)), listOf(message("Anna"), message("$who Pine", 2)))) {
+                        val whom = Sentence(said, inbox).toAnswer().whom
+                        assertTrue(whom is Whom.Unclear || whom is Whom.Absent, "$said: $whom")
+                    }
+                }
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "I have to leave", "I'm going to work", "I'm on my way to the station", "I want to go to bed", "I'd love to come", "you have to see this", "I'm late to the meeting",
+            "I'll get back to you soon", "it's up to you", "I'll be there at 7:30!",
+        ],
+    )
+    fun `what he has to do or where he is going is not whom it is for`(words: String) {
+        for (lead in listOf("reply", "reply saying")) {
+            val meant = Sentence("$lead $words", listOf(message("Anna"))).toAnswer()
+            assertTrue(meant.whom is Whom.Anybody, "$lead $words: ${meant.whom}")
+            assertEquals(words, meant.words)
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            "reply to Anna I'm going to Berlin | I'm going to Berlin", "tell them I'm going to Berlin | I'm going to Berlin", "let her know I gave it to Tom | I gave it to Tom",
+            "reply to that saying I gave it to Tom | I gave it to Tom", "Reply to Sam_W saying I'll be there at 7:30! | I'll be there at 7:30!",
+        ],
+    )
+    fun `once he has said who gets it, a name at the end is part of the message`(
+        said: String,
+        words: String,
+    ) {
+        val meant = Sentence(said, listOf(message(if ("Sam" in said) "Sam W" else "Anna"))).toAnswer()
+        assertTrue(meant.whom is Whom.Anybody || meant.whom is Whom.Named, "$said: ${meant.whom}")
+        assertEquals(words, meant.words)
+    }
 
     @Test
     fun `what is sent is the end of what he said, without the name it is for`() =

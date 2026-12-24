@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 
 class PhoneJudgeTest {
@@ -35,11 +36,13 @@ class PhoneJudgeTest {
     private var readable = true
     private var nodes = emptyList<AccessibilityNodeData>()
 
-    private val notification =
-        NotificationData(
-            "n1", "test.chat", "Chat", "Tom Example", "are you there", null, null, 0, isOngoing = false, isClearable = true, null, null,
-            listOf(NotificationActionData("a1", 0, "Reply", acceptsText = true)),
-        )
+    private var sender = "Tom Example"
+    private val notification
+        get() =
+            NotificationData(
+                "n1", "test.chat", "Chat", sender, "are you there", null, null, 0, isOngoing = false, isClearable = true, null, null,
+                listOf(NotificationActionData("a1", 0, "Reply", acceptsText = true)),
+            )
 
     private val apps = mockk<PackageManager> { every { getApplicationInfo(any<String>(), any<Int>()) } throws PackageManager.NameNotFoundException() }
     private val context =
@@ -51,7 +54,7 @@ class PhoneJudgeTest {
     private val notifications =
         mockk<NotificationProvider> {
             every { isReady() } returns true
-            coEvery { getNotifications(any(), any()) } returns listOf(notification)
+            coEvery { getNotifications(any(), any()) } answers { listOf(notification) }
         }
     private val judge =
         PhoneJudge(
@@ -195,9 +198,35 @@ class PhoneJudgeTest {
         runTest {
             suspend fun reply(whom: String?) =
                 judge.judge("notification_reply", args("action_id" to "a1", "text" to "on my way"), CallerKnows(whom = whom)).asked()
-            assertEquals("Reply “on my way” to Tom?", reply("Tom").aloud)
+            assertEquals("Reply “on my way” to Tom Example?", reply("Tom Example").aloud)
+            assertEquals("Reply “on my way” to tom example?", reply("tom example").aloud)
             assertEquals("Reply “on my way”? The screen shows who it is for.", reply(null).aloud)
             for (whom in listOf("Tom", null)) assertEquals("Reply “on my way” to Chat, Tom Example?", reply(whom).question)
+        }
+
+    /** Otherwise he would say yes to "Tom", and a whole group would get it. */
+    @ParameterizedTest
+    @CsvSource(
+        "Tom, Tom Example", "Tom, Surprise for Tom", "Tom, Tom Plumber", "Tom, Tom Birthday Surprise", "mum, Sam Mum", "Tom, 'Tom, Anna'", "Tom, Tom & Anna", "Tom, Hiking: Tom",
+        "Tom Example, Tom Example (work)", "José, Jose Example",
+    )
+    fun `a name that is only a part of the sender's is not said as if it were all of it`(
+        whom: String,
+        from: String,
+    ) = runTest {
+        sender = from
+        val asked = judge.judge("notification_reply", args("action_id" to "a1", "text" to "on my way"), CallerKnows(whom = whom)).asked()
+        assertEquals("Reply “on my way” to somebody with “$whom” in the name? The screen shows who.", asked.aloud)
+        assertTrue(from in asked.question)
+    }
+
+    /** Erik isn't in "Eric Example", so nothing is said of the name, though it sounds the same. */
+    @Test
+    fun `a name that isn't in the sender's at all is left to the screen`() =
+        runTest {
+            sender = "Eric Example"
+            val asked = judge.judge("notification_reply", args("action_id" to "a1", "text" to "on my way"), CallerKnows(whom = "Erik")).asked()
+            assertEquals("Reply “on my way”? The screen shows who it is for.", asked.aloud)
         }
 
     /** Some apps give a screen reader the whole row of a chat as one label, message and all. */

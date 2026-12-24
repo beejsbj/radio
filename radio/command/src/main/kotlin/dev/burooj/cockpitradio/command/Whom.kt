@@ -80,7 +80,8 @@ internal class Sentence(
 
     private val words = wordsIn(said)
     private val senders = items.map(::Sender)
-    private val apps = items.flatMap { item -> wordsIn(item.appName).map { it.text } }.toSet()
+    private val appNames = items.map { item -> wordsIn(item.appName).map { it.text } }.distinct()
+    private val apps = appNames.flatten().toSet()
 
     /** "What did Tom say", "any messages", "read my last three messages". */
     fun toRead(): Meant {
@@ -90,7 +91,7 @@ internal class Sentence(
             words.indices.firstOrNull { !isKnown(it) || named(it) != null && isSurelyName(it) }
                 // "Did Will write" has nobody else in it
                 ?: words.indices.firstOrNull { named(it) != null }
-                ?: return Meant(Whom.Anybody(items.inApp(app)), count)
+                ?: return Meant(anybody(app), count)
         // "The funny message from Tom" is Tom's, and so is the one about Anna from Tom
         val from = (first + 1..words.lastIndex).filter { text(it) in setOf("from", "by") }.map { if (text(it + 1) in THE) it + 2 else it + 1 }
         val at = from.firstOrNull { (named(first) == null || text(first - 1) == "about") && (named(it) != null || !isKnown(it)) } ?: first
@@ -110,21 +111,40 @@ internal class Sentence(
         if (text(verb) == "say" && text(verb + 1) != "to") return Meant(Whom.Unclear)
         var at = verb + 1
         val app = mutableListOf<Int>()
+        var pointed = false
+
+        fun toNobody(from: Int) =
+            if (!pointed && (from..words.lastIndex).any(::isForSomebody)) Meant(Whom.Unclear) else answerToNobody(verb, at, from, app)
         while (at < words.size) {
             named(at)?.let { return answerTo(verb, at, it, app) }
             when {
                 isApp(at) -> app += at++
                 text(at) in THEM -> return answerToNobody(verb, at, content(verb, at + 1), app)
-                pointsAtMessage(at) -> at++
-                saying(verb, at) != null -> return answerToNobody(verb, at, saying(verb, at)!!, app)
+                pointsAtMessage(at) -> {
+                    pointed = true
+                    at++
+                }
+                saying(verb, at) != null -> return toNobody(saying(verb, at)!!)
                 text(at) in ADDRESS && words[at].ending.isEmpty() -> at++
+                // "Reply and tell Tom I'm late"
+                text(at) == "and" && text(at + 1) in ANSWERING -> at++
                 // What he wants to say doesn't begin after "to the", so this says to whom, and not in words known here
                 isKnown(at) && at > verb + 1 && text(at - 1) in setOf("to", "for", "from", "the") -> return Meant(Whom.Unclear)
-                isKnown(at) -> return answerToNobody(verb, at, at, app)
+                isKnown(at) -> return toNobody(at)
                 else -> return Meant(Whom.Absent(text(at)))
             }
         }
         return answerToNobody(verb, at, at, app)
+    }
+
+    /**
+     * "To Tom" in "reply I'm late to Tom". It may say who gets it, or be part of what he wants to say. As long as he
+     * hasn't said who it is for, only he knows, whether Tom has written or not.
+     */
+    private fun isForSomebody(at: Int): Boolean {
+        if (text(at) != "to" || words[at].ending.isNotEmpty()) return false
+        val next = (at + 1..words.lastIndex).firstOrNull { text(it) !in THE } ?: return false
+        return named(next) != null || (!isKnown(next) && text(next) !in AFTER_TO)
     }
 
     /** What he called the one who wrote [item]. Null when he didn't say their name, whatever was made of it. */
@@ -186,7 +206,7 @@ internal class Sentence(
         // A new message has to be for somebody, and so has one about something
         val clear = (answers || text(at) in THEM) && text(at) != "about" && (0 until verb).all { isKnown(it) && named(it) == null }
         if (!clear) return Meant(Whom.Unclear)
-        return Meant(Whom.Anybody(items.inApp(app)), (verb..at).firstNotNullOfOrNull(::lastOnes)?.let { 1 }, wordsFrom(from))
+        return Meant(anybody(app), (verb..at).firstNotNullOfOrNull(::lastOnes)?.let { 1 }, wordsFrom(from))
     }
 
     /** "Say hi to Tom" has it the other way round. Only for words that can't be anything else. */
@@ -274,8 +294,30 @@ internal class Sentence(
         app: List<Int>,
     ): Whom = hit.items.inApp(app).let { if (it.isEmpty()) Whom.Absent(text(at)) else Whom.Named(it) }
 
-    private fun List<NotificationItem>.inApp(app: List<Int>) =
-        if (app.isEmpty()) this else filter { item -> wordsIn(item.appName).any { part -> app.any { text(it) == part.text } } }
+    private fun anybody(app: List<Int>): Whom = items.inApp(app).let { if (it.isEmpty()) Whom.Absent(heard(app.first(), nameGoesOn(app.last()) + 1)) else Whom.Anybody(it) }
+
+    /** @param app the words that are in the name of an app. Two apps are two runs of them. */
+    private fun List<NotificationItem>.inApp(app: List<Int>): List<NotificationItem> {
+        val runs = app.filter { it - 1 !in app }.map { first -> (first..words.lastIndex).takeWhile { it in app } }
+        return if (runs.isEmpty()) this else filter { item -> runs.any { isNameOf(item, it) } }
+    }
+
+    /** "Google" is enough for Google Voice, but "Google Chat" is another app. */
+    private fun isNameOf(
+        item: NotificationItem,
+        app: List<Int>,
+    ): Boolean {
+        val name = wordsIn(item.appName).map { it.text }
+        val said = app.map(::text)
+        return said.all { it in name } && (said.containsAll(name) || nameGoesOn(app.last()) == app.last())
+    }
+
+    /** Where the name of an app ends when [at] is in it: at "Messages" in "from Google Messages", and at "Google" in "my Google messages". */
+    private fun nameGoesOn(at: Int): Int {
+        val first = (at downTo 0).first { it == 0 || !isApp(it - 1) }
+        val goesOn = text(at + 1) in APP_NAMES || (text(at + 1) in A_MESSAGE && text(first - 1) !in WHICH)
+        return if (goesOn) at + 1 else at
+    }
 
     /** Whoever is named at [at]: the longest name, and those that sound the same before those that are only close. */
     private fun named(at: Int): Hit? {
@@ -315,8 +357,12 @@ internal class Sentence(
 
     private fun isSurelyName(at: Int) = !isOrdinary(at) || (at > 0 && words[at].capital)
 
-    /** "Messages" is only the app of that name in "on Messages". */
-    private fun isApp(at: Int): Boolean = at >= 0 && text(at) in apps && (!isOrdinary(at) || text(at - 1) in ON || (text(at - 1) in THE && text(at - 2) in ON) || isApp(at - 1))
+    /** "Messages" is only the app of that name in "on Messages", and "Chat" is a part of it in "Google Chat". */
+    private fun isApp(at: Int): Boolean {
+        if (at < 0 || text(at) !in apps) return false
+        val goesOn = isApp(at - 1) && appNames.any { name -> name.zipWithNext().any { it == text(at - 1) to text(at) } }
+        return !isOrdinary(at) || goesOn || text(at - 1) in ON || (text(at - 1) in THE && text(at - 2) in ON)
+    }
 
     private fun isOrdinary(at: Int) = text(at) in ORDINARY || text(at) in ADDRESS
 
@@ -359,6 +405,23 @@ internal class Sentence(
         val LAST = setOf("last", "latest", "newest")
 
         val JOINING = setOf("and", "or")
+
+        /** Ordinary words that are apps as well. */
+        val APP_NAMES = setOf("chat", "news", "phone")
+
+        /** What stands before "WhatsApp messages" when he means his messages, and not an app of that name. */
+        val WHICH = THE + LAST + setOf("any", "all", "new", "recent", "unread", "some")
+
+        /** What he has to do and where he is going, in "I have to leave" and "I'm going to work". Nobody's name, and nobody he could mean. */
+        val AFTER_TO =
+            setOf("leave", "work", "sleep", "eat", "meet", "call", "talk", "speak", "help", "stay", "drive", "pay", "buy", "pick", "bring", "finish", "start", "stop") +
+                setOf("try", "clean", "walk", "run", "take", "make", "put", "keep", "think", "join", "visit", "play", "watch", "learn", "study", "use", "move", "turn") +
+                setOf("change", "fix", "book", "pack", "shower", "relax", "rest", "hurry", "love", "school", "town", "lunch", "dinner", "breakfast", "bed", "class") +
+                setOf("practice", "training", "office", "airport", "station", "hospital", "gym", "shop", "shops", "store", "bank", "beach", "party", "meeting") +
+                setOf("wash", "cancel", "charge", "collect", "return", "drop", "sit", "wear", "wake", "ride", "travel", "fly", "decide", "remember", "forget") +
+                setOf("understand", "believe", "prepare", "order", "share", "win", "lose", "spend", "sell", "build", "cut", "hold", "follow", "print", "sign", "tidy") +
+                setOf("cinema", "movies", "kitchen", "house", "home", "car", "door", "bus", "plane", "top", "bottom", "end", "same", "next")
+
         val A_MESSAGE = setOf("message", "messages", "text", "texts", "note", "reply", "answer", "response", "notification", "notifications")
         val NOT_NAMES = setOf("the", "and", "new", "message", "messages", "notification", "notifications", "from", "you", "your")
 

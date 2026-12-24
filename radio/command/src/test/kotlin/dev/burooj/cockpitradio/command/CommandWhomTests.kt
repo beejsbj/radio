@@ -207,6 +207,57 @@ class CommandWhomTests {
             assertEquals("From Felix: the parcel is here", aloud.joinToString("").trim())
         }
 
+    /** "Google" alone may be any of its apps, but "Google Chat" is not Google Voice. */
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "read the message from Google Chat", "read my messages on Google Chat", "any messages from Google Messages", "read the last message in Google News",
+            "read what's on Google Chat", "check Google Messages", "read my Google Chat messages",
+        ],
+    )
+    fun `reads nothing from an app that only shares a word with the one he names`(said: String) =
+        talkTo(inbox(from("Felix", "the parcel is here", app = "Google Voice")), headset = true, providers = read) {
+            say(said)
+            assertTrue(ended() is JobResult.Failed)
+            assertTrue(aloud.single().startsWith("I couldn't find a notification from Google "), aloud.toString())
+            assertFalse(shown.any { "parcel" in it })
+        }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["read the message from Google Voice", "read my messages on Voice", "read my Google messages", "read the last message from Google", "read Google Voice"])
+    fun `reads what is from the app he names, by all of its name or a part`(said: String) =
+        talkTo(inbox(from("Felix", "the parcel is here", at = 1, app = "Google Voice"), from("Oskar", "the shop is shut", at = 9, app = "Mail")), headset = true, providers = read) {
+            say(said)
+            ended()
+            assertEquals("From Felix: the parcel is here", aloud.joinToString("").trim())
+        }
+
+    /** Messages is an app and an ordinary word at once. */
+    @ParameterizedTest
+    @CsvSource("read my WhatsApp messages, WhatsApp Business", "any new Teams messages, Microsoft Teams", "read my Teams chats, Microsoft Teams", "read my messages on Messages, Messages")
+    fun `reads his messages in an app when there is one called Messages too`(
+        said: String,
+        app: String,
+    ) {
+        val all = listOf("WhatsApp Business", "Microsoft Teams", "Messages").map { from("Felix", "this is in $it", app = it) }
+        talkTo(inbox(*all.toTypedArray()), headset = true, providers = read) {
+            say(said)
+            ended()
+            assertEquals("From Felix: this is in $app", aloud.joinToString("").trim())
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["reply on Google Chat saying hi", "reply to Felix on Google Chat saying hi"])
+    fun `answers nothing from an app that only shares a word with the one he names`(said: String) {
+        val phone = inbox(from("Felix", app = "Google Voice"))
+        talkTo(phone, providers = reply) {
+            say(said)
+            assertTrue(ended() is JobResult.Failed)
+        }
+        assertEquals(emptyList<Any>(), phone.replied)
+    }
+
     @ParameterizedTest
     @CsvSource("read my last three messages, 3", "read the latest two notifications, 2", "read the last message, 1")
     fun `reads as many as he asks for`(
