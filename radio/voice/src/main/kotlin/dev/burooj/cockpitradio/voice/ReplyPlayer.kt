@@ -16,6 +16,9 @@ interface PcmTrack {
     /** Which frame was heard when, or null until Android knows. */
     fun heard(): PlayedSound.Heard?
 
+    /** The speaker, headset or car it comes out of, or null until Android knows. */
+    val speaker: Int? get() = null
+
     fun setVolume(volume: Float)
 
     /** Waits for room. Returns the samples taken, or a negative error. */
@@ -210,7 +213,7 @@ class ReplyPlayer(
                 track = it
                 trackRate = rate
                 trackStart = written
-                played.startTrack(this, rate, volume, nanos(), it::heard)
+                played.startTrack(this, rate, volume, nanos(), it::speaker, it::heard)
             }
         } catch (e: Exception) {
             fail("Audio output unavailable: ${e.message ?: e.javaClass.simpleName}")
@@ -323,6 +326,8 @@ private class SpeakerTrack(
         synchronized(stamp) {
             if (runCatching { track.getTimestamp(stamp) }.getOrDefault(false)) PlayedSound.Heard(stamp.framePosition, stamp.nanoTime) else null
         }
+
+    override val speaker: Int? get() = runCatching { track.routedDevice?.id }.getOrNull()
 
     override fun setVolume(volume: Float) {
         track.setVolume(volume)

@@ -111,7 +111,7 @@ class TalkOver(
         }
         if (state == State.OPEN && turnOpen) {
             // He was already speaking when Radio began, so let him finish.
-            startDeciding(trusted = true)
+            startDeciding(trusted)
             return listOf(sound)
         }
         return when (state) {
@@ -138,6 +138,12 @@ class TalkOver(
                 listOf(sound)
             }
         }
+    }
+
+    /** Radio now comes out of something else, so what sounded like somebody else a moment ago may be Radio itself. */
+    @Synchronized
+    fun newSpeaker() {
+        voiceTrusted = false
     }
 
     /** Recognition agrees somebody is speaking. */

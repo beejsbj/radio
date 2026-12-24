@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -519,12 +520,20 @@ class RadioVoiceInTest {
             assertTrue(heard.all { event -> (event as VoiceInEvent.Audio).frame.samples.any { it != 0.toShort() } })
         }
 
+    private suspend fun FakePipeline.starts() = emit(SpeechEvent.SpeechStarted)
+
+    private suspend fun FakePipeline.words(text: String) {
+        // The library says that speech ended only when it begins to write the words down.
+        emit(SpeechEvent.SpeechEnded)
+        emit(SpeechEvent.TranscriptionCompleted(text, 1f, 300f))
+    }
+
     /**
-     * Sound stored while Radio was starting, or from before a reply faded, is recognised faster than it was said. So the
-     * second half of a sentence often starts before the words of the first half are ready (#150).
+     * Whole turns in the orders the library can give (speech-core cc2a5a4): a start comes at once, but the end and the
+     * words only when its one worker gets to that stretch. Sound stored while Radio was starting comes all at once, so
+     * the worker is then behind (#150).
      */
-    @Test
-    fun `words that come after he has gone on speaking are never sent alone`() =
+    private fun finals(script: suspend TestScope.(FakePipeline, List<String>) -> Unit) =
         runTest(StandardTestDispatcher()) {
             val pipeline = FakePipeline()
             val voiceIn =
@@ -545,36 +554,73 @@ class RadioVoiceInTest {
             val job = launch { voiceIn.listen(words = true).collect { if (it is VoiceInEvent.Heard && it.final) finals += it.text } }
             runCurrent()
             awaitStarted(pipeline) { runCurrent() }
-
-            // Still speaking the second half when the first half's words come.
-            pipeline.emit(SpeechEvent.SpeechStarted)
-            pipeline.emit(SpeechEvent.SpeechEnded)
-            pipeline.emit(SpeechEvent.SpeechStarted)
-            pipeline.emit(SpeechEvent.TranscriptionCompleted("Text Sam I'm late.", 1f, 300f))
-            advanceTimeBy(5_000)
-            runCurrent()
-            assertEquals(emptyList<String>(), finals)
-            pipeline.emit(SpeechEvent.SpeechEnded)
-            pipeline.emit(SpeechEvent.TranscriptionCompleted("Save me a seat.", 1f, 300f))
-            advanceTimeBy(5_000)
-            runCurrent()
-            assertEquals(listOf("Text Sam I'm late. Save me a seat."), finals)
-
-            // The second half is over too, but its words take a second more.
-            finals.clear()
-            pipeline.emit(SpeechEvent.SpeechStarted)
-            pipeline.emit(SpeechEvent.SpeechEnded)
-            pipeline.emit(SpeechEvent.SpeechStarted)
-            pipeline.emit(SpeechEvent.SpeechEnded)
-            pipeline.emit(SpeechEvent.TranscriptionCompleted("Call the bank.", 1f, 300f))
-            advanceTimeBy(1_000)
-            runCurrent()
-            assertEquals(emptyList<String>(), finals)
-            pipeline.emit(SpeechEvent.TranscriptionCompleted("Then book the train.", 1f, 1_000f))
-            advanceTimeBy(5_000)
-            runCurrent()
-            assertEquals(listOf("Call the bank. Then book the train."), finals)
+            script(pipeline, finals)
             job.cancel()
             advanceUntilIdle()
+        }
+
+    private fun TestScope.after(ms: Long) {
+        advanceTimeBy(ms)
+        runCurrent()
+    }
+
+    @Test
+    fun `a sentence isn't sent while words of a later part are still to come`() =
+        finals { pipeline, finals ->
+            repeat(3) { pipeline.starts() }
+            pipeline.words("Text Sam I'm late.")
+            after(5_000)
+            pipeline.words("Save me a seat.")
+            after(5_000)
+            assertEquals(emptyList<String>(), finals)
+            pipeline.words("And call the bank.")
+            after(1_000)
+            assertEquals(listOf("Text Sam I'm late. Save me a seat. And call the bank."), finals)
+
+            // The next turn starts from nothing.
+            pipeline.starts()
+            pipeline.words("Thank you.")
+            after(1_000)
+            assertEquals("Thank you.", finals.last())
+        }
+
+    @Test
+    fun `however long the later part is, the first isn't sent alone`() =
+        finals { pipeline, finals ->
+            repeat(2) { pipeline.starts() }
+            pipeline.words("Text Sam I'm late.")
+            repeat(30) {
+                after(1_000)
+                pipeline.emit(SpeechEvent.PartialTranscription("and tell her ${it + 1} things", 1f))
+            }
+            assertEquals(emptyList<String>(), finals)
+            pipeline.words("And tell her thirty things.")
+            after(1_000)
+            assertEquals(listOf("Text Sam I'm late. And tell her thirty things."), finals)
+        }
+
+    @Test
+    fun `a part the library drops doesn't hold up the rest for ever`() =
+        finals { pipeline, finals ->
+            // A knock, whose empty words make the library forget the sentence that had just begun.
+            repeat(2) { pipeline.starts() }
+            pipeline.words("")
+            after(300)
+            pipeline.starts()
+            pipeline.words("Save me a seat.")
+            after(12_000)
+            assertEquals(listOf("Save me a seat."), finals)
+
+            // And when nothing follows, the turn still ends, once.
+            repeat(2) { pipeline.starts() }
+            pipeline.words("")
+            after(12_000)
+            assertEquals(listOf("Save me a seat.", ""), finals)
+
+            // The one after it isn't slow because of that.
+            pipeline.starts()
+            pipeline.words("Thank you.")
+            after(1_000)
+            assertEquals("Thank you.", finals.last())
         }
 }

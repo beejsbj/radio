@@ -58,4 +58,24 @@ class PlayedSoundTest {
         assertFalse(played.read(0, out))
         assertTrue(out.all { it == 0f })
     }
+
+    @Test
+    fun `it says which speaker plays, and remembers it between tracks`() {
+        val played = PlayedSound()
+        val out = FloatArray(512)
+        var speaker: Int? = null
+        played.startTrack(this, 16_000, volume = 1f, nowNanos = 0, speaker = { speaker }) { PlayedSound.Heard(0, 0) }
+        played.read(0, out)
+        assertEquals(null, played.speaker)
+        speaker = 7
+        played.read(0, out)
+        assertEquals(7, played.speaker)
+        speaker = 8
+        repeat(16) { played.read(0, out) }
+        assertEquals(8, played.speaker)
+        speaker = null
+        played.read(0, out)
+        played.endTrack(this)
+        assertEquals(8, played.speaker)
+    }
 }

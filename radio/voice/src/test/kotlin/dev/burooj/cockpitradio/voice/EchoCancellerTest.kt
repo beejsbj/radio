@@ -139,4 +139,38 @@ class EchoCancellerTest {
         run(canceller, room(played), played)
         assertTrue(canceller.learned)
     }
+
+    /** What the gate makes of Radio's own words, when the echo comes [lateMs] late in a room it doesn't know. */
+    private fun ownWords(
+        canceller: EchoCanceller,
+        lateMs: Int,
+    ): Set<TalkOver.Verdict> {
+        val own = OwnVoice().apply { speaking("Should I send it now, or wait until Friday?") }
+        val gate = TalkOver(own)
+        val played = voice(3, 8, 0.5f)
+        val late = lateMs * rate / 1_000
+        val mic = FloatArray(played.size) { i -> if (i >= late) played[i - late] * 0.5f else 0f }
+        val verdicts = mutableSetOf<TalkOver.Verdict>()
+        for (at in 0..mic.size - EchoCanceller.BLOCK step EchoCanceller.BLOCK) {
+            val block = mic.copyOfRange(at, at + EchoCanceller.BLOCK)
+            canceller.clean(block, played.copyOfRange(at, at + EchoCanceller.BLOCK))
+            gate.next(block, canceller.talkOver, canceller.trusted)
+            if (gate.state == TalkOver.State.DECIDING) verdicts += gate.heard("or wait until Friday", false)
+        }
+        return verdicts
+    }
+
+    @Test
+    fun `what it learned about one speaker doesn't make it trust another`() {
+        val played = voice(1, 12, 0.5f)
+        for (lateMs in listOf(250, 300, 500)) {
+            for (change in listOf(EchoCanceller::restart, EchoCanceller::newSpeaker)) {
+                val canceller = EchoCanceller()
+                run(canceller, room(played), played)
+                assertTrue(canceller.trusted)
+                change(canceller)
+                assertEquals(setOf(TalkOver.Verdict.WAIT), ownWords(canceller, lateMs), "$lateMs ms, ${change.name}")
+            }
+        }
+    }
 }

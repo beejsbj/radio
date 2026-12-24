@@ -245,6 +245,7 @@ class RadioVoiceIn(
                         loadEchoPath()
                         echo.restart()
                         talkOver.reset()
+                        var speaker = ownVoice.sound.speaker
                         while (isActive) {
                             val read = openedSession.read(pcm16)
                             if (read < 0) {
@@ -270,6 +271,11 @@ class RadioVoiceIn(
                             if (read == EchoCanceller.BLOCK) {
                                 val at = openedSession.capturedAtNanos(samplesRead)
                                 if (at == null) played.fill(0f) else ownVoice.sound.read(at, played)
+                                if (ownVoice.sound.speaker != speaker) {
+                                    speaker = ownVoice.sound.speaker
+                                    echo.newSpeaker()
+                                    talkOver.newSpeaker()
+                                }
                                 echo.clean(sound, played)
                             }
                             samplesRead += read
@@ -463,6 +469,7 @@ class RadioVoiceIn(
 
                 is SpeechEvent.PartialTranscription -> {
                     val turnId = state.currentTurnId ?: return@collect
+                    state.partials++
                     val combined = TurnEndDecider.joinStretches(state.accumulatedText, event.text)
                     if (combined.isNotEmpty() && combined != state.lastEmittedPartial) {
                         state.lastEmittedPartial = combined
@@ -497,9 +504,6 @@ class RadioVoiceIn(
                         state.lastEmittedPartial = state.accumulatedText
                         scope.sendHeard(state, turnId, state.accumulatedText, final = false)
                     }
-
-                    // He has gone on speaking, and these words are only the first part. More words will follow them.
-                    if (state.speaking && command?.kind != TurnCommands.Kind.SEND_NOW) return@collect
 
                     val generation = state.pauseGeneration
                     val snapshot = state.pendingTurnAudio
@@ -536,15 +540,24 @@ class RadioVoiceIn(
                             null -> TurnEndDecider.decide(state.accumulatedText, smartTurnP)
                         }
                     val elapsedSincePause = (clockMs() - pauseAt).coerceAtLeast(0L)
-                    val moreComingMs = if (state.wordsToCome > 0) MORE_WORDS_MS else 0L
-                    val remainingMs = (decision.waitMoreMs - elapsedSincePause).coerceAtLeast(0L) + moreComingMs
+                    val remainingMs = (decision.waitMoreMs - elapsedSincePause).coerceAtLeast(0L)
+                    val moreComing = state.unheard > 0 && command?.kind != TurnCommands.Kind.SEND_NOW
                     Log.i(
                         TAG,
-                        "turnEval turn=$turnId chars=${state.accumulatedText.length} reason=${decision.reason} waitMs=$remainingMs",
+                        "turnEval turn=$turnId chars=${state.accumulatedText.length} reason=${decision.reason} waitMs=$remainingMs " +
+                            "moreComing=$moreComing",
                     )
 
                     state.scheduleCommit(
                         scope.launch(inferenceDispatcher) {
+                            if (moreComing) {
+                                // These words are only the first part. The rest replaces this wait, unless it was lost.
+                                do {
+                                    val partials = state.partials
+                                    delay(LOST_MS)
+                                } while (state.partials != partials)
+                                state.onLost(generation)
+                            }
                             delay(remainingMs)
                             val final = state.commit(turnId, generation) ?: return@launch
                             turnAudio.reset()
@@ -653,15 +666,17 @@ class RadioVoiceIn(
         @Volatile
         var lastPauseAtMs: Long? = null
 
-        /** He is speaking right now, whatever the words so far say. */
+        /**
+         * Stretches of speech that began and whose words haven't come yet. Their ends say nothing: the library reports
+         * one only when it begins to write that stretch down, which may be long after the next began.
+         */
         @Volatile
-        var speaking = false
+        var unheard = 0
             private set
 
-        /** Stretches of speech that ended and whose words haven't come yet. */
+        /** Goes up with every guess at the words so far, so with nearly every second that he speaks. */
         @Volatile
-        var wordsToCome = 0
-            private set
+        var partials = 0L
 
         @Volatile
         var pendingTurnAudio: FloatArray? = null
@@ -690,18 +705,23 @@ class RadioVoiceIn(
 
         @Synchronized
         fun onWords() {
-            if (wordsToCome > 0) wordsToCome--
+            if (unheard > 0) unheard--
+        }
+
+        /** The words still missing were lost, unless he has spoken again since [generation]. */
+        @Synchronized
+        fun onLost(generation: Long) {
+            if (pauseGeneration == generation) unheard = 0
         }
 
         @Synchronized
         fun onSpeechStarted(nowMs: Long): Boolean {
-            speaking = true
+            unheard++
             pauseGeneration++
             commitJob?.cancel()
             commitJob = null
             val isNew = currentTurnId == null
             if (isNew) {
-                wordsToCome = 0
                 accumulatedText = ""
                 lastEmittedPartial = ""
                 pauseCount = 0
@@ -721,8 +741,6 @@ class RadioVoiceIn(
             pauseAtMs: Long,
             audio: FloatArray,
         ) {
-            speaking = false
-            wordsToCome++
             pauseCount++
             pauseGeneration++
             lastPauseAtMs = pauseAtMs
@@ -772,8 +790,11 @@ class RadioVoiceIn(
         const val TAG = "RadioVoiceIn"
         const val WAKE_RELEASE_MS = 2_000L
 
-        /** How long to wait for the words of a later stretch. They replace this wait when they come. */
-        const val MORE_WORDS_MS = 3_000L
+        /**
+         * With no sign for this long of words still to come, they never will. The library forgets a stretch that began
+         * while it was finding no words in the one before.
+         */
+        const val LOST_MS = 10_000L
 
         /** Right after a reply, "hold on" may be the end of the reply itself. */
         const val AFTER_REPLY_MS = 1_500L
