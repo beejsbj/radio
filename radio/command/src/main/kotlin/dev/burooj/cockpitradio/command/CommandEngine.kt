@@ -818,7 +818,7 @@ private class CommandSession(
         val plain = normalizeLabel(said)
         if (plain in YES_WORDS || plain in NO_WORDS || plain in ORDINAL_PHRASES) return askAgain(jobId, said, spoken, earlier)
         val dictation = Dictation.read(said)
-        if (dictation != null && (dictation.certain || namesFieldHere(jobId, dictation))) return onScreen(jobId, ScreenJob(said, dictation), spoken)
+        if (dictation != null && (dictation.certain || namesFieldHere(jobId, dictation))) return type(jobId, said, dictation, spoken)
         if (Dictation.lostItsVerb(said)) typeWhatHeSaysNext(jobId, said, spoken)?.let { return it }
 
         val apps = fetchApps()
@@ -837,7 +837,7 @@ private class CommandSession(
             IntentDecision.Kind.REPLY -> replyTo(said, spoken)
             IntentDecision.Kind.TYPE_WORDS ->
                 if (dictation != null) {
-                    onScreen(jobId, ScreenJob(said, dictation), spoken)
+                    type(jobId, said, dictation, spoken)
                 } else {
                     typeWhatHeSaysNext(jobId, said, spoken) ?: askAgain(jobId, said, spoken, earlier)
                 }
@@ -852,11 +852,20 @@ private class CommandSession(
                     val opened = bringUp(jobId, app)
                     if (opened !is JobResult.Done) return couldNotOpen(app, opened, spoken)
                 }
-                onScreen(jobId, ScreenJob(said, app = app), spoken)
+                // "Put cheap flights in the search box" may be dictation once there is such a box
+                onScreen(jobId, ScreenJob(said, dictation, app), spoken)
             }
             IntentDecision.Kind.ASK -> if (asApp != null) noSuchApp(asApp, spoken) else askAgain(jobId, said, spoken, earlier)
         }
     }
+
+    /** Whatever else "put" or "write" can mean, he means typing here. */
+    private suspend fun type(
+        jobId: String,
+        said: String,
+        dictation: Dictation,
+        spoken: Boolean,
+    ) = onScreen(jobId, ScreenJob(said, dictation.copy(certain = true)), spoken)
 
     /** Says what was heard, because a request that makes no sense was often misheard. */
     private suspend fun askAgain(

@@ -25,7 +25,7 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
         // "Put" has too many other meanings to type what follows it without a model
         if (Dictation.read(request.utterance) != null && !text.startsWith("put ")) return IntentDecision(IntentDecision.Kind.TYPE_WORDS)
 
-        if (toTap(text) != null) return IntentDecision(IntentDecision.Kind.SCREEN_TASK)
+        if (toTap(text) != null) return IntentDecision(IntentDecision.Kind.SCREEN_TASK, targetPackage = appBeforeTap(text, request.apps)?.packageId)
 
         val settings = request.apps.firstOrNull { normalizeLabel(it.name) == "settings" }
         val words = text.split(' ').toSet()
@@ -181,6 +181,15 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
         /** "Messages" in "tap on messages". That is something on the screen, not the app of that name. */
         fun toTap(plainText: String): String? =
             TAP_RE.findAll(plainText).lastOrNull()?.let { plainText.substring(it.range.last + 1).trim().removePrefix("on ") }
+
+        /** Settings in "open settings and tap battery", by all of its name. */
+        private fun appBeforeTap(
+            plainText: String,
+            apps: List<InstalledApp>,
+        ): InstalledApp? {
+            val before = TAP_RE.findAll(plainText).lastOrNull()?.let { plainText.substring(0, it.range.first) }.orEmpty()
+            return apps.filter { " $before ".contains(" ${normalizeLabel(it.name)} ") }.maxByOrNull { it.name.length }
+        }
 
         /** The app in "find the battery page in Settings". "In" is often heard as "and". "On my phone" is not the Phone app. */
         fun appAtEnd(

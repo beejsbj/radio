@@ -407,6 +407,73 @@ class CommandTapTests {
             assertEquals("I couldn't tap that.", aloud.last())
         }
 
+    // The app he names before what to tap, offline
+
+    @ParameterizedTest
+    @ValueSource(strings = ["open settings and tap battery", "go to settings and then tap battery", "open the settings and press battery"])
+    fun `opens the app he names first and taps there, also offline`(said: String) {
+        val pages = mapOf("chat" to Page("com.example.chat", "Chats", rows = listOf("Battery")), "settings" to Page(FakePhone.SETTINGS, "Settings", rows = listOf("Battery")))
+        val phone = FakePhone(apps, pages, "chat", onOpen = mapOf(FakePhone.SETTINGS to "settings"))
+        talkTo(phone) {
+            say(said)
+            ended()
+        }
+        assertEquals(listOf("Settings"), phone.opened.distinct())
+        assertEquals(listOf("Battery"), phone.tapped.distinct())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["tap battery", "tap mail", "tap on battery"])
+    fun `stays on the screen when he only names what to tap, also offline`(said: String) {
+        val phone = phone("a" to row(said.removePrefix("tap ").removePrefix("on ").replaceFirstChar(Char::uppercase)))
+        talkTo(phone) {
+            say(said)
+            ended()
+        }
+        assertEquals(emptyList<String>(), phone.opened)
+        assertEquals(1, phone.tapped.distinct().size)
+    }
+
+    // "Put … in the search box", before there is one
+
+    private fun shop() =
+        phone(
+            "a" to Page("com.example.other", "Shop", rows = listOf("Search", "Old phones"), leadsTo = mapOf("Search" to "b", "Old phones" to "c")),
+            "b" to Page("com.example.other", "Search", fields = listOf("Search")),
+            "c" to Page("com.example.other", "Old phones", fields = listOf("Message")),
+        )
+
+    /** Goes to [row], and is there once a page has opened. */
+    private fun goesTo(row: String) =
+        Reads(IntentDecision.Kind.SCREEN_TASK) { request ->
+            if (request.tapped.isNotEmpty()) StepDecision(StepAction.DONE, there = 1.0) else StepDecision(StepAction.CLICK_NODE, targetNodeId = request.controls.first { it.title == row }.element.id, harmless = true)
+        }
+
+    @Test
+    fun `puts his words in the field he named once it has opened`() {
+        val phone = shop()
+        talkTo(phone, providers = listOf(goesTo("Search"))) {
+            say("put cheap flights in the search box")
+            ended()
+            assertEquals("Typed “cheap flights”.", aloud.last())
+        }
+        assertEquals(listOf("Search" to "cheap flights"), phone.typed)
+    }
+
+    @ParameterizedTest
+    @CsvSource("put the old phone in the box, Old phones", "put the old phone in the search box, Old phones", "put the old phone in the box, Search")
+    fun `types nothing when the field he named isn't there, or he named none`(
+        said: String,
+        row: String,
+    ) {
+        val phone = shop()
+        talkTo(phone, providers = listOf(goesTo(row))) {
+            say(said)
+            ended()
+        }
+        assertEquals(emptyList<Any>(), phone.typed)
+    }
+
     // P6
 
     @Test

@@ -44,7 +44,8 @@ sealed interface LoopOutcome {
  * One job on the screen.
  *
  * @property goal what he said, unchanged. Messages quote it, so he can tell when he was misheard.
- * @property dictation the words to type, when that is the job.
+ * @property dictation the words to type. When that isn't [certain][Dictation.certain], they are only typed once the field
+ * he named is there, and until then this is a job like any other.
  * @property app the app it is about, already in front.
  */
 data class ScreenJob(
@@ -125,10 +126,11 @@ class CommandLoop(
         private var arrivedAt: List<String>? = null
         private val goalWords = normalizeLabel(job.goal).split(' ').toSet()
         private var where: String? = job.app?.name
+        private val typing = job.dictation?.certain == true
 
         /** What a model is told. The words to type stay on the phone. */
         private val lookingFor =
-            job.dictation?.let { "find a text field to type in${it.on().field?.let { name -> ", called $name" }.orEmpty()}" } ?: job.goal
+            job.dictation?.takeIf { typing }?.let { "find a text field to type in${it.on().field?.let { name -> ", called $name" }.orEmpty()}" } ?: job.goal
 
         suspend fun go(): LoopOutcome {
             while (steps < cfg.maxSteps) {
@@ -157,7 +159,7 @@ class CommandLoop(
                         tapped = tapped.toList(),
                         opened = path.lastOrNull() == tapped.lastOrNull(),
                         appName = where.orEmpty(),
-                        needsField = job.dictation != null,
+                        needsField = typing,
                     ),
                 )
             currentCoroutineContext().ensureActive()
@@ -342,6 +344,7 @@ class CommandLoop(
         ): LoopOutcome? {
             val fields = Fields.on(screen)
             val typed = dictation.on(fields)
+            if (!typing && typed.field == null) return null
             return when (val pick = Fields.pick(fields, typed.field)) {
                 is Fields.Pick.One -> type(pick.field, typed.text)
                 is Fields.Pick.Unclear -> whichField(screen, pick, typed)
@@ -392,7 +395,7 @@ class CommandLoop(
         }
 
         /** An app's own search box needs typing, and "back" is the loop's own work, unless he asked for them. */
-        private fun isBesideThePoint(control: Control) = (isUp(control) && "back" !in goalWords) || (isSearch(control) && job.dictation == null && "search" !in goalWords)
+        private fun isBesideThePoint(control: Control) = (isUp(control) && "back" !in goalWords) || (isSearch(control) && !typing && "search" !in goalWords)
 
         private fun newPage(fromTop: Boolean) {
             this.fromTop = fromTop
