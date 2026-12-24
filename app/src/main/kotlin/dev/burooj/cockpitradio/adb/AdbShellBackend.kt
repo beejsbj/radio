@@ -112,6 +112,8 @@ class AdbShellBackend
                     scope.launch {
                         val kill = "kill -9 -$pgid 2>/dev/null || true"
                         // Tidying up must not reconnect: that could switch Wireless debugging back on.
+                        // shortcut: a command whose connection dropped may run on after Radio lists it as ended.
+                        // If that ever matters, remember its group and kill it after the next ordinary connect.
                         runCatching {
                             adbClientManager.runShell(kill, timeoutMs = KILL_TIMEOUT_MS, onlyIfConnected = true)
                         }.onFailure { Log.d(TAG, "ADB could not kill pgid $pgid: ${it.message}") }

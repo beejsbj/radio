@@ -412,7 +412,7 @@ class AdbClientManager(
             val timedOut = AtomicBoolean(false)
             // Closing the stream is what ends a blocked read, so it happens when the caller gives up too.
             val watchdog =
-                launch(start = CoroutineStart.UNDISPATCHED) {
+                launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { // not IO: stuck reads could hold every thread
                     try {
                         delay(timeoutMs)
                         timedOut.set(true)
