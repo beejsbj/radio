@@ -190,6 +190,7 @@ class ShellToolsIntegrationTest {
     @Test
     fun `elevation disabled refusal`() =
         runBlocking {
+            shell { copy(elevationEnabled = false) }
             McpIntegrationTestHelper.withTestApplication(deps) { client, _ ->
                 val result = client.exec("id", mapOf("elevated" to true, "justification" to "why"))
 

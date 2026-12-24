@@ -50,7 +50,6 @@ import com.danielealbano.androidremotecontrolmcp.services.accessibility.ScreenSt
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.TypeInputController
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.TypeInputControllerImpl
 import com.danielealbano.androidremotecontrolmcp.services.apps.AppManager
-import com.danielealbano.androidremotecontrolmcp.services.apps.AppManagerImpl
 import com.danielealbano.androidremotecontrolmcp.services.calendar.AndroidCalendarPlatform
 import com.danielealbano.androidremotecontrolmcp.services.calendar.CalendarManager
 import com.danielealbano.androidremotecontrolmcp.services.calendar.CalendarManagerImpl
@@ -130,6 +129,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import dev.burooj.cockpitradio.compat.CheckedAppManager
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import javax.inject.Qualifier
@@ -327,7 +327,7 @@ abstract class ServiceModule {
 
     @Binds
     @Singleton
-    abstract fun bindAppManager(impl: AppManagerImpl): AppManager
+    abstract fun bindAppManager(impl: CheckedAppManager): AppManager
 
     @Binds
     @Singleton

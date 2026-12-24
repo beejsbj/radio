@@ -7,6 +7,7 @@ import android.util.Log
 import com.danielealbano.androidremotecontrolmcp.data.repository.SettingsRepository
 import com.danielealbano.androidremotecontrolmcp.services.channel.EventChannelService
 import dagger.hilt.android.AndroidEntryPoint
+import dev.burooj.cockpitradio.adb.AdbRuntime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -42,6 +43,11 @@ class BootCompletedReceiver : BroadcastReceiver() {
             try {
                 withTimeout(SETTINGS_READ_TIMEOUT_MS) {
                     val config = settingsRepository.serverConfig.first()
+
+                    // Radio: turn Wireless debugging back on, only if elevated commands are allowed.
+                    if (config.shellConfig.elevationEnabled) {
+                        AdbRuntime.getManager(context).tryEnableWirelessDebuggingOnBoot()
+                    }
 
                     if (config.autoStartOnBoot) {
                         Log.i(TAG, "Auto-start enabled, starting McpServerService")
