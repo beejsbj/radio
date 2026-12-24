@@ -27,33 +27,41 @@ class SharedPreferencesAdbStateStore(
     override var lastConnectPort: Int?
         get() = prefs.getInt(KEY_LAST_CONNECT_PORT, -1).takeIf { it in MIN_PORT..MAX_PORT }
         set(value) {
-            prefs.edit().apply {
-                if (value == null) remove(KEY_LAST_CONNECT_PORT) else putInt(KEY_LAST_CONNECT_PORT, value)
-            }.apply()
+            prefs
+                .edit()
+                .apply {
+                    if (value == null) remove(KEY_LAST_CONNECT_PORT) else putInt(KEY_LAST_CONNECT_PORT, value)
+                }.apply()
         }
 
     override var fixedTcpPort: Int?
         get() = prefs.getInt(KEY_FIXED_TCP_PORT, -1).takeIf { it in MIN_PORT..MAX_PORT }
         set(value) {
-            prefs.edit().apply {
-                if (value == null) remove(KEY_FIXED_TCP_PORT) else putInt(KEY_FIXED_TCP_PORT, value)
-            }.apply()
+            prefs
+                .edit()
+                .apply {
+                    if (value == null) remove(KEY_FIXED_TCP_PORT) else putInt(KEY_FIXED_TCP_PORT, value)
+                }.apply()
         }
 
     override var fixedTcpBootId: String?
         get() = prefs.getString(KEY_FIXED_TCP_BOOT_ID, null)
         set(value) {
-            prefs.edit().apply {
-                if (value == null) remove(KEY_FIXED_TCP_BOOT_ID) else putString(KEY_FIXED_TCP_BOOT_ID, value)
-            }.apply()
+            prefs
+                .edit()
+                .apply {
+                    if (value == null) remove(KEY_FIXED_TCP_BOOT_ID) else putString(KEY_FIXED_TCP_BOOT_ID, value)
+                }.apply()
         }
 
     override var lastError: String?
         get() = prefs.getString(KEY_LAST_ERROR, null)
         set(value) {
-            prefs.edit().apply {
-                if (value == null) remove(KEY_LAST_ERROR) else putString(KEY_LAST_ERROR, value)
-            }.apply()
+            prefs
+                .edit()
+                .apply {
+                    if (value == null) remove(KEY_LAST_ERROR) else putString(KEY_LAST_ERROR, value)
+                }.apply()
         }
 
     override fun clear() {

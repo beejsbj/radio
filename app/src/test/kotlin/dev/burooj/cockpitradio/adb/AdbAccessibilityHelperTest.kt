@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.adb
 
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class AdbAccessibilityHelperTest {
@@ -13,5 +14,20 @@ class AdbAccessibilityHelperTest {
             null
         }
         assertFalse(evaluated)
+    }
+
+    @Test
+    fun `evaluates rootProvider while pairing`() {
+        AdbPairingObserver.setListener { _, _ -> }
+        var evaluated = false
+        try {
+            AdbAccessibilityHelper.inspectIfPairing {
+                evaluated = true
+                null
+            }
+        } finally {
+            AdbPairingObserver.setListener(null)
+        }
+        assertTrue(evaluated)
     }
 }

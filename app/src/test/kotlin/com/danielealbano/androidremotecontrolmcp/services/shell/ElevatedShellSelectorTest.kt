@@ -53,6 +53,24 @@ class ElevatedShellSelectorTest {
     }
 
     @Test
+    fun `picks a paired ADB with no working port, so that running the command can repair it`() {
+        every { su.locate() } returns null
+        val repairable =
+            listOf(
+                AdbAvailability.WirelessDebuggingOff(),
+                AdbAvailability.ConnectPortUnknown(),
+                AdbAvailability.ConnectionFailed("port moved"),
+            )
+
+        repairable.forEach { state ->
+            every { adbStatus.availability() } returns state
+            every { shizukuStatus.state() } returns ShizukuState.NotInstalled
+
+            assertSame(adb, selector.select(), state.toString())
+        }
+    }
+
+    @Test
     fun `falls back to su when ADB and Shizuku are not ready`() {
         every { adbStatus.availability() } returns AdbAvailability.WirelessDebuggingOff()
         every { su.locate() } returns "/system/bin/su"

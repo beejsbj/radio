@@ -1,12 +1,12 @@
 package dev.burooj.cockpitradio.adb
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import java.io.File
 import java.io.IOException
-import java.net.ConnectException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.Collections
@@ -18,7 +18,11 @@ object AdbPortScanner {
     val DEFAULT_EPHEMERAL_RANGE: IntRange = 32768..60999
     private const val EPHEMERAL_RANGE_PATH = "/proc/sys/net/ipv4/ip_local_port_range"
     private const val DEFAULT_CONNECT_TIMEOUT_MS = 50
-    private const val DEFAULT_WORKERS = 64
+    private const val DEFAULT_WORKERS = 32
+
+    /** Its own threads, so a scan cannot starve the IO dispatcher the MCP server answers on. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val scanDispatcher = Dispatchers.IO.limitedParallelism(DEFAULT_WORKERS)
 
     fun parseEphemeralPortRange(text: String?): IntRange {
         if (text.isNullOrBlank()) return DEFAULT_EPHEMERAL_RANGE
@@ -33,9 +37,6 @@ object AdbPortScanner {
     fun readEphemeralPortRange(): IntRange =
         runCatching { parseEphemeralPortRange(File(EPHEMERAL_RANGE_PATH).readText()) }
             .getOrDefault(DEFAULT_EPHEMERAL_RANGE)
-
-    fun isRetryableOpenFailure(error: Throwable): Boolean =
-        error is ConnectException || error is IllegalStateException
 
     /**
      * Scans [range] on `127.0.0.1` using bounded parallel TCP connects, stopping once [budgetMs] elapses.
@@ -58,7 +59,7 @@ object AdbPortScanner {
         coroutineScope {
             val jobs =
                 (0 until workerCount).map { workerIdx ->
-                    async(Dispatchers.IO) {
+                    async(scanDispatcher) {
                         var port = range.first + workerIdx
                         while (port <= range.last && nowMs() < deadline) {
                             if (port !in excludePorts && isOpen(port, connectTimeoutMs)) {
@@ -125,11 +126,14 @@ object AdbSelfRepair {
     const val ENABLE_POLL_STEP_MS = 150L
     const val MDNS_WAIT_MS = 2_000L
     const val MAX_SCAN_BUDGET_MS = 5_000L
+    const val SCANS_AFTER_ENABLING = 3
+    const val RESCAN_PAUSE_MS = 500L
 
     @Suppress("LongParameterList", "ReturnCount")
     suspend fun repair(
         budgetMs: Long = DEFAULT_BUDGET_MS,
         excludingPorts: Set<Int> = emptySet(),
+        rejectedBefore: Int = 0,
         nowMs: () -> Long = System::currentTimeMillis,
         sleepMs: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
         isWifiConnected: () -> Boolean,
@@ -139,7 +143,7 @@ object AdbSelfRepair {
         awaitMdnsPort: suspend (timeoutMs: Long) -> Int?,
         ephemeralRange: IntRange = AdbPortScanner.DEFAULT_EPHEMERAL_RANGE,
         scanOpenPorts: suspend (range: IntRange, exclude: Set<Int>, budgetMs: Long) -> List<Int>,
-        tryTlsConnect: (port: Int) -> RepairTlsProbeResult,
+        tryTlsConnect: suspend (port: Int) -> RepairTlsProbeResult,
     ): AdbRepairResult {
         val startedAt = nowMs()
         val deadline = startedAt + budgetMs
@@ -158,7 +162,10 @@ object AdbSelfRepair {
             )
         }
 
+        var scans = 1
         if (isAdbWifiEnabled() == false) {
+            // adbd takes a moment to listen after the setting flips, so one empty scan is not the answer.
+            scans = SCANS_AFTER_ENABLING
             if (!hasWriteSecureSettings()) {
                 return AdbRepairResult.Failed(
                     AdbAvailability.WirelessDebuggingOff(
@@ -187,7 +194,7 @@ object AdbSelfRepair {
             }
         }
 
-        var authRejectedCount = 0
+        var authRejectedCount = rejectedBefore
 
         // Step 1: Try mDNS briefly (always stops discovery & releases MulticastLock inside awaitMdnsPort).
         val mdnsBudget = minOf(MDNS_WAIT_MS, remaining())
@@ -203,17 +210,21 @@ object AdbSelfRepair {
                         authRejectedCount++
                     }
 
-                    is RepairTlsProbeResult.Failed -> Unit
+                    is RepairTlsProbeResult.Failed -> {
+                        Unit
+                    }
                 }
             }
         }
 
         // Step 2: mDNS stayed silent (or its port failed) — scan ephemeral loopback range.
-        val scanBudget = minOf(MAX_SCAN_BUDGET_MS, remaining())
         var openCount = 0
-        if (scanBudget > 0L) {
+        for (scan in 1..scans) {
+            if (scan > 1) sleepMs(minOf(RESCAN_PAUSE_MS, remaining()))
+            val scanBudget = minOf(MAX_SCAN_BUDGET_MS, remaining())
+            if (scanBudget <= 0L) break
             val openPorts = scanOpenPorts(ephemeralRange, tried.toSet(), scanBudget)
-            openCount = openPorts.size
+            openCount += openPorts.size
             for (port in openPorts) {
                 if (remaining() <= 0L) break
                 if (!tried.add(port)) continue
@@ -226,7 +237,9 @@ object AdbSelfRepair {
                         authRejectedCount++
                     }
 
-                    is RepairTlsProbeResult.Failed -> Unit
+                    is RepairTlsProbeResult.Failed -> {
+                        Unit
+                    }
                 }
             }
         }

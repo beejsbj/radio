@@ -136,8 +136,12 @@ class AdbKeyStorageTest {
         val file = File(tempDir, "adb_key.enc")
         val store = SecureAdbKeyStore(FileAdbKeyBlobStore(file), InMemoryAesGcmCipher())
         val created = store.loadOrCreateIdentity()
-        val info = org.bouncycastle.asn1.pkcs.PrivateKeyInfo.getInstance(created.privateKey.encoded)
-        val asn1 = org.bouncycastle.asn1.pkcs.RSAPrivateKey.getInstance(info.parsePrivateKey())
+        val info =
+            org.bouncycastle.asn1.pkcs.PrivateKeyInfo
+                .getInstance(created.privateKey.encoded)
+        val asn1 =
+            org.bouncycastle.asn1.pkcs.RSAPrivateKey
+                .getInstance(info.parsePrivateKey())
         val pub = created.certificate.publicKey as java.security.interfaces.RSAPublicKey
         assertEquals(pub.modulus, asn1.modulus)
         assertEquals(pub.publicExponent, asn1.publicExponent)

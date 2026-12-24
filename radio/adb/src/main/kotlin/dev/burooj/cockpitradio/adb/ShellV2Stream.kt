@@ -1,5 +1,6 @@
 package dev.burooj.cockpitradio.adb
 
+import io.github.muntashirakon.adb.AdbStream
 import java.io.Closeable
 import java.io.EOFException
 import java.io.IOException
@@ -31,23 +32,41 @@ data class ShellV2Result(
 }
 
 /**
+ * Reads an ADB stream without libadb's `AdbInputStream`, which reports end of stream as soon as
+ * adbd's close arrives, even while [AdbStream] still holds unread bytes. That cut the tail off
+ * commands that had succeeded ("Truncated shell v2 packet"). [AdbStream.read] drains them first.
+ */
+internal class AdbStreamInput(
+    private val stream: AdbStream,
+) : InputStream() {
+    override fun read(): Int {
+        val one = ByteArray(1)
+        var count = 0
+        while (count == 0) count = read(one, 0, 1)
+        return if (count < 0) -1 else one[0].toInt() and 0xFF
+    }
+
+    override fun read(
+        b: ByteArray,
+        off: Int,
+        len: Int,
+    ): Int =
+        try {
+            stream.read(b, off, len)
+        } catch (e: IOException) {
+            if (!stream.isClosed) throw e
+            -1
+        }
+}
+
+/**
  * Minimal reader for AOSP ADB shell v2 framing (`shell,v2,raw:<command>`).
  * Each packet is `[1 byte id][4 byte LE length][payload]`.
- *
- * Uses an internal 64 KiB read buffer instead of [java.io.BufferedInputStream] so that:
- * 1. Header and payload are pulled from libadb's `AdbStream` in a single large read call
- *    rather than splitting the 5-byte header and payload across separate calls.
- * 2. Zero-byte reads from the underlying stream are skipped cleanly rather than being
- *    misinterpreted as EOF by `BufferedInputStream`.
  */
 class ShellV2Stream(
     private val input: InputStream,
     private val closeable: Closeable,
 ) : Closeable {
-    private val readBuffer = ByteArray(READ_BUFFER_BYTES)
-    private var bufPos = 0
-    private var bufLimit = 0
-
     fun read(): ShellV2Packet {
         val header = readExact(HEADER_SIZE) ?: throw EOFException("ADB shell stream ended unexpectedly")
         val id = header[0].toInt() and 0xFF
@@ -94,27 +113,16 @@ class ShellV2Stream(
     }
 
     private fun readExact(count: Int): ByteArray? {
-        val out = ByteArray(count)
+        val buffer = ByteArray(count)
         var offset = 0
         while (offset < count) {
-            if (bufPos >= bufLimit) {
-                bufPos = 0
-                bufLimit = 0
-                val n = input.read(readBuffer, 0, readBuffer.size)
-                if (n == -1) {
-                    return if (offset == 0) null else throw EOFException("Unexpected EOF after $offset/$count bytes")
-                }
-                if (n == 0) {
-                    continue
-                }
-                bufLimit = n
+            val read = input.read(buffer, offset, count - offset)
+            if (read == -1) {
+                return if (offset == 0) null else throw EOFException("Unexpected EOF after $offset/$count bytes")
             }
-            val take = minOf(count - offset, bufLimit - bufPos)
-            System.arraycopy(readBuffer, bufPos, out, offset, take)
-            bufPos += take
-            offset += take
+            offset += read
         }
-        return out
+        return buffer
     }
 
     override fun close() {
@@ -126,7 +134,6 @@ class ShellV2Stream(
         const val ID_STDERR = 2
         const val ID_EXIT = 3
         private const val HEADER_SIZE = 5
-        private const val READ_BUFFER_BYTES = 64 * 1024
         private const val MAX_PACKET_BYTES = 16 * 1024 * 1024
     }
 }

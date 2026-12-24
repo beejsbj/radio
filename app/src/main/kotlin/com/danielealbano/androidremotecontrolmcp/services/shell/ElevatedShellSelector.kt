@@ -5,6 +5,7 @@ import com.danielealbano.androidremotecontrolmcp.utils.textAsReceived
 import dev.burooj.cockpitradio.adb.AdbAvailability
 import dev.burooj.cockpitradio.adb.AdbShell
 import dev.burooj.cockpitradio.adb.AdbStatusProvider
+import dev.burooj.cockpitradio.adb.canRepair
 import dev.burooj.cockpitradio.adb.isReady
 import dev.burooj.cockpitradio.adb.unavailableMessage
 import javax.inject.Inject
@@ -32,6 +33,11 @@ class ElevatedShellSelector
 
                 su.locate() != null -> {
                     su
+                }
+
+                // Nothing else works, and ADB finds its port again when it runs a command.
+                adbState.canRepair -> {
+                    adb
                 }
 
                 else -> {

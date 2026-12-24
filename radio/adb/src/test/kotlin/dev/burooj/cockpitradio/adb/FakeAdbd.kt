@@ -1,0 +1,142 @@
+package dev.burooj.cockpitradio.adb
+
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
+
+private const val CNXN = 0x4e584e43
+private const val OPEN = 0x4e45504f
+private const val OKAY = 0x59414b4f
+private const val CLSE = 0x45534c43
+private const val WRTE = 0x45545257
+private const val SKIP_CHECKSUM = 0x01000001
+private const val HEADER = 24
+
+/** libadb can miss a reply that arrives before it starts waiting for it, so replies wait a moment. */
+private const val REPLY_DELAY_MS = 30L
+
+/**
+ * A listener on 127.0.0.1 that speaks enough ADB for the real libadb to connect to it without any
+ * key, which is also what a hostile app could do. [onOpen] answers each shell command.
+ */
+internal class FakeAdbd(
+    private val onOpen: FakeStream.(command: String) -> Unit,
+) : AutoCloseable {
+    private val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+    private val sockets = CopyOnWriteArrayList<Socket>()
+    val port: Int = server.localPort
+    val commands = CopyOnWriteArrayList<String>()
+
+    init {
+        thread(isDaemon = true) {
+            while (!server.isClosed) {
+                val socket = runCatching { server.accept() }.getOrNull() ?: break
+                sockets += socket
+                thread(isDaemon = true) { serve(socket) }
+            }
+        }
+    }
+
+    private fun serve(socket: Socket) {
+        try {
+            val input = DataInputStream(socket.getInputStream())
+            var nextId = 1
+            while (true) {
+                val header = ByteArray(HEADER).also(input::readFully)
+                val fields = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
+                val command = fields.int
+                val arg0 = fields.int
+                fields.int
+                val payload = ByteArray(fields.int).also(input::readFully)
+                if (command == CNXN) {
+                    send(socket, CNXN, SKIP_CHECKSUM, 1024 * 1024, "device::\u0000".toByteArray())
+                } else if (command == OPEN) {
+                    val service = String(payload).trimEnd('\u0000').removePrefix("shell,v2,raw:")
+                    commands += service
+                    val stream = FakeStream(socket, nextId++, arg0)
+                    thread(isDaemon = true) { runCatching { stream.onOpen(service) } }
+                }
+            }
+        } catch (_: IOException) {
+            // The client hung up.
+        }
+    }
+
+    private fun send(
+        socket: Socket,
+        command: Int,
+        arg0: Int,
+        arg1: Int,
+        payload: ByteArray = ByteArray(0),
+    ) {
+        val packet = ByteBuffer.allocate(HEADER + payload.size).order(ByteOrder.LITTLE_ENDIAN)
+        packet
+            .putInt(command)
+            .putInt(arg0)
+            .putInt(arg1)
+            .putInt(payload.size)
+        packet.putInt(payload.sumOf { it.toInt() and 0xFF }).putInt(command.inv()).put(payload)
+        synchronized(socket) { socket.getOutputStream().write(packet.array()) }
+    }
+
+    inner class FakeStream(
+        private val socket: Socket,
+        private val localId: Int,
+        private val remoteId: Int,
+    ) {
+        fun accept() {
+            Thread.sleep(REPLY_DELAY_MS)
+            send(socket, OKAY, localId, remoteId)
+        }
+
+        fun write(bytes: ByteArray) = send(socket, WRTE, localId, remoteId, bytes)
+
+        fun closeStream() = send(socket, CLSE, localId, remoteId)
+
+        /** Loses the whole connection, as when adbd restarts. */
+        fun hangUp() = socket.close()
+
+        fun finish(
+            stdout: String = "",
+            exit: Int = 0,
+        ) {
+            accept()
+            write(shellPackets(stdout, exit))
+            closeStream()
+        }
+    }
+
+    override fun close() {
+        server.close()
+        sockets.forEach { runCatching { it.close() } }
+    }
+}
+
+internal fun shellPacket(
+    id: Int,
+    payload: ByteArray,
+): ByteArray =
+    ByteBuffer
+        .allocate(5 + payload.size)
+        .order(ByteOrder.LITTLE_ENDIAN)
+        .put(id.toByte())
+        .putInt(payload.size)
+        .put(payload)
+        .array()
+
+internal fun shellPackets(
+    stdout: String,
+    exit: Int,
+): ByteArray {
+    val out = ByteArrayOutputStream()
+    if (stdout.isNotEmpty()) out.write(shellPacket(ShellV2Stream.ID_STDOUT, stdout.toByteArray()))
+    out.write(shellPacket(ShellV2Stream.ID_EXIT, byteArrayOf(exit.toByte())))
+    return out.toByteArray()
+}

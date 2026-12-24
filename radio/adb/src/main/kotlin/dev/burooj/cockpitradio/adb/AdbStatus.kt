@@ -38,6 +38,13 @@ sealed interface AdbAvailability {
 val AdbAvailability.isReady: Boolean
     get() = this is AdbAvailability.Ready
 
+/** Paired with a good key but no working port right now: running a command repairs it on demand. */
+val AdbAvailability.canRepair: Boolean
+    get() =
+        this is AdbAvailability.WirelessDebuggingOff ||
+            this is AdbAvailability.ConnectPortUnknown ||
+            this is AdbAvailability.ConnectionFailed
+
 /**
  * Actionable English message describing what is missing and how to fix it.
  * Used when elevated shell commands cannot run through built-in ADB.

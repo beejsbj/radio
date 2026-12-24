@@ -28,8 +28,14 @@ object AdbAccessibilityHelper {
         out: MutableList<String>,
     ) {
         if (node == null || out.size >= MAX_NODES) return
-        node.text?.toString()?.takeIf { it.isNotBlank() }?.let(out::add)
-        node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let(out::add)
+        node.text
+            ?.toString()
+            ?.takeIf { it.isNotBlank() }
+            ?.let(out::add)
+        node.contentDescription
+            ?.toString()
+            ?.takeIf { it.isNotBlank() }
+            ?.let(out::add)
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
             try {

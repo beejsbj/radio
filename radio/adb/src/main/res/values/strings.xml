@@ -19,4 +19,5 @@
     <string name="radio_adb_action_tcpip">Enable fixed port 5555 (until reboot)</string>
     <string name="radio_adb_tcpip_note">Off by default. Lasts until the next reboot. Other devices on the network can reach port 5555, but still need an approved ADB key.</string>
     <string name="radio_adb_action_clear_key">Clear key</string>
+    <string name="radio_adb_elevation_description">Lets an MCP client and Radio run commands as the adb shell user, without asking. Commands on the blocklist are refused. On by default.</string>
 </resources>

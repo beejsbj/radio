@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.io.ByteArrayInputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.util.concurrent.ConcurrentHashMap
@@ -51,7 +52,16 @@ class AdbShellBackend
             processId: Int,
             script: String,
         ): SpawnedShell {
-            val stream = adbClientManager.openShell(script)
+            val stream =
+                try {
+                    adbClientManager.openShell(script)
+                } catch (e: AdbOutcomeUnknownException) {
+                    // Not "could not start": it may have. Report it as ended, with no exit code.
+                    return SpawnedShell(
+                        ByteArrayInputStream(ByteArray(0)),
+                        CompletableDeferred(ShellExit(null, e.message)),
+                    ) {}
+                }
             activeStreams[processId] = stream
             val pipeIn = PipedInputStream(PIPE_BUFFER_BYTES)
             val pipeOut = PipedOutputStream(pipeIn)

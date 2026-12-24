@@ -5,10 +5,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import java.io.EOFException
-import java.io.IOException
-import java.net.ConnectException
-import java.net.SocketTimeoutException
 
 class AdbPortScannerTest {
     @Test
@@ -19,15 +15,6 @@ class AdbPortScannerTest {
         assertEquals(AdbPortScanner.DEFAULT_EPHEMERAL_RANGE, AdbPortScanner.parseEphemeralPortRange("bad"))
         assertEquals(AdbPortScanner.DEFAULT_EPHEMERAL_RANGE, AdbPortScanner.parseEphemeralPortRange("50000 40000"))
         assertEquals(AdbPortScanner.DEFAULT_EPHEMERAL_RANGE, AdbPortScanner.parseEphemeralPortRange("0 65535"))
-    }
-
-    @Test
-    fun `isRetryableOpenFailure only allows failures before command start`() {
-        assertTrue(AdbPortScanner.isRetryableOpenFailure(ConnectException("Stream open actively rejected")))
-        assertTrue(AdbPortScanner.isRetryableOpenFailure(IllegalStateException("connect() must be called first")))
-        assertFalse(AdbPortScanner.isRetryableOpenFailure(IOException("broken pipe")))
-        assertFalse(AdbPortScanner.isRetryableOpenFailure(EOFException("unexpected eof")))
-        assertFalse(AdbPortScanner.isRetryableOpenFailure(SocketTimeoutException("timed out")))
     }
 
     @Test
@@ -220,5 +207,28 @@ class AdbPortScannerTest {
                 )
             assertTrue(result is AdbRepairResult.Failed)
             assertEquals(3_000L, (result as AdbRepairResult.Failed).elapsedMs)
+        }
+
+    @Test
+    fun `self-repair scans again when adbd is slow to listen after being switched on`() =
+        runBlocking {
+            var enabled = false
+            var scans = 0
+            val result =
+                AdbSelfRepair.repair(
+                    nowMs = { 0L },
+                    sleepMs = { },
+                    isWifiConnected = { true },
+                    isAdbWifiEnabled = { enabled },
+                    hasWriteSecureSettings = { true },
+                    enableAdbWifi = {
+                        enabled = true
+                        true
+                    },
+                    awaitMdnsPort = { null },
+                    scanOpenPorts = { _, _, _ -> if (++scans == 1) emptyList() else listOf(40333) },
+                    tryTlsConnect = { RepairTlsProbeResult.Connected },
+                )
+            assertEquals(40333, (result as AdbRepairResult.Recovered).port)
         }
 }

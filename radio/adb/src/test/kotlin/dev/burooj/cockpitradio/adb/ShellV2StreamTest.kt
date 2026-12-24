@@ -42,40 +42,6 @@ class ShellV2StreamTest {
     }
 
     @Test
-    fun `buffers whole packets in a single underlying read call`() {
-        val out = ByteArrayOutputStream()
-        out.write(packet(ShellV2Stream.ID_STDOUT, "iter-1\n".toByteArray()))
-        out.write(packet(ShellV2Stream.ID_EXIT, byteArrayOf(0)))
-        val bytes = out.toByteArray()
-
-        var readCalls = 0
-        val countingInput =
-            object : InputStream() {
-                private val inner = ByteArrayInputStream(bytes)
-
-                override fun read(): Int {
-                    readCalls++
-                    return inner.read()
-                }
-
-                override fun read(
-                    b: ByteArray,
-                    off: Int,
-                    len: Int,
-                ): Int {
-                    readCalls++
-                    return inner.read(b, off, len)
-                }
-            }
-
-        val result = ShellV2Stream(countingInput) {}.readAll()
-
-        assertEquals("iter-1\n", result.output)
-        assertEquals(0, result.exitCode)
-        assertEquals(1, readCalls)
-    }
-
-    @Test
     fun `reassembles fragmented header and payload and skips zero-byte reads`() {
         val out = ByteArrayOutputStream()
         out.write(packet(ShellV2Stream.ID_STDOUT, "ok\n".toByteArray()))

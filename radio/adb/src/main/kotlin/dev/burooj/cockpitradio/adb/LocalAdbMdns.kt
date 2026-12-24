@@ -102,8 +102,8 @@ class LocalAdbMdns internal constructor(
                         resolveQueue.clear()
                         resolving = false
                     }
+                    releaseIfIdleLocked()
                 }
-                multicastLock.release()
                 Log.w(TAG, "mDNS start discovery failed for $type: $errorCode")
             }
 
@@ -113,8 +113,8 @@ class LocalAdbMdns internal constructor(
                         activeListener = null
                         running = false
                     }
+                    releaseIfIdleLocked()
                 }
-                multicastLock.release()
                 Log.d(TAG, "mDNS discovery stopped: $type")
             }
 
@@ -127,8 +127,8 @@ class LocalAdbMdns internal constructor(
                         activeListener = null
                         running = false
                     }
+                    releaseIfIdleLocked()
                 }
-                multicastLock.release()
                 Log.w(TAG, "mDNS stop discovery failed for $type: $errorCode")
             }
 
@@ -152,15 +152,20 @@ class LocalAdbMdns internal constructor(
             }
         }
 
+    /** A stopped listener reports late. It must not drop the lock a newer discovery is holding. */
+    private fun releaseIfIdleLocked() {
+        if (!running) multicastLock.release()
+    }
+
     fun start() {
         val manager = nsdManager ?: return
         val listener =
             synchronized(lock) {
                 if (running) return
                 running = true
+                multicastLock.acquire()
                 newDiscoveryListener().also { activeListener = it }
             }
-        multicastLock.acquire()
         runCatching {
             manager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener)
         }.onFailure { error ->
@@ -171,8 +176,8 @@ class LocalAdbMdns internal constructor(
                     resolveQueue.clear()
                     resolving = false
                 }
+                releaseIfIdleLocked()
             }
-            multicastLock.release()
             Log.w(TAG, "Could not start mDNS discovery for $serviceType", error)
         }
     }
@@ -189,6 +194,7 @@ class LocalAdbMdns internal constructor(
             resolving = false
             toUnregister = callbacks.values.toList()
             callbacks.clear()
+            multicastLock.release()
         }
         if (manager != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -198,7 +204,6 @@ class LocalAdbMdns internal constructor(
                 runCatching { manager.stopServiceDiscovery(oldListener) }
             }
         }
-        multicastLock.release()
     }
 
     fun restart() {

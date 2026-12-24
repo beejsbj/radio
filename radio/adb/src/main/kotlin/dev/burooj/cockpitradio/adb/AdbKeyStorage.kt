@@ -129,7 +129,9 @@ class SecureAdbKeyStore(
                 RSAPublicKeySpec(it.modulus, it.publicExponent)
             } ?: run {
                 val info = PrivateKeyInfo.getInstance(pkcs8Bytes)
-                val asn1 = org.bouncycastle.asn1.pkcs.RSAPrivateKey.getInstance(info.parsePrivateKey())
+                val asn1 =
+                    org.bouncycastle.asn1.pkcs.RSAPrivateKey
+                        .getInstance(info.parsePrivateKey())
                 RSAPublicKeySpec(asn1.modulus, asn1.publicExponent)
             }
         val publicKey = keyFactory.generatePublic(publicSpec)

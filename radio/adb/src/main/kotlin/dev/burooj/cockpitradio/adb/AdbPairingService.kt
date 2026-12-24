@@ -19,8 +19,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -55,6 +57,7 @@ class AdbPairingService : Service() {
     private lateinit var pairingMdns: LocalAdbMdns
     private lateinit var notificationManager: NotificationManager
     private var portJob: Job? = null
+    private var timeoutJob: Job? = null
     private val pairingInFlight = AtomicBoolean(false)
     private val attemptedCodes = ConcurrentHashMap.newKeySet<String>()
 
@@ -123,6 +126,13 @@ class AdbPairingService : Service() {
         }
 
         pairingMdns.start()
+        // An abandoned session would keep the multicast lock and keep reading windows for ever.
+        timeoutJob?.cancel()
+        timeoutJob =
+            serviceScope.launch {
+                delay(PAIRING_SESSION_TIMEOUT_MS)
+                withContext(Dispatchers.Main) { stopPairingSession(null) }
+            }
         portJob?.cancel()
         portJob =
             serviceScope.launch {
@@ -190,6 +200,7 @@ class AdbPairingService : Service() {
         AdbPairingObserver.setListener(null)
         AdbRuntime.getManager(this).setPairingActive(false)
         portJob?.cancel()
+        timeoutJob?.cancel()
         pairingMdns.stop()
         stopForeground(STOP_FOREGROUND_REMOVE)
         if (finalNotification != null) {
@@ -299,6 +310,7 @@ class AdbPairingService : Service() {
         private const val REQUEST_REPLY = 101
         private const val REQUEST_STOP = 102
         private const val PAIRING_PORT_WAIT_MS = 10_000L
+        private const val PAIRING_SESSION_TIMEOUT_MS = 5 * 60_000L
         private const val TAG = "RadioAdbPairing"
 
         internal fun shouldAttemptPairingCode(

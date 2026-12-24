@@ -1,61 +1,65 @@
 package dev.burooj.cockpitradio.adb
 
+import android.net.nsd.NsdManager
+import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
-import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class LocalAdbMdnsTest {
     private class FakeMulticastLock : MulticastLockHandle {
-        var acquires = 0
-        var releases = 0
+        var held = false
+        var everHeld = false
 
         override fun acquire() {
-            acquires++
+            held = true
+            everHeld = true
         }
 
         override fun release() {
-            releases++
+            held = false
         }
     }
 
+    private val lock = FakeMulticastLock()
+    private val mdns =
+        LocalAdbMdns(
+            nsdManager = mockk<NsdManager>(relaxed = true),
+            serviceType = LocalAdbMdns.TLS_CONNECT,
+            multicastLock = lock,
+        )
+
     @Test
-    fun `releases multicast lock on discovery failure callbacks and stop`() {
-        val lock = FakeMulticastLock()
-        val mdns =
-            LocalAdbMdns(
-                nsdManager = null,
-                serviceType = LocalAdbMdns.TLS_CONNECT,
-                multicastLock = lock,
-            )
+    fun `holds no multicast lock after a lookup that found nothing`() =
+        runBlocking {
+            assertNull(mdns.awaitPort(timeoutMs = 50L))
+
+            assertTrue(lock.everHeld)
+            assertFalse(lock.held)
+        }
+
+    @Test
+    fun `releases the multicast lock when discovery cannot start`() {
         val listener = mdns.newDiscoveryListener()
 
+        lock.acquire()
         listener.onStartDiscoveryFailed(LocalAdbMdns.TLS_CONNECT, 0)
-        assertEquals(1, lock.releases)
 
-        listener.onStopDiscoveryFailed(LocalAdbMdns.TLS_CONNECT, 0)
-        assertEquals(2, lock.releases)
-
-        listener.onDiscoveryStopped(LocalAdbMdns.TLS_CONNECT)
-        assertEquals(3, lock.releases)
-
-        mdns.stop()
-        assertEquals(4, lock.releases)
+        assertFalse(lock.held)
     }
 
     @Test
-    fun `awaitPort releases multicast lock when discovery times out`() =
-        runBlocking {
-            val lock = FakeMulticastLock()
-            val mdns =
-                LocalAdbMdns(
-                    nsdManager = null,
-                    serviceType = LocalAdbMdns.TLS_CONNECT,
-                    multicastLock = lock,
-                )
-            val found = mdns.awaitPort(timeoutMs = 50L)
-            assertNull(found)
-            assertEquals(0, lock.acquires)
-            assertEquals(2, lock.releases) // restart() calls stop(), finally calls stop()
-        }
+    fun `a late callback from a stopped discovery leaves the new one its lock`() {
+        val old = mdns.newDiscoveryListener()
+        mdns.start()
+        mdns.restart()
+
+        old.onDiscoveryStopped(LocalAdbMdns.TLS_CONNECT)
+
+        assertTrue(lock.held)
+        mdns.stop()
+        assertFalse(lock.held)
+    }
 }
