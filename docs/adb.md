@@ -5,28 +5,38 @@ Radio includes its own local ADB client (`:radio:adb`, backed by `libadb-android
 ## How it works
 
 - **Backend priority:** `ElevatedShellSelector` picks built-in ADB (`backend: "adb"`) first, then falls back to Shizuku, then `su`. The upstream Shizuku code is left unchanged.
-- **No approval screen:** `ShellConfig` defaults `elevationEnabled = true` and `autoAllowElevation = true`, and `ShellCommandAuthorizerImpl` bypasses the interactive approval prompt so elevated ADB commands run like other shell commands. The blocklist and `elevationEnabled` switch still apply.
+- **No approval screen:** elevated commands are on by default and run without asking, like other shell commands. The blocklist and the **Allow elevated commands** switch still apply. The old "allow without asking" switch and allowlist no longer do anything, so they are hidden.
+- **A command is never run twice:** Radio retries only when the request certainly never left the phone. If the connection breaks after that, the command is reported as "outcome unknown" and is not run again.
 - **Key storage:** Radio generates a 2048-bit RSA keypair and self-signed X.509 certificate, encrypts the PKCS#8 private key bytes with an Android Keystore AES-256-GCM key, and writes them atomically to `noBackupFilesDir/radio_adb/adb_key.enc` (mode `0600`). When reloading the key after an app restart, modulus and public exponent are read from the PKCS#8 ASN.1 payload via Bouncy Castle if Conscrypt returns a non-CRT `RSAPrivateKey` (verified across `am force-stop` on the S10: 5/5 elevated `/mcp` calls succeeded with no re-pairing and no spurious `kill -9` logs).
 - **Pairing from the phone:** Open **Settings > Shell > Built-in ADB > Pair**, then open **Developer options > Wireless debugging > Pair device with pairing code**.
   - When Radio's accessibility service is enabled and a pairing session is active, `AdbAccessibilityHelper` + `PairingCodeExtractor` capture the 6-digit pairing code automatically (and also capture the Wireless debugging connect port from the main Wireless debugging screen).
   - If accessibility is not enabled, the Shizuku-style pairing notification accepts the 6-digit code via `RemoteInput` reply.
-  - On first connection, Radio grants itself `WRITE_SECURE_SETTINGS` via `pm grant` and sets `adb_allowed_connection_time = 0` so pairings do not auto-expire after 7 days.
+  - A pairing session gives up after 5 minutes.
+  - After pairing, Radio grants itself `WRITE_SECURE_SETTINGS` via `pm grant` and sets `adb_allowed_connection_time = 0` so its pairing does not expire after 7 days. That setting is global: it stops **every** ADB authorization on the phone from expiring, not only Radio's.
+- **Which port, and whose:** Radio tries the port from mDNS, then the last one that worked, then a fixed port only if Radio itself switched it on. It never guesses 5555. ADB proves who the client is, not who the server is, so before sending a command Radio writes a random value through the connection (`settings put global radio_adb_proof`), reads it back from Android's own settings, and deletes it. A listener that only accepts the key gets no command.
+- **Repair on demand:** when a command finds no working connection, Radio checks Wi-Fi, switches Wireless debugging back on if it is off, asks mDNS for 2 seconds, and then searches the phone's own ephemeral ports. The whole repair is limited to 10 seconds.
+- **Discovery runs only while it is needed:** mDNS discovery and its multicast lock are held while pairing or looking for a port, and released afterwards.
 - **Library choice:** `kadb:2.1.5` targets Java 25 bytecode (and `1.2.1..2.1.4` target Java 21), which fails JDK 17 JVM unit tests. `libadb-android:3.1.1` targets Java 8 bytecode; excluding its `bcprov-jdk15to18` transitive avoids clashes with `bcprov-jdk18on:1.86` / `bcpkix-jdk18on:1.86` already in `:app`.
 
 ## Tested findings on Galaxy S10 (Android 12, API 31)
 
-### 1. mDNS discovery quirk on Samsung Android 12
+### 1. Finding the port
 
-Samsung's `mdnssd` reported `_adb-tls-pairing._tcp` immediately during pairing, but did **not** report `_adb-tls-connect._tcp` back to Radio itself (even with `CHANGE_WIFI_MULTICAST_STATE` and a `WifiManager.MulticastLock`). As a workaround, `PairingCodeExtractor.extractConnectPort` reads the displayed `IP address and port` row (including `contentDescription` on One UI) while visiting the Wireless debugging screen during pairing.
+Samsung's `mdnssd` reports `_adb-tls-pairing._tcp` promptly, but does not always report `_adb-tls-connect._tcp` back to Radio, so the port can change without Radio hearing about it. `PairingCodeExtractor.extractConnectPort` also reads the port from the Wireless debugging screen during pairing.
 
-### 2. Wi-Fi off behavior
+The search of last resort **binds** each port rather than connecting to it: a port that cannot be bound is taken, and only those get a connection attempt. A connect scan did not work. On Android each `connect()` goes through `netd`, and with the screen off 30 seconds covered only about 1,500 to 18,000 of the 28,232 ephemeral ports. Binding covered all of them in under a second. With a stale saved port and mDNS skipped in a test build, repair through this search took about 2 seconds, three times out of three, screen off.
+
+### 2. Wi-Fi and Wireless debugging going off
 
 Tested through `/mcp` (`android_shell_exec` with `elevated: true`) with Shizuku not installed:
 
-- **Without fixed TCP port (Wireless debugging only):** Turning Wi-Fi off sets `adb_wifi_enabled` from `1` to `0`, and elevated commands fail with an actionable message saying Wireless debugging is off. When Wi-Fi comes back on, Android chooses a new random TLS port.
-- **With fixed TCP port (`tcpip:5555`):** `adbd` stays listening on port 5555 while Wi-Fi is off (`wifi_on=0`, `adb_wifi_enabled=0`, `service.adb.tcp.port=5555`). Elevated commands keep working (`window_animation_scale` changed `1.0 -> 0.5`, read back `0.5`, restored `1.0`, read back `1.0`).
-  - **Exposure:** On this device `adbd` binds to all interfaces (`*:5555`), so other devices on the same LAN can reach TCP port 5555. `ro.adb.secure` is `1`: an unauthenticated `CNXN` probe from the LAN received `AUTH`, so ADB's RSA key check is still enforced.
-  - Fixed port 5555 is kept **opt-in** via the **Enable fixed port 5555** button in **Settings > Shell > Built-in ADB**.
+- **Wireless debugging switched off:** the next command switched it back on and ran (about 2 seconds).
+- **Wi-Fi dropped and restored:** Android leaves Wireless debugging off. The next command switched it back on, found the new port and ran (about 2 seconds), with the screen on and unlocked.
+- **Unfamiliar access point:** if the phone is on an access point where Wireless debugging was never set to "Always allow", switching it on raises Android's **Allow wireless debugging on this network?** prompt. With the screen locked, the setting stays off until someone taps **Allow**, and elevated commands fail with a message saying so. A locked screen on an always-allowed network has not been tested.
+- **The permission can be lost:** installing a build of Radio that does not declare `WRITE_SECURE_SETTINGS` revokes the grant, and Radio cannot switch Wireless debugging on until it is granted again (the **Refresh** button does that while connected).
+- **With fixed TCP port (`tcpip:5555`):** `adbd` stays listening on port 5555 while Wi-Fi is off (`wifi_on=0`, `adb_wifi_enabled=0`, `service.adb.tcp.port=5555`), and elevated commands keep working.
+  - **Exposure:** on this device `adbd` binds to all interfaces (`*:5555`), so other devices on the same LAN can reach TCP port 5555. `ro.adb.secure` is `1`: an unauthenticated `CNXN` probe from the LAN received `AUTH`, so ADB's RSA key check is still enforced.
+  - Fixed port 5555 is **off unless switched on** with **Enable fixed port 5555** in **Settings > Shell > Built-in ADB**.
 
 ### 3. After a reboot (Android 12)
 
@@ -40,4 +50,4 @@ Tested through `/mcp` (`android_shell_exec` with `elevated: true`) with Shizuku 
   1. If you have a USB data cable or an existing `adb` transport, run:
      `adb shell settings put global adb_wifi_enabled 1`
   2. Otherwise, unlock the phone, open **Settings > Developer options > Wireless debugging**, and turn **Use wireless debugging** on.
-  3. On Samsung Android 12, if the TLS port changed and `mdnssd` does not report it, open **Settings > Shell > Built-in ADB > Pair** and briefly visit Wireless debugging (or enable fixed port 5555 once connected).
+  3. The next elevated command finds the new port by itself. **Refresh** in **Settings > Shell** does the same.

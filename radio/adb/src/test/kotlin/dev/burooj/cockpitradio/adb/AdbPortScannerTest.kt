@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.net.ServerSocket
 
 class AdbPortScannerTest {
     @Test
@@ -27,9 +28,21 @@ class AdbPortScannerTest {
                     excludePorts = setOf(40005),
                     budgetMs = 2_000L,
                     workers = 4,
-                    isOpen = { port, _ -> port in open },
+                    isOpen = { port -> port in open },
                 )
             assertEquals(listOf(40001, 40010), result)
+        }
+
+    @Test
+    fun `the default probe finds a port that something is listening on`() =
+        runBlocking {
+            ServerSocket(0).use { server ->
+                val port = server.localPort
+
+                val found = AdbPortScanner.scanOpenPorts(range = port..port)
+
+                assertEquals(listOf(port), found)
+            }
         }
 
     @Test

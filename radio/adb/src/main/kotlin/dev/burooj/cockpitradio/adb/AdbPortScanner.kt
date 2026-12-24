@@ -7,6 +7,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import java.io.File
 import java.io.IOException
+import java.net.BindException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.Collections
@@ -17,8 +18,7 @@ import java.util.Collections
 object AdbPortScanner {
     val DEFAULT_EPHEMERAL_RANGE: IntRange = 32768..60999
     private const val EPHEMERAL_RANGE_PATH = "/proc/sys/net/ipv4/ip_local_port_range"
-    private const val DEFAULT_CONNECT_TIMEOUT_MS = 50
-    private const val DEFAULT_WORKERS = 32
+    private const val DEFAULT_WORKERS = 4
 
     /** Its own threads, so a scan cannot starve the IO dispatcher the MCP server answers on. */
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -39,16 +39,16 @@ object AdbPortScanner {
             .getOrDefault(DEFAULT_EPHEMERAL_RANGE)
 
     /**
-     * Scans [range] on `127.0.0.1` using bounded parallel TCP connects, stopping once [budgetMs] elapses.
+     * Returns the ports in [range] that something on this phone holds, stopping once [budgetMs] elapses.
+     * These are only candidates: the caller still has to connect to each and check who answers.
      */
     suspend fun scanOpenPorts(
         range: IntRange = readEphemeralPortRange(),
         excludePorts: Set<Int> = emptySet(),
         budgetMs: Long = 5_000L,
-        connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
         workers: Int = DEFAULT_WORKERS,
         nowMs: () -> Long = System::currentTimeMillis,
-        isOpen: (port: Int, timeoutMs: Int) -> Boolean = ::isLoopbackTcpOpen,
+        isOpen: (port: Int) -> Boolean = ::isPortTaken,
     ): List<Int> {
         if (range.isEmpty() || budgetMs <= 0L) return emptyList()
         val deadline = nowMs() + budgetMs
@@ -62,7 +62,7 @@ object AdbPortScanner {
                     async(scanDispatcher) {
                         var port = range.first + workerIdx
                         while (port <= range.last && nowMs() < deadline) {
-                            if (port !in excludePorts && isOpen(port, connectTimeoutMs)) {
+                            if (port !in excludePorts && isOpen(port)) {
                                 openPorts.add(port)
                             }
                             port += workerCount
@@ -75,15 +75,17 @@ object AdbPortScanner {
         return openPorts.sorted()
     }
 
-    fun isLoopbackTcpOpen(
-        port: Int,
-        timeoutMs: Int,
-    ): Boolean =
+    /**
+     * Tries to bind [port], without listening on it, rather than connecting to it. On Android every
+     * `connect()` goes through netd, which with the screen off made a connect scan of the ephemeral
+     * range take minutes on a Galaxy S10; binding covers the same range in about a second.
+     */
+    fun isPortTaken(port: Int): Boolean =
         try {
-            Socket().use { socket ->
-                socket.connect(InetSocketAddress(AdbClientManager.LOOPBACK, port), timeoutMs)
-                true
-            }
+            Socket().use { it.bind(InetSocketAddress(port)) }
+            false
+        } catch (_: BindException) {
+            true
         } catch (_: IOException) {
             false
         }
