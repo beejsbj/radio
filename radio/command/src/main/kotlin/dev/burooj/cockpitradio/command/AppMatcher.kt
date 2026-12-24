@@ -83,8 +83,10 @@ object AppMatcher {
                         label == v || stripPrefixes.any { label.removePrefix(it) == v }
                     }.map { it.first }
                     .distinctBy { it.packageId }
-            if (exact.size == 1) return AppMatch.Single(exact.first())
-            if (exact.size > 1) return AppMatch.Ambiguous(exact)
+            if (exact.isEmpty()) continue
+            // "Pine Note" and "Pine Notes" sound the same
+            val alike = normalizedApps.filter { (app, label) -> app in exact || label.removeSuffix("s") == v.removeSuffix("s") }.map { it.first }.distinctBy { it.packageId }
+            return if (alike.size == 1) AppMatch.Single(alike.first()) else AppMatch.Ambiguous(alike)
         }
 
         // 2. Whole-word match (catches "Work Notes" & "Home Notes" for "notes", "Alpha Bank" & "Beta Bank" for "bank").

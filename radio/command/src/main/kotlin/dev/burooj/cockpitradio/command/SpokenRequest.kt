@@ -38,7 +38,7 @@ data class Dictation(
 
     companion object {
         private const val POLITE = "(?:(?:please|now|okay|ok|hey|and|just|can you|could you|would you|will you)[, ]+)*"
-        private val START = Regex("^$POLITE(type|write(?: down)?|enter|put)[:,]?\\s+(.+)$", RegexOption.IGNORE_CASE)
+        private val START = Regex("^$POLITE(type|write(?: down)?|enter|put)(?: (?:this|the following):|[:,]?)\\s+(.+)$", RegexOption.IGNORE_CASE)
         private val QUOTED = Regex("^[\"“](.+?)[\"”](?:\\s+(?:into|in|inside|on)\\s+(.+))?$")
         private val IT_GOES_IN = Regex("^$POLITE(?:type|write|enter|put) (?:it|that|them) (?:into|in|on) (.+)$", RegexOption.IGNORE_CASE)
         private val PLACE = Regex("\\s+(into|in|inside|on)\\s+", RegexOption.IGNORE_CASE)

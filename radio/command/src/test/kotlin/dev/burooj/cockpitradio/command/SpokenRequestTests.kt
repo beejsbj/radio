@@ -363,7 +363,7 @@ class SpokenRequestTests {
     @ValueSource(
         strings = [
             "please open the app called pine", "can you open pine", "launch pine", "go to pine", "open up the pine app", "could you open the app pine please",
-            "take me to pine",
+            "take me to pine", "open Pine Note", "launch the Pine Notes app",
         ],
     )
     fun `asks which of two similar apps, however he says it`(said: String) {
@@ -378,6 +378,32 @@ class SpokenRequestTests {
         }
         assertEquals(listOf("Pine Notes"), phone.opened)
     }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = ["Note|Note|Notes", "Notes|Notes|Note", "Photo|Photos|"])
+    fun `a last s can't be told by ear, so two apps that differ in it are asked about`(
+        said: String,
+        app: String,
+        other: String?,
+    ) {
+        val apps = listOfNotNull(app, other, "Notebook").map { InstalledApp("com.example.$it", it) }
+        val found = AppMatcher.match(said, apps)
+        if (other == null) assertEquals(AppMatch.Single(apps[0]), found) else assertEquals(AppMatch.Ambiguous(apps.take(2)), found)
+    }
+
+    /** By ear "type this is great" has no colon, and then every word is his. */
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            "Type this: blue river lantern seven | blue river lantern seven", "type the following: see you on Friday | see you on Friday", "type this is great | this is great",
+            "type this, that and the other | this, that and the other", "type the following week works | the following week works", "type this week: no meetings | this week: no meetings",
+        ],
+    )
+    fun `types what follows this and a colon, and otherwise every word`(
+        said: String,
+        typed: String,
+    ) = assertEquals(typed, Dictation.read(said)?.on()?.text)
 
     // 12. An app he doesn't have
 
