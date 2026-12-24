@@ -109,13 +109,19 @@ class ReplyPlayer(
             (queued - head()).coerceAtLeast(0) * 1_000 / rate
         }
 
-    /** Waits until everything has been heard, then frees the speaker. */
+    /** Nothing more is coming: the speaker is freed once everything has been heard. */
+    fun finish(): Unit =
+        synchronized(lock) {
+            finishing = true
+            lock.notifyAll()
+        }
+
+    /** Waits until everything has been heard, and the speaker is free. */
     suspend fun drain(): Failure? {
         val mine =
             synchronized(lock) {
                 if (writer == null) return failure.also { failure = null }
-                finishing = true
-                lock.notifyAll()
+                finish()
                 generation
             }
         while (synchronized(lock) { generation == mine && writer != null }) delay(POLL_MS)
@@ -128,7 +134,7 @@ class ReplyPlayer(
             this.volume = volume
             track?.let {
                 it.setVolume(volume)
-                played.volume(volume, nanos())
+                played.volume(this, volume, nanos())
             }
         }
     }
@@ -184,7 +190,7 @@ class ReplyPlayer(
                     fail("Audio output failed (error $took).")
                     return
                 }
-                played.append(current.samples, at, took)
+                played.append(this, current.samples, at, took)
                 written += took
             }
             at += took
@@ -203,7 +209,7 @@ class ReplyPlayer(
                 track = it
                 trackRate = rate
                 trackStart = written
-                played.startTrack(rate, volume, nanos(), it::heard)
+                played.startTrack(this, rate, volume, nanos(), it::heard)
             }
         } catch (e: Exception) {
             fail("Audio output unavailable: ${e.message ?: e.javaClass.simpleName}")
@@ -238,7 +244,7 @@ class ReplyPlayer(
     private fun closeTrack() {
         track?.close()
         track = null
-        played.endTrack()
+        played.endTrack(this)
     }
 
     private fun reset() {

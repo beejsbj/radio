@@ -85,4 +85,51 @@ class MicrophoneOwnershipTest {
             assertTrue(finished.await())
             waiter.await()
         }
+
+    private class Counting : AudioCaptureSession {
+        var frames = 0
+        var closed = false
+
+        override fun read(buffer: ShortArray): Int {
+            buffer.fill((++frames).toShort())
+            return buffer.size
+        }
+
+        override fun capturedAtNanos(frame: Long): Long = frame
+
+        override fun close() {
+            closed = true
+        }
+    }
+
+    @Test
+    fun `an offered microphone changes hands with its stored sound, once`() {
+        val coord = MicrophoneOwnershipCoordinator()
+        val session = Counting()
+        repeat(5) { session.read(ShortArray(4)) }
+        val warm = WarmMic(checkNotNull(coord.tryAcquire(MicOwner.WAKE)), session, framesRead = 20)
+        warm.add(shortArrayOf(5, 5, 5, 5))
+        coord.offerWarm(warm)
+        assertTrue(warm.read(4))
+        assertNull(coord.tryAcquire(MicOwner.VOICE_CAPTURE), "still wake listening's until taken")
+
+        val (lease, taken) = checkNotNull(coord.takeWarm(MicOwner.VOICE_CAPTURE))
+        assertFalse(warm.read(4))
+        assertFalse(coord.withdrawWarm(warm))
+        assertNull(coord.takeWarm(MicOwner.VOICE_CAPTURE))
+        val buffer = ShortArray(4)
+        assertEquals(listOf(5, 6, 7), (1..3).map { taken.read(buffer).let { buffer[0].toInt() } })
+        assertEquals(16, taken.capturedAtNanos(0), "times count from the stored sound")
+        assertFalse(coord.release(warm.lease))
+        assertTrue(coord.release(lease))
+    }
+
+    @Test
+    fun `a withdrawn microphone can't be taken`() {
+        val coord = MicrophoneOwnershipCoordinator()
+        val warm = WarmMic(checkNotNull(coord.tryAcquire(MicOwner.WAKE)), Counting(), framesRead = 0)
+        coord.offerWarm(warm)
+        assertTrue(coord.withdrawWarm(warm))
+        assertNull(coord.takeWarm(MicOwner.VOICE_CAPTURE))
+    }
 }

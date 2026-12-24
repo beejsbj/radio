@@ -49,6 +49,11 @@ class TalkOver(
     private var framesDeciding = 0
     private var framesWithVoice = 0
     private var framesSinceVoice = 0
+    private var framesSinceBack = Int.MAX_VALUE
+    private var anyWords = false
+
+    /** Frames left to ignore a noise that turned out not to be words, unless it stops first. */
+    private var ignoring = 0
     private var turnOpen = false
 
     @get:Synchronized
@@ -69,6 +74,7 @@ class TalkOver(
         if (state == State.DECIDING) ownVoice.controls?.restore()
         state = State.OPEN
         turnOpen = false
+        ignoring = 0
         recent.clear()
         fades = 0
         resumes = 0
@@ -96,7 +102,10 @@ class TalkOver(
                 state = State.DEAF
                 recent.addLast(Recent(sound, talkOver))
                 if (recent.size > KEPT_FRAMES) recent.removeFirst()
-                if (recent.takeLast(VOICE_FRAMES).sumOf { it.talkOver.coerceIn(0f, 2f).toDouble() } < VOICE_SUM) {
+                if (framesSinceBack < Int.MAX_VALUE) framesSinceBack++
+                // Just after a false start, only a clear voice fades it again, so the reply doesn't flutter.
+                val enough = if (framesSinceBack < CALM_FRAMES) CLEAR_VOICE_SUM else VOICE_SUM
+                if (stillIgnoring() || recent.takeLast(VOICE_FRAMES).sumOf { it.talkOver.coerceIn(0f, 2f).toDouble() } < enough) {
                     listOf(FloatArray(sound.size))
                 } else {
                     fade()
@@ -137,6 +146,7 @@ class TalkOver(
         val replyOver = !ownVoice.talking() && state != State.CUT_IN
         val kind = if (isOwnVoice(text)) null else OverlapClassifier.classify(text)
         val nothing = text.isBlank() || kind == null
+        if (!nothing) anyWords = true
         if (!final) {
             if (nothing || kind == OverlapClassifier.Kind.BACKCHANNEL) return Verdict.WAIT
             if (kind == OverlapClassifier.Kind.STOP) {
@@ -187,8 +197,17 @@ class TalkOver(
         framesDeciding = 0
         framesWithVoice = 0
         framesSinceVoice = 0
+        anyWords = false
         fades++
         ownVoice.controls?.fade()
+    }
+
+    /** A vacuum cleaner shouldn't fade the reply again and again: after one false start, wait for a pause in it. */
+    private fun stillIgnoring(): Boolean {
+        if (ignoring == 0) return false
+        ignoring--
+        if (recent.size >= GAP_FRAMES && recent.takeLast(GAP_FRAMES).all { it.talkOver < 0.5f }) ignoring = 0
+        return ignoring > 0
     }
 
     private fun fade(): List<FloatArray> {
@@ -224,6 +243,10 @@ class TalkOver(
         when {
             !turnOpen && framesDeciding == CHECK_FRAMES && framesWithVoice < CHECK_VOICE -> bringBack("no voice")
             !turnOpen && framesSinceVoice > NO_SPEECH_FRAMES -> bringBack("no speech")
+            !anyWords && framesDeciding > NO_WORDS_FRAMES -> {
+                bringBack("no words")
+                ignoring = IGNORE_FRAMES
+            }
             framesDeciding > LONGEST_FRAMES -> bringBack("undecided")
         }
     }
@@ -232,6 +255,7 @@ class TalkOver(
         if (state != State.DECIDING) return
         Log.i(TAG, "reply goes on: $why, after ${framesDeciding * FRAME_MS} ms")
         resumes++
+        framesSinceBack = 0
         state = State.DEAF
         ownVoice.controls?.restore()
     }
@@ -260,13 +284,19 @@ class TalkOver(
         // Tuned on S10 recordings with a quiet voice a metre away: see the pull request for #116.
         const val VOICE_FRAMES = 3
         const val VOICE_SUM = 4.0
+        const val CLEAR_VOICE_SUM = 5.5
+        const val CALM_FRAMES = 30
         const val GAP_FRAMES = 5
         const val BEFORE_FRAMES = 4
 
         const val CHECK_FRAMES = 12
         const val CHECK_VOICE = 2
         const val NO_SPEECH_FRAMES = 45
+        const val NO_WORDS_FRAMES = 80
         const val LONGEST_FRAMES = 190
+
+        /** Ten seconds: a noise that lasts longer gets another look. */
+        const val IGNORE_FRAMES = 312
 
         const val SURE_WORDS = 3
         const val SURE_VOICE = 5

@@ -43,6 +43,10 @@ object VoiceModule {
             }
         }
 
+    @Provides
+    @Singleton
+    fun sounds(ownVoice: OwnVoice): Sounds = Sounds(ownVoice)
+
     private const val NORMAL_VOLUME_DB = 18f
 
     @Provides
@@ -75,4 +79,6 @@ interface VoiceParts {
     fun modelStore(): SpeechModelStore
 
     fun ownVoice(): OwnVoice
+
+    fun sounds(): Sounds
 }

@@ -9,7 +9,7 @@ import kotlin.math.sin
  * The last few seconds Radio sent to the speaker, at the microphone's rate, and when each sample came out. With it,
  * [EchoCanceller] can take Radio's own voice out of what the microphone hears.
  *
- * One reply player writes; one microphone reader reads.
+ * One microphone reader reads. A reply and a short sound may each write, but only the one that started last counts.
  */
 class PlayedSound {
     /** Where a speaker track is: this frame of it was heard at this moment. */
@@ -29,6 +29,7 @@ class PlayedSound {
     private var trackRate = 0
     private var resampler: Resampler? = null
     private var position: (() -> Heard?)? = null
+    private var owner: Any? = null
 
     private val gains = ArrayDeque<Pair<Long, Float>>()
 
@@ -38,11 +39,13 @@ class PlayedSound {
     /** Starts a new speaker track at [rate]. [position] says where its playback is. */
     @Synchronized
     fun startTrack(
+        owner: Any,
         rate: Int,
         volume: Float,
         nowNanos: Long,
         position: () -> Heard?,
     ) {
+        this.owner = owner
         trackRate = rate
         resampler = Resampler(rate, MicCapture.SAMPLE_RATE)
         written = 0
@@ -56,26 +59,32 @@ class PlayedSound {
     /** Sound handed to the speaker track, in order. */
     @Synchronized
     fun append(
+        owner: Any,
         samples: ShortArray,
         offset: Int,
         count: Int,
     ) {
+        if (owner !== this.owner) return
         val out = resampler?.push(samples, offset, count) ?: return
         for (v in out) ring[(written++ % RING).toInt()] = v
     }
 
     @Synchronized
     fun volume(
+        owner: Any,
         volume: Float,
         nowNanos: Long,
     ) {
+        if (owner !== this.owner) return
         gains.addLast(nowNanos to volume)
         while (gains.size > MAX_GAINS) gains.removeFirst()
     }
 
     /** The track is gone, so what was queued never came out. */
     @Synchronized
-    fun endTrack() {
+    fun endTrack(owner: Any) {
+        if (owner !== this.owner) return
+        this.owner = null
         position = null
         resampler = null
         cursor = -1

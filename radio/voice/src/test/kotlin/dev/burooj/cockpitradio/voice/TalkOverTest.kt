@@ -125,6 +125,18 @@ class TalkOverTest {
     }
 
     @Test
+    fun `noise that never turns into words brings the reply back within three seconds`() {
+        cutIn()
+        feed(90, 2f)
+        assertEquals(listOf("fade", "restore"), done)
+        feed(200, 2f) // the same noise, still going
+        assertEquals(State.DEAF, gate.state)
+        feed(40, -1f)
+        feed(3, 2f) // a pause, then somebody speaks
+        assertEquals(State.DECIDING, gate.state)
+    }
+
+    @Test
     fun `yes is an answer once Radio has finished`() {
         cutIn()
         own.quiet()

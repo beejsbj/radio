@@ -201,9 +201,15 @@ class RadioVoiceIn(
                     }
                 }
 
-                withTimeoutOrNull(WAKE_RELEASE_MS) { microphone.awaitWakeRelease() }
-                lease = microphone.tryAcquire(MicOwner.VOICE_CAPTURE)
-                session = lease?.let { captureSource.open(MicCapture.SAMPLE_RATE, MicCapture.FRAME_SIZE) }
+                val warm = microphone.takeWarm(MicOwner.VOICE_CAPTURE)
+                if (warm != null) {
+                    lease = warm.first
+                    session = warm.second
+                } else {
+                    withTimeoutOrNull(WAKE_RELEASE_MS) { microphone.awaitWakeRelease() }
+                    lease = microphone.tryAcquire(MicOwner.VOICE_CAPTURE)
+                    session = lease?.let { captureSource.open(MicCapture.SAMPLE_RATE, MicCapture.FRAME_SIZE) }
+                }
                 if (session == null) {
                     cleanUp()
                     trySend(
@@ -471,7 +477,8 @@ class RadioVoiceIn(
                             // a preceding SpeechStarted, open a turn now so the contract order still holds.
                             val id = "turn-${turnCounter.incrementAndGet()}"
                             state.currentTurnId = id
-                            scope.trySend(VoiceInEvent.SpeechStarted(id))
+                            state.held = talkOver.state != TalkOver.State.OPEN
+                            if (!state.held) scope.trySend(VoiceInEvent.SpeechStarted(id))
                             id
                         }
                     state.lastSttMs = event.sttMs

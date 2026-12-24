@@ -456,7 +456,7 @@ class RadioVoiceOut(
     companion object {
         private const val TAG = "RadioVoiceOut"
         const val FULL_VOLUME = 1.0f
-        const val DUCKED_VOLUME = 0.2f
+        const val DUCKED_VOLUME = 0.1f
         private const val DEFAULT_REPLY_TIMEOUT_MS = 120_000L
         private const val MAX_STOPPED_IDS = 256
         private const val MAX_CHUNK_CHARS = 600

@@ -39,12 +39,13 @@ class PlayedSoundTest {
     fun `gives back what was playing at the moment asked for`() {
         val played = PlayedSound()
         val second = 1_000_000_000L
-        played.startTrack(16_000, volume = 0.5f, nowNanos = 0) { PlayedSound.Heard(frame = 16_000, atNanos = second) }
-        played.append(ShortArray(32_000) { (it % 1_000).toShort() }, 0, 32_000)
+        played.startTrack(this, 16_000, volume = 0.5f, nowNanos = 0) { PlayedSound.Heard(frame = 16_000, atNanos = second) }
+        played.append(this, ShortArray(32_000) { (it % 1_000).toShort() }, 0, 32_000)
         val out = FloatArray(512)
         assertTrue(played.read(second / 2, out))
         val at = 8_000 + PlayedSound.LEAD
         assertEquals((at % 1_000) / 32_768f * 0.5f, out[0], 1e-6f)
+        played.endTrack("a sound that had already lost its place")
         // The next frame follows on exactly, even if Android's timestamp is a little off.
         assertTrue(played.read(second / 2 + 32_050_000, out))
         assertEquals(((at + 512) % 1_000) / 32_768f * 0.5f, out[0], 1e-6f)
