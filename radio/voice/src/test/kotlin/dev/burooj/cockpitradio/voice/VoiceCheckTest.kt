@@ -99,6 +99,40 @@ class VoiceCheckTest {
         }
 
     @Test
+    fun `when recognition is behind, each voice still goes with its own words`() =
+        runTest {
+            for (voices in listOf(listOf(HIS, OTHER, HIS), listOf(OTHER, HIS, OTHER))) {
+                val check = check()
+                // Every start comes at once, but an end only when recognition gets to that stretch.
+                for (level in voices) {
+                    check.says(0f, 20)
+                    check.began()
+                    check.says(level, 40)
+                }
+                check.says(0f, 20)
+                for (level in voices) {
+                    check.paused()
+                    assertEquals(if (level == HIS) Voice.HIS else Voice.OTHER, check.whose(), "$level of $voices")
+                }
+            }
+        }
+
+    @Test
+    fun `a stretch that recognition forgot doesn't put the next ones out of step for long`() =
+        runTest {
+            val check = check()
+            check.began()
+            check.says(OTHER, 40)
+            check.says(0f, 20)
+            check.stretch(OTHER, 40)
+            check.whose()
+            advanceTimeBy(6_000)
+            check.says(0f, 20)
+            check.stretch(HIS, 40)
+            assertEquals(Voice.HIS, check.whose())
+        }
+
+    @Test
     fun `words that never came don't put the next ones out of step for long`() =
         runTest {
             val check = check()

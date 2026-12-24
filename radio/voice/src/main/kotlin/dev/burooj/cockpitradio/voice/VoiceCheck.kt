@@ -43,6 +43,9 @@ class VoiceCheck(
         /** Sound not looked at yet, with a little from before it began. */
         val sound = ArrayDeque<FloatArray>().apply { addAll(lead) }
         var endedAtMs: Long? = null
+
+        /** Recognition has come to it, so its words are next. */
+        var reported = false
         val looks = mutableListOf<Deferred<Voice>>()
 
         @Volatile
@@ -64,20 +67,33 @@ class VoiceCheck(
         if (stretch.sound.size == LOOK_FRAMES) look(stretch)
     }
 
-    /** Recognition heard speech begin. */
+    /** Recognition heard speech begin, so what came before has ended, though it may say so only later. */
     @Synchronized
     fun began() {
+        open?.let(::close)
         // Words that never came must not leave every later stretch one behind.
         waiting.removeAll { stretch -> stretch.endedAtMs.let { it != null && clockMs() - it > STALE_MS } }
-        if (open == null) open = Stretch()
+        open = Stretch()
     }
 
-    /** Recognition heard a pause, and will give the words for what came before it. */
+    /** Recognition has come to the end of the oldest stretch it hadn't got to, and will give the words for it. */
     @Synchronized
     fun paused() {
+        val earlier = waiting.firstOrNull { !it.reported }
+        if (earlier != null) {
+            earlier.reported = true
+            // Unless that one was forgotten: then this was the end of the open one.
+            open?.endedAtMs = clockMs()
+            return
+        }
         val stretch = open ?: return
         open = null
-        stretch.endedAtMs = clockMs()
+        stretch.reported = true
+        close(stretch)
+    }
+
+    private fun close(stretch: Stretch) {
+        if (stretch.endedAtMs == null) stretch.endedAtMs = clockMs()
         // What is left over is only worth a look when there is nothing better to go by.
         if (!stretch.his && (stretch.looks.isEmpty() || stretch.sound.size >= SHORT_FRAMES)) look(stretch)
         waiting.addLast(stretch)
@@ -89,7 +105,12 @@ class VoiceCheck(
 
     /** Whose words have just come. Waits for the answer, but not for long: then they pass. */
     suspend fun whose(): Voice {
-        val stretches = synchronized(this) { waiting.toList().also { waiting.removeFirstOrNull() }.ifEmpty { listOfNotNull(open) } }
+        val stretches =
+            synchronized(this) {
+                val reported = waiting.filter { it.reported }
+                waiting.remove(reported.firstOrNull())
+                reported.ifEmpty { listOfNotNull(open) }
+            }
         val startedAt = clockMs()
         val voices = stretches.map { voiceOf(it) }
         val voice =
