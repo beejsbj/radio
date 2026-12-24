@@ -28,4 +28,22 @@ class SpeechLevelTest {
         assertTrue(tone(0.9f).also(level::raise).peak() <= 0.91f)
         assertTrue(tone(0.2f).also(level::raise).peak() <= 0.31f)
     }
+
+    @Test
+    fun `a knock doesn't hide the quiet words after it`() {
+        val level = SpeechLevel(maxGain = 30f)
+        repeat(5) { level.raise(tone(0.004f)) }
+        assertTrue(tone(0.9f).also(level::raise).peak() <= 0.91f)
+        val after = List(2) { tone(0.004f).also(level::raise) }
+        assertTrue(after.last().peak() >= 0.1f)
+    }
+
+    @Test
+    fun `quiet speech is raised again some seconds after loud speech`() {
+        val level = SpeechLevel(maxGain = 30f)
+        repeat(30) { level.raise(tone(0.5f)) }
+        assertTrue(tone(0.004f).also(level::raise).peak() < 0.01f)
+        repeat(450) { level.raise(tone(0.004f)) }
+        assertTrue(tone(0.004f).also(level::raise).peak() >= 0.1f)
+    }
 }
