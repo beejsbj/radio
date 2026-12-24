@@ -132,8 +132,10 @@ class WakeEarTest {
     @Test
     fun `a microphone Android has muted counts as failed, not as quiet`() {
         val mic = Mic(refused = true)
-        ear(mic, Spotter(at = -1, agoFrames = 0)).start(phrases, {}, ends::add)
+        val hears = CountDownLatch(1)
+        ear(mic, Spotter(at = -1, agoFrames = 0)).start(phrases, {}, ends::add, hears::countDown)
         assertTrue(ends.poll(5, TimeUnit.SECONDS) is WakeEar.End.Failed)
+        assertEquals(1L, hears.count, "it never heard anything")
         assertTrue(mic.closed)
         assertNotNull(coordinator.tryAcquire(MicOwner.WAKE))
     }
@@ -155,5 +157,14 @@ class WakeEarTest {
 
     private companion object {
         const val FRAME_S = 512 / 16_000.0
+    }
+
+    @Test
+    fun `it says so once it really hears the room`() {
+        val ear = ear(Mic(), Spotter(at = -1, agoFrames = 0))
+        val hears = CountDownLatch(1)
+        ear.start(phrases, {}, ends::add, hears::countDown)
+        assertTrue(hears.await(5, TimeUnit.SECONDS))
+        ear.stop()
     }
 }
