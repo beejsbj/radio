@@ -234,6 +234,52 @@ class CommandWhomTests {
         }
     }
 
+    /** Whether "Priya" is a name that lost its "to" or not, she is never offered as the one who gets it. */
+    @ParameterizedTest
+    @ValueSource(strings = ["Priya I'm late", "Priya saying I'm late", "running a bit late", "on my way", "sounds good to me"])
+    fun `asks when a reply begins with an unknown word, and says no name`(words: String) {
+        val phone = inbox(from("Anna"))
+        talkTo(phone, providers = reply) {
+            say("reply $words")
+            assertEquals("Reply “$words” to to-Anna?", question().text)
+            say("yes")
+            ended()
+        }
+        assertEquals(listOf("to-Anna" to words), phone.replied)
+        assertEquals(listOf<String?>(null), phone.whom)
+    }
+
+    /** "Way" is in the title of a parcel, and that is no name. */
+    @Test
+    fun `a reply that begins with a word from a title that can't be answered is still asked about`() {
+        val phone = inbox(from("Anna", at = 1), from("Your order is on the way", at = 9).replace(Regex(""","actions":.*]"""), ""))
+        talkTo(phone, providers = reply) {
+            say("reply on my way")
+            assertEquals("Reply “on my way” to to-Anna?", question().text)
+            say("yes")
+            ended()
+        }
+        assertEquals(listOf("to-Anna" to "on my way"), phone.replied)
+    }
+
+    /** "Reply running late" may be for the Running Club or be all of it, so it needs his yes, whatever his setting is. */
+    @Test
+    fun `asks when a reply begins with only a part of a sender's name, and no to`() {
+        for ((said, asks) in listOf("reply running a bit late" to true, "reply Felix I'm late" to false, "reply to running a bit late" to false)) {
+            val phone = inbox(from(if ("Felix" in said) "Felix" else "Running Club"))
+            talkTo(phone, providers = reply) {
+                say(said)
+                if (asks) {
+                    question()
+                    say("no")
+                }
+                ended()
+            }
+            assertEquals(if (asks) 0 else 1, phone.replied.size, said)
+            assertEquals(if (asks) 1 else 0, phone.asked.size, said)
+        }
+    }
+
     @ParameterizedTest
     @CsvSource(
         "reply I'm late to Felix, Felix", "reply saying I'm late to felix, Felix Brandt", "reply I'm late to Marta, Maria", "answer that I'm late to the hiking group, Hiking: Sam",

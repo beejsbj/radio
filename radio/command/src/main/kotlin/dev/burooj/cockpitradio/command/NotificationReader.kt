@@ -217,9 +217,8 @@ class NotificationReader(
         val answerable = from.filter { it.replyActionId != null }
         if (answerable.isEmpty()) return NotificationReplyResult.Failed("That notification doesn't allow a quick reply.")
         val those = if (meant.count == null) answerable else answerable.latest(1)
-        val anybody = meant.whom as? Whom.Anybody
         // "I'm late to Tom", when Tom has written and somebody else would get it
-        val mentioned = anybody?.mentioned.orEmpty().map { it.sender() }.toSet()
+        val mentioned = (meant.whom as? Whom.Anybody)?.mentioned.orEmpty().map { it.sender() }.toSet()
         if (mentioned.isNotEmpty() && mentioned != those.map { it.sender() }.toSet()) return NotificationReplyResult.Failed(UNCLEAR)
         val item =
             askWhich(those, "Which notification do you want to reply to: ")
@@ -234,7 +233,7 @@ class NotificationReader(
         // His own word for them is only worth saying back when it can't be anybody else. The phone tools say when it isn't
         // the whole name
         val onlyOne = (meant.whom as? Whom.Named)?.items?.distinctBy { it.sender() }?.size == 1
-        val knows = CallerKnows(harmless = if (anybody?.doubtful == true) false else null, whom = if (onlyOne) sentence.nameSaid(item) else null)
+        val knows = CallerKnows(harmless = if (meant.doubtful) false else null, whom = if (onlyOne) sentence.nameSaid(item) else null)
         return when (val res = tools.resultFor(newCall("notification_reply", args, knows), onActiveCall).unlessStopped()) {
             is ToolResult.Done -> NotificationReplyResult.Replied("Replied to ${item.sender()}.")
             is ToolResult.Declined, is ToolResult.Cancelled -> NotificationReplyResult.Declined(NOT_SENT)

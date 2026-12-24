@@ -97,8 +97,11 @@ class SentenceTests {
             val words = said.split(' ').toMutableList()
             words.add(random.nextInt(name + 1), "gromp")
             val twisted = words.joinToString(" ")
-            val whom = Sentence(twisted, listOf(message(other))).whom(template)
-            assertTrue(whom is Whom.Absent || whom is Whom.Unclear, "$twisted: $whom")
+            val sentence = Sentence(twisted, listOf(message(other)))
+            val whom = sentence.whom(template)
+            // "Reply gromp to Hanna" may be all he wants to say, and only he can tell
+            val asks = template in toSend && template.startsWith("re") && whom is Whom.Anybody && sentence.toAnswer().doubtful
+            assertTrue(whom is Whom.Absent || whom is Whom.Unclear || asks, "$twisted: $whom")
         }
 
     /** "Tell Tom's sister" is not for Tom. */
@@ -124,7 +127,7 @@ class SentenceTests {
                     for (inbox in listOf(listOf(message("Anna")), listOf(message(other)), listOf(message(who)), listOf(message("Anna"), message("$who Pine", 2)))) {
                         val meant = Sentence(said, inbox).toAnswer()
                         val whom = meant.whom as Whom.Anybody
-                        assertTrue(whom.doubtful, said)
+                        assertTrue(meant.doubtful, said)
                         assertEquals(inbox.filter { it.title.startsWith(who) }, whom.mentioned, said)
                         assertTrue(said.endsWith(meant.words!!) && who.lowercase() in meant.words.lowercase(), "$said: ${meant.words}")
                     }
@@ -141,9 +144,9 @@ class SentenceTests {
         words: String,
     ): Goes {
         val meant = Sentence("$lead $words", listOf(message("Anna"))).toAnswer()
-        val whom = meant.whom as? Whom.Anybody ?: return Goes.REFUSED
+        if (meant.whom !is Whom.Anybody) return Goes.REFUSED
         assertEquals(words, meant.words)
-        return if (whom.doubtful) Goes.ASKED else Goes.STRAIGHT
+        return if (meant.doubtful) Goes.ASKED else Goes.STRAIGHT
     }
 
     /** Written down before any of them was tried. */
@@ -161,30 +164,59 @@ class SentenceTests {
             "I need to reschedule", "I have to head out", "I'm on my way to the supermarket", "I'm too tired to cook",
         )
 
+    /** The number of [everyday] answers that go straight on, are asked about and are refused. */
     @ParameterizedTest
-    @ValueSource(strings = ["reply saying", "reply that", "send a reply saying", "answer with"])
-    fun `an everyday answer is never refused, and is asked about when it may name somebody`(lead: String) {
+    @CsvSource("reply saying, 29, 18, 0", "reply that, 29, 18, 0", "send a reply saying, 29, 18, 0", "answer with, 29, 18, 0", "reply, 23, 24, 0", "respond, 23, 24, 0", "answer, 23, 15, 9")
+    fun `an everyday answer is asked about when it may name somebody, and refused only after a word that asks for a name`(
+        lead: String,
+        straight: Int,
+        asked: Int,
+        refused: Int,
+    ) {
         val all = everyday.groupBy { goes(lead, it) }
-        assertEquals(null, all[Goes.REFUSED])
-        assertEquals(29, all[Goes.STRAIGHT]?.size, "$all")
-        assertEquals(18, all[Goes.ASKED]?.size, "$all")
+        assertEquals(listOf(straight, asked, refused), Goes.entries.map { all[it].orEmpty().size }, "$all")
     }
 
-    /**
-     * Without "saying", the first word may be a name that wasn't heard right, as in "answer Priya I'm late". So one that
-     * isn't known here is taken for somebody who hasn't written.
-     */
+    /** Without "to" he names nobody, so the first word is a part of the answer. It may still be a name that lost its "to". */
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "Priya I'm late", "priya I'm late", "Priya that I'm late", "Priya saying I'm late", "perfect", "on my way", "in a meeting", "at home already", "the train is stuck", "my train is stuck",
+            "please call me", "for dinner I'd like soup", "yes to Priya", "on my way to the supermarket",
+        ],
+    )
+    fun `a reply that begins with an unknown word is asked about, and keeps every word`(words: String) {
+        for (lead in listOf("reply", "respond", "reply back", "reply um")) assertEquals(Goes.ASKED, goes(lead, words), "$lead $words")
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["my phone is dead", "on Friday I'm free", "in ten minutes", "this is great", "also I'm late", "at eight", "please do"])
+    fun `an answer keeps the little words it begins with`(words: String) {
+        for (lead in listOf("reply", "answer", "text back")) assertEquals(Goes.STRAIGHT, goes(lead, words), "$lead $words")
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "answer Priya I'm late, priya", "tell Priya I'm late, priya", "message Priya I'm late, priya", "text Priya I'm late, priya", "reply to Priya I'm late, priya",
+        "reply to Priya saying I'm late, priya", "reply and tell Priya I'm late, priya", "reply on Signal saying I'm late, signal", "reply to my friend saying hi, friend",
+        "reply the message from Priya saying hi, priya", "answer yes to Priya, priya", "send a reply to Priya saying hi, priya",
+    )
+    fun `whoever is named after another word still has to have written`(
+        said: String,
+        name: String,
+    ) = assertEquals(Whom.Absent(name), Sentence(said, listOf(message("Anna"))).toAnswer().whom)
+
+    /** Then it is for them, or he is asked whether it is. Anna never gets it. */
     @Test
-    fun `without a word like saying, an everyday answer is only refused for how it begins`() {
-        val all = everyday.groupBy { goes("reply", it) }
-        assertEquals(listOf(23, 15), listOf(all[Goes.STRAIGHT]?.size, all[Goes.ASKED]?.size), "$all")
-        assertEquals(
-            listOf(
-                "running a bit late", "sounds good to me", "happy to help", "looking forward to it", "the train is stuck so I'm late", "please remind me to water the plants", "yes to pizza",
-                "the kids want to swim", "from nine to five",
-            ),
-            all[Goes.REFUSED],
-        )
+    fun `a reply that begins with the name of somebody who has written is not for anybody else`() {
+        for (lead in listOf("reply", "respond", "reply back")) {
+            for ((name, sender) in listOf("Priya" to "Priya", "priya" to "Priya Shah", "Marta" to "Maria")) {
+                val meant = Sentence("$lead $name I'm late", listOf(message("Anna", 9), message(sender))).toAnswer()
+                val items = (meant.whom as? Whom.Named)?.items ?: (meant.whom as Whom.Perhaps).items
+                assertEquals(listOf(sender), items.map { it.title })
+                assertEquals("I'm late", meant.words)
+            }
+        }
     }
 
     @ParameterizedTest

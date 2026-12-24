@@ -23,13 +23,10 @@ internal sealed interface Whom {
     /**
      * He named nobody, as in "read my messages" or "reply to that".
      *
-     * @property doubtful what he wants to say may still name somebody, as in "reply I'm late to Tom". In "I need to
-     * reschedule" it doesn't, and only he can tell the two apart.
-     * @property mentioned what is from whoever that may be, when they have written.
+     * @property mentioned what is from somebody he may have named after all, as in "reply I'm late to Tom".
      */
     data class Anybody(
         val items: List<NotificationItem>,
-        val doubtful: Boolean = false,
         val mentioned: List<NotificationItem> = emptyList(),
     ) : Whom
 
@@ -40,11 +37,14 @@ internal sealed interface Whom {
 /**
  * @property count how many of the last ones, when he says so.
  * @property words what he wants to say to them, exactly as he said it. Null when he doesn't say.
+ * @property doubtful it may be for somebody else. "Reply I'm late to Tom" sounds just like "reply I need to reschedule",
+ * and only he can tell the two apart.
  */
 internal data class Meant(
     val whom: Whom,
     val count: Int? = null,
     val words: String? = null,
+    val doubtful: Boolean = false,
 )
 
 /**
@@ -53,6 +53,9 @@ internal data class Meant(
  * Up to what he wants to say, every word has to be accounted for: it is an ordinary one, the name of the app, or a name
  * on one of the notifications. The first that is none of these is taken for somebody who hasn't written. So a word that
  * nobody thought of ends in "nothing from them" or in a question, and never in somebody else's message.
+ *
+ * "Reply" and "respond" need a "to" before a name. Without it the unknown word begins what he wants to say, or is a name
+ * that lost its "to", and he is asked.
  */
 internal class Sentence(
     private val said: String,
@@ -121,14 +124,26 @@ internal class Sentence(
         val app = mutableListOf<Int>()
         var pointed = false
 
-        fun toNobody(from: Int): Meant {
+        fun toNobody(
+            from: Int,
+            doubtful: Boolean = false,
+        ): Meant {
             val meant = answerToNobody(verb, at, from, app)
             val whom = meant.whom as? Whom.Anybody ?: return meant
             val maybe = if (pointed) emptyList() else (from..words.lastIndex).mapNotNull(::perhapsTo)
-            return meant.copy(whom = whom.copy(doubtful = maybe.isNotEmpty(), mentioned = maybe.flatMap(::writtenBy)))
+            return meant.copy(whom = whom.copy(mentioned = maybe.flatMap(::writtenBy)), doubtful = doubtful || maybe.isNotEmpty())
         }
+
+        /** Where what he wants to say begins if [at] is a word of it, and not the name it may be. */
+        fun free() = if (text(verb) in FREE) beginning(verb, at) else null
+
+        fun orElse(whom: Whom) = free()?.let { toNobody(it, doubtful = true) } ?: Meant(whom)
+
         while (at < words.size) {
-            named(at)?.let { return answerTo(verb, at, it, app) }
+            named(at)?.takeUnless { free() != null && writtenBy(at).isEmpty() }?.let { hit ->
+                val partly = hit.items.any { Sender(it).parts.size > hit.end - at }
+                return answerTo(verb, at, hit, app).copy(doubtful = partly && free() != null)
+            }
             when {
                 isApp(at) -> app += at++
                 text(at) in THEM -> return answerToNobody(verb, at, content(verb, at + 1), app)
@@ -141,12 +156,25 @@ internal class Sentence(
                 // "Reply and tell Tom I'm late"
                 text(at) == "and" && text(at + 1) in ANSWERING -> at++
                 // What he wants to say doesn't begin after "to the", so this says to whom, and not in words known here
-                isKnown(at) && at > verb + 1 && text(at - 1) in setOf("to", "for", "from", "the") -> return Meant(Whom.Unclear)
-                isKnown(at) || greetingEnd(at) != null -> return toNobody(at)
-                else -> return Meant(Whom.Absent(text(at)))
+                isKnown(at) && at > verb + 1 && text(at - 1) in setOf("to", "for", "from", "the") -> return orElse(Whom.Unclear)
+                isKnown(at) || greetingEnd(at) != null -> return toNobody(beginning(verb, at) ?: at)
+                else -> return orElse(Whom.Absent(text(at)))
             }
         }
         return answerToNobody(verb, at, at, app)
+    }
+
+    /**
+     * Where what he wants to say begins when [at] is a word of it: at "on" in "reply on my way". Null when the words before
+     * [at] say to whom, as in "reply to my", "reply on Signal saying" and "reply and tell".
+     */
+    private fun beginning(
+        verb: Int,
+        at: Int,
+    ): Int? {
+        val from = (verb + 1..at).first { it == at || text(it) !in setOf("back", "uh", "um") }
+        val saysWhom = (from until at).any { text(it) !in LEADING || isApp(it) } || (from < at && (at..words.lastIndex).any { text(it) == "saying" })
+        return from.takeUnless { saysWhom }
     }
 
     /** The word after "to" at [at] when it may say who gets it, as in "reply I'm late to Tom". */
@@ -229,9 +257,9 @@ internal class Sentence(
         val at = (to + 1..words.lastIndex).firstOrNull { text(it) !in ADDRESS || named(it) != null } ?: return null
         val hit = named(at)
         if (hit == null) {
-            // "Reply sorry to hear that" goes on, so nobody is named in it
+            // "Answer sorry to hear that" goes on, so nobody is named in it
             val goesOn = text(verb) in REPLYING && (text(at) in AFTER_TO || (at < words.lastIndex && isKnown(at + 1)))
-            return if (goesOn) null else Meant(if (isKnown(at)) Whom.Unclear else Whom.Absent(text(at)))
+            return if (goesOn || (text(verb) in FREE && !isKnown(at))) null else Meant(if (isKnown(at)) Whom.Unclear else Whom.Absent(text(at)))
         }
         val more = moreOfAName(at, hit) { false }
         val whom = more?.let { Whom.Perhaps(heard(at, it), hit.items) } ?: whom(at, hit, emptyList())
@@ -448,7 +476,9 @@ internal class Sentence(
         /** Whom he answers follows one of these. */
         val ANSWERING = setOf("tell", "reply", "respond", "answer", "text", "message", "let", "ask", "send", "write", "say", "inform")
 
-        val REPLYING = setOf("reply", "respond", "answer")
+        /** "Answer Tom" and "tell Tom" name him, but "reply Tom" doesn't without a "to". */
+        val FREE = setOf("reply", "respond")
+        val REPLYING = FREE + "answer"
 
         /** After these comes a person, and then what he wants to say, with nothing in between but "that". */
         val TELLING = setOf("tell", "let", "ask", "inform")
@@ -458,6 +488,9 @@ internal class Sentence(
             ANSWERING + A_MESSAGE + LAST + ON +
                 setOf("to", "back", "the", "a", "an", "my", "me", "please", "just", "also", "from", "of", "for", "at", "over", "new", "recent", "quick", "short", "little") +
                 setOf("one", "ones", "this", "these", "uh", "um")
+
+        /** Those of them that what he wants to say can begin with, as in "reply on my way". */
+        val LEADING = ADDRESS - ANSWERING - A_MESSAGE - LAST - setOf("to", "back", "me", "uh", "um")
 
         val WRITING =
             setOf("say", "says", "said", "saying", "write", "writes", "wrote", "written", "send", "sent", "text", "texted", "message", "messaged") +
