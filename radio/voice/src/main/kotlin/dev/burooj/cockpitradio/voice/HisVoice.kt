@@ -24,7 +24,7 @@ interface VoicePrinter : AutoCloseable {
  * CAM++ from 3D-Speaker (Apache-2.0, 30 MB, trained on VoxCeleb).
  *
  * Chosen over the ReDimNet2-B6 that old Radio used: that one always works through six seconds of sound, and took over
- * ten times as long on a computer. See the pull request for how well each tells voices apart.
+ * ten times as long on a computer. Which of the two tells voices apart better was not measured.
  */
 class VoicePrintModel(
     modelFile: File,
