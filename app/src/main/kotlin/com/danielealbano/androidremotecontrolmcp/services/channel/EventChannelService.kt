@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
+import dev.burooj.cockpitradio.compat.foregroundServiceTypeSpecialUseCompat
 import com.danielealbano.androidremotecontrolmcp.R
 import com.danielealbano.androidremotecontrolmcp.data.model.ChannelConnectionStatus
 import com.danielealbano.androidremotecontrolmcp.data.model.EventChannelConfig
@@ -353,7 +354,7 @@ internal fun channelServiceType(
     if (fineLocation && (fromUi || backgroundLocation)) {
         ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
     } else {
-        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        foregroundServiceTypeSpecialUseCompat()
     }
 
 private fun Context.channelServiceTypeFor(fromUi: Boolean): Int =

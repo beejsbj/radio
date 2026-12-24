@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import dev.burooj.cockpitradio.compat.notifyIfPermittedCompat
 import com.danielealbano.androidremotecontrolmcp.McpApplication
 import com.danielealbano.androidremotecontrolmcp.R
 import com.danielealbano.androidremotecontrolmcp.ui.MainActivity
@@ -22,8 +23,7 @@ object ArcTunnelCtNotifier {
         context: Context,
         fqdn: String,
     ) {
-        val permission = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
-        if (permission != PackageManager.PERMISSION_GRANTED) return
+        if (!dev.burooj.cockpitradio.compat.isNotificationPermissionGrantedCompat(context)) return
         val pendingIntent =
             PendingIntent.getActivity(
                 context,
@@ -42,7 +42,7 @@ object ArcTunnelCtNotifier {
                 .setAutoCancel(true)
                 .setContentIntent(pendingIntent)
                 .build()
-        NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
+        notifyIfPermittedCompat(context, NOTIFICATION_ID, notification)
     }
 
     fun cancel(context: Context) {

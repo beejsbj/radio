@@ -3,6 +3,7 @@ package com.danielealbano.androidremotecontrolmcp.services.accessibility
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.inputmethod.SurroundingText
+import dev.burooj.cockpitradio.compat.AccessibilityInputMethodCompat
 import javax.inject.Inject
 
 /**
@@ -30,61 +31,57 @@ import javax.inject.Inject
 class TypeInputControllerImpl
     @Inject
     constructor() : TypeInputController {
-        private fun getInputConnection() = McpAccessibilityService.inputMethodInstance?.getCurrentInputConnection()
-
         override fun isReady(): Boolean =
-            McpAccessibilityService.inputMethodInstance?.getCurrentInputStarted() == true &&
-                getInputConnection() != null
+            AccessibilityInputMethodCompat.isReady(McpAccessibilityService.inputMethodInstance)
 
         override fun commitText(
             text: CharSequence,
             newCursorPosition: Int,
-        ): Boolean {
-            val ic = getInputConnection() ?: return false
-            ic.commitText(text, newCursorPosition, null)
-            return true
-        }
+        ): Boolean =
+            AccessibilityInputMethodCompat.commitText(
+                McpAccessibilityService.inputMethodInstance,
+                text,
+                newCursorPosition,
+            )
 
         override fun setSelection(
             start: Int,
             end: Int,
-        ): Boolean {
-            val ic = getInputConnection() ?: return false
-            ic.setSelection(start, end)
-            return true
-        }
+        ): Boolean =
+            AccessibilityInputMethodCompat.setSelection(McpAccessibilityService.inputMethodInstance, start, end)
 
         override fun getSurroundingText(
             beforeLength: Int,
             afterLength: Int,
             flags: Int,
-        ): SurroundingText? = getInputConnection()?.getSurroundingText(beforeLength, afterLength, flags)
+        ): SurroundingText? =
+            AccessibilityInputMethodCompat.getSurroundingText(
+                McpAccessibilityService.inputMethodInstance,
+                beforeLength,
+                afterLength,
+                flags,
+            )
 
-        override fun performContextMenuAction(id: Int): Boolean {
-            val ic = getInputConnection() ?: return false
-            ic.performContextMenuAction(id)
-            return true
-        }
+        override fun performContextMenuAction(id: Int): Boolean =
+            AccessibilityInputMethodCompat.performContextMenuAction(McpAccessibilityService.inputMethodInstance, id)
 
-        override fun sendKeyEvent(event: KeyEvent): Boolean {
-            val ic = getInputConnection() ?: return false
-            ic.sendKeyEvent(event)
-            return true
-        }
+        override fun sendKeyEvent(event: KeyEvent): Boolean =
+            AccessibilityInputMethodCompat.sendKeyEvent(McpAccessibilityService.inputMethodInstance, event)
 
         override fun deleteSurroundingText(
             beforeLength: Int,
             afterLength: Int,
-        ): Boolean {
-            val ic = getInputConnection() ?: return false
-            ic.deleteSurroundingText(beforeLength, afterLength)
-            return true
-        }
+        ): Boolean =
+            AccessibilityInputMethodCompat.deleteSurroundingText(
+                McpAccessibilityService.inputMethodInstance,
+                beforeLength,
+                afterLength,
+            )
 
         override fun isPasswordInput(): Boolean =
-            McpAccessibilityService.inputMethodInstance
-                ?.currentInputEditorInfo
-                ?.let { isPasswordInputType(it.inputType) } == true
+            AccessibilityInputMethodCompat
+                .editorInputType(McpAccessibilityService.inputMethodInstance)
+                ?.let(::isPasswordInputType) == true
     }
 
 /** Whether [inputType] (an `EditorInfo.inputType`) is a text or number password input. */

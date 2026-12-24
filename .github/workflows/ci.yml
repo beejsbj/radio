@@ -47,6 +47,10 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 30 -dname "CN=CI throwaway"
           echo "RADIO_DEBUG_KEYSTORE=$RUNNER_TEMP/throwaway.keystore" >> "$GITHUB_ENV"
 
+      # Fails on any call that needs a newer Android than minSdk 31 without a version check.
+      - name: Lint for Android 12
+        run: ./gradlew :app:lintGmsDebug
+
       - name: Compute DB-IP month
         id: dbip-month
         run: echo "month=$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
