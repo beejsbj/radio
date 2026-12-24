@@ -72,6 +72,7 @@ fun RadioRoot(settingsContent: @Composable () -> Unit) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
+            dev.burooj.cockpitradio.command.CommandSettingsCard()
             settingsContent()
         }
     } else {

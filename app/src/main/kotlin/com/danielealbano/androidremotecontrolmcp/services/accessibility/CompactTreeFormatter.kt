@@ -10,7 +10,7 @@ import javax.inject.Inject
  * - Line 1: `note:structural-only nodes are omitted from the tree`
  * - Line 2: `note:certain elements are custom and will not be properly reported, ...`
  * - Line 3: `note:flags: on=onscreen off=offscreen clk=clickable lclk=longClickable
- *   foc=focusable scr=scrollable edt=editable ena=enabled pwd=password`
+ *   foc=focusable scr=scrollable edt=editable ena=enabled pwd=password hnt=hintOnly`
  * - Line 4: `note:offscreen items require scroll_to_node before interaction`
  * - Line 5: `app:<package> activity:<activity>`
  * - Line 6: `screen:<w>x<h> density:<dpi> orientation:<orientation>`
@@ -296,7 +296,7 @@ class CompactTreeFormatter
          * Builds the comma-separated flags string for a node.
          * The first flag is always `on` (onscreen) or `off` (offscreen).
          * Subsequent flags are appended only when `true`.
-         * Order: on/off, clk, lclk, foc, scr, edt, ena, pwd
+         * Order: on/off, clk, lclk, foc, scr, edt, ena, pwd, hnt
          */
         internal fun buildFlags(node: AccessibilityNodeData): String =
             buildString {
@@ -329,6 +329,10 @@ class CompactTreeFormatter
                     append(FLAG_SEPARATOR)
                     append(FLAG_PASSWORD)
                 }
+                if (node.editable && node.text != null && node.text == node.hintText) {
+                    append(FLAG_SEPARATOR)
+                    append(FLAG_HINT)
+                }
             }
 
         companion object {
@@ -347,7 +351,7 @@ class CompactTreeFormatter
                     "include_screenshot=true to see the screen and take what you see into account"
             const val NOTE_LINE_FLAGS_LEGEND =
                 "note:flags: on=onscreen off=offscreen clk=clickable lclk=longClickable " +
-                    "foc=focusable scr=scrollable edt=editable ena=enabled pwd=password"
+                    "foc=focusable scr=scrollable edt=editable ena=enabled pwd=password hnt=hintOnly"
             const val NOTE_LINE_OFFSCREEN_HINT =
                 "note:offscreen items require scroll_to_node before interaction"
             const val NOTE_LINE_OFFSCREEN_OMITTED =
@@ -362,6 +366,7 @@ class CompactTreeFormatter
             const val FLAG_EDITABLE = "edt"
             const val FLAG_ENABLED = "ena"
             const val FLAG_PASSWORD = "pwd"
+            const val FLAG_HINT = "hnt"
             const val HIERARCHY_HEADER = "hierarchy:"
             const val ACTIONS_HEADER = "Nodes with actions:"
             internal const val ACTIONS_ITEM_PREFIX = "* "

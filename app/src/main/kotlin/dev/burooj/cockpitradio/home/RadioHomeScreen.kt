@@ -714,12 +714,17 @@ private fun StatusStrip(
     modifier: Modifier = Modifier,
     compact: Boolean = false,
 ) {
+    val activeModelLine =
+        state.selectedMode
+            ?.takeIf { it.ready && !it.statusText.isNullOrBlank() }
+            ?.statusText
     val line =
         when {
             state.heard.isNotBlank() && state.phase == RadioPhase.LISTENING -> state.heard
             state.doing != null -> state.doing
             state.toolOutput.isNotBlank() -> state.toolOutput
             state.notice != null -> state.notice
+            activeModelLine != null -> activeModelLine
             state.sessionOpen -> phaseLabel(state.phase)
             else -> null
         } ?: return
@@ -984,10 +989,7 @@ private fun QuestionCard(
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.tertiaryContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .semantics { liveRegion = LiveRegionMode.Assertive },
+        modifier = modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier.padding(if (compact) 10.dp else 14.dp),
@@ -995,6 +997,12 @@ private fun QuestionCard(
         ) {
             Text(
                 text = question.text,
+                // A screen reader speaks where others can hear, so it gets what the voice would say
+                modifier =
+                    Modifier.semantics {
+                        liveRegion = LiveRegionMode.Assertive
+                        question.aloud?.let { contentDescription = it }
+                    },
                 style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onTertiaryContainer,
             )

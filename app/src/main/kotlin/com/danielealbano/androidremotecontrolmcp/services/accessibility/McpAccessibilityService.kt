@@ -82,6 +82,11 @@ class McpAccessibilityService : AccessibilityService() {
             )
 
         configureServiceInfo()
+        dev.burooj.cockpitradio.command.CommandTouchHook.onServiceConnected(
+            this,
+            getSystemService(Context.WINDOW_SERVICE) as WindowManager,
+            ::getCurrentPackageName,
+        )
 
         toolCallIndicator.onConnected(
             ToolCallIndicatorWindow(
@@ -163,6 +168,7 @@ class McpAccessibilityService : AccessibilityService() {
         currentActivityName = null
         inputMethodInstance = null
         toolCallIndicator.onDisconnected()
+        dev.burooj.cockpitradio.command.CommandTouchHook.onServiceDestroyed()
         instance = null
 
         super.onDestroy()

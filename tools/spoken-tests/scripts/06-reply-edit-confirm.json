@@ -4,7 +4,7 @@
   "description": "Hear recipient and draft reply, change one word, confirm with yes, and verify exactly one reply is sent.",
   "status": "waiting",
   "waiting_for": "#113",
-  "waiting_reason": "Requires Command mode reply draft/edit/confirm loop.",
+  "waiting_reason": "Command mode can't change a word of a reply yet. It asks again, and a yes sends the first words.",
   "exact_words": true,
   "timeout_s": 120,
   "setup": [

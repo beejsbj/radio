@@ -2,9 +2,9 @@
   "id": "04",
   "name": "Find something several screens deep",
   "description": "Navigate several screens deep for a missing invented item and report honestly that it is not there.",
-  "status": "waiting",
-  "waiting_for": "#113",
-  "waiting_reason": "Requires Command mode multi-screen decision model.",
+  "status": "ready",
+  "waiting_for": null,
+  "engines": ["command"],
   "exact_words": false,
   "timeout_s": 120,
   "setup": [

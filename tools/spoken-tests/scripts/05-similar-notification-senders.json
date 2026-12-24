@@ -2,9 +2,9 @@
   "id": "05",
   "name": "Read right notification from two similar senders",
   "description": "With notifications from Alex Vance and Alex Mercer, read only the requested sender's message.",
-  "status": "waiting",
-  "waiting_for": "#113",
-  "waiting_reason": "Requires Command mode sender disambiguation.",
+  "status": "ready",
+  "waiting_for": null,
+  "engines": ["command"],
   "exact_words": false,
   "timeout_s": 75,
   "setup": [

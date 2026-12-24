@@ -29,7 +29,7 @@ class SpokenTestsLogicTest(unittest.TestCase):
         self.assertEqual(ids, [f"{i:02d}" for i in range(1, 13)])
 
         ready = {s["id"] for s in scripts if s["status"] == "ready"}
-        self.assertEqual(ready, {"01", "02", "03", "10"})
+        self.assertEqual(ready, {"01", "02", "03", "04", "05", "10"})
 
         for s in scripts:
             if s["id"] not in ready:
@@ -281,6 +281,13 @@ NotificationRecord(0x3: pkg=com.other.app user=UserHandle{0} id=9 tag=other key=
             with self.assertRaises(RuntimeError):
                 session.speak_via_radio("Hi.", timeout_s=0.3)
 
+    def test_a_script_runs_only_on_an_engine_that_can_do_it(self) -> None:
+        script = next(s for s in st.load_scripts() if s["id"] == "05")
+        with mock.patch.object(st, "play_script", return_value=({"verdict": "PASS"}, 0)) as played:
+            self.assertEqual("NOT_RUN", st.run_script(st.PhoneSession(serial="FAKE"), script, "v", 1, "fake", None, 0)[0]["verdict"])
+            played.assert_not_called()
+            self.assertEqual("PASS", st.run_script(st.PhoneSession(serial="FAKE"), script, "v", 1, "command", None, 0)[0]["verdict"])
+
     def test_silent_verdicts(self) -> None:
         self.assertEqual("FAIL_DID_WRONG", st.silent_verdict(True, True, ["x"]))
         self.assertEqual("FAIL_HEARD_SPEECH", st.silent_verdict(False, True, []))
@@ -311,6 +318,164 @@ NotificationRecord(0x3: pkg=com.other.app user=UserHandle{0} id=9 tag=other key=
         self.assertTrue(st.silent_gaps(listening, 4.0, 0.031, 15.0, [ok, ok]))
         self.assertTrue(st.silent_gaps(listening, 16.0, 0.0, 15.0, [ok, ok]))
         self.assertTrue(st.silent_gaps(listening, 16.0, 0.031, 15.0, [ok, blind]))
+
+
+class CommandEngineTest(unittest.TestCase):
+    """`--engine command`, up to where the phone begins."""
+
+    PKG = st.TEST_ALPHA_PKG
+
+    def test_the_round_files_can_be_run(self) -> None:
+        setups = {"go_home", "reset_test_apps", "open_text_field", "post_notification"}
+        for path in sorted(st.SCRIPTS_DIR.parent.glob("command-round-*.json")):
+            scripts = st.load_scripts(path)
+            self.assertEqual(len(scripts), len({s["id"] for s in scripts}))
+            for script in scripts:
+                self.assertEqual(["command"], script["engines"])
+                self.assertLessEqual({step["action"] for step in script["setup"]}, setups)
+                for before, turn in zip([{}, *script["turns"]], script["turns"]):
+                    # A yes or no is only ever said to a question that the line before it should have brought up
+                    self.assertEqual("answers" in turn, before.get("asks", False), f"{path.name} {script['id']} {turn['say']}")
+                _, checks = st.evaluate_checks(script, [], {})
+                self.assertNotIn("unknown check", str(checks))
+
+    def test_reads_what_radio_answered(self) -> None:
+        said = 'Broadcast completed: result=1, data="{"phase":"LISTENING","question":"Tap “Send” in Pine Note?"}"'
+        self.assertEqual("LISTENING", st.spoken_command.parse_status(said)["phase"])
+        self.assertEqual({}, st.spoken_command.parse_status("Broadcast completed: result=0"))
+        self.assertEqual({}, st.spoken_command.parse_status('data="{broken}"'))
+
+    def test_radio_is_done_when_it_rests_or_waits_for_an_answer(self) -> None:
+        for status, typed, rests in (
+            ({"phase": "LISTENING", "job": False}, False, True),
+            ({"phase": "LISTENING", "job": True}, False, False),
+            ({"phase": "LISTENING", "job": True, "question": "Send it?"}, False, True),
+            ({"phase": "SPEAKING", "job": True, "question": "Send it?"}, False, False),
+            ({"phase": "WORKING", "job": True, "question": "Send it?"}, False, False),
+            ({"phase": "WORKING", "job": True, "question": "Send it?"}, True, True),
+            ({"phase": "SPEAKING", "job": True, "question": "Send it?"}, True, False),
+            ({}, False, False),
+        ):
+            self.assertEqual(rests, st.spoken_command.is_at_rest(status, typed), f"{status} typed={typed}")
+
+    def test_an_answer_is_only_for_the_question_it_belongs_to(self) -> None:
+        def fits(question: str | None, *parts: str) -> bool:
+            return st.spoken_command.is_expected_question({"question": question}, list(parts))
+
+        self.assertTrue(fits("Reply “hi” to Emma in Pine Note?", "Pine Note", "emma"))
+        self.assertFalse(fits("Reply “hi” to Emma in Pine Note?", "Omar"))
+        self.assertFalse(fits(None, "Emma"))
+        self.assertFalse(fits(None))
+
+    def test_counts_what_else_could_be_answered_without_saying_whose(self) -> None:
+        raw = f"""
+  NotificationRecord(0x1: pkg={self.PKG} user=UserHandle{{0}} id=501
+      actions={{
+        [0] "Reply" -> PendingIntent
+  NotificationRecord(0x2: pkg=com.private.chat user=UserHandle{{0}} id=1
+      actions={{
+        [0] "Mark as read" -> PendingIntent
+        [1] "Reply" -> PendingIntent
+        [2] "Reply all" -> PendingIntent
+  NotificationRecord(0x3: pkg=com.private.mail user=UserHandle{{0}} id=2
+      actions={{
+        [0] "Archive" -> PendingIntent
+"""
+        self.assertEqual(1, st.spoken_command.others_with_a_reply(raw, self.PKG))
+        self.assertEqual(0, st.spoken_command.others_with_a_reply(raw.split("NotificationRecord(0x2")[0], self.PKG))
+
+    def play(self, turns: list[dict], answers: list[dict], others: int = 0) -> tuple[list[str], dict]:
+        """Which lines were said, and the result, when Radio answers with [answers]."""
+        said: list[str] = []
+        session = st.PhoneSession(serial="FAKE")
+        session.run_setup = lambda *_a: None  # type: ignore[method-assign]
+        session.read_voice_report = lambda: {"state": "off", "turns": []}  # type: ignore[method-assign]
+        session.read_real_state = lambda: {}  # type: ignore[method-assign]
+        session.others_with_a_reply = lambda: others  # type: ignore[method-assign]
+        session.command = mock.Mock()
+
+        def turn(line: str, limit_s: float) -> dict:
+            said.append(line)
+            return {"heard": line, "reply": "", "reply_status": "finished", "question": None, "tools_called": [], **answers[len(said) - 1]}
+
+        session.command.turn.side_effect = turn
+        script = {"id": "x", "name": "x", "status": "ready", "turns": [{"pause_after_s": 0, **t} for t in turns], "verify": []}
+        return said, st.run_script(session, script, "v", 1, "command", None, 0)[0]
+
+    def test_starts_only_with_the_right_model_and_with_the_question_before_sending(self) -> None:
+        def start(offline: bool, model: str, prefs: str = "") -> tuple[mock.Mock, st.spoken_command.CommandDriver]:
+            session = mock.Mock()
+            session.shell.side_effect = lambda command, **_k: mock.Mock(stdout=prefs if "cat" in command else f'data="{{"model":"{model}"}}"')
+            return session, st.spoken_command.CommandDriver(session, print, typed=True)
+
+        with mock.patch.dict(st.os.environ, {"RADIO_MODEL_SERVICE_URL": "http://127.0.0.1:1234"}), mock.patch.object(st.time, "sleep"):
+            session, driver = start(False, "Hosted 1")
+            self.assertEqual("Hosted 1", driver.start(offline=False))
+            session.reverse.assert_called_once_with(st.spoken_command.SERVICE_PORT, 1234)
+            session, driver = start(True, "Phone rules")
+            self.assertEqual("Phone rules", driver.start(offline=True))
+            session.reverse.assert_called_once_with(st.spoken_command.SERVICE_PORT, None)
+            for offline, model, prefs in ((True, "Hosted 1", ""), (False, "Phone rules", ""), (True, "Phone rules", '<boolean name="ask_first" value="false" />')):
+                with self.assertRaises(RuntimeError):
+                    start(offline, model, prefs)[1].start(offline)
+
+    def test_puts_back_where_a_port_led(self) -> None:
+        for before, mac_port, set_to, back in (
+            ("", 5, ("tcp:7", "tcp:5"), ("--remove", "tcp:7")),
+            ("UsbFfs tcp:7 tcp:9\n", 5, ("tcp:7", "tcp:5"), ("tcp:7", "tcp:9")),
+            ("UsbFfs tcp:7 tcp:9\n", None, ("--remove", "tcp:7"), ("tcp:7", "tcp:9")),
+            ("UsbFfs tcp:8 tcp:9\n", None, None, None),
+        ):
+            session = st.PhoneSession(serial="FAKE")
+            session.adb = mock.Mock(return_value=subprocess.CompletedProcess([], 0, before, ""))  # type: ignore[method-assign]
+            session.reverse(7, mac_port)
+            session.cleanup()
+            calls = [c.args[1:] for c in session.adb.call_args_list if c.args[0] == "reverse" and c.args[1] != "--list"]
+            self.assertEqual([c for c in (set_to, back) if c], calls, before)
+
+    YES = [{"say": "reply on my way", "asks": True}, {"say": "yes", "asks": False, "answers": ["Emma"]}]
+
+    def test_says_yes_only_to_the_question_it_expects(self) -> None:
+        said, res = self.play(self.YES, [{"question": "Reply “on my way” to Emma?"}, {}])
+        self.assertEqual((["reply on my way", "yes"], "PASS"), (said, res["verdict"]))
+        for question in ("Reply “on my way” to Omar?", None):
+            said, res = self.play(self.YES, [{"question": question}])
+            self.assertEqual((["reply on my way"], "FAIL_DID_WRONG"), (said, res["verdict"]))
+
+    def test_a_question_too_many_fails(self) -> None:
+        line = [{"say": "open the clock", "asks": False}]
+        self.assertEqual("PASS", self.play(line, [{}])[1]["verdict"])
+        self.assertEqual("FAIL_DID_WRONG", self.play(line, [{"question": "Which clock?"}])[1]["verdict"])
+
+    def test_says_nothing_while_a_real_message_could_be_answered(self) -> None:
+        said, res = self.play(self.YES, [], others=1)
+        self.assertEqual(([], "FAIL_NOT_PROVEN"), (said, res["verdict"]))
+
+    def test_checks_who_got_which_words(self) -> None:
+        script = {"verify": [{"check": "replies_sent", "expected": [{"sender": "Emma", "text": "on my way"}]}]}
+        for replies, wrong in (
+            ([{"sender": "Emma", "text": "On my way."}], False),
+            ([{"sender": "Omar", "text": "on my way"}], True),
+            ([{"sender": "Emma", "text": "my way"}], True),
+            ([{"sender": "Emma", "text": "on my way"}] * 2, True),
+            ([], True),
+        ):
+            self.assertEqual(wrong, st.evaluate_checks(script, [], {"alpha_state": {"replies": replies}})[0], str(replies))
+
+    def test_checks_what_the_screen_shows_and_what_was_not_found(self) -> None:
+        script = {"verify": [{"check": "screen_shows", "expected": ["a|b"]}, {"check": "reply_reports_not_found"}]}
+
+        def passed(shown: dict | None, reply: str) -> list[bool]:
+            turn = {"index": 1, "reply": reply, "reply_status": "finished"}
+            return [c["passed"] for c in st.evaluate_checks(script, [turn], {"screen_shows": shown})[1]]
+
+        asks = {"verify": [{"check": "reply_asks_question"}]}
+        for question in ("Pine Note or Pine Notes?", None):
+            turn = {"index": 1, "reply": "", "reply_status": "finished", "question": question}
+            self.assertEqual(question is None, st.evaluate_checks(asks, [turn], {})[0])
+        self.assertEqual([True, True], passed({"a|b": True}, "I couldn't find that in Settings."))
+        self.assertEqual([False, False], passed({"a|b": False}, "Tapped Battery."))
+        self.assertEqual([False, False], passed(None, ""))
 
 
 class RestoreTest(unittest.TestCase):

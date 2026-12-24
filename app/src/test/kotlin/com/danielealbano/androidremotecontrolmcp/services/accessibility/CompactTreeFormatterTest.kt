@@ -621,6 +621,16 @@ class CompactTreeFormatterTest {
         }
 
         @Test
+        @DisplayName("includes hnt flag only for an empty field that shows its hint")
+        fun includesHntFlagOnlyForAnEmptyFieldThatShowsItsHint() {
+            val empty = makeNode(text = "Message", visible = true, editable = true).copy(hintText = "Message")
+            assertEquals("on,edt,hnt", formatter.buildFlags(empty))
+            assertEquals("on,edt", formatter.buildFlags(empty.copy(text = "See you at six")))
+            assertEquals("on,edt", formatter.buildFlags(empty.copy(text = null, hintText = null)))
+            assertEquals("on", formatter.buildFlags(empty.copy(editable = false)))
+        }
+
+        @Test
         @DisplayName("omits pwd flag for non-password fields")
         fun omitsPwdFlagForNonPasswordFields() {
             val node =

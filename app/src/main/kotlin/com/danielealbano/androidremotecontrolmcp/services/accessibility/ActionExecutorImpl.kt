@@ -63,7 +63,13 @@ class ActionExecutorImpl
                         IllegalStateException("Node '$nodeId' is not clickable"),
                     )
                 }
-                val success = realNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                dev.burooj.cockpitradio.command.CommandTouchHook.actionStarted(gesture = false)
+                val success =
+                    try {
+                        realNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    } finally {
+                        dev.burooj.cockpitradio.command.CommandTouchHook.actionEnded(gesture = false)
+                    }
                 if (success) {
                     Result.success(Unit)
                 } else {
@@ -1002,6 +1008,19 @@ class ActionExecutorImpl
         }
 
         private suspend fun dispatchGesture(
+            service: McpAccessibilityService,
+            gesture: GestureDescription,
+            description: String,
+        ): Result<Unit> {
+            dev.burooj.cockpitradio.command.CommandTouchHook.actionStarted(gesture = true)
+            return try {
+                dispatchGestureInner(service, gesture, description)
+            } finally {
+                dev.burooj.cockpitradio.command.CommandTouchHook.actionEnded(gesture = true)
+            }
+        }
+
+        private suspend fun dispatchGestureInner(
             service: McpAccessibilityService,
             gesture: GestureDescription,
             description: String,

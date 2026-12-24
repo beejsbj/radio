@@ -8,6 +8,8 @@
 
     <!-- Foreground services -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
@@ -29,6 +31,9 @@
 
     <!-- Termux RUN_COMMAND intent (used only to start sshd or install Radio's public key) -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
+
+    <!-- Command: tells Bluetooth headphones from a speaker or car before it reads a message aloud -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
     <!-- Camera -->
     <uses-permission android:name="android.permission.CAMERA" />
@@ -247,6 +252,12 @@
         <receiver
             android:name="dev.burooj.cockpitradio.tools.QuestionAnswerReceiver"
             android:exported="false" />
+
+        <!-- Command mode microphone + playback foreground service with Stop action -->
+        <service
+            android:name="dev.burooj.cockpitradio.command.CommandForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|mediaPlayback" />
 
         <provider
             android:name="rikka.shizuku.ShizukuProvider"

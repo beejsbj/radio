@@ -12,21 +12,27 @@ import com.danielealbano.androidremotecontrolmcp.services.mcp.PrivacyToolDeps
 import com.danielealbano.androidremotecontrolmcp.services.notifications.NotificationActionData
 import com.danielealbano.androidremotecontrolmcp.services.notifications.NotificationData
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.burooj.cockpitradio.contract.CallerKnows
 import dev.burooj.cockpitradio.contract.Questions
+import dev.burooj.cockpitradio.contract.TapRisk
+import dev.burooj.cockpitradio.contract.TapRow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.floatOrNull
+import java.text.Normalizer
 import javax.inject.Inject
 
 private const val SYSTEM_UI = "com.android.systemui"
 private const val STILL_PX = 30f
 private const val MOST_QUOTED = 200
+private val WORD = Regex("[\\p{L}\\p{M}\\p{N}]+")
+private val ACCENTS = Regex("\\p{M}+")
 
 /**
- * Judges a call from the tool, its arguments and the label of the button it taps, and nothing else. A shell command is
- * never judged.
+ * Judges a call from the tool, its arguments and the button it taps, and from what an engine in the app
+ * [knows][CallerKnows] about it. A shell command is never judged.
  */
 internal class PhoneJudge
     @Inject
@@ -44,13 +50,14 @@ internal class PhoneJudge
         override suspend fun judge(
             tool: String,
             arguments: JsonObject,
+            knows: CallerKnows,
         ): Verdict =
             when (tool) {
-                "tap", "long_press", "double_tap" -> atPoints(listOfNotNull(arguments.point("x", "y")))
-                "swipe" -> atPoints(still(listOfNotNull(arguments.point("x1", "y1"), arguments.point("x2", "y2"))))
-                "custom_gesture" -> atPoints(arguments.paths().flatMap(::still))
-                "click_node", "long_click_node", "tap_node", "perform_node_action" -> onNode(tool, arguments)
-                "notification_action", "notification_reply" -> onNotification(tool, arguments)
+                "tap", "long_press", "double_tap" -> atPoints(listOfNotNull(arguments.point("x", "y")), knows.harmless)
+                "swipe" -> atPoints(still(listOfNotNull(arguments.point("x1", "y1"), arguments.point("x2", "y2"))), knows.harmless)
+                "custom_gesture" -> atPoints(arguments.paths().flatMap(::still), knows.harmless)
+                "click_node", "long_click_node", "tap_node", "perform_node_action" -> onNode(tool, arguments, knows.harmless)
+                "notification_action", "notification_reply" -> onNotification(tool, arguments, knows)
                 "send_intent" -> intent(arguments)
                 else -> byName(tool, arguments)
             }
@@ -59,13 +66,16 @@ internal class PhoneJudge
             question: String,
             target: Any,
             bound: JsonObject? = null,
-        ): Verdict = if (askFirst.on) Verdict.Ask(question, target, bound) else Verdict.Free
+            aloud: String? = null,
+            always: Boolean = false,
+            tapped: String? = null,
+        ): Verdict = if (always || askFirst.on) Verdict.Ask(question, target, bound, aloud, tapped) else Verdict.Free
 
         private fun byName(
             tool: String,
             arguments: JsonObject,
         ): Verdict {
-            if (groupOf(tool) == SHELL || !RiskyWords.inName(tool)) return Verdict.Free
+            if (groupOf(tool) == SHELL || !TapRisk.inName(tool)) return Verdict.Free
             val number = arguments.text("number")
             val body = arguments.text("body")
             val question =
@@ -83,11 +93,14 @@ internal class PhoneJudge
         private fun intent(arguments: JsonObject): Verdict {
             val action = arguments.text("action")?.substringAfterLast('.').orEmpty()
             val opensComposer = arguments.text("type") == "activity" && action.startsWith("SEND")
-            if (opensComposer || !RiskyWords.inName(action)) return Verdict.Free
+            if (opensComposer || !TapRisk.inName(action)) return Verdict.Free
             return ask("Do “${action.replace('_', ' ').lowercase()}” with ${arguments.text("data") ?: "an app"}?", arguments)
         }
 
-        private suspend fun atPoints(points: List<Pair<Float, Float>>): Verdict {
+        private suspend fun atPoints(
+            points: List<Pair<Float, Float>>,
+            harmless: Boolean?,
+        ): Verdict {
             if (points.isEmpty()) return Verdict.Free
             val windows =
                 try {
@@ -97,16 +110,17 @@ internal class PhoneJudge
                     return Verdict.Free
                 } catch (_: McpToolException) {
                     // A tap by coordinates works on a screen that can't be read
-                    return if (askFirst.on || questions.current.value != null) UNSEEN else Verdict.Free
+                    return if (askFirst.on || questions.current.value != null || harmless == false) UNSEEN else Verdict.Free
                 }
             val targets = points.distinct().map { (x, y) -> ScreenTarget.at(windows, x, y) }
             if (targets.any { it != null && answersQuestion(it) }) return ONLY_HIM
-            return tapping(targets.firstOrNull { it?.risk() != null }, about = targets)
+            return tapping(targets.firstOrNull { it?.doubt(harmless) != null }, harmless, about = targets.map { it?.steady() })
         }
 
         private suspend fun onNode(
             tool: String,
             arguments: JsonObject,
+            harmless: Boolean?,
         ): Verdict {
             val target =
                 try {
@@ -116,33 +130,48 @@ internal class PhoneJudge
                 } catch (_: McpToolException) {
                     // The tool itself says what is wrong
                     null
-                } ?: return Verdict.Free
+                } ?: return if (harmless == false) UNSEEN else Verdict.Free
             if (answersQuestion(target)) return ONLY_HIM
             // The action to perform is a button of its own, such as "Delete" on a list row
             val bound = JsonObject(arguments - SELECTOR + ("node_id" to JsonPrimitive(target.nodeId)))
-            if (tool != "perform_node_action") return tapping(target, bound = bound)
+            if (tool != "perform_node_action") return tapping(target, harmless, bound = bound)
             val action = arguments.text("action").orEmpty()
-            return if (RiskyWords.inLabel(action)) tapping(target, action, bound = bound) else Verdict.Free
+            return if (harmless == false || TapRisk.inLabel(action)) {
+                tapping(target, harmless, TapRisk.Doubt(TapRow(listOf(action))), bound = bound)
+            } else {
+                Verdict.Free
+            }
         }
 
         private fun tapping(
             target: ScreenTarget?,
-            label: String? = target?.risk(),
-            about: Any? = target,
+            harmless: Boolean?,
+            doubt: TapRisk.Doubt? = target?.doubt(harmless),
+            about: Any? = target?.steady(),
             bound: JsonObject? = null,
         ): Verdict {
-            if (target == null || label == null) return Verdict.Free
-            val message =
-                target.typed
-                    .singleOrNull { it.isNotBlank() }
-                    ?.let { "\n“${it.short()}”" }
-                    .orEmpty()
-            return ask("Tap “${label.short()}” in ${appName(target.packageName)}?$message", about to label, bound)
+            if (target == null || doubt == null) return Verdict.Free
+            val where = "in ${appName(target.packageName)}?"
+            val message = target.typed.singleOrNull { it.isNotBlank() }
+            // The smaller lines and the message may be private, and so may a name with a message in it
+            val what = doubt.row.aloud?.let { "Tap “$it”" } ?: "Tap what the screen shows"
+            return ask(
+                "Tap “${doubt.label.short()}” $where${message?.let { "\n“${it.short()}”" }.orEmpty()}",
+                about to doubt.row.names,
+                bound,
+                aloud = "$what $where${if (message == null) "" else " The screen shows the message."}",
+                always = harmless == false,
+                tapped = doubt.row.title,
+            )
         }
+
+        /** Null for a text field, which only gets the cursor. */
+        private fun ScreenTarget.doubt(harmless: Boolean?) = if (editable) null else TapRisk.doubt(row, harmless)
 
         private suspend fun onNotification(
             tool: String,
             arguments: JsonObject,
+            knows: CallerKnows,
         ): Verdict {
             if (!inbox.notificationProvider.isReady()) return Verdict.Free
             val id = arguments.text("action_id")
@@ -154,11 +183,35 @@ internal class PhoneJudge
             val target = notificationTarget(notification, action)
             val from = listOfNotNull(notification.appName, notification.title).joinToString(", ").short()
             return when {
-                tool == "notification_reply" -> ask("Reply “${arguments.text("text").orEmpty().short()}” to $from?", target)
-                RiskyWords.inLabel(action.title) -> ask("Press “${action.title}” for $from?", target)
+                tool == "notification_reply" -> {
+                    val reply = "Reply “${arguments.text("text").orEmpty().short()}”"
+                    val doubtful = knows.harmless == false
+                    val whom = if (doubtful) "? I'm not sure who that is for. The screen shows who gets it." else toWhom(knows.whom.orEmpty(), notification.title.orEmpty())
+                    ask("$reply to $from?", target, aloud = reply + whom, always = doubtful)
+                }
+                TapRisk.inLabel(action.title) ->
+                    ask("Press “${action.title}” for $from?", target, aloud = "Press “${action.title}”? $WHO_IS_SHOWN")
                 else -> Verdict.Free
             }
         }
+
+        /**
+         * The end of the question as others may hear it, so with no name but the one he said out loud himself. "Tom" isn't
+         * all of "Surprise for Tom", and he has to hear that it may be somebody else.
+         */
+        private fun toWhom(
+            said: String,
+            name: String,
+        ): String {
+            val (his, all) = listOf(said, name).map { text -> WORD.findAll(plain(text)).map { it.value }.toSet() }
+            return when {
+                his.isEmpty() || !all.containsAll(his) -> "? $WHO_IS_SHOWN"
+                his == all -> " to $said?"
+                else -> " to somebody with “$said” in the name? The screen shows who."
+            }
+        }
+
+        private fun plain(text: String) = Normalizer.normalize(text.lowercase(), Normalizer.Form.NFD).replace(ACCENTS, "")
 
         private fun notificationTarget(
             notification: NotificationData,
@@ -169,7 +222,7 @@ internal class PhoneJudge
         private fun answersQuestion(target: ScreenTarget): Boolean {
             val question = questions.current.value ?: return false
             return (target.packageName == SYSTEM_UI || target.packageName == context.packageName) &&
-                question.options.any { option -> target.labels.any { it.equals(option.label, ignoreCase = true) } }
+                question.options.any { option -> target.row.names.any { it.equals(option.label, ignoreCase = true) } }
         }
 
         private fun windows() = getFreshWindows(screen.treeParser, screen.accessibilityServiceProvider, screen.nodeCache).windows
@@ -216,6 +269,7 @@ internal class PhoneJudge
 
         private companion object {
             val ONLY_HIM = Verdict.Refuse("Only he can answer that question")
+            const val WHO_IS_SHOWN = "The screen shows who it is for."
             val UNSEEN = Verdict.Refuse("The screen can't be read, so I don't know what this would tap")
             val SELECTOR = setOf("by", "value", "exact_match")
         }

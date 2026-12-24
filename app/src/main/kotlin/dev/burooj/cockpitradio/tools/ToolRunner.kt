@@ -5,6 +5,7 @@ import com.danielealbano.androidremotecontrolmcp.mcp.KEY_REUSED_MESSAGE
 import com.danielealbano.androidremotecontrolmcp.mcp.McpToolException
 import com.danielealbano.androidremotecontrolmcp.mcp.fingerprintOf
 import com.danielealbano.androidremotecontrolmcp.mcp.tools.McpToolUtils
+import dev.burooj.cockpitradio.contract.CallerKnows
 import dev.burooj.cockpitradio.contract.Failure
 import dev.burooj.cockpitradio.contract.Image
 import dev.burooj.cockpitradio.contract.Questions
@@ -51,11 +52,15 @@ internal sealed interface Verdict {
     /**
      * @property target what the yes is about. The yes holds only while this stays equal.
      * @property bound the arguments that act on exactly that target, when the call's own could find another.
+     * @property aloud what to say instead of [question] where others can hear it.
+     * @property tapped what the question calls the thing to tap, for [ToolResult.Done.tapped].
      */
     data class Ask(
         val question: String,
         val target: Any,
         val bound: JsonObject? = null,
+        val aloud: String? = null,
+        val tapped: String? = null,
     ) : Verdict
 
     data class Refuse(
@@ -68,6 +73,7 @@ internal fun interface Judge {
     suspend fun judge(
         tool: String,
         arguments: JsonObject,
+        knows: CallerKnows,
     ): Verdict
 }
 
@@ -95,6 +101,7 @@ internal class ToolRunner(
      * @property allowed whether the tool may be used, asked when the call starts and again after the yes.
      * @property answerWithinMs how long the question may stay open. No answer counts as a no.
      * @property context what the tool may read from its caller's coroutine.
+     * @property knows what an engine in the app says about the call. Nothing for an outside call.
      */
     class Request(
         val id: String?,
@@ -104,6 +111,7 @@ internal class ToolRunner(
         val allowed: () -> Boolean = { true },
         val answerWithinMs: Long? = null,
         val context: CoroutineContext = EmptyCoroutineContext,
+        val knows: CallerKnows = CallerKnows(),
     ) {
         val fingerprint = "${tool.name} ${fingerprintOf(arguments)}"
         val onlyReads = tool.name.onlyReads()
@@ -219,8 +227,9 @@ internal class ToolRunner(
         val request = run.request
         if (!request.allowed()) return gone(request)
         var saidYes = false
+        var tapped: String? = null
         var arguments = request.arguments
-        when (val verdict = judge.judge(request.tool.name, request.arguments)) {
+        when (val verdict = judge.judge(request.tool.name, request.arguments, request.knows)) {
             Verdict.Free -> {}
 
             is Verdict.Refuse -> {
@@ -229,7 +238,7 @@ internal class ToolRunner(
 
             is Verdict.Ask -> {
                 request.missing()?.let { return failure(Failure.Kind.BAD_REQUEST, "Missing required parameter '$it'") }
-                val answer = ask(verdict.question, request.answerWithinMs)
+                val answer = ask(verdict, request.answerWithinMs)
                 if (answer == null) return Outcome(ToolResult.Declined, errorResult(NO_ANSWER), unanswered = true)
                 if (!answer) return Outcome(ToolResult.Declined)
                 if (!holds(verdict, request)) {
@@ -237,6 +246,7 @@ internal class ToolRunner(
                 }
                 if (!request.allowed()) return gone(request)
                 saidYes = true
+                tapped = verdict.tapped
                 arguments = verdict.bound ?: arguments
             }
         }
@@ -246,14 +256,19 @@ internal class ToolRunner(
             if (id != null && !request.onlyReads) journal.began(id, request.fingerprint)
             run.began = true
         }
-        return act(request, arguments, saidYes)
+        val outcome = act(request, arguments, saidYes)
+        val done = outcome.result as? ToolResult.Done
+        return if (done == null || tapped == null) outcome else Outcome(done.copy(tapped = tapped), outcome.raw)
     }
 
     /** Null when nobody answered in time. */
     private suspend fun ask(
-        question: String,
+        asked: Verdict.Ask,
         withinMs: Long?,
-    ): Boolean? = if (withinMs == null) questions.confirm(question) else withTimeoutOrNull(withinMs) { questions.confirm(question) }
+    ): Boolean? {
+        if (withinMs == null) return questions.confirm(asked.question, asked.aloud)
+        return withTimeoutOrNull(withinMs) { questions.confirm(asked.question, asked.aloud) }
+    }
 
     /** The shade or a dialog the question was answered in may still be closing, so it gets a moment to be the same again. */
     private suspend fun holds(
@@ -261,7 +276,7 @@ internal class ToolRunner(
         request: Request,
     ): Boolean =
         withTimeoutOrNull(SETTLE_MS) {
-            while ((judge.judge(request.tool.name, request.arguments) as? Verdict.Ask)?.target != asked.target) delay(LOOK_AGAIN_MS)
+            while ((judge.judge(request.tool.name, request.arguments, request.knows) as? Verdict.Ask)?.target != asked.target) delay(LOOK_AGAIN_MS)
             true
         } == true
 

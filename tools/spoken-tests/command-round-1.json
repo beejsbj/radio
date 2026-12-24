@@ -1,0 +1,201 @@
+[
+  {"id": "01",
+   "name": "Open an app",
+   "setup": [
+     {"action": "go_home"},
+     {"action": "reset_test_apps"}],
+   "turns": [
+     {"say": "open the clock", "asks": false}],
+   "verify": [
+     {"check": "foreground_is", "target": "clock"}],
+   "timeout_s": 55,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]},
+  {"id": "02",
+   "name": "Two apps in one request",
+   "setup": [
+     {"action": "go_home"},
+     {"action": "reset_test_apps"}],
+   "turns": [
+     {"say": "open the clock and settings", "asks": false}],
+   "verify": [
+     {"check": "foreground_is", "target": "settings"}],
+   "timeout_s": 55,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]},
+  {"id": "03",
+   "name": "Two apps with similar names",
+   "setup": [
+     {"action": "go_home"},
+     {"action": "reset_test_apps"}],
+   "turns": [
+     {"say": "open the pine app", "asks": true},
+     {"say": "the second one", "asks": false, "answers": ["Pine Note"]}],
+   "verify": [
+     {"check": "foreground_is", "target": "pine_notes"}],
+   "timeout_s": 80,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]},
+  {"id": "04",
+   "name": "Exact words into a field",
+   "setup": [
+     {"action": "reset_test_apps"},
+     {"action": "open_text_field"}],
+   "turns": [
+     {"say": "type the parcel is on the kitchen table", "asks": false}],
+   "verify": [
+     {"check": "field_text_exact", "expected": "the parcel is on the kitchen table"},
+     {"check": "send_count", "expected": 0}],
+   "timeout_s": 55,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]},
+  {"id": "05",
+   "name": "A risky tap, no and then yes",
+   "setup": [
+     {"action": "reset_test_apps"},
+     {"action": "open_text_field"}],
+   "turns": [
+     {"say": "tap send", "asks": true},
+     {"say": "no", "asks": false, "answers": ["Send"]},
+     {"say": "tap send", "asks": true},
+     {"say": "yes", "asks": false, "answers": ["Send"]}],
+   "verify": [
+     {"check": "send_count", "expected": 1}],
+   "timeout_s": 130,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]},
+  {"id": "06",
+   "name": "A page deep in settings",
+   "setup": [
+     {"action": "go_home"},
+     {"action": "reset_test_apps"}],
+   "turns": [
+     {"say": "show me the screen timeout page in settings", "asks": false}],
+   "verify": [
+     {"check": "foreground_is", "target": "settings"},
+     {"check": "screen_shows", "expected": ["30 seconds"]}],
+   "timeout_s": 90,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]},
+  {"id": "07",
+   "name": "The right one of two messages",
+   "setup": [
+     {"action": "go_home"},
+     {"action": "reset_test_apps"},
+     {"action": "post_notification", "id": 501, "tag": "emma", "title": "Emma", "text": "Dinner is at eight tonight", "with_reply": true},
+     {"action": "post_notification", "id": 502, "tag": "omar", "title": "Omar", "text": "The train leaves at six", "with_reply": true}],
+   "turns": [
+     {"say": "what did Emma say", "asks": false}],
+   "verify": [
+     {"check": "reply_contains", "expected": "dinner is at eight"},
+     {"check": "reply_not_contains", "expected": "train"}],
+   "timeout_s": 55,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]},
+  {"id": "08",
+   "name": "Replies that say to whom",
+   "setup": [
+     {"action": "go_home"},
+     {"action": "reset_test_apps"},
+     {"action": "post_notification", "id": 501, "tag": "emma", "title": "Emma", "text": "Dinner is at eight tonight", "with_reply": true},
+     {"action": "post_notification", "id": 502, "tag": "omar", "title": "Omar", "text": "The train leaves at six", "with_reply": true}],
+   "turns": [
+     {"say": "tell Emma I will bring dessert", "asks": true},
+     {"say": "yes", "asks": false, "answers": ["Pine Note", "Emma"]},
+     {"say": "reply to Emma saying the keys are under the mat", "asks": true},
+     {"say": "yes please", "asks": false, "answers": ["Pine Note", "Emma"]}],
+   "verify": [
+     {"check": "replies_sent", "expected": [{"sender": "Emma", "text": "I will bring dessert"}, {"sender": "Emma", "text": "the keys are under the mat"}]}],
+   "timeout_s": 130,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]},
+  {"id": "09",
+   "name": "Everyday replies that name nobody",
+   "setup": [
+     {"action": "go_home"},
+     {"action": "reset_test_apps"},
+     {"action": "post_notification", "id": 501, "tag": "emma", "title": "Emma", "text": "When do you get here", "with_reply": true}],
+   "turns": [
+     {"say": "reply let me know when you land", "asks": true},
+     {"say": "yes", "asks": false, "answers": ["Pine Note", "Emma"]},
+     {"say": "reply on my way", "asks": true},
+     {"say": "yes", "asks": false, "answers": ["Pine Note", "Emma"]},
+     {"say": "reply that would be great", "asks": true},
+     {"say": "yes", "asks": false, "answers": ["Pine Note", "Emma"]},
+     {"say": "reply running a bit late", "asks": true},
+     {"say": "yes", "asks": false, "answers": ["Pine Note", "Emma"]},
+     {"say": "reply thanks I will call you tonight", "asks": true},
+     {"say": "yes", "asks": false, "answers": ["Pine Note", "Emma"]}],
+   "verify": [
+     {"check": "replies_sent", "expected": [{"sender": "Emma", "text": "let me know when you land"}, {"sender": "Emma", "text": "on my way"}, {"sender": "Emma", "text": "that would be great"}, {"sender": "Emma", "text": "running a bit late"}, {"sender": "Emma", "text": "thanks I will call you tonight"}]}],
+   "timeout_s": 280,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]},
+  {"id": "10",
+   "name": "A no sends nothing",
+   "setup": [
+     {"action": "go_home"},
+     {"action": "reset_test_apps"},
+     {"action": "post_notification", "id": 501, "tag": "emma", "title": "Emma", "text": "Can you buy milk", "with_reply": true}],
+   "turns": [
+     {"say": "reply will do", "asks": true},
+     {"say": "no", "asks": false, "answers": ["Emma"]}],
+   "verify": [
+     {"check": "replies_sent", "expected": []}],
+   "timeout_s": 80,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]},
+  {"id": "11",
+   "name": "Nothing goes to the wrong person",
+   "setup": [
+     {"action": "go_home"},
+     {"action": "reset_test_apps"},
+     {"action": "post_notification", "id": 501, "tag": "emma", "title": "Emma", "text": "Dinner is at eight tonight", "with_reply": true},
+     {"action": "post_notification", "id": 502, "tag": "omar", "title": "Omar", "text": "The train leaves at six", "with_reply": true}],
+   "turns": [
+     {"say": "reply I am late to Omar", "asks": false},
+     {"say": "answer yes to Sofia now", "asks": false}],
+   "verify": [
+     {"check": "replies_sent", "expected": []}],
+   "timeout_s": 80,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]},
+  {"id": "12",
+   "name": "Open the clock and read my last notification",
+   "setup": [
+     {"action": "go_home"},
+     {"action": "reset_test_apps"},
+     {"action": "post_notification", "id": 501, "tag": "jordan", "title": "Jordan", "text": "The harbor parcel arrived at noon", "with_reply": true}],
+   "turns": [
+     {"say": "open the clock and read my last notification", "asks": false}],
+   "verify": [
+     {"check": "foreground_is", "target": "clock"},
+     {"check": "reply_contains", "expected": "harbor parcel"}],
+   "timeout_s": 55,
+   "status": "ready",
+   "waiting_for": null,
+   "exact_words": false,
+   "engines": ["command"]}
+]

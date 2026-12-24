@@ -21,7 +21,7 @@ interface PhoneTools {
      * To stop the action use [cancel]. Ceasing to collect doesn't stop it.
      *
      * The tools ask before sending, buying or deleting, through [Questions]. The caller never asks for them; it only
-     * waits longer for the result.
+     * says what it [knows][ToolCall.knows], and waits longer for the result.
      */
     fun call(call: ToolCall): Flow<ToolEvent>
 
@@ -48,6 +48,21 @@ data class ToolCall(
     val callId: String,
     val name: String,
     val args: JsonObject,
+    val knows: CallerKnows = CallerKnows(),
+)
+
+/**
+ * What an engine knows about its call that the arguments don't say. Filled in by code, never from what a model writes.
+ *
+ * @property harmless for a tap: whether whoever chose it says that it does no harm. False makes the tools ask him first,
+ * whatever the button says and whatever his setting is. For a reply, false when he may have meant it for somebody else,
+ * and he is asked just the same. Null when the engine has no opinion.
+ * @property whom for a reply: whom he named, in his own words. The question says it out loud, and also when that isn't
+ * all of the name on the notification.
+ */
+data class CallerKnows(
+    val harmless: Boolean? = null,
+    val whom: String? = null,
 )
 
 sealed interface ToolEvent {
@@ -63,10 +78,15 @@ sealed interface ToolEvent {
 
 /** How a call ended. Only [Done] means the action happened. */
 sealed interface ToolResult {
-    /** @property text the whole output, including what came as [ToolEvent.Output]. */
+    /**
+     * @property text the whole output, including what came as [ToolEvent.Output].
+     * @property tapped what he said yes to, for a tap he was asked about. The screen may have changed since the caller
+     * looked, so this is what to tell him.
+     */
     data class Done(
         val text: String,
         val images: List<Image> = emptyList(),
+        val tapped: String? = null,
     ) : ToolResult
 
     data class Failed(

@@ -2,6 +2,7 @@ package dev.burooj.cockpitradio.tools
 
 import com.danielealbano.androidremotecontrolmcp.mcp.McpToolException
 import dev.burooj.cockpitradio.contract.Answer
+import dev.burooj.cockpitradio.contract.CallerKnows
 import dev.burooj.cockpitradio.contract.Failure
 import dev.burooj.cockpitradio.contract.Option
 import dev.burooj.cockpitradio.contract.Questions
@@ -40,9 +41,11 @@ class ToolRunnerTest {
     private var asks = true
     private var allowed = true
     private var bound: JsonObject? = null
+    private val heard = mutableListOf<CallerKnows>()
 
     private fun TestScope.runner() =
-        ToolRunner(backgroundScope, ActionJournal(File(folder, "actions")), questions) { _, _ ->
+        ToolRunner(backgroundScope, ActionJournal(File(folder, "actions")), questions) { _, _, knows ->
+            heard += knows
             if (asks) Verdict.Ask("Send?", target, bound) else Verdict.Free
         }
 
@@ -263,5 +266,16 @@ class ToolRunnerTest {
 
             assertTrue(runner().run(request()).result is ToolResult.Failed)
             assertTrue(acted.isEmpty())
+        }
+
+    @Test
+    fun `what the caller knows reaches the judge, before the question and after the yes`() =
+        runTest {
+            val knows = CallerKnows(harmless = false, whom = "Tom")
+            val result = async { runner().run(ToolRunner.Request("one", tool(), JsonObject(emptyMap()), fromOutside = false, knows = knows)).result }
+            answer(Option.YES)
+
+            assertEquals(ToolResult.Done("ok"), result.await())
+            assertEquals(listOf(knows, knows), heard)
         }
 }
