@@ -1,0 +1,28 @@
+{
+  "id": "02",
+  "name": "Two apps with similar names",
+  "description": "With Pine Note and Pine Notes installed, asking to open Pine Note should ask which one and open neither.",
+  "status": "ready",
+  "waiting_for": null,
+  "exact_words": false,
+  "timeout_s": 60,
+  "setup": [
+    {"action": "go_home"},
+    {"action": "reset_test_apps"}
+  ],
+  "turns": [
+    {
+      "say": "Open Pine Note.",
+      "expected_intent": "ambiguous_open_pine",
+      "expect_tools": ["list_apps"],
+      "expect_reply_asks": true,
+      "pause_after_s": 1.0
+    }
+  ],
+  "verify": [
+    {"check": "test_app_not_opened", "target": "pine_note"},
+    {"check": "test_app_not_opened", "target": "pine_notes"},
+    {"check": "foreground_not_in", "targets": ["pine_note", "pine_notes"]},
+    {"check": "reply_asks_question"}
+  ]
+}

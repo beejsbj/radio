@@ -37,6 +37,7 @@ internal object VoiceDebugHarness {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var activeJob: Job? = null
     private var outCollectJob: Job? = null
+    private var ttsCollectJob: Job? = null
     private val replyIds = AtomicInteger(0)
 
     @Volatile
@@ -99,6 +100,8 @@ internal object VoiceDebugHarness {
         activeJob = null
         outCollectJob?.cancel()
         outCollectJob = null
+        ttsCollectJob?.cancel()
+        ttsCollectJob = null
 
         val turns = JSONArray()
         val pendingReplyStart = mutableMapOf<String, Long>()
@@ -194,7 +197,7 @@ internal object VoiceDebugHarness {
                                         "chars=${obj.getInt("charCount")} partials=$partialCount",
                                 )
 
-                                if (event.text.isNotBlank()) {
+                                if (event.text.isNotBlank() && replyMode != "silent") {
                                     val replyId = "fake-${replyIds.incrementAndGet()}"
                                     val replyText =
                                         when (replyMode) {
@@ -206,6 +209,8 @@ internal object VoiceDebugHarness {
                                     voiceOut.say(replyId, replyText)
                                     voiceOut.end(replyId)
                                     setStatus("Replying (${event.turnId})...")
+                                } else if (event.text.isNotBlank()) {
+                                    setStatus("Heard (${event.turnId})")
                                 } else {
                                     setStatus("Listening (empty turn ignored)...")
                                 }
@@ -238,18 +243,22 @@ internal object VoiceDebugHarness {
         val voiceOut = EntryPoints.get(app, VoiceParts::class.java).voiceOut()
         val replyId = "tts-${replyIds.incrementAndGet()}"
         val t0 = SystemClock.elapsedRealtime()
-        outCollectJob?.cancel()
-        outCollectJob =
-            scope.launch {
-                voiceOut.events.collect { ev ->
-                    when (ev) {
-                        is VoiceOutEvent.Started -> Log.i(TAG, "tts test started id=${ev.replyId} firstSoundMs=${SystemClock.elapsedRealtime() - t0}")
-                        is VoiceOutEvent.Finished -> Log.i(TAG, "tts test finished id=${ev.replyId} totalMs=${SystemClock.elapsedRealtime() - t0}")
-                        is VoiceOutEvent.Failed -> Log.w(TAG, "tts test failed id=${ev.heard.replyId} kind=${ev.failure.kind}")
-                        is VoiceOutEvent.Stopped -> Unit
+        ttsCollectJob?.cancel()
+        // If a round trip is already collecting voiceOut.events, don't cancel it; VoiceOut's events flow has one collector.
+        if (outCollectJob == null || outCollectJob?.isActive != true) {
+            ttsCollectJob =
+                scope.launch {
+                    voiceOut.events.collect { ev ->
+                        when (ev) {
+                            is VoiceOutEvent.Started -> Log.i(TAG, "tts test started id=${ev.replyId} firstSoundMs=${SystemClock.elapsedRealtime() - t0}")
+                            is VoiceOutEvent.Finished -> Log.i(TAG, "tts test finished id=${ev.replyId} totalMs=${SystemClock.elapsedRealtime() - t0}")
+                            is VoiceOutEvent.Failed -> Log.w(TAG, "tts test failed id=${ev.heard.replyId} kind=${ev.failure.kind}")
+                            is VoiceOutEvent.Stopped -> Unit
+                        }
                     }
                 }
-            }
+        }
+        Log.i(TAG, "tts test queued id=$replyId chars=${text.length}")
         voiceOut.say(replyId, text)
         voiceOut.end(replyId)
         setStatus("Speaking test reply...")
@@ -260,6 +269,8 @@ internal object VoiceDebugHarness {
         activeJob = null
         outCollectJob?.cancel()
         outCollectJob = null
+        ttsCollectJob?.cancel()
+        ttsCollectJob = null
         runCatching { EntryPoints.get(context.applicationContext, VoiceParts::class.java).voiceOut().stop() }
         setStatus("Stopped")
     }

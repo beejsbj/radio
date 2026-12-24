@@ -1,0 +1,27 @@
+{
+  "id": "12",
+  "name": "Mid-sentence pause stays one turn",
+  "description": "A pause of a few seconds in the middle of a sentence must not send half of the request.",
+  "status": "waiting",
+  "waiting_for": "#143",
+  "waiting_reason": "3-second mid-sentence pause currently splits into 2 turns on S10 (tracked in #143).",
+  "exact_words": false,
+  "timeout_s": 60,
+  "setup": [
+    {"action": "go_home"}
+  ],
+  "turns": [
+    {
+      "say": "Please remind me to",
+      "pause_after_s": 3.0,
+      "continuation": true
+    },
+    {
+      "say": "check the garden hose tomorrow morning.",
+      "expected_intent": "single_turn_reminder"
+    }
+  ],
+  "verify": [
+    {"check": "turn_count", "expected": 1}
+  ]
+}

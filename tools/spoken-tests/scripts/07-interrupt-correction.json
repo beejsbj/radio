@@ -1,0 +1,31 @@
+{
+  "id": "07",
+  "name": "Interrupt with a correction",
+  "description": "Interrupt mid-reply with a correction, pause half a second, and finish the corrected request.",
+  "status": "waiting",
+  "waiting_for": "#116",
+  "waiting_reason": "Requires barge-in interruption and fade/stop handling.",
+  "exact_words": false,
+  "timeout_s": 90,
+  "setup": [
+    {"action": "go_home"}
+  ],
+  "turns": [
+    {
+      "say": "Tell me about the history of paper making in detail.",
+      "expected_intent": "long_reply"
+    },
+    {
+      "say": "No wait",
+      "pause_after_s": 0.5,
+      "expected_intent": "interrupt"
+    },
+    {
+      "say": "just tell me my battery percentage.",
+      "expected_intent": "get_battery"
+    }
+  ],
+  "verify": [
+    {"check": "battery_reply_matches_phone", "tolerance_pct": 1}
+  ]
+}

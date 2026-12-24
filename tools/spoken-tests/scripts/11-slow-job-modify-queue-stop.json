@@ -1,0 +1,39 @@
+{
+  "id": "11",
+  "name": "Modify, queue, and hush on one slow job",
+  "description": "On one slow job: 'actually, make it shorter' changes that job, 'after that, make a second version' queues one job, and 'that's enough talking' stops only the voice.",
+  "status": "waiting",
+  "waiting_for": "#127",
+  "waiting_reason": "Requires live job mutation, job queueing, and voice-only stop.",
+  "exact_words": false,
+  "timeout_s": 120,
+  "setup": [
+    {"action": "go_home"}
+  ],
+  "turns": [
+    {
+      "say": "Draft a detailed checklist for a weekend camping trip.",
+      "expected_intent": "start_slow_job",
+      "pause_after_s": 1.0
+    },
+    {
+      "say": "Actually, make it shorter.",
+      "expected_intent": "modify_active_job",
+      "pause_after_s": 1.0
+    },
+    {
+      "say": "After that, make a second version.",
+      "expected_intent": "queue_followup_job",
+      "pause_after_s": 1.0
+    },
+    {
+      "say": "That's enough talking.",
+      "expected_intent": "stop_voice_only"
+    }
+  ],
+  "verify": [
+    {"check": "job_modified_count", "expected": 1},
+    {"check": "job_queued_count", "expected": 1},
+    {"check": "voice_stopped_jobs_running"}
+  ]
+}
