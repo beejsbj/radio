@@ -4,6 +4,7 @@ import dev.burooj.cockpitradio.contract.Answer
 import dev.burooj.cockpitradio.contract.AudioUse
 import dev.burooj.cockpitradio.contract.Bot
 import dev.burooj.cockpitradio.contract.EngineEvent
+import dev.burooj.cockpitradio.contract.Input
 import dev.burooj.cockpitradio.contract.Option
 import dev.burooj.cockpitradio.contract.Questions
 import dev.burooj.cockpitradio.contract.ToolEvent
@@ -296,6 +297,46 @@ class RadioHomeControllerTest {
             voiceOut.finish()
             runCurrent()
             assertEquals(RadioPhase.IDLE, controller.uiState.value.phase)
+        }
+
+    @Test
+    fun `talking over a reply tells the engine what he heard before it gets the new turn`() =
+        runTest {
+            for (stoppedFirst in listOf(true, false)) {
+                val questions = Questions()
+                val voiceOut = FakeVoiceOut(instant = false)
+                val voiceIn = FakeVoiceIn()
+                val heard = mutableListOf<String>()
+                val engine =
+                    FakeEngine(id = "command", label = "Command", scope = backgroundScope) { input ->
+                        if (input is Input.Words && input.final) reply("One two three four.", end = false)
+                    }
+                val controller =
+                    RadioHomeController(
+                        engines = setOf(engine),
+                        tools = FakePhoneTools(questions, emptyList(), backgroundScope),
+                        questions = questions,
+                        voiceIn = voiceIn,
+                        voiceOut = voiceOut,
+                        store = ConversationStore(File(tempDir, "talk-over-$stoppedFirst.json")),
+                        prefs = MemoryEnginePrefs(),
+                        scope = backgroundScope,
+                    )
+                controller.onTalkTapped()
+                runCurrent()
+                voiceIn.speak("count")
+                runCurrent()
+                voiceOut.wordsHeard = 2
+                if (stoppedFirst) voiceOut.stop() // RadioVoiceIn does this itself
+                voiceIn.speak("what about Friday")
+                runCurrent()
+
+                val entries = controller.uiState.value.entries
+                heard += entries.mapNotNull { it.heard }
+                assertEquals(listOf("One two"), heard)
+                assertEquals(listOf("count", "One two three four.", "what about Friday", "One two three four."), entries.map { it.text })
+                assertEquals(RadioPhase.SPEAKING, controller.uiState.value.phase)
+            }
         }
 
     @Test

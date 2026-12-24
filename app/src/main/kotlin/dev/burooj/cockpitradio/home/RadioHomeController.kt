@@ -306,14 +306,17 @@ class RadioHomeController(
     }
 
     fun interrupt() {
-        val heard = silence()
-        activeSession?.interrupt(heard?.copy(replyId = heard.replyId.removePrefix("$activeSessionTag:")))
+        tellInterrupted(silence())
         _uiState.update {
             it.copy(
                 phase = if (voiceInJob != null && !it.muted) RadioPhase.LISTENING else RadioPhase.IDLE,
                 doing = null,
             )
         }
+    }
+
+    private fun tellInterrupted(heard: Playback?) {
+        activeSession?.interrupt(heard?.copy(replyId = heard.replyId.removePrefix("$activeSessionTag:")))
     }
 
     fun endSession() {
@@ -404,6 +407,8 @@ class RadioHomeController(
                                 // Once final, the words are in the conversation; don't show them twice.
                                 _uiState.update { it.copy(heard = if (event.final) "" else event.text) }
                                 if (event.final && event.text.isNotBlank()) {
+                                    // He talked over a reply. The engine must know that before it gets the new turn.
+                                    if (speaking.isNotEmpty()) tellInterrupted(silence())
                                     val entry =
                                         ConversationEntry(
                                             id = "$activeSessionTag:${event.turnId}",
@@ -520,10 +525,12 @@ class RadioHomeController(
                 if (activeReplyId == entryId) activeReplyId = null
                 persist()
                 _uiState.update { state ->
-                    state.copy(
-                        phase = if (voiceInJob != null && !state.muted) RadioPhase.LISTENING else RadioPhase.IDLE,
-                        doing = null,
-                    )
+                    when {
+                        // He cut in with a new turn, and that is being worked on already.
+                        state.phase == RadioPhase.THINKING -> state
+
+                        else -> state.copy(phase = state.atRest(), doing = null)
+                    }
                 }
             }
 
@@ -638,6 +645,12 @@ class RadioHomeController(
             }
 
             is VoiceOutEvent.Stopped -> {
+                event.heard.text?.let { noteHeard(event.heard.replyId, it) }
+                if (event.heard.replyId in speaking) {
+                    // Not stopped from here, so his voice stopped it.
+                    speaking.clear()
+                    tellInterrupted(event.heard)
+                }
                 doneSpeaking(event.heard.replyId)
             }
 

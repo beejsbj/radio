@@ -311,7 +311,7 @@ class RadioVoiceInTest {
                         serviceControl = {},
                         ioDispatcher = Dispatchers.IO,
                         inferenceDispatcher = StandardTestDispatcher(testScheduler),
-                        ownVoiceAudible = { talking },
+                        ownVoice = OwnVoice().apply { if (talking) speaking("A reply.") },
                     )
                 val job = launch { voiceIn.listen(words = true).collect {} }
                 val deadline = System.currentTimeMillis() + 2_000L
@@ -321,6 +321,72 @@ class RadioVoiceInTest {
                 }
                 assertEquals(512, pipeline.pushed.first().size)
                 assertEquals(talking, pipeline.pushed.first().all { it == 0f })
+                job.cancel()
+                advanceUntilIdle()
+            }
+        }
+
+    @Test
+    fun `talking over Radio passes on a question, and keeps mm-hm to itself`() =
+        runTest(StandardTestDispatcher()) {
+            for ((said, passedOn) in listOf("Mm-hm." to false, "What about Friday then?" to true)) {
+                val pipeline = FakePipeline()
+                val done = java.util.concurrent.CopyOnWriteArrayList<String>()
+                val own = OwnVoice().apply { speaking("The ferry runs every twenty minutes.") }
+                own.controls =
+                    object : OwnVoice.Controls {
+                        override fun fade() {
+                            done += "fade"
+                        }
+
+                        override fun restore() {
+                            done += "restore"
+                        }
+
+                        override fun stop() {
+                            done += "stop"
+                        }
+                    }
+                val noise = kotlin.random.Random(1)
+                val quiet = List(20) { ShortArray(512) { noise.nextInt(-3, 3).toShort() } }
+                val voice = List(12) { ShortArray(512) { noise.nextInt(-2_000, 2_000).toShort() } }
+                val voiceIn =
+                    RadioVoiceIn(
+                        context = fakeContext(),
+                        modelStore = SpeechModelStore(backgroundScope, FakeModelPlatform(ready = true)),
+                        captureSource = FakeCapture(framesToEmit = quiet + voice),
+                        buildPipeline = { pipeline },
+                        loadTurnScorer = { null },
+                        hasMicPermission = { true },
+                        serviceControl = {},
+                        ioDispatcher = Dispatchers.IO,
+                        inferenceDispatcher = StandardTestDispatcher(testScheduler),
+                        ownVoice = own,
+                        microphone = MicrophoneOwnershipCoordinator(),
+                    )
+                val events = mutableListOf<VoiceInEvent>()
+                val job = launch { voiceIn.listen(words = true).collect { events += it } }
+                val deadline = System.currentTimeMillis() + 2_000L
+                while (pipeline.pushed.size < 32 && System.currentTimeMillis() < deadline) {
+                    runCurrent()
+                    Thread.sleep(5)
+                }
+                assertEquals(listOf("fade"), done.toList())
+                assertTrue(pipeline.pushed.any { frame -> frame.any { it != 0f } })
+
+                pipeline.emit(SpeechEvent.SpeechStarted)
+                runCurrent()
+                assertTrue(events.isEmpty())
+                pipeline.emit(SpeechEvent.SpeechEnded)
+                pipeline.emit(SpeechEvent.TranscriptionCompleted(text = said, confidence = 1f, sttMs = 10f))
+                // Real time runs the clock, so only the wait for the end of the turn is virtual.
+                advanceTimeBy(10_000)
+                runCurrent()
+                val turn = events.filterIsInstance<VoiceInEvent.SpeechStarted>().singleOrNull()
+                val final = events.filterIsInstance<VoiceInEvent.Heard>().singleOrNull { it.final }
+                assertEquals(if (passedOn) said else null, final?.text)
+                assertEquals(final?.turnId, turn?.turnId)
+                assertEquals(listOf("fade", if (passedOn) "stop" else "restore"), done.toList())
                 job.cancel()
                 advanceUntilIdle()
             }

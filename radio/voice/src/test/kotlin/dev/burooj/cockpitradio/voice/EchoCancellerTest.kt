@@ -1,0 +1,110 @@
+package dev.burooj.cockpitradio.voice
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import kotlin.math.PI
+import kotlin.math.log10
+import kotlin.math.sin
+import kotlin.random.Random
+
+class EchoCancellerTest {
+    private val rate = MicCapture.SAMPLE_RATE
+
+    /** Syllables of shaped noise with gaps, so its level and spectrum move the way speech does. */
+    private fun voice(
+        seed: Int,
+        seconds: Int,
+        level: Float,
+    ): FloatArray {
+        val random = Random(seed)
+        var low = 0f
+        return FloatArray(seconds * rate) { i ->
+            val syllable = (i / (rate / 5) * 7919 + seed * 31) % 5
+            low = low * (0.3f + 0.12f * syllable) + random.nextFloat() - 0.5f
+            val swell = sin(PI * (i % (rate / 5)) / (rate / 5)).toFloat()
+            if (syllable == 4) 0f else low * swell * level
+        }
+    }
+
+    /** The speaker's sound as the microphone gets it: 100 ms later, with a few reflections. */
+    private fun room(played: FloatArray) =
+        FloatArray(played.size) { i ->
+            var sum = 0f
+            for ((delay, gain) in listOf(1600 to 0.5f, 1640 to -0.2f, 1900 to 0.12f, 2300 to 0.05f)) {
+                if (i >= delay) sum += played[i - delay] * gain
+            }
+            sum
+        }
+
+    private class Result(
+        val removedDb: Double,
+        val scores: List<Float>,
+    )
+
+    private fun run(
+        canceller: EchoCanceller,
+        mic: FloatArray,
+        played: FloatArray,
+    ): Result {
+        canceller.restart()
+        var before = 0.0
+        var after = 0.0
+        val scores = mutableListOf<Float>()
+        for (at in 0..mic.size - EchoCanceller.BLOCK step EchoCanceller.BLOCK) {
+            val block = mic.copyOfRange(at, at + EchoCanceller.BLOCK)
+            block.forEach { before += it * it }
+            canceller.clean(block, played.copyOfRange(at, at + EchoCanceller.BLOCK))
+            block.forEach { after += it * it }
+            scores += canceller.talkOver
+        }
+        return Result(10 * log10(before / after), scores)
+    }
+
+    /** Times a reply would fade. */
+    private fun fades(scores: List<Float>): Int {
+        val gate = TalkOver(OwnVoice().apply { speaking("Hello.") })
+        scores.forEach { gate.next(FloatArray(EchoCanceller.BLOCK), it) }
+        return gate.fades
+    }
+
+    @Test
+    fun `Radio's own voice is taken out and never counts as somebody talking`() {
+        val played = voice(1, 12, 0.5f)
+        val noise = Random(9)
+        val mic = room(played).also { for (i in it.indices) it[i] += (noise.nextFloat() - 0.5f) * 0.0005f }
+        val canceller = EchoCanceller()
+        run(canceller, mic, played)
+        val second = run(canceller, mic, played)
+        assertTrue(second.removedDb > 18, "removed ${second.removedDb} dB")
+        assertEquals(0, fades(second.scores))
+    }
+
+    @Test
+    fun `a voice 25 dB quieter than Radio's is heard over it`() {
+        val played = voice(1, 12, 0.5f)
+        val noise = Random(9)
+        val echo = room(played).also { for (i in it.indices) it[i] += (noise.nextFloat() - 0.5f) * 0.0005f }
+        val canceller = EchoCanceller()
+        run(canceller, echo, played)
+        val person = voice(2, 2, 0.5f * 0.5f * 0.056f)
+        val from = 6 * rate
+        val mic = echo.copyOf().also { for (i in person.indices) it[from + i] += person[i] }
+        val scores = run(canceller, mic, played).scores
+        val during = scores.subList(from / 512, (from + person.size) / 512)
+        assertTrue(fades(during) > 0)
+    }
+
+    @Test
+    fun `what it learned carries over to the next run`() {
+        val played = voice(1, 12, 0.5f)
+        val mic = room(played)
+        val first = EchoCanceller()
+        run(first, mic, played)
+        val start = 2 * rate
+        val fresh = run(EchoCanceller(), mic.copyOf(start), played.copyOf(start))
+        val again = run(EchoCanceller().apply { load(first.save()) }, mic.copyOf(start), played.copyOf(start))
+        assertTrue(again.removedDb > fresh.removedDb + 10, "fresh ${fresh.removedDb}, again ${again.removedDb}")
+        EchoCanceller().load(ByteArray(7)) // a damaged file is ignored
+    }
+}

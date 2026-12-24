@@ -1,0 +1,337 @@
+package dev.burooj.cockpitradio.voice
+
+import java.nio.ByteBuffer
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.sin
+
+/**
+ * Takes Radio's own voice out of what the microphone hears, and says when somebody is talking over it.
+ *
+ * On the S10 Radio's voice reaches the microphone about 25 dB louder than a person a metre away, so loudness can't tell
+ * them apart. But Radio knows what it played ([PlayedSound]). This learns how the speaker and room change that sound,
+ * and subtracts the result, which leaves about a hundredth of it. Android's own canceller removes the person too.
+ *
+ * Two filters run together: one always learning, and one doing the subtracting, which takes over what the first has
+ * learned only when that works better. Someone talking confuses the first and never reaches the second.
+ *
+ * Not thread-safe: the microphone reader owns it.
+ */
+class EchoCanceller {
+    private val learning = Filter()
+    private val working = Filter()
+    private val refRe = Array(PARTS) { FloatArray(BINS) }
+    private val refIm = Array(PARTS) { FloatArray(BINS) }
+    private var newest = 0
+    private val lastRef = FloatArray(BLOCK)
+    private var learningError = 1e-9f
+    private var workingError = 1e-9f
+    private val detector = Detector()
+
+    private val re = FloatArray(SIZE)
+    private val im = FloatArray(SIZE)
+    private val echo = FloatArray(BLOCK)
+    private val learningOut = FloatArray(BLOCK)
+    private val power = FloatArray(BINS)
+    private val errorRe = FloatArray(BINS)
+    private val errorIm = FloatArray(BINS)
+
+    /**
+     * How much more sound there is than Radio's own voice explains: under 0 is nothing, a voice at speaking distance
+     * gives 1 to 3. Steady background noise is learned and doesn't count.
+     */
+    var talkOver = -1f
+        private set
+
+    /** Cleans one [BLOCK] of microphone sound in place. [played] is what the speaker played meanwhile. */
+    fun clean(
+        mic: FloatArray,
+        played: FloatArray,
+    ) {
+        require(mic.size == BLOCK && played.size == BLOCK)
+        push(played)
+        val cleaned = FloatArray(BLOCK)
+        subtract(working, mic, cleaned)
+        subtract(learning, mic, learningOut, keepEcho = false)
+
+        for (k in 0 until BINS) {
+            var p = 0f
+            for (i in 0 until PARTS) p += refRe[i][k] * refRe[i][k] + refIm[i][k] * refIm[i][k]
+            power[k] = p
+        }
+        val mean = power.average().toFloat()
+        if (mean * BINS > SILENCE) learn(mean)
+
+        learningError = 0.7f * learningError + 0.3f * energy(learningOut)
+        workingError = 0.7f * workingError + 0.3f * energy(cleaned)
+        if (learningError < 0.7f * workingError) {
+            working.copyFrom(learning)
+            workingError = learningError
+        } else if (learningError > 1.5f * workingError) {
+            learning.copyFrom(working)
+            learningError = workingError
+        }
+        talkOver = detector.next(cleaned, echo)
+        cleaned.copyInto(mic)
+    }
+
+    /** Call when the microphone has just opened: what played before then left no echo in it. */
+    fun restart() {
+        for (i in 0 until PARTS) {
+            refRe[i].fill(0f)
+            refIm[i].fill(0f)
+        }
+        lastRef.fill(0f)
+        talkOver = -1f
+    }
+
+    /** What it has learned about this phone's speaker, to start from next time. Holds no sound. */
+    fun save(): ByteArray {
+        val out = ByteBuffer.allocate(SAVED_BYTES).putInt(VERSION)
+        for (row in working.re + working.im) row.forEach(out::putFloat)
+        detector.leak.forEach(out::putFloat)
+        return out.array()
+    }
+
+    /** Starts from [saved]. Anything unusable is ignored. */
+    fun load(saved: ByteArray) {
+        if (saved.size != SAVED_BYTES) return
+        val from = ByteBuffer.wrap(saved)
+        if (from.getInt() != VERSION) return
+        val values = FloatArray((SAVED_BYTES - 4) / 4) { from.getFloat() }
+        if (values.any { !it.isFinite() }) return
+        var at = 0
+        for (row in working.re + working.im) for (k in row.indices) row[k] = values[at++]
+        for (k in detector.leak.indices) detector.leak[k] = values[at++].coerceIn(Detector.LEAST_LEAK, 1f)
+        learning.copyFrom(working)
+    }
+
+    private fun push(played: FloatArray) {
+        lastRef.copyInto(re)
+        played.copyInto(re, BLOCK)
+        im.fill(0f)
+        Fft.forward(re, im)
+        newest = (newest + PARTS - 1) % PARTS
+        re.copyInto(refRe[newest], 0, 0, BINS)
+        im.copyInto(refIm[newest], 0, 0, BINS)
+        played.copyInto(lastRef)
+    }
+
+    private fun subtract(
+        filter: Filter,
+        mic: FloatArray,
+        out: FloatArray,
+        keepEcho: Boolean = true,
+    ) {
+        re.fill(0f)
+        im.fill(0f)
+        for (i in 0 until PARTS) {
+            val xr = refRe[(newest + i) % PARTS]
+            val xi = refIm[(newest + i) % PARTS]
+            val fr = filter.re[i]
+            val fi = filter.im[i]
+            for (k in 0 until BINS) {
+                re[k] += xr[k] * fr[k] - xi[k] * fi[k]
+                im[k] += xr[k] * fi[k] + xi[k] * fr[k]
+            }
+        }
+        toTime()
+        for (i in 0 until BLOCK) {
+            val e = re[BLOCK + i]
+            if (keepEcho) echo[i] = e
+            out[i] = mic[i] - e
+        }
+    }
+
+    private fun learn(meanPower: Float) {
+        re.fill(0f)
+        im.fill(0f)
+        learningOut.copyInto(re, BLOCK)
+        Fft.forward(re, im)
+        re.copyInto(errorRe, 0, 0, BINS)
+        im.copyInto(errorIm, 0, 0, BINS)
+        for (i in 0 until PARTS) {
+            val xr = refRe[(newest + i) % PARTS]
+            val xi = refIm[(newest + i) % PARTS]
+            im.fill(0f)
+            re.fill(0f)
+            for (k in 0 until BINS) {
+                val step = RATE / (power[k] + 1e-3f * meanPower + 1e-4f)
+                re[k] = step * (xr[k] * errorRe[k] + xi[k] * errorIm[k])
+                im[k] = step * (xr[k] * errorIm[k] - xi[k] * errorRe[k])
+            }
+            // Only the first half is a real echo path; the rest is wrap-around.
+            toTime()
+            re.fill(0f, BLOCK)
+            im.fill(0f)
+            Fft.forward(re, im)
+            for (k in 0 until BINS) {
+                learning.re[i][k] += re[k]
+                learning.im[i][k] += im[k]
+            }
+        }
+    }
+
+    /** From the first [BINS] of re and im to real sound in re. */
+    private fun toTime() {
+        for (k in 1 until BLOCK) {
+            re[SIZE - k] = re[k]
+            im[SIZE - k] = -im[k]
+        }
+        // The inverse is the forward transform with im negated, divided by the size.
+        for (k in im.indices) im[k] = -im[k]
+        Fft.forward(re, im)
+        for (k in re.indices) re[k] /= SIZE
+    }
+
+    private class Filter {
+        val re = Array(PARTS) { FloatArray(BINS) }
+        val im = Array(PARTS) { FloatArray(BINS) }
+
+        fun copyFrom(other: Filter) {
+            for (i in 0 until PARTS) {
+                other.re[i].copyInto(re[i])
+                other.im[i].copyInto(im[i])
+            }
+        }
+    }
+
+    /**
+     * Compares what is left after subtracting with what usually is: a share of the echo ("leak"), or the room's own
+     * noise. Speech raises many bands at once.
+     */
+    private class Detector {
+        val leak = FloatArray(BANDS) { 1f } // assume nothing is removed until shown otherwise
+        private val floor = FloatArray(BANDS) { 1e-7f }
+        private val echoLevel = FloatArray(BANDS)
+        private val recentEcho = FloatArray(8)
+        private var blocks = 0
+        private var startAllowance = 1f
+        private val lastLeft = FloatArray(BLOCK)
+        private val lastEcho = FloatArray(BLOCK)
+        private val re = FloatArray(SIZE)
+        private val im = FloatArray(SIZE)
+        private val left = FloatArray(BANDS)
+        private val echo = FloatArray(BANDS)
+
+        fun next(
+            leftSound: FloatArray,
+            echoSound: FloatArray,
+        ): Float {
+            bands(lastLeft, leftSound, left)
+            bands(lastEcho, echoSound, echo)
+            // The phone's amplifier changes its gain as a sentence starts, so for a moment less is removed.
+            val loudness = echo.sum()
+            startAllowance = max(1f, startAllowance * 0.7f)
+            if (loudness > 1e-6f && loudness > 10 * recentEcho.max()) startAllowance = START_ALLOWANCE
+            recentEcho[blocks++ % recentEcho.size] = loudness
+            var score = 0f
+            for (b in 0 until BANDS) {
+                echoLevel[b] = max(echo[b], echoLevel[b] * 0.5f)
+                val fromEcho = leak[b] * echoLevel[b]
+                val unexplained = left[b] / (fromEcho * startAllowance + floor[b])
+                score += (ln(max(unexplained, 1e-6f)) / LN2).coerceIn(-1f, 5f)
+                val ratio = left[b] / (fromEcho + floor[b])
+                if (fromEcho > floor[b]) {
+                    leak[b] = (leak[b] * if (ratio > 1f) 1.02f else 0.96f).coerceIn(LEAST_LEAK, 1f)
+                } else {
+                    floor[b] = if (left[b] > floor[b]) floor[b] * 1.02f else 0.9f * floor[b] + 0.1f * left[b]
+                    floor[b] = max(floor[b], 1e-9f)
+                }
+            }
+            return score / BANDS
+        }
+
+        private fun bands(
+            last: FloatArray,
+            now: FloatArray,
+            out: FloatArray,
+        ) {
+            for (i in 0 until BLOCK) {
+                re[i] = last[i] * WINDOW[i]
+                re[BLOCK + i] = now[i] * WINDOW[BLOCK + i]
+            }
+            im.fill(0f)
+            now.copyInto(last)
+            Fft.forward(re, im)
+            for (b in 0 until BANDS) {
+                var sum = 0f
+                for (k in EDGES[b] until EDGES[b + 1]) sum += re[k] * re[k] + im[k] * im[k]
+                out[b] = sum / (EDGES[b + 1] - EDGES[b]) / (BLOCK * BLOCK)
+            }
+        }
+
+        companion object {
+            const val LEAST_LEAK = 1e-3f
+            private const val START_ALLOWANCE = 30f
+            private val EDGES =
+                intArrayOf(300, 500, 700, 1000, 1400, 1900, 2600, 3500, 4800)
+                    .map { it * SIZE / MicCapture.SAMPLE_RATE }
+                    .toIntArray()
+            private val WINDOW = FloatArray(SIZE) { (0.5 - 0.5 * cos(2 * PI * it / SIZE)).toFloat() }
+            private val LN2 = ln(2f)
+        }
+    }
+
+    companion object {
+        /** 32 ms, one microphone frame. */
+        const val BLOCK = MicCapture.FRAME_SIZE
+        private const val SIZE = 2 * BLOCK
+        private const val BINS = BLOCK + 1
+
+        /** 192 ms: about 100 ms until the sound reaches the microphone on the S10, then the room. */
+        private const val PARTS = 6
+        private const val BANDS = 8
+        private const val RATE = 0.6f
+        private const val SILENCE = 1e-2f
+        private const val VERSION = 1
+        private const val SAVED_BYTES = 4 + 4 * (2 * PARTS * BINS + BANDS)
+
+        private fun energy(x: FloatArray): Float {
+            var sum = 0f
+            for (v in x) sum += v * v
+            return sum
+        }
+    }
+
+    /** In-place radix-2 transform of [SIZE] points. */
+    private object Fft {
+        private val COS = FloatArray(SIZE / 2) { cos(2 * PI * it / SIZE).toFloat() }
+        private val SIN = FloatArray(SIZE / 2) { -sin(2 * PI * it / SIZE).toFloat() }
+        private val SHIFT = Integer.numberOfLeadingZeros(SIZE) + 1
+
+        fun forward(
+            re: FloatArray,
+            im: FloatArray,
+        ) {
+            for (i in 0 until SIZE) {
+                val j = Integer.reverse(i) ushr SHIFT
+                if (j > i) {
+                    re[i] = re[j].also { re[j] = re[i] }
+                    im[i] = im[j].also { im[j] = im[i] }
+                }
+            }
+            var half = 1
+            while (half < SIZE) {
+                val stride = SIZE / (2 * half)
+                for (start in 0 until SIZE step 2 * half) {
+                    for (k in 0 until half) {
+                        val c = COS[k * stride]
+                        val s = SIN[k * stride]
+                        val a = start + k
+                        val b = a + half
+                        val tr = re[b] * c - im[b] * s
+                        val ti = re[b] * s + im[b] * c
+                        re[b] = re[a] - tr
+                        im[b] = im[a] - ti
+                        re[a] += tr
+                        im[a] += ti
+                    }
+                }
+                half *= 2
+            }
+        }
+    }
+}

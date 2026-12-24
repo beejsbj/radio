@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -48,6 +49,8 @@ interface TurnScorer : AutoCloseable {
  *
  * - Speech recognition stays strictly on the phone; zero conversation audio is saved.
  * - No spoken words are ever written to logs (only turn IDs, lengths, timings, probabilities, levels).
+ * - While Radio talks, [EchoCanceller] takes its voice out of the sound and [TalkOver] decides what recognition hears.
+ * - [MicrophoneOwnership] keeps wake listening off the microphone meanwhile.
  * - Loaded models stay resident when listening stops, because reloading takes seconds.
  * - Smart Turn v3.2 runs sequentially after Parakeet-EOU finishes each stretch (never concurrently).
  * - Mid-sentence pauses (including ~3 s thinking pauses) keep the same turn open via [TurnEndDecider].
@@ -79,7 +82,9 @@ class RadioVoiceIn(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val inferenceDispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
     private val onTurnStats: ((TurnStats) -> Unit)? = null,
-    private val ownVoiceAudible: () -> Boolean = { false },
+    private val ownVoice: OwnVoice = OwnVoice(),
+    private val microphone: MicrophoneOwnershipCoordinator = MicrophoneOwnership,
+    private val echoPathFile: File? = null,
 ) : VoiceIn {
     /** Non-sensitive timing/level metrics for diagnostics and proofs (no spoken words, no audio). */
     data class TurnStats(
@@ -102,6 +107,9 @@ class RadioVoiceIn(
     private var pipelineStarted = false
     private val turnCounter = AtomicInteger(0)
     private val listening = AtomicBoolean(false)
+    private val echo = EchoCanceller()
+    private val talkOver = TalkOver(ownVoice)
+    private var echoPathLoaded = false
 
     /** True while the speech recognition models are already resident in memory. */
     val modelsLoaded: Boolean
@@ -155,6 +163,8 @@ class RadioVoiceIn(
                 }
             }
             serviceControl(true)
+            val reservation = microphone.beginVoiceSession()
+            var lease: MicLease? = null
             var session: AudioCaptureSession? = null
             var micJob: Job? = null
             var eventJob: Job? = null
@@ -164,6 +174,8 @@ class RadioVoiceIn(
                 micJob?.cancel()
                 eventJob?.cancel()
                 session?.close()
+                lease?.let(microphone::release)
+                microphone.endVoiceSession(reservation)
                 stopServiceOnce()
                 listening.set(false)
             }
@@ -189,7 +201,9 @@ class RadioVoiceIn(
                     }
                 }
 
-                session = captureSource.open(MicCapture.SAMPLE_RATE, MicCapture.FRAME_SIZE)
+                withTimeoutOrNull(WAKE_RELEASE_MS) { microphone.awaitWakeRelease() }
+                lease = microphone.tryAcquire(MicOwner.VOICE_CAPTURE)
+                session = lease?.let { captureSource.open(MicCapture.SAMPLE_RATE, MicCapture.FRAME_SIZE) }
                 if (session == null) {
                     cleanUp()
                     trySend(
@@ -216,11 +230,15 @@ class RadioVoiceIn(
                 micJob =
                     launch(ioDispatcher) {
                         val pcm16 = ShortArray(MicCapture.FRAME_SIZE)
-                        val floatBuf = FloatArray(MicCapture.FRAME_SIZE)
+                        val played = FloatArray(MicCapture.FRAME_SIZE)
                         val level = SpeechLevel()
                         var maxPeak = 0f
                         var sumRms = 0.0
                         var framesRead = 0L
+                        var samplesRead = 0L
+                        loadEchoPath()
+                        echo.restart()
+                        talkOver.reset()
                         while (isActive) {
                             val read = openedSession.read(pcm16)
                             if (read < 0) {
@@ -242,25 +260,36 @@ class RadioVoiceIn(
                             framesRead++
                             state.noteLevel(peak, rms)
 
-                            if (audio) {
-                                trySend(VoiceInEvent.Audio(AudioFrame(pcm16.copyOf(read), MicCapture.SAMPLE_RATE)))
+                            val sound = FloatArray(read) { pcm16[it] / 32768f }
+                            if (read == EchoCanceller.BLOCK) {
+                                val at = openedSession.capturedAtNanos(samplesRead)
+                                if (at == null) played.fill(0f) else ownVoice.sound.read(at, played)
+                                echo.clean(sound, played)
                             }
-                            if (words) {
-                                // While Radio talks, recognition hears silence, so it never answers itself.
-                                val deaf = ownVoiceAudible()
-                                for (i in 0 until read) floatBuf[i] = if (deaf) 0f else pcm16[i] / 32768f
-                                val frame = if (read == floatBuf.size) floatBuf.copyOf() else floatBuf.copyOf(read)
-                                level.raise(frame)
-                                turnAudio.append(frame, read)
-                                try {
-                                    nativeLock.read { pipeline?.pushAudio(frame) }
-                                } catch (e: Exception) {
-                                    Log.w(TAG, "recognition failed: ${e.javaClass.simpleName}")
-                                    endWithFailedRecognition()
-                                    break
+                            samplesRead += read
+
+                            var failed = false
+                            for (frame in talkOver.next(sound, echo.talkOver)) {
+                                if (audio) {
+                                    trySend(VoiceInEvent.Audio(AudioFrame(frame.toPcm16(), MicCapture.SAMPLE_RATE)))
+                                }
+                                if (words) {
+                                    val raised = frame.copyOf()
+                                    level.raise(raised)
+                                    turnAudio.append(raised, raised.size)
+                                    try {
+                                        nativeLock.read { pipeline?.pushAudio(raised) }
+                                    } catch (e: Exception) {
+                                        Log.w(TAG, "recognition failed: ${e.javaClass.simpleName}")
+                                        endWithFailedRecognition()
+                                        failed = true
+                                        break
+                                    }
                                 }
                             }
+                            if (failed) break
                         }
+                        saveEchoPath()
                         if (framesRead > 0) {
                             Log.i(TAG, "mic closed frames=$framesRead peak=%.3f avgRms=%.4f".format(maxPeak, sumRms / framesRead))
                         }
@@ -271,6 +300,9 @@ class RadioVoiceIn(
                     eventJob?.cancel()
                     state.cancelPending()
                     session.close()
+                    talkOver.reset()
+                    lease?.let(microphone::release)
+                    microphone.endVoiceSession(reservation)
                     if (words) {
                         // Keep models resident for the next turn; only cancel any half-finished utterance.
                         nativeLock.write { pipeline?.let { runCatching { it.cancelCurrentTurn() } } }
@@ -294,6 +326,17 @@ class RadioVoiceIn(
                 close()
             }
         }.buffer(Channel.UNLIMITED) // a slow collector must never lose a final Heard
+
+    /** What the last run learned about this phone's speaker, so the first reply can be talked over too. */
+    private fun loadEchoPath() {
+        if (echoPathLoaded) return
+        echoPathLoaded = true
+        runCatching { echoPathFile?.takeIf { it.isFile }?.let { echo.load(it.readBytes()) } }
+    }
+
+    private fun saveEchoPath() {
+        runCatching { echoPathFile?.writeBytes(echo.save()) }
+    }
 
     private suspend fun ensureLoaded(): Failure? =
         loadMutex.withLock {
@@ -392,8 +435,12 @@ class RadioVoiceIn(
                     if (isNewTurn) {
                         val turnId = "turn-${turnCounter.incrementAndGet()}"
                         state.currentTurnId = turnId
-                        Log.i(TAG, "speech started turn=$turnId")
-                        scope.trySend(VoiceInEvent.SpeechStarted(turnId))
+                        // Talking over Radio may be an "mm-hm", so nobody is told until the words say otherwise.
+                        val overReply = talkOver.state == TalkOver.State.DECIDING || talkOver.state == TalkOver.State.CUT_IN
+                        state.held = overReply
+                        talkOver.turnStarted()
+                        Log.i(TAG, "speech started turn=$turnId overReply=$overReply")
+                        if (!overReply) scope.trySend(VoiceInEvent.SpeechStarted(turnId))
                     } else {
                         Log.i(TAG, "speech resumed turn=${state.currentTurnId} pauses=${state.pauseCount}")
                     }
@@ -411,7 +458,7 @@ class RadioVoiceIn(
                     val combined = TurnEndDecider.joinStretches(state.accumulatedText, event.text)
                     if (combined.isNotEmpty() && combined != state.lastEmittedPartial) {
                         state.lastEmittedPartial = combined
-                        scope.trySend(VoiceInEvent.Heard(turnId, combined, final = false))
+                        scope.sendHeard(state, turnId, combined, final = false)
                     }
                 }
 
@@ -431,7 +478,7 @@ class RadioVoiceIn(
                     if (stretchText.isNotEmpty()) {
                         state.accumulatedText = TurnEndDecider.joinStretches(state.accumulatedText, stretchText)
                         state.lastEmittedPartial = state.accumulatedText
-                        scope.trySend(VoiceInEvent.Heard(turnId, state.accumulatedText, final = false))
+                        scope.sendHeard(state, turnId, state.accumulatedText, final = false)
                     }
 
                     val generation = state.pauseGeneration
@@ -496,7 +543,7 @@ class RadioVoiceIn(
                                     lastSttMs = final.sttMs,
                                 ),
                             )
-                            scope.trySend(VoiceInEvent.Heard(turnId, final.text, final = true))
+                            scope.sendHeard(state, turnId, final.text, final = true)
                         },
                     )
                 }
@@ -512,6 +559,27 @@ class RadioVoiceIn(
             }
         }
     }
+
+    /** Passes the words on, unless this turn talked over Radio and they aren't meant for the engine. */
+    private fun ProducerScope<VoiceInEvent>.sendHeard(
+        state: TurnState,
+        turnId: String,
+        text: String,
+        final: Boolean,
+    ) {
+        if (final) talkOver.turnEnded()
+        val verdict =
+            if (state.held || talkOver.state == TalkOver.State.DECIDING) talkOver.heard(text, final) else TalkOver.Verdict.PASS
+        if (state.held) {
+            if (verdict != TalkOver.Verdict.PASS) return
+            state.held = false
+            trySend(VoiceInEvent.SpeechStarted(turnId))
+        }
+        // A turn already announced still needs its end, with no words when they weren't for the engine.
+        trySend(VoiceInEvent.Heard(turnId, if (verdict == TalkOver.Verdict.DROP) "" else text, final))
+    }
+
+    private fun FloatArray.toPcm16() = ShortArray(size) { (this[it] * 32768f).toInt().coerceIn(-32768, 32767).toShort() }
 
     private fun ProducerScope<VoiceInEvent>.endWithFailedRecognition() {
         trySend(VoiceInEvent.Failed(Failure(Failure.Kind.OTHER, "Couldn't make out the words. Try again.")))
@@ -535,6 +603,10 @@ class RadioVoiceIn(
     private class TurnState {
         @Volatile
         var currentTurnId: String? = null
+
+        /** The turn began while Radio was talking, and nobody has been told of it yet. */
+        @Volatile
+        var held = false
 
         @Volatile
         var accumulatedText: String = ""
@@ -649,6 +721,7 @@ class RadioVoiceIn(
 
     private companion object {
         const val TAG = "RadioVoiceIn"
+        const val WAKE_RELEASE_MS = 2_000L
         val WHITESPACE = Regex("""\s+""")
     }
 }

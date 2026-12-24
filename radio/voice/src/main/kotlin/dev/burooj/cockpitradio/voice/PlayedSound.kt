@@ -18,6 +18,12 @@ class PlayedSound {
         val atNanos: Long,
     )
 
+    /** How loud the phone's volume makes it, so changing the volume doesn't undo what [EchoCanceller] learned. */
+    @Volatile
+    var phoneVolume: () -> Float = { 1f }
+    private var phoneGain = 1f
+    private var reads = 0
+
     private val ring = FloatArray(RING)
     private var written = 0L
     private var trackRate = 0
@@ -41,6 +47,7 @@ class PlayedSound {
         resampler = Resampler(rate, MicCapture.SAMPLE_RATE)
         written = 0
         cursor = -1
+        reads = 0
         this.position = position
         gains.clear()
         gains.addLast(nowNanos to volume)
@@ -97,7 +104,8 @@ class PlayedSound {
         val seconds = heard.frame.toDouble() / trackRate + (atNanos - heard.atNanos) / 1e9
         val due = (seconds * MicCapture.SAMPLE_RATE).roundToLong() + LEAD
         if (cursor < 0 || kotlin.math.abs(due - cursor) > RELOCK) cursor = due
-        val gain = gains.lastOrNull { it.first <= atNanos }?.second ?: gains.firstOrNull()?.second ?: 1f
+        if (reads++ % VOLUME_CHECK_READS == 0) phoneGain = phoneVolume()
+        val gain = phoneGain * (gains.lastOrNull { it.first <= atNanos }?.second ?: gains.firstOrNull()?.second ?: 1f)
         var any = false
         for (i in out.indices) {
             val at = cursor + i
@@ -113,6 +121,9 @@ class PlayedSound {
     companion object {
         private const val RING = MicCapture.SAMPLE_RATE * 8
         private const val MAX_GAINS = 32
+
+        /** About half a second. */
+        private const val VOLUME_CHECK_READS = 16
 
         /** 10 ms: covers the error in Android's timestamps. */
         const val LEAD = 160
