@@ -114,7 +114,7 @@ class NotificationReader(
                 is Inbox.Items -> inbox.all
                 is Inbox.Unread -> return NotificationReadResult.Failed(inbox.message)
             }
-        if (items.isEmpty()) return NotificationReadResult.NotFound("You have no notifications right now.")
+        if (items.isEmpty()) return NotificationReadResult.NotFound(NONE)
         val meant = Sentence(said, items).toRead()
         val selected =
             when (val whom = meant.whom) {
@@ -203,6 +203,7 @@ class NotificationReader(
                 is Inbox.Items -> inbox.all
                 is Inbox.Unread -> return NotificationReplyResult.Failed(inbox.message)
             }
+        if (items.isEmpty()) return NotificationReplyResult.Failed(NONE)
         val sentence = Sentence(said, items)
         val meant = sentence.toAnswer()
         val from =
@@ -311,6 +312,7 @@ class NotificationReader(
         const val MOST_LISTED = 20
         const val MOST_READ = 5
         const val MOST_CHOICES = 3
+        const val NONE = "You have no notifications right now."
         const val UNREAD = "I couldn't read your notifications"
         const val UNCLEAR = "I couldn't tell who that is for. Say who first, and then the message."
         const val NOT_SENT = "Okay, I didn't send the reply."

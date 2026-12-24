@@ -249,6 +249,31 @@ class CommandWhomTests {
         assertEquals(listOf<String?>(null), phone.whom)
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["reply running late", "reply on my way", "reply saying hi", "reply to Felix saying hi", "answer okay", "reply on Chat saying hi"])
+    fun `says that there is nothing to answer when he has no notifications`(said: String) {
+        val phone = inbox()
+        talkTo(phone, providers = reply) {
+            say(said)
+            assertTrue(ended() is JobResult.Failed)
+            assertEquals("You have no notifications right now.", aloud.last())
+        }
+        assertEquals(emptyList<Any>(), phone.asked)
+    }
+
+    /** "Do" must not go to Will unasked, and neither may "will do" when it isn't sure that he meant no name. */
+    @Test
+    fun `asks when the first word is an ordinary one and also the name of who wrote`() {
+        val phone = inbox(from("Will"))
+        talkTo(phone, providers = reply) {
+            say("reply will do")
+            assertEquals("Reply “will do” to to-Will?", question().text)
+            say("yes")
+            ended()
+        }
+        assertEquals(listOf("to-Will" to "will do"), phone.replied)
+    }
+
     /** "Way" is in the title of a parcel, and that is no name. */
     @Test
     fun `a reply that begins with a word from a title that can't be answered is still asked about`() {
