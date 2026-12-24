@@ -364,6 +364,7 @@ class CommandTapTests {
             assertEquals("Tap “Send money” in Page?", question().text)
             say("no")
             ended()
+            assertEquals("Okay, I didn't tap Send money.", shown.last())
         }
         assertEquals(emptyList<String>(), phone.tapped)
     }
@@ -472,6 +473,9 @@ class CommandTapTests {
             "show the messages and press reply |", "find the phone number and tap call |", "wait for messages and tap ok |",
             "open phone and tap keypad | Phone", "open the phone app and tap keypad | Phone", "go to messages and tap compose | Messages", "open my messages and tap compose | Messages",
             "please open Messages then press compose | Messages", "launch settings and tap battery | Settings",
+            "open up settings and tap battery | Settings", "bring up settings and tap battery | Settings", "pull up my messages and tap compose | Messages",
+            "take me to settings and tap battery | Settings", "start messages and tap compose | Messages", "launch the settings then tap battery | Settings",
+            "wait for it to start and tap ok |", "press start then tap messages |",
         ],
     )
     fun `only an app he wants opened is where he wants the tap, offline`(

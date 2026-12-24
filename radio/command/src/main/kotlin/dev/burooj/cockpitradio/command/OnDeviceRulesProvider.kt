@@ -123,7 +123,7 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
         private val TAP_RE = Regex("^(?:(?:please|now|just|can you|could you) )*(?:tap|click|press|select|choose)\\b|\\b(?:and|then) (?:tap|click|press|select|choose)\\b")
         private val ON_THIS_PHONE_RE = Regex("\\b(?:in|on) (?:the|my|this) phone$")
         private val THIS_PHONE_RE = Regex("\\b(?:the|my|this) phone\\b(?! app\\b)")
-        private val APP_TO_OPEN_RE = Regex("\\b(?:open|launch|switch to|go to) (?:the |my )?")
+        private val APP_TO_OPEN_RE = Regex("\\b${InstantCommands.OPENING} (?:the |my )?")
         private val APP_AT_END_RE = Regex("\\b(?:in|and|on|inside) (?:the |my )?([a-z0-9 ]+)$")
 
         private val SETTINGS_WORDS =

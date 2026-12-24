@@ -97,9 +97,12 @@ object InstantCommands {
         )
     private val replyNotifRe = Regex("^reply to .+ (?:saying|that|with) .+$")
 
+    /** What he says before the name of an app he wants opened. */
+    const val OPENING = "(?:open|launch|start|go to|take me to|bring up|pull up|switch to)(?: up)?"
+
     private val openAppRe =
         Regex(
-            "^(?:open|launch|start|go to|take me to|bring up|pull up|switch to)(?: up)? " +
+            "^$OPENING " +
                 "(?:(?:the |my |an? )?(app(?:lication)? (?:called|named) )|(?:the |my ))?(.+)$",
         )
     private val complexGlue = Regex("\\b(?:and|then|type|write|enter|put|search|find|send|reply|email|summarize|move|create|because)\\b")

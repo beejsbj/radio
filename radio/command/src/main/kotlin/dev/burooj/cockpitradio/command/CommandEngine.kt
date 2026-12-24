@@ -1162,7 +1162,7 @@ private class CommandSession(
         const val OPEN_LOOKS = 10
         const val OPEN_LOOK_EVERY_MS = 300L
         val TWO_APPS_RE =
-            Regex("""^(?:open|launch|start|go to|take me to|bring up|pull up|switch to)(?: up)? (?:the |my )?(.+?) and (?:the |my )?(.+)$""")
+            Regex("""^${InstantCommands.OPENING} (?:the |my )?(.+?) and (?:the |my )?(.+)$""")
         val YES_WORDS = setOf("yes", "yeah", "yep", "yup", "sure", "ok", "okay", "do it", "go ahead", "confirm", "send it", "yes please")
         val NO_WORDS = setOf("no", "nope", "nah", "cancel", "dont", "don t", "stop", "never mind", "nevermind", "no thanks")
         val ORDINAL_PHRASES =
