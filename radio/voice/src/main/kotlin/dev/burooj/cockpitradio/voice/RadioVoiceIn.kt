@@ -275,7 +275,8 @@ class RadioVoiceIn(
                             samplesRead += read
 
                             var failed = false
-                            for (frame in talkOver.next(sound, echo.talkOver)) {
+                            // Without words there is nothing to judge an interruption by; an engine that takes sound judges it itself.
+                            for (frame in if (words) talkOver.next(sound, echo.talkOver) else listOf(sound)) {
                                 if (audio) {
                                     trySend(VoiceInEvent.Audio(AudioFrame(frame.toPcm16(), MicCapture.SAMPLE_RATE)))
                                 }

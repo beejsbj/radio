@@ -79,4 +79,14 @@ class WakePhrasesTest {
         assertEquals(Act.STOP, WakePolicy.decide(ready.copy(notificationShown = false)))
         assertEquals(Act.STOP, WakePolicy.decide(ready.copy(micAllowed = false)))
     }
+
+    @Test
+    fun `one odd or crowded name never costs another its place`() {
+        val letters = ('A'..'Z').flatMap { a -> ('A'..'Z').map { b -> "$a$b LANE" } }
+        val names = listOf(WakeName("Crowd", letters), WakeName("Q".repeat(200)), WakeName("Otto"))
+        val spelled = WakePhrases(names).spell(spelling)
+        assertEquals("Otto", spelled.nameOf("HEY OTTO")?.name)
+        assertEquals(128, spelled.phrases.size)
+        assertTrue(spelled.phrases.all { it.tokens.size <= 128 })
+    }
 }

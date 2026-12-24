@@ -19,19 +19,24 @@ class WakePhrases(
         val taken = HashSet<List<Int>>()
         val phrases = mutableListOf<KeywordPhrase>()
         val meant = HashMap<String, WakeName>()
-        for (name in names) {
-            val spellings = name.spellings.map(WakeSpelling::clean).filter { it.isNotEmpty() }
-            // "Hey" is often heard as "he", and may run into the name. Not with every spelling: "the auto..." is common.
-            val asSaid = spellings.map { "HEY $it" } + "HE ${WakeSpelling.clean(name.name)}" + RUN_TOGETHER[WakeSpelling.clean(name.name)].orEmpty()
-            for (phrase in asSaid) {
-                if (phrases.size == MOST || spellings.isEmpty()) break
-                val tokens = spelling.tokens(phrase) ?: continue
-                if (!taken.add(tokens.toList())) continue
-                phrases += KeywordPhrase(phrase, tokens, acousticThreshold = THRESHOLD, contextBoost = BOOST)
-                meant[phrase] = name
-            }
+        val spelled = names.filter { WakeSpelling.clean(it.name).isNotEmpty() }
+        // Every name as written comes first, so other spellings can't push a name out.
+        val asSaid = spelled.map { it to "HEY ${WakeSpelling.clean(it.name)}" } + spelled.flatMap { name -> name.otherWays().map { name to it } }
+        for ((name, phrase) in asSaid) {
+            if (phrases.size == MOST) break
+            // One phrase over the limit would make the spotter refuse them all.
+            val tokens = spelling.tokens(phrase)?.takeIf { it.size <= MOST_TOKENS } ?: continue
+            if (!taken.add(tokens.toList())) continue
+            phrases += KeywordPhrase(phrase, tokens, acousticThreshold = THRESHOLD, contextBoost = BOOST)
+            meant[phrase] = name
         }
         return Spelled(phrases, meant)
+    }
+
+    private fun WakeName.otherWays(): List<String> {
+        val main = WakeSpelling.clean(name)
+        // "Hey" is often heard as "he", and may run into the name. Not with every spelling: "the auto..." is common.
+        return heardAs.map(WakeSpelling::clean).filter { it.isNotEmpty() }.map { "HEY $it" } + "HE $main" + RUN_TOGETHER[main].orEmpty()
     }
 
     companion object {
@@ -41,7 +46,8 @@ class WakePhrases(
         const val THRESHOLD = 0.1f
         const val BOOST = 1.5f
 
-        /** The spotter's own limit. */
+        // The spotter's own limits.
         private const val MOST = 128
+        private const val MOST_TOKENS = 128
     }
 }

@@ -47,6 +47,9 @@ class WakeService : Service() {
 
     /** The names being listened for, or null when not listening. */
     private var listeningFor: List<WakeName>? = null
+
+    /** Which start of [ear] is the present one, so the end of an earlier one changes nothing. */
+    private var turn = 0
     private var failures = 0
     private var retry: Job? = null
     private var stopping = false
@@ -102,7 +105,7 @@ class WakeService : Service() {
 
     override fun onDestroy() {
         ear?.let {
-            it.stop()
+            it.cancel()
             headsets.stop()
             unregisterReceiver(blocked)
         }
@@ -155,8 +158,8 @@ class WakeService : Service() {
 
     private fun listen() {
         val phrases = WakePhrases(names).spell(checkNotNull(model).spelling)
-        val mine = names
-        listeningFor = mine
+        val mine = ++turn
+        listeningFor = names
         val startedAt = System.nanoTime()
         Log.i(TAG, "listening for ${phrases.phrases.size} phrases")
         show(LISTENING)
@@ -165,7 +168,7 @@ class WakeService : Service() {
             onWoken = { name -> scope.launch { parts.target().woken(name.name) } },
             onEnd = { end ->
                 scope.launch {
-                    if (listeningFor !== mine) return@launch // stopped from here, or listening for other names by now
+                    if (listeningFor == null || turn != mine) return@launch // stopped from here, or listening for other names by now
                     listeningFor = null
                     if (System.nanoTime() - startedAt > HEALTHY_NANOS) failures = 0
                     if (end is WakeEar.End.Failed) failed(end.why) else refresh()
@@ -202,6 +205,7 @@ class WakeService : Service() {
         stopping = true
         retry?.cancel()
         hush()
+        ear?.cancel()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }

@@ -110,6 +110,7 @@ sealed interface Input {
 
     /**
      * His words. Partial ones may be ignored, and each replaces the one before. Act on [final], which comes once.
+     * Final and blank means the turn was not for the engine: do nothing.
      *
      * @property spoken false when he typed it, which gets a silent answer. Every kind of engine takes typed words.
      */

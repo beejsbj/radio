@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -498,5 +499,22 @@ class RadioVoiceInTest {
             assertEquals("Text Sam I'm late and save me a seat", heard.single { it.final }.text)
             job.cancel()
             advanceUntilIdle()
+        }
+
+    @Test
+    fun `an engine that takes sound hears him while Radio talks`() =
+        runTest(StandardTestDispatcher()) {
+            val voiceIn =
+                RadioVoiceIn(
+                    context = fakeContext(),
+                    captureSource = FakeCapture(framesToEmit = List(200) { ShortArray(512) { 8_000 } }),
+                    hasMicPermission = { true },
+                    serviceControl = {},
+                    ioDispatcher = Dispatchers.IO,
+                    ownVoice = OwnVoice().apply { speaking("A reply.") },
+                    microphone = MicrophoneOwnershipCoordinator(),
+                )
+            val heard = voiceIn.listen(words = false, audio = true).take(200).toList()
+            assertTrue(heard.all { event -> (event as VoiceInEvent.Audio).frame.samples.any { it != 0.toShort() } })
         }
 }

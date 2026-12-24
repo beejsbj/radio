@@ -78,7 +78,9 @@ class FeltOffMarks(
     fun add(mark: FeltOffMark): Result<Unit> =
         runCatching {
             file.parentFile?.mkdirs()
-            file.appendText(Json.encodeToString(mark) + "\n")
+            // A crash may have cut the last line short; the next mark starts its own.
+            val gap = if (file.isFile && file.length() > 0 && !file.readText().endsWith("\n")) "\n" else ""
+            file.appendText(gap + Json.encodeToString(mark) + "\n")
         }
 
     /** A line cut short by a crash is skipped. */

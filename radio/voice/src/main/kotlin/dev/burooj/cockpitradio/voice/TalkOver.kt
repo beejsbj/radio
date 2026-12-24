@@ -88,6 +88,8 @@ class TalkOver(
     ): List<FloatArray> {
         if (!ownVoice.audible()) {
             if (state != State.OPEN) Log.i(TAG, "open again after $state")
+            // The reply may only be waiting for its next sentence, which should be loud again.
+            if (state == State.DECIDING) ownVoice.controls?.restore()
             state = State.OPEN
             recent.clear()
             return listOf(sound)
@@ -269,9 +271,9 @@ class TalkOver(
 
     private fun isOwnVoice(text: String): Boolean {
         val words = ownVoice.words()
-        if (EchoMatcher.isTtsEcho(text, words)) return true
         val said = OverlapClassifier.plain(text)
-        return said.isNotEmpty() && !OverlapClassifier.isPlainStop(said) && " $said " in " ${OverlapClassifier.plain(words)} "
+        if (OverlapClassifier.isPlainStop(said)) return false
+        return EchoMatcher.isTtsEcho(text, words) || (said.isNotEmpty() && " $said " in " ${OverlapClassifier.plain(words)} ")
     }
 
     private companion object {

@@ -312,7 +312,7 @@ private class SpeakerTrack(
                 .setBufferSizeInBytes(maxOf(least, rate)) // half a second
                 .build()
         // By default nothing plays until the whole buffer is full, so a short reply would never start.
-        track.setStartThresholdInFrames(rate / 50)
+        track.setStartThresholdInFrames(1)
         track.play()
     }
 

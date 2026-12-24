@@ -65,6 +65,7 @@ private suspend fun FakeSession.runDemoText(
     aloud: Boolean,
 ) {
     val text = raw.trim()
+    if (raw.isBlank()) return
     val lower = text.lowercase()
     when {
         "open the clock" in lower || lower == "open clock" -> openClock(aloud)

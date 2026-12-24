@@ -26,7 +26,9 @@ class FeltOffTest {
         FeltOffMarks(file).add(mark).getOrThrow()
         file.appendText("{\"atMs\":6,\n")
         FeltOffMarks(file).add(mark.copy(atMs = 7)).getOrThrow()
-        assertEquals(listOf(5L, 7L), FeltOffMarks(file).all().map { it.atMs })
+        file.appendText("{\"atMs\":8,")
+        FeltOffMarks(file).add(mark.copy(atMs = 9)).getOrThrow()
+        assertEquals(listOf(5L, 7L, 9L), FeltOffMarks(file).all().map { it.atMs })
         assertEquals(mark, FeltOffMarks(file).all().first())
     }
 }

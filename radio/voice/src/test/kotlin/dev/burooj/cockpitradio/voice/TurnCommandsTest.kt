@@ -11,6 +11,7 @@ class TurnCommandsTest {
     fun `said by itself after a pause, a command is taken out of his words`() {
         assertEquals(Found(Kind.SEND_NOW, "text Sam I'm late"), TurnCommands.find("text Sam I'm late", "Send now."))
         assertEquals(Found(Kind.HOLD_ON, "book a table"), TurnCommands.find("book a table", "hold on"))
+        assertEquals(Found(Kind.HOLD_ON, "book a table,"), TurnCommands.find("book a table,", "hold on"))
         assertEquals(Found(Kind.HOLD_ON, ""), TurnCommands.find("", "Hold on a second"))
     }
 
@@ -20,6 +21,7 @@ class TurnCommandsTest {
         assertNull(TurnCommands.find("text Sam", "send now or it will be late"))
         assertNull(TurnCommands.find("", "hold on to the tickets"))
         assertNull(TurnCommands.find("tell her to", "hold on"), "a pause in the middle of the sentence")
+        assertNull(TurnCommands.find("tell her to,", "hold on"))
         assertNull(TurnCommands.find("which letter should I", "send now"))
         assertNull(TurnCommands.find("", "send now"), "nothing to send")
     }

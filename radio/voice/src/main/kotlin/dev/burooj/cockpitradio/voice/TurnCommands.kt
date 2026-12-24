@@ -30,7 +30,7 @@ object TurnCommands {
         stretch: String,
     ): Found? {
         // "Tell her to ... hold on" is a sentence with a pause in it.
-        if (TurnEndDecider.looksUnfinished(before) && !before.trimEnd().endsWith(",")) return null
+        if (TurnEndDecider.looksUnfinished(before.trimEnd(' ', ','))) return null
         return when (OverlapClassifier.plain(stretch)) {
             // With nothing to send, it must be something else.
             in SEND -> if (before.isBlank()) null else Found(Kind.SEND_NOW, before)

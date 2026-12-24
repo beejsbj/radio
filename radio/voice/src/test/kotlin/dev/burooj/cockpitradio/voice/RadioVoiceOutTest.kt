@@ -263,4 +263,49 @@ class RadioVoiceOutTest {
             clock = OwnVoice.ROOM_TAIL_MS
             assertEquals(false, own.audible())
         }
+
+    @Test
+    fun `a sentence that fails is reported after the ones before it are heard`() =
+        runTest(StandardTestDispatcher()) {
+            val heard = CompletableDeferred<Failure?>()
+            val err = Failure(Failure.Kind.OTHER, "No voice.")
+            val own = OwnVoice()
+            val backend =
+                object : SpeakerBackend {
+                    override suspend fun speak(
+                        utteranceId: String,
+                        text: String,
+                        voice: String?,
+                        volume: Float,
+                        onFirstSound: () -> Unit,
+                        onWordsHeard: (String) -> Unit,
+                    ): Failure? = if ("second" in text) err else null.also { onFirstSound() }
+
+                    override suspend fun playPcm(
+                        utteranceId: String,
+                        frame: AudioFrame,
+                        volume: Float,
+                        onFirstSound: () -> Unit,
+                    ): Failure? = null
+
+                    override suspend fun drain(): Failure? = heard.await()
+
+                    override fun setVolume(volume: Float) = Unit
+
+                    override fun stopNow() = Unit
+                }
+            val out = RadioVoiceOut(backend, backgroundScope, ownVoice = own)
+            val events = mutableListOf<VoiceOutEvent>()
+            backgroundScope.launch { out.events.collect { events += it } }
+            out.say("r1", "This is the first sentence.")
+            testScheduler.runCurrent()
+            out.say("r1", "This is the second sentence.")
+            testScheduler.runCurrent()
+            assertEquals(listOf<VoiceOutEvent>(VoiceOutEvent.Started("r1")), events)
+            assertTrue(own.talking())
+            heard.complete(null)
+            testScheduler.runCurrent()
+            assertEquals(err, (events.last() as VoiceOutEvent.Failed).failure)
+            assertEquals(false, own.talking())
+        }
 }

@@ -42,7 +42,7 @@ class FakeEngine(
     bots: List<Bot> = emptyList(),
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val script: suspend FakeSession.(Input) -> Unit = { input ->
-        if (input is Input.Words && input.final) reply("You said: ${input.text}", aloud = input.spoken)
+        if (input is Input.Words && input.final && input.text.isNotBlank()) reply("You said: ${input.text}", aloud = input.spoken)
     },
 ) : Engine {
     override val availability = MutableStateFlow<Availability>(Availability.Ready())

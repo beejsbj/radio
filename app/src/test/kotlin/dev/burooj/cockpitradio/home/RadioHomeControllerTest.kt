@@ -502,4 +502,57 @@ class RadioHomeControllerTest {
             assertEquals(listOf("what time does the", ""), words)
             assertTrue(controller.uiState.value.entries.none { it.text.contains("cut me off") })
         }
+
+    @Test
+    fun `his name for Radio starts listening even while a typed request is being worked on`() =
+        runTest {
+            val controller = named(FakeVoiceIn())
+            controller.sendTyped("book a table")
+            assertEquals(RadioPhase.THINKING, controller.uiState.value.phase)
+            assertNull(controller.startByName("Radio"))
+            assertEquals(RadioPhase.LISTENING, controller.uiState.value.phase)
+        }
+
+    @Test
+    fun `the quiet deadline waits while he speaks, before any words are made out`() =
+        runTest {
+            val voiceIn = FakeVoiceIn()
+            val controller = named(voiceIn)
+            controller.startByName("Radio")
+            advanceTimeBy(19_000)
+            val turn = voiceIn.start()
+            advanceTimeBy(5_000)
+            assertEquals(RadioPhase.LISTENING, controller.uiState.value.phase)
+            voiceIn.heard(turn, "", final = true)
+            advanceTimeBy(21_000)
+            assertEquals(RadioPhase.IDLE, controller.uiState.value.phase)
+        }
+
+    @Test
+    fun `cut off before the answer began, he stops it, and any other aside lets it go on`() =
+        runTest {
+            val voiceIn = FakeVoiceIn()
+            val questions = Questions()
+            val engine = FakeEngine(id = "command", label = "Command", scope = backgroundScope) { }
+            val controller =
+                RadioHomeController(
+                    engines = setOf(engine),
+                    tools = FakePhoneTools(questions, emptyList(), backgroundScope),
+                    questions = questions,
+                    voiceIn = voiceIn,
+                    voiceOut = null,
+                    store = store(),
+                    prefs = MemoryEnginePrefs(),
+                    scope = backgroundScope,
+                )
+            controller.onTalkTapped()
+            runCurrent()
+            voiceIn.speak("what time does the")
+            voiceIn.speak("that felt off")
+            runCurrent()
+            assertEquals(RadioPhase.THINKING, controller.uiState.value.phase)
+            voiceIn.speak("you cut me off")
+            runCurrent()
+            assertEquals(RadioPhase.LISTENING, controller.uiState.value.phase)
+        }
 }

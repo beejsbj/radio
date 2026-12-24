@@ -43,6 +43,10 @@ class WakeEar(
     ) {
         @Volatile
         var stopped = false
+
+        /** Also takes back the offer of the microphone. */
+        @Volatile
+        var cancelled = false
     }
 
     private var run: Run? = null
@@ -73,10 +77,17 @@ class WakeEar(
         }
     }
 
+    /** Stops listening. If a name was just heard, the microphone stays on offer to the conversation that is starting. */
     @Synchronized
     fun stop() {
         run?.stopped = true
-        run = null
+    }
+
+    /** Stops listening, and lets go of the microphone even if a name was just heard: he turned it off. */
+    @Synchronized
+    fun cancel() {
+        run?.cancelled = true
+        stop()
     }
 
     private fun listen(mine: Run): End {
@@ -92,7 +103,7 @@ class WakeEar(
                     microphone.offerWarm(warm)
                     mine.onWoken(heard.name)
                     val until = nanos() + OFFER_MS * 1_000_000
-                    while (nanos() < until && warm.read(MicCapture.FRAME_SIZE)) Unit
+                    while (!mine.cancelled && nanos() < until && warm.read(MicCapture.FRAME_SIZE)) Unit
                     handedOver = !microphone.withdrawWarm(warm)
                     return End.Stopped
                 } finally {

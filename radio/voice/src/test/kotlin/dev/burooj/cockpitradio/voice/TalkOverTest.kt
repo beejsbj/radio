@@ -154,4 +154,24 @@ class TalkOverTest {
         assertEquals(Verdict.PASS, gate.heard("and also the one after that", true))
         assertEquals(listOf("fade", "stop"), done)
     }
+
+    @Test
+    fun `a reply that runs dry while deciding is loud again for its next sentence`() {
+        cutIn()
+        own.quiet()
+        now += OwnVoice.ROOM_TAIL_MS
+        gate.next(frame(), 0f)
+        assertEquals(listOf("fade", "restore"), done)
+        assertEquals(State.OPEN, gate.state)
+    }
+
+    @Test
+    fun `stop talking stops, even when the reply has those words`() {
+        own.speaking("Say stop talking whenever you want me to be quiet.")
+        feed(20, -1f)
+        feed(4, 2f)
+        gate.turnStarted()
+        gate.heard("stop talking", false)
+        assertEquals(listOf("fade", "stop"), done)
+    }
 }

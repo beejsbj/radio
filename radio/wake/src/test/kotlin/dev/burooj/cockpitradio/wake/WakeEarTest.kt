@@ -11,6 +11,7 @@ import dev.burooj.cockpitradio.voice.OwnVoice
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
@@ -26,11 +27,12 @@ class WakeEarTest {
         AudioCaptureSession {
         var frames = 0
         var closed = false
+        val opened = CountDownLatch(1)
 
         override fun open(
             sampleRate: Int,
             frameSize: Int,
-        ): AudioCaptureSession = this
+        ): AudioCaptureSession = also { opened.countDown() }
 
         @Synchronized
         override fun read(buffer: ShortArray): Int {
@@ -110,7 +112,7 @@ class WakeEarTest {
         val mic = Mic()
         val ear = ear(mic, Spotter(at = -1, agoFrames = 0))
         ear.start(phrases, {}, ends::add)
-        Thread.sleep(50)
+        assertTrue(mic.opened.await(5, TimeUnit.SECONDS))
         ear.stop()
         assertEquals(WakeEar.End.Stopped, ends.poll(5, TimeUnit.SECONDS))
         assertTrue(mic.closed)
@@ -121,7 +123,7 @@ class WakeEarTest {
     fun `a conversation started by hand takes the microphone from wake listening`() {
         val mic = Mic()
         ear(mic, Spotter(at = -1, agoFrames = 0)).start(phrases, {}, ends::add)
-        Thread.sleep(50)
+        assertTrue(mic.opened.await(5, TimeUnit.SECONDS))
         coordinator.beginVoiceSession()
         assertEquals(WakeEar.End.Stopped, ends.poll(5, TimeUnit.SECONDS))
         assertNotNull(coordinator.tryAcquire(MicOwner.VOICE_CAPTURE))
@@ -134,6 +136,21 @@ class WakeEarTest {
         assertTrue(ends.poll(5, TimeUnit.SECONDS) is WakeEar.End.Failed)
         assertTrue(mic.closed)
         assertNotNull(coordinator.tryAcquire(MicOwner.WAKE))
+    }
+
+    @Test
+    fun `turned off just after a name, it lets go of the microphone at once`() {
+        val mic = Mic()
+        val woken = CountDownLatch(1)
+        val ear = ear(mic, Spotter(at = 3, agoFrames = 0))
+        ear.start(phrases, { woken.countDown() }, ends::add)
+        assertTrue(woken.await(5, TimeUnit.SECONDS))
+        ear.stop()
+        assertNull(ends.poll(100, TimeUnit.MILLISECONDS), "a conversation may still be starting")
+        ear.cancel()
+        assertEquals(WakeEar.End.Stopped, ends.poll(5, TimeUnit.SECONDS))
+        assertTrue(mic.closed)
+        assertNull(coordinator.takeWarm(MicOwner.VOICE_CAPTURE))
     }
 
     private companion object {

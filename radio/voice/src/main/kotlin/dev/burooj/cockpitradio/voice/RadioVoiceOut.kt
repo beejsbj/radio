@@ -272,7 +272,10 @@ class RadioVoiceOut(
     private suspend fun playReply(item: ReplyQueueItem) {
         val failure =
             try {
-                speakAll(item) ?: item.untilStopped { backend.drain() }
+                // After a failure, what was already made is still heard before Radio says so.
+                val failed = speakAll(item)
+                val unheard = item.untilStopped { backend.drain() }
+                failed ?: unheard
             } finally {
                 ownVoice.quiet()
             }
@@ -612,7 +615,13 @@ class AndroidTtsBackend(
         return listOfNotNull(named, usualVoice).any { it == engine.voice || engine.setVoice(it) == TextToSpeech.SUCCESS }
     }
 
-    private fun current(id: String?): Utterance? = synchronized(lock) { active?.takeIf { it.id == id } }
+    /** Under the lock [stopNow] uses, so a late callback can't start the sound again. */
+    private fun current(
+        id: String?,
+        act: Utterance.() -> Unit,
+    ) {
+        synchronized(lock) { active?.takeIf { it.id == id }?.act() }
+    }
 
     private val progressListener =
         object : UtteranceProgressListener() {
@@ -624,7 +633,7 @@ class AndroidTtsBackend(
                 audioFormat: Int,
                 channelCount: Int,
             ) {
-                current(utteranceId)?.apply {
+                current(utteranceId) {
                     rate = sampleRateInHz
                     encoding = audioFormat
                     channels = channelCount
@@ -635,7 +644,7 @@ class AndroidTtsBackend(
                 utteranceId: String?,
                 audio: ByteArray?,
             ) {
-                if (audio != null) current(utteranceId)?.sound(audio)
+                if (audio != null) current(utteranceId) { sound(audio) }
             }
 
             override fun onRangeStart(
@@ -644,14 +653,16 @@ class AndroidTtsBackend(
                 end: Int,
                 frame: Int,
             ) {
-                val now = current(utteranceId) ?: return
-                if (end in 1..now.text.length) player.mark(now.start + frame) { now.onWords(now.text.substring(0, end)) }
+                current(utteranceId) {
+                    if (end in 1..text.length) player.mark(this.start + frame) { onWords(text.substring(0, end)) }
+                }
             }
 
             override fun onDone(utteranceId: String?) {
-                val now = current(utteranceId) ?: return
-                player.mark(player.end) { now.onWords(now.text) }
-                now.done.complete(null)
+                current(utteranceId) {
+                    player.mark(player.end) { onWords(text) }
+                    done.complete(null)
+                }
             }
 
             @Deprecated("Deprecated in Java")
@@ -663,14 +674,14 @@ class AndroidTtsBackend(
                 utteranceId: String?,
                 errorCode: Int,
             ) {
-                current(utteranceId)?.done?.complete(Failure(Failure.Kind.OTHER, "Speech playback failed (error $errorCode)."))
+                current(utteranceId) { done.complete(Failure(Failure.Kind.OTHER, "Speech playback failed (error $errorCode).")) }
             }
 
             override fun onStop(
                 utteranceId: String?,
                 interrupted: Boolean,
             ) {
-                current(utteranceId)?.done?.complete(null)
+                current(utteranceId) { done.complete(null) }
             }
         }
 
