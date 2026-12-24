@@ -84,13 +84,17 @@ detekt = "2.0.0-alpha.5"
 gradle-versions = "0.61.0"
 version-catalog-update = "1.1.1"
 
-# Privacy Mode (on-device PII detection)
-onnxruntime = "1.29.0"
+# Privacy Mode (on-device PII detection) and Radio speech recognition.
+# Pinned to 1.27.0 so :privacy, Smart Turn, and prebuilt libspeech_android.so (VERS_1.27.0) share one runtime.
+onnxruntime = "1.27.0"
 libphonenumber = "9.0.38"
 
 # Built-in ADB client
 libadb-android = "3.1.1"
 conscrypt-android = "2.5.3"
+
+# Radio speech recognition (soniqo/speech-android v0.0.29)
+soniqoSpeech = "0.0.29"
 
 [libraries]
 # AndroidX Core

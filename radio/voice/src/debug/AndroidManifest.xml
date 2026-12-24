@@ -1,0 +1,25 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Debug-only voice round-trip harness, gated on DUMP (adb shell only). -->
+        <activity
+            android:name="dev.burooj.cockpitradio.voice.VoiceDebugActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+
+        <receiver
+            android:name="dev.burooj.cockpitradio.voice.VoiceDebugReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="dev.burooj.cockpitradio.voice.DEBUG_DOWNLOAD" />
+                <action android:name="dev.burooj.cockpitradio.voice.DEBUG_START" />
+                <action android:name="dev.burooj.cockpitradio.voice.DEBUG_STOP" />
+                <action android:name="dev.burooj.cockpitradio.voice.DEBUG_SPEAK" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>
