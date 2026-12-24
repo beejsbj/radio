@@ -1,0 +1,106 @@
+package dev.burooj.cockpitradio.adb
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Test
+
+class AdbPortResolverTest {
+    @Test
+    fun `prefers mDNS over fixed and last known ports`() {
+        val result =
+            AdbPortResolver.chooseReachable(
+                mdnsPort = 39111,
+                fixedTcpPort = 5555,
+                fixedPortMatchesBoot = true,
+                lastConnectPort = 40000,
+                isReachable = { true },
+            )
+        assertEquals(39111 to AdbPortSource.MDNS, result)
+    }
+
+    @Test
+    fun `falls back to fixed TCP port on matching boot when mDNS is absent`() {
+        val result =
+            AdbPortResolver.chooseReachable(
+                mdnsPort = null,
+                fixedTcpPort = 5556,
+                fixedPortMatchesBoot = true,
+                lastConnectPort = 40000,
+                isReachable = { it == 5556 || it == 40000 },
+            )
+        assertEquals(5556 to AdbPortSource.TCP_FIXED, result)
+    }
+
+    @Test
+    fun `skips stale fixed TCP port after reboot`() {
+        val probed = mutableListOf<Int>()
+        val result =
+            AdbPortResolver.chooseReachable(
+                mdnsPort = null,
+                fixedTcpPort = 5556,
+                fixedPortMatchesBoot = false,
+                lastConnectPort = 40000,
+                isReachable = { port ->
+                    probed += port
+                    port == 40000
+                },
+            )
+        assertEquals(40000 to AdbPortSource.LAST_KNOWN, result)
+        assertEquals(listOf(40000), probed)
+    }
+
+    @Test
+    fun `skips the fixed port after a reboot even as the last known port`() {
+        val result =
+            AdbPortResolver.chooseReachable(
+                mdnsPort = null,
+                fixedTcpPort = 5555,
+                fixedPortMatchesBoot = false,
+                lastConnectPort = 5555,
+                isReachable = { true },
+            )
+        assertNull(result)
+    }
+
+    @Test
+    fun `never guesses port 5555 when Radio did not switch it on`() {
+        val result =
+            AdbPortResolver.chooseReachable(
+                mdnsPort = 39111,
+                fixedTcpPort = null,
+                fixedPortMatchesBoot = false,
+                lastConnectPort = 40000,
+                isReachable = { it == 5555 },
+            )
+        assertNull(result)
+    }
+
+    @Test
+    fun `returns null when no port is reachable`() {
+        val result =
+            AdbPortResolver.chooseReachable(
+                mdnsPort = 39111,
+                fixedTcpPort = 5555,
+                fixedPortMatchesBoot = true,
+                lastConnectPort = 5555,
+                isReachable = { false },
+            )
+        assertNull(result)
+    }
+
+    @Test
+    fun `deduplicates repeated candidate ports`() {
+        val probed = mutableListOf<Int>()
+        AdbPortResolver.chooseReachable(
+            mdnsPort = 5555,
+            fixedTcpPort = 5555,
+            fixedPortMatchesBoot = true,
+            lastConnectPort = 5555,
+            isReachable = {
+                probed += it
+                false
+            },
+        )
+        assertEquals(listOf(5555), probed)
+    }
+}
