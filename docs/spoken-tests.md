@@ -34,7 +34,7 @@ python3 tools/spoken-tests.py --scripts 3 --break-tool type_append_text --mac-vo
 python3 tools/spoken-tests.py --restore
 ```
 
-The runner automatically takes the phone lock **once** through `tools/with-phone.sh`, finds the S10 by model (`SM-G973W`, preferring USB, then wireless TLS, then wireless TCP when duplicate transports point to the same device) without printing its serial, refuses any other phone, installs APKs via `adb push` + `pm install -r -d` (avoids wireless ADB streaming stalls), always removes `spoken-test-app` (`Pine Note` and `Pine Notes`), turns Play Protect's check of adb installs off for the run (a new test APK otherwise waits on an on-screen question), and restores Mac volume, phone volume, screen timeout, stay-on setting, accessibility services, notification listeners, and temp files on exit, failure, Ctrl-C, or `SIGTERM`. It uses plain `adb` only and never leaves an `agent-device` session open. If a run is hard-killed with `SIGKILL` or interrupted mid-`pm install`, `--restore` finishes restoring from `~/.cache/cockpit-radio/spoken-tests/active-restore.json`.
+The runner automatically takes the phone lock **once** through `tools/with-phone.sh`, finds the S10 by model (`SM-G973W`, preferring USB, then wireless TLS, then wireless TCP when duplicate transports point to the same device) without printing its serial, refuses any other phone, installs APKs via `adb push` + `pm install -r -d` (avoids wireless ADB streaming stalls), always removes `spoken-test-app` (`Pine Note` and `Pine Notes`), turns Play Protect's check of adb installs off for the run (a new test APK otherwise waits on an on-screen question), and restores Mac volume, phone volume, screen timeout, stay-on setting, accessibility services, notification listeners, and temp files on exit, failure, Ctrl-C, or `SIGTERM`. It uses plain `adb` only and never leaves an `agent-device` session open. If a run is hard-killed with `SIGKILL` or interrupted mid-`pm install`, `--restore` finishes restoring from `~/.cache/cockpit-radio/spoken-tests/active-restore.json`. That file is deleted only once every setting is back. While it exists, the next run restores from it before doing anything else.
 
 ## Before a script runs
 
@@ -52,7 +52,7 @@ Add one JSON file to `tools/spoken-tests/scripts/` (named `NN-short-name.json`).
 - `status`: `"ready"` or `"waiting"`
 - `waiting_for`: `null` when ready, or the issue number (for example `"#113"`) when waiting
 - `exact_words`: `true` when the exact spoken wording must match (for example typing into a field)
-- `timeout_s`: hard time limit for the script
+- `timeout_s`: no new line is played after this many seconds, and a script with lines left over fails. A step already under way can run past it
 - `setup`: actions before speaking (`go_home`, `reset_test_apps`, `open_text_field`, `post_notification`)
 - `turns`: spoken lines (`say`, optional `voice`, optional `pause_after_s`, optional `expected_text`)
 - `verify`: real phone-state checks (`foreground_is`, `foreground_not_in`, `test_app_not_opened`, `field_text_exact`, `send_count`, `notification_present`, `battery_reply_matches_phone`, `reply_asks_question`, `reply_contains_any`, `reply_contains`, `reply_not_contains`, `no_tool_ran`)
@@ -66,11 +66,14 @@ Reports are written to an untracked local file under `~/.cache/cockpit-radio/spo
 - **`heard_wrong`**: whether speech recognition missed words compared to what the Mac spoke (with `first_word_ok` and word edit distance per turn).
 - **`did_wrong`**: whether the phone's real state failed any `verify` check (foreground app, test field text, Send count, notification existence, or real battery level). Radio's own reply is never trusted as proof of an action.
 
+A reply counts only if Radio's voice finished speaking it. One that failed, stopped or timed out fails the script (`reply_spoken`).
+
 Verdicts:
 
 - `PASS`: real phone state passed all checks (and exact payload matched for `exact_words` scripts).
 - `FAIL_HEARD_WRONG`: real state checks passed, but an `exact_words` script did not match the exact spoken wording.
 - `FAIL_DID_WRONG`: at least one real phone-state check failed.
+- `FAIL_NOT_PROVEN`: only for a silent run. Nothing happened, but the microphone wasn't reading sound the whole time or a test app's state couldn't be read.
 - `NOT_RUN`: script is waiting on another issue or engine (`--engine command` is reserved for #113).
 
 ## Privacy rules built into the runner

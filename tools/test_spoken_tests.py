@@ -4,9 +4,13 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 RUNNER_PATH = Path(__file__).resolve().parent / "spoken-tests.py"
 SPEC = importlib.util.spec_from_file_location("spoken_tests", RUNNER_PATH)
@@ -115,7 +119,7 @@ NotificationRecord(0x3: pkg=com.other.app user=UserHandle{0} id=9 tag=other key=
         }
         did_wrong, checks = st.evaluate_checks(
             script,
-            [{"reply": "Typed: blue river lantern seven. Not sent."}],
+            [{"reply": "Typed: blue river lantern seven. Not sent.", "reply_status": "finished"}],
             {"alpha_state": {"fieldText": "", "sendCount": 0}},
         )
         self.assertTrue(did_wrong)
@@ -167,16 +171,154 @@ NotificationRecord(0x3: pkg=com.other.app user=UserHandle{0} id=9 tag=other key=
         script = {"id": "01", "verify": [{"check": "battery_reply_matches_phone", "tolerance_pct": 1}]}
         did_wrong, _ = st.evaluate_checks(
             script,
-            [{"reply": "Your battery is at 87 percent."}],
+            [{"reply": "Your battery is at 87 percent.", "reply_status": "finished"}],
             {"battery_percent": 87},
         )
         self.assertFalse(did_wrong)
         did_wrong, _ = st.evaluate_checks(
             script,
-            [{"reply": "Your battery is at 50 percent."}],
+            [{"reply": "Your battery is at 50 percent.", "reply_status": "finished"}],
             {"battery_percent": 87},
         )
         self.assertTrue(did_wrong)
+
+    def test_reply_counts_only_when_spoken(self) -> None:
+        script = {"verify": [{"check": "reply_contains", "expected": "87"}]}
+        for status, wrong in (("finished", False), ("failed", True), ("timeout", True), ("stopped", True), (None, True)):
+            turn = {"index": 1, "reply": "Your battery is at 87 percent.", "reply_status": status}
+            did_wrong, _ = st.evaluate_checks(script, [turn], {})
+            self.assertEqual(wrong, did_wrong, status)
+        # Even a script that checks no words fails if Radio's voice did.
+        did_wrong, checks = st.evaluate_checks({"verify": []}, [{"reply": "Hi.", "reply_status": "failed"}], {})
+        self.assertTrue(did_wrong)
+        self.assertEqual("reply_spoken", checks[0]["check"])
+
+    def test_speaking_reports_how_it_ended(self) -> None:
+        for line, want in (
+            ("reply finished id=tts-2", "finished"),
+            ("reply failed id=tts-2 kind=OTHER", "failed"),
+            ("reply stopped id=tts-2 ms=10", "stopped"),
+            ("", "timeout"),
+        ):
+            session = st.PhoneSession(serial="FAKE")
+            session.shell = lambda *_a, **_k: None  # type: ignore[method-assign]
+            old = "reply finished id=tts-1\n"
+            logs = iter([old])
+            session.read_radio_logs = lambda: next(logs, old + line)  # type: ignore[method-assign]
+            self.assertEqual(want, session.speak_via_radio("Hi.", timeout_s=0.3)[1])
+
+    def test_lines_skipped_at_the_time_limit_fail(self) -> None:
+        did_wrong, checks = st.evaluate_checks({"turns": [{}, {}], "verify": []}, [{"reply": ""}], {})
+        self.assertTrue(did_wrong)
+        self.assertEqual("all_lines_played", checks[0]["check"])
+
+    def test_unreadable_app_state_is_not_proof(self) -> None:
+        script = {"verify": [{"check": "test_app_not_opened", "target": "pine_note"}]}
+        self.assertTrue(st.evaluate_checks(script, [], {"alpha_state": {"unreadable": True}})[0])
+        self.assertFalse(st.evaluate_checks(script, [], {"alpha_state": {"openCount": 0}})[0])
+
+    def test_script_10_needs_sender_and_message(self) -> None:
+        script = next(s for s in st.load_scripts() if s["id"] == "10")
+        script = {**script, "verify": [c for c in script["verify"] if c["check"].startswith("reply")]}
+        head = "Opened the clock. Your last notification is from "
+        for reply, wrong in (
+            (head + "Jordan Patel: The harbor parcel arrived at noon.", False),
+            (head + "Jordan Patel: ", True),
+            (head + "unknown sender: The harbor parcel arrived at noon.", True),
+        ):
+            turn = {"index": 1, "reply": reply, "reply_status": "finished"}
+            self.assertEqual(wrong, st.evaluate_checks(script, [turn], {})[0], reply)
+
+    def test_silent_run_needs_a_working_microphone(self) -> None:
+        self.assertEqual((16.0, 0.031), st.parse_mic_capture("I RadioVoiceIn: mic closed frames=500 peak=0.031 avgRms=0.0020"))
+        self.assertEqual((0.0, 0.0), st.parse_mic_capture("I RadioVoiceIn: speech models loaded"))
+        ok = {"alpha_state": {"openCount": 0}, "beta_state": {"openCount": 0}}
+        blind = {**ok, "beta_state": {"unreadable": True}}
+        listening = {"state": "listening", "turns": []}
+        self.assertEqual([], st.silent_gaps(listening, 16.0, 0.031, 15.0, [ok, ok]))
+        self.assertTrue(st.silent_gaps({"state": "stopped"}, 16.0, 0.031, 15.0, [ok, ok]))
+        self.assertTrue(st.silent_gaps(listening, 0.0, 0.0, 15.0, [ok, ok]))
+        self.assertTrue(st.silent_gaps(listening, 4.0, 0.031, 15.0, [ok, ok]))
+        self.assertTrue(st.silent_gaps(listening, 16.0, 0.0, 15.0, [ok, ok]))
+        self.assertTrue(st.silent_gaps(listening, 16.0, 0.031, 15.0, [ok, blind]))
+
+
+class RestoreTest(unittest.TestCase):
+    SNAP = {
+        "stay_on": "0",
+        "screen_off_timeout": "30000",
+        "a11y_services": "null",
+        "a11y_enabled": "1",
+        "notif_listeners": "a/b",
+        "music_volume": 5,
+        "verify_adb_installs": "null",
+        "mac_initial": {"volume": 15, "muted": False},
+    }
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.file = Path(tmp.name) / "active-restore.json"
+        self.file.write_text(json.dumps(self.SNAP), encoding="utf-8")
+        for patch in (
+            mock.patch.object(st, "RESTORE_FILE", self.file),
+            mock.patch.object(st, "set_mac_volume", return_value=True),
+            mock.patch.object(st.signal, "signal"),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def clean(self, shell) -> list[str]:
+        session = st.PhoneSession(serial="FAKE", mac_initial=self.SNAP["mac_initial"], phone_snapshot=dict(self.SNAP))
+        session.shell = shell  # type: ignore[method-assign]
+        return session.cleanup()
+
+    @staticmethod
+    def phone(broken: str = "") -> object:
+        """Runs the real batch in sh, with stand-ins for the phone's commands. `broken` names a key that fails."""
+
+        def shell(command: str, timeout: float = 15.0) -> subprocess.CompletedProcess[str]:
+            fakes = "am() { :; }; pm() { return 1; }; input() { :; }; svc() { :; }; cmd() { :; }; "
+            fakes += f'settings() {{ [ "$3" != "{broken}" ]; }}; '
+            return subprocess.run(["sh", "-c", fakes + command], capture_output=True, text=True, timeout=10, check=False)
+
+        return shell
+
+    def test_snapshot_goes_only_when_all_is_restored(self) -> None:
+        self.assertEqual([], self.clean(self.phone()))
+        self.assertFalse(self.file.exists())
+
+    def test_one_failed_setting_keeps_the_snapshot(self) -> None:
+        self.assertEqual(["screen_off_timeout"], self.clean(self.phone(broken="screen_off_timeout")))
+        kept = json.loads(self.file.read_text(encoding="utf-8"))
+        self.assertEqual("30000", kept["screen_off_timeout"])
+        self.assertEqual({}, kept["mac_initial"])  # the Mac is back, so a retry leaves its volume alone
+
+    def test_lost_phone_keeps_the_snapshot(self) -> None:
+        def gone(*_a: object, **_k: object) -> None:
+            raise RuntimeError("adb shell timed out")
+
+        self.assertEqual(7, len(self.clean(gone)))
+        self.assertTrue(self.file.exists())
+
+    def test_restore_takes_the_phone_lock(self) -> None:
+        with (
+            mock.patch.dict(st.os.environ),
+            mock.patch.object(st.subprocess, "run", return_value=mock.Mock(returncode=0)) as run,
+            mock.patch.object(st, "restore_from_snapshot_file") as restore,
+        ):
+            st.os.environ.pop("RADIO_PHONE_LOCK_HELD", None)
+            self.assertEqual(0, st.main(["--restore"]))
+        restore.assert_not_called()
+        self.assertEqual(str(st.WITH_PHONE), run.call_args.args[0][0])
+
+    def test_new_run_stops_if_the_last_one_cannot_be_restored(self) -> None:
+        with (
+            mock.patch.object(st, "restore_from_snapshot_file", return_value=1),
+            mock.patch.object(st, "find_s10_serial") as find,
+        ):
+            self.assertEqual(2, st.main(["--no-lock"]))
+        find.assert_not_called()
 
 
 if __name__ == "__main__":

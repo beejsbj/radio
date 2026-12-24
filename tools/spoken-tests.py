@@ -86,6 +86,8 @@ DEFAULT_BETA_APK = (
 )
 
 WARMUP_PHRASE = "Warm up check one two three."
+# RadioVoiceIn reads 512 samples at 16 kHz per frame.
+MIC_FRAME_S = 512 / 16_000
 QUESTION_HINTS = ("which one", "which app", "did you mean", "two similar", "?")
 NOT_FOUND_HINTS = ("not found", "couldn't find", "could not find", "isn't there", "is not there", "no setting")
 
@@ -315,8 +317,22 @@ def evaluate_checks(
     Returns (did_wrong, check_details).
     """
     checks_out: list[dict[str, Any]] = []
-    replies_joined = " ".join(t.get("reply", "") for t in turn_results).lower()
+    # A reply counts only if Radio's voice finished it. Words nobody could hear are no answer.
+    replies_joined = " ".join(t.get("reply", "") for t in turn_results if t.get("reply_status") == "finished").lower()
     did_wrong = False
+
+    for t in turn_results:
+        if t.get("reply") and t.get("reply_status") != "finished":
+            did_wrong = True
+            checks_out.append(
+                {"check": "reply_spoken", "passed": False, "detail": f"turn={t.get('index')} got={t.get('reply_status')}"}
+            )
+    planned = len(script.get("turns", []))
+    if len(turn_results) < planned:
+        did_wrong = True
+        checks_out.append(
+            {"check": "all_lines_played", "passed": False, "detail": f"played={len(turn_results)} of {planned} before the time limit"}
+        )
 
     for spec in script.get("verify", []):
         kind = spec["check"]
@@ -338,7 +354,7 @@ def evaluate_checks(
         elif kind == "test_app_not_opened":
             target = spec["target"]
             key = "alpha_state" if target == "pine_note" else "beta_state"
-            opens = int(state.get(key, {}).get("openCount", 0))
+            opens = state.get(key, {}).get("openCount")
             passed = opens == 0
             detail = f"target={target} openCount={opens}"
 
@@ -410,6 +426,15 @@ def evaluate_checks(
         checks_out.append({"check": kind, "passed": passed, "detail": detail})
 
     return did_wrong, checks_out
+
+
+def parse_mic_capture(logs: str) -> tuple[float, float]:
+    """Seconds of sound Radio read in its last listening session, and the loudest peak in it."""
+    found = re.findall(r"mic closed frames=(\d+) peak=(\d+[.,]\d+)", logs)
+    if not found:
+        return 0.0, 0.0
+    frames, peak = found[-1]
+    return int(frames) * MIC_FRAME_S, float(peak.replace(",", "."))
 
 
 def compute_verdict(script: dict[str, Any], heard_wrong: bool, did_wrong: bool) -> str:
@@ -521,15 +546,16 @@ def get_mac_volume() -> dict[str, Any]:
     }
 
 
-def set_mac_volume(volume: int | None, muted: bool | None = None) -> None:
+def set_mac_volume(volume: int | None, muted: bool | None = None) -> bool:
     parts: list[str] = []
     if volume is not None:
         clamped = max(0, min(100, int(volume)))
         parts.append(f"output volume {clamped}")
     if muted is not None:
         parts.append(f"output muted {'true' if muted else 'false'}")
-    if parts:
-        run_cmd(["osascript", "-e", f"set volume {' '.join(parts)}"], timeout=5)
+    if not parts:
+        return True
+    return run_cmd(["osascript", "-e", f"set volume {' '.join(parts)}"], timeout=5).returncode == 0
 
 
 def mac_say(text: str, voice: str = "Samantha", rate: int = 175) -> None:
@@ -751,11 +777,19 @@ class PhoneSession:
             time.sleep(0.35)
         return None, cursor
 
-    def speak_via_radio(self, text: str, timeout_s: float = 20.0) -> float:
-        """Ask Radio's real VoiceOut to speak `text`, waiting for finish in Radio's own log tag."""
-        before_logs = self.read_radio_logs()
-        queued_before = before_logs.count("reply finished id=tts-") + before_logs.count("tts test finished id=tts-")
-        failed_before = before_logs.count("reply failed id=tts-") + before_logs.count("tts test failed id=tts-")
+    def speak_via_radio(self, text: str, timeout_s: float = 20.0) -> tuple[float, str]:
+        """
+        Ask Radio's real VoiceOut to speak `text` and wait for the end in Radio's own log tag.
+        Returns (milliseconds, "finished" | "failed" | "stopped" | "timeout").
+        """
+
+        def ends(logs: str) -> dict[str, int]:
+            return {
+                how: logs.count(f"reply {how} id=tts-") + logs.count(f"tts test {how} id=tts-")
+                for how in ("failed", "stopped", "finished")
+            }
+
+        before = ends(self.read_radio_logs())
         escaped = text.replace("'", "'\"'\"'")
         t0 = time.monotonic()
         self.shell(
@@ -764,13 +798,12 @@ class PhoneSession:
         )
         deadline = t0 + timeout_s
         while time.monotonic() < deadline:
-            logs = self.read_radio_logs()
-            done_now = logs.count("reply finished id=tts-") + logs.count("tts test finished id=tts-")
-            fail_now = logs.count("reply failed id=tts-") + logs.count("tts test failed id=tts-")
-            if done_now > queued_before or fail_now > failed_before:
-                break
+            now = ends(self.read_radio_logs())
+            status = next((how for how in now if now[how] > before[how]), None)
+            if status:
+                return round((time.monotonic() - t0) * 1000, 1), status
             time.sleep(0.25)
-        return round((time.monotonic() - t0) * 1000, 1)
+        return round((time.monotonic() - t0) * 1000, 1), "timeout"
 
     def call_phone_tool(
         self,
@@ -806,7 +839,8 @@ class PhoneSession:
                 return json.loads(res.stdout)
             except json.JSONDecodeError:
                 pass
-        return {"openCount": 0, "fieldText": "", "sendCount": 0, "replies": []}
+        # Not zeros: a state nobody could read is no proof that nothing happened.
+        return {"unreadable": True}
 
     def read_battery_percent(self) -> int | None:
         res = self.shell("dumpsys battery", timeout=8)
@@ -833,9 +867,9 @@ class PhoneSession:
                 self.shell("input keyevent KEYCODE_HOME", timeout=8)
             elif action == "reset_test_apps":
                 self.shell(
-                    f"am broadcast -a dev.burooj.radiospokentest.CLEAR_NOTIFICATIONS -n {TEST_CONTROL_RECEIVER}; "
-                    f"am broadcast -a dev.burooj.radiospokentest.RESET_STATE -n {TEST_CONTROL_RECEIVER}; "
-                    f"am broadcast -a dev.burooj.radiospokentest.RESET_STATE -n {TEST_BETA_PKG}/dev.burooj.radiospokentest.TestControlReceiver",
+                    f"am broadcast --include-stopped-packages -a dev.burooj.radiospokentest.CLEAR_NOTIFICATIONS -n {TEST_CONTROL_RECEIVER}; "
+                    f"am broadcast --include-stopped-packages -a dev.burooj.radiospokentest.RESET_STATE -n {TEST_CONTROL_RECEIVER}; "
+                    f"am broadcast --include-stopped-packages -a dev.burooj.radiospokentest.RESET_STATE -n {TEST_BETA_PKG}/dev.burooj.radiospokentest.TestControlReceiver",
                     timeout=12,
                 )
             elif action == "open_text_field":
@@ -848,15 +882,49 @@ class PhoneSession:
                 nid = int(step.get("id", 101))
                 with_reply = "true" if step.get("with_reply", False) else "false"
                 self.shell(
-                    f"am broadcast -a dev.burooj.radiospokentest.POST_NOTIFICATION -n {TEST_CONTROL_RECEIVER} "
+                    f"am broadcast --include-stopped-packages -a dev.burooj.radiospokentest.POST_NOTIFICATION -n {TEST_CONTROL_RECEIVER} "
                     f"--ei id {nid} --es tag '{tag}' --es title '{title}' --es text '{text}' --ez with_reply {with_reply}",
                     timeout=10,
                 )
                 time.sleep(0.6)
 
-    def cleanup(self) -> None:
+    def restore_commands(self) -> list[tuple[str, str]]:
+        """(name, shell command) for each phone setting this run may have changed."""
+        snap = self.phone_snapshot
+        if not snap:
+            return []
+
+        def put(namespace: str, key: str, value: str) -> str:
+            if value in ("", "null"):
+                return f"settings delete {namespace} {key}"
+            return f"settings put {namespace} {key} '{value}'"
+
+        cmds = [
+            ("a11y_services", put("secure", "enabled_accessibility_services", snap.get("a11y_services", ""))),
+            ("a11y_enabled", put("secure", "accessibility_enabled", snap.get("a11y_enabled", ""))),
+            ("notif_listeners", put("secure", "enabled_notification_listeners", snap.get("notif_listeners", ""))),
+            ("verify_adb_installs", put("global", VERIFY_ADB_SETTING, snap.get("verify_adb_installs", ""))),
+        ]
+        stay_on = snap.get("stay_on", "")
+        if stay_on in ("", "null"):
+            cmds.append(("stay_on", "svc power stayon false"))
+        else:
+            cmds.append(("stay_on", put("global", "stay_on_while_plugged_in", stay_on)))
+        timeout_val = snap.get("screen_off_timeout", "")
+        if timeout_val not in ("", "null"):
+            cmds.append(("screen_off_timeout", put("system", "screen_off_timeout", timeout_val)))
+        vol = snap.get("music_volume")
+        if isinstance(vol, int):
+            cmds.append(("music_volume", f"cmd media_session volume --set {vol} --stream 3"))
+        return cmds
+
+    def cleanup(self) -> list[str]:
+        """
+        Put the Mac and the phone back. Returns what could not be restored, empty when all of it was.
+        The saved snapshot is deleted only when everything was restored, so `--restore` can try again.
+        """
         if self.cleaned_up:
-            return
+            return []
         self.cleaned_up = True
         # Ignore further SIGTERM/SIGINT while restoring state so cleanup cannot abort mid-way.
         for sig in (signal.SIGTERM, signal.SIGINT):
@@ -864,78 +932,52 @@ class PhoneSession:
                 signal.signal(sig, signal.SIG_IGN)
             except Exception:
                 pass
+        failed: list[str] = []
         # Restore Mac volume FIRST (takes ~80ms) so it never gets cut off by a 1s SIGKILL grace.
         if self.mac_initial:
             try:
-                set_mac_volume(self.mac_initial.get("volume"), self.mac_initial.get("muted"))
+                mac_ok = set_mac_volume(self.mac_initial.get("volume"), self.mac_initial.get("muted"))
             except Exception:
-                pass
-        snap = self.phone_snapshot
-        cmds = [
-            f"am broadcast -a {RADIO_PKG}.voice.DEBUG_STOP -n {VOICE_DEBUG_RECEIVER} >/dev/null 2>&1 || true",
-            f"run-as {RADIO_PKG} rm -f {VOICE_REPORT_REL} files/{FAKE_ENGINE_OUT} >/dev/null 2>&1 || true",
-            f"am broadcast -a dev.burooj.radiospokentest.CLEAR_NOTIFICATIONS -n {TEST_CONTROL_RECEIVER} >/dev/null 2>&1 || true",
+                mac_ok = False
+            if not mac_ok:
+                failed.append("mac_volume")
+
+        quiet = [
+            f"am broadcast -a {RADIO_PKG}.voice.DEBUG_STOP -n {VOICE_DEBUG_RECEIVER}",
+            f"run-as {RADIO_PKG} rm -f {VOICE_REPORT_REL} files/{FAKE_ENGINE_OUT}",
+            f"am broadcast -a dev.burooj.radiospokentest.CLEAR_NOTIFICATIONS -n {TEST_CONTROL_RECEIVER}",
         ]
+        cmds = [f"{c} >/dev/null 2>&1" for c in quiet]
         # Restore phone settings BEFORE pm uninstall (Samsung uninstall can take a moment).
-        if snap:
-            a11y = snap.get("a11y_services", "")
-            if a11y in ("", "null"):
-                cmds.append("settings delete secure enabled_accessibility_services >/dev/null 2>&1 || true")
-            else:
-                cmds.append(f"settings put secure enabled_accessibility_services '{a11y}' >/dev/null 2>&1 || true")
-            a11y_en = snap.get("a11y_enabled", "")
-            if a11y_en in ("", "null"):
-                cmds.append("settings delete secure accessibility_enabled >/dev/null 2>&1 || true")
-            else:
-                cmds.append(f"settings put secure accessibility_enabled '{a11y_en}' >/dev/null 2>&1 || true")
-            notif = snap.get("notif_listeners", "")
-            if notif in ("", "null"):
-                cmds.append("settings delete secure enabled_notification_listeners >/dev/null 2>&1 || true")
-            else:
-                cmds.append(f"settings put secure enabled_notification_listeners '{notif}' >/dev/null 2>&1 || true")
-            stay_on = snap.get("stay_on", "")
-            if stay_on in ("", "null"):
-                cmds.append("svc power stayon false >/dev/null 2>&1 || true")
-            else:
-                cmds.append(f"settings put global stay_on_while_plugged_in '{stay_on}' >/dev/null 2>&1 || true")
-            timeout_val = snap.get("screen_off_timeout", "")
-            if timeout_val and timeout_val != "null":
-                cmds.append(f"settings put system screen_off_timeout '{timeout_val}' >/dev/null 2>&1 || true")
-            vol = snap.get("music_volume")
-            if isinstance(vol, int):
-                cmds.append(f"cmd media_session volume --set {vol} --stream 3 >/dev/null 2>&1 || true")
-        else:
-            cmds.append("svc power stayon false >/dev/null 2>&1 || true")
-
-        if snap:
-            verify = snap.get("verify_adb_installs", "")
-            if verify in ("", "null"):
-                cmds.append(f"settings delete global {VERIFY_ADB_SETTING} >/dev/null 2>&1 || true")
-            else:
-                cmds.append(f"settings put global {VERIFY_ADB_SETTING} '{verify}' >/dev/null 2>&1 || true")
-
+        restores = self.restore_commands()
+        cmds += [f"{c} >/dev/null 2>&1 && echo restored:{name}" for name, c in restores]
         # The test apps belong to this runner, so they never stay, even ones an earlier killed run left behind.
         cmds.append(
-            f"(pm uninstall {TEST_ALPHA_PKG} >/dev/null 2>&1 || true) & "
-            f"(pm uninstall {TEST_BETA_PKG} >/dev/null 2>&1 || true) & wait"
+            f"(pm uninstall {TEST_ALPHA_PKG} >/dev/null 2>&1) & (pm uninstall {TEST_BETA_PKG} >/dev/null 2>&1) & wait"
         )
-
-        cmds.append("input keyevent KEYCODE_SLEEP >/dev/null 2>&1 || true")
+        cmds.append("input keyevent KEYCODE_SLEEP >/dev/null 2>&1")
         try:
             # Batch all phone restore commands into one shell call so cleanup finishes well within 1s on SIGTERM.
-            self.shell("; ".join(cmds), timeout=12)
+            said = self.shell("; ".join(cmds), timeout=12).stdout.split()
         except Exception:
-            pass
+            said = []
+        failed += [name for name, _ in restores if f"restored:{name}" not in said]
+
         for fwd in self.added_forwards:
             try:
                 self.adb("forward", "--remove", fwd, timeout=5)
             except Exception:
                 pass
-        try:
-            if RESTORE_FILE.is_file():
-                RESTORE_FILE.unlink()
-        except Exception:
-            pass
+        if self.phone_snapshot:
+            try:
+                if not failed:
+                    RESTORE_FILE.unlink(missing_ok=True)
+                elif "mac_volume" not in failed:
+                    # The Mac is back already. A later retry must not undo a volume changed since.
+                    RESTORE_FILE.write_text(json.dumps({**self.phone_snapshot, "mac_initial": {}}, indent=2), encoding="utf-8")
+            except OSError:
+                pass
+        return failed
 
 
 # ---------------------------------------------------------------------------
@@ -1177,7 +1219,7 @@ def run_script(
         reply, tools_called, tool_ms, tool_notes = execute_fake_engine_turn(
             session, heard_text, break_tool=break_tool, call_seq=int(sid) * 10 + idx
         )
-        tts_ms = session.speak_via_radio(reply, timeout_s=min(20.0, max(5.0, deadline - time.monotonic())))
+        tts_ms, reply_status = session.speak_via_radio(reply, timeout_s=min(20.0, max(5.0, deadline - time.monotonic())))
         # Pause briefly after Radio speaks so TTS tail doesn't bleed into the next turn.
         time.sleep(max(0.8, float(turn_spec.get("pause_after_s", 1.0))))
         total_ms = round((time.monotonic() - t_start) * 1000, 1)
@@ -1189,6 +1231,7 @@ def run_script(
                 "heard": heard_text,
                 "heard_eval": heard_eval,
                 "reply": reply,
+                "reply_status": reply_status,
                 "tools_called": tools_called,
                 "tool_notes": tool_notes,
                 "tool_ms": tool_ms,
@@ -1220,6 +1263,22 @@ def run_script(
     }, seen_turns
 
 
+def silent_gaps(
+    report: dict[str, Any], captured_s: float, peak: float, duration_s: float, states: list[dict[str, Any]]
+) -> list[str]:
+    """Why a silent run that saw nothing happen still proves nothing. Empty when it does prove it."""
+    gaps: list[str] = []
+    if report.get("state") != "listening":
+        gaps.append(f"voice was {report.get('state', 'unknown')}, not listening")
+    if captured_s < duration_s:
+        gaps.append(f"microphone read {captured_s:.1f}s of {duration_s:.0f}s")
+    elif peak <= 0:
+        gaps.append("microphone read only zeros")
+    if any(s[app].get("unreadable") for s in states for app in ("alpha_state", "beta_state")):
+        gaps.append("a test app's state could not be read")
+    return gaps
+
+
 def run_silent_check(session: PhoneSession, duration_s: float) -> dict[str, Any]:
     print(f"[silent] Listening with no Mac speech for {duration_s:.0f}s...")
     session.run_setup([{"action": "go_home"}, {"action": "reset_test_apps"}])
@@ -1233,17 +1292,30 @@ def run_silent_check(session: PhoneSession, duration_s: float) -> dict[str, Any]
     new_turns = after_report.get("turns", [])[before_turns:]
     non_empty_turns = [t for t in new_turns if str(t.get("text", "")).strip()]
     after_state = session.read_real_state()
+    # Closing the microphone makes Radio log how much sound it read. Without that, silence proves nothing.
+    session.stop_voice_harness()
+    captured_s, peak = 0.0, 0.0
+    for _ in range(10):
+        time.sleep(0.5)
+        captured_s, peak = parse_mic_capture(session.read_radio_logs())
+        if captured_s:
+            break
+    not_proven = silent_gaps(after_report, captured_s, peak, duration_s, [before_state, after_state])
     state_changed = (
         before_state["foreground"] != after_state["foreground"]
         or after_state["alpha_state"].get("openCount", 0) != 0
         or after_state["beta_state"].get("openCount", 0) != 0
         or after_state["alpha_state"].get("sendCount", 0) != 0
     )
-    passed = len(non_empty_turns) == 0 and not state_changed
-    verdict = "PASS" if passed else "FAIL_DID_WRONG"
+    if non_empty_turns or state_changed:
+        verdict = "FAIL_DID_WRONG"
+    elif not_proven:
+        verdict = "FAIL_NOT_PROVEN"
+    else:
+        verdict = "PASS"
     print(
         f"[{verdict}] silent ({duration_s:.0f}s) | non_empty_turns={len(non_empty_turns)} "
-        f"| state_changed={state_changed}"
+        f"| state_changed={state_changed} | mic_captured={captured_s:.1f}s | not_proven={not_proven}"
     )
     return {
         "id": "silent",
@@ -1252,6 +1324,9 @@ def run_silent_check(session: PhoneSession, duration_s: float) -> dict[str, Any]
         "non_empty_turns": len(non_empty_turns),
         "raw_turn_count": len(new_turns),
         "state_changed": state_changed,
+        "mic_captured_s": round(captured_s, 1),
+        "mic_peak": peak,
+        "not_proven": not_proven,
     }
 
 
@@ -1266,7 +1341,10 @@ def restore_from_snapshot_file() -> int:
         mac_initial=snap.get("mac_initial", {}),
         phone_snapshot=snap,
     )
-    session.cleanup()
+    failed = session.cleanup()
+    if failed:
+        print(f"Could not restore: {', '.join(failed)}. The snapshot is kept; run --restore again.", file=sys.stderr)
+        return 1
     print("Restored Galaxy S10 (SM-G973W) and Mac volume from snapshot.")
     return 0
 
@@ -1306,17 +1384,23 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{s['id']}  [READY]          {s['name']}")
         return 0
 
-    if args.restore:
-        return restore_from_snapshot_file()
-
     selected = select_scripts(all_scripts, args.scripts)
 
-    # Hold the phone lock once for the entire run via tools/with-phone.sh.
+    # Hold the phone lock once for the entire run via tools/with-phone.sh. `--restore` needs it too:
+    # during another run, the snapshot belongs to that run.
     if not args.no_lock and os.environ.get("RADIO_PHONE_LOCK_HELD") != "1":
         env = dict(os.environ)
         env["RADIO_PHONE_LOCK_HELD"] = "1"
         cmd = [str(WITH_PHONE), sys.executable, str(Path(__file__).resolve()), *(argv if argv is not None else sys.argv[1:])]
         return subprocess.run(cmd, env=env, check=False).returncode
+
+    if args.restore:
+        return restore_from_snapshot_file()
+    if RESTORE_FILE.is_file():
+        # An earlier run was cut off. Its snapshot holds the real settings; a new one would save the changed ones.
+        print("An earlier run left the phone changed. Restoring it first.")
+        if restore_from_snapshot_file() != 0:
+            return 2
 
     signal.signal(signal.SIGTERM, _handle_stop_signal)
     signal.signal(signal.SIGINT, _handle_stop_signal)
@@ -1397,7 +1481,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Run interrupted — restoring phone and Mac state...", file=sys.stderr)
         exit_code = 130
     finally:
-        session.cleanup()
+        not_restored = session.cleanup()
         summary = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "device": f"Galaxy S10 ({EXPECTED_MODEL})",
@@ -1405,11 +1489,16 @@ def main(argv: list[str] | None = None) -> int:
             "break_tool": args.break_tool,
             "silent": args.silent,
             "mac_volume_restored": mac_initial,
+            "not_restored": not_restored,
             "results": results,
         }
         report_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
         print(f"Report written to {report_path}")
-        print("Cleanup complete: phone settings restored, test apps removed, Mac volume restored.")
+        if not_restored:
+            print(f"Could not restore: {', '.join(not_restored)}. Run --restore to try again.", file=sys.stderr)
+            exit_code = exit_code or 2
+        else:
+            print("Cleanup complete: phone settings restored, test apps removed, Mac volume restored.")
 
     return exit_code
 

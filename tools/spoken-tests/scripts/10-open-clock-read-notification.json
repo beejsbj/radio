@@ -29,6 +29,7 @@
   "verify": [
     {"check": "notification_present", "tag": "latest_test", "title": "Jordan Patel"},
     {"check": "foreground_is", "target": "clock"},
-    {"check": "reply_contains_any", "expected": ["harbor", "parcel", "jordan", "noon"]}
+    {"check": "reply_contains", "expected": "Jordan Patel"},
+    {"check": "reply_contains", "expected": "The harbor parcel arrived at noon"}
   ]
 }
