@@ -37,13 +37,20 @@ check "passes stdin and stdout through" [ "$out" = hello ]
 out=$(./with-phone.sh printf '%s|' 'a b' c)
 check "keeps arguments whole" [ "$out" = 'a b|c|' ]
 
-./with-phone.sh sh -c "echo \$\$ > '$tmp/a'; exec sleep 8" &
+./with-phone.sh sh -c "echo \$\$ > '$tmp/a'; exec sleep 12" &
 first=$!
 wait_for "$tmp/a"
 check "holds the lock while the command runs" lock_held
 RADIO_PHONE_WAIT=2 ./with-phone.sh true 2>/dev/null
 rc=$?
 check "a second holder is refused after its wait (got $rc)" [ "$rc" -eq 75 ]
+./with-phone.sh true &
+queued=$!
+sleep 1.5
+before=$(date +%s)
+kill -TERM "$queued"
+wait "$queued"
+check "stopping a holder that is still queued doesn't wait for its turn" [ $(($(date +%s) - before)) -le 2 ]
 ./with-phone.sh date +%s >"$tmp/second"
 ended=$(date +%s)
 wait "$first"
@@ -101,5 +108,17 @@ wait "$script"
 rc=$?
 check "losing the connection stops the command (got $rc)" [ "$rc" -ne 0 ]
 check "and says why" grep -q "lost the phone lock" "$tmp/e.err"
+
+# The same under a command that takes its time: 10 s, and nothing but its own words in the output.
+./with-phone.sh bash -c "trap '' TERM; echo \$\$ > '$tmp/g'; while :; do sleep 1; done" >"$tmp/g.out" 2>/dev/null &
+script=$!
+wait_for "$tmp/g"
+pkill -9 -f "ssh .*$(basename "$RADIO_PHONE_LOCK")"
+before=$(date +%s)
+wait "$script"
+took=$(($(date +%s) - before))
+check "without the lock a stubborn command gets about 10 s (took $took)" [ "$took" -ge 8 ] && check "and no more" [ "$took" -le 15 ]
+check "and is gone" gone "$(cat "$tmp/g")"
+check "and prints nothing of ours" [ ! -s "$tmp/g.out" ]
 
 exit $failed

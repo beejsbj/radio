@@ -107,7 +107,18 @@ ADB_LOST = re.compile(r"^(?:error|adb): (?:error: )?(?:device |no devices|closed
 VOICE_ENDED = ("round trip ended", "listen failed", "microphone read failed", "speech model load failed")
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 
+# Settings that are lists. Empty is a real value for them; for the others it means the read went wrong.
+MAY_BE_EMPTY = ("a11y_services", "notif_listeners")
+
 _stop_requested = False
+# While the phone is being put back, a second Ctrl-C in the terminal must not reach the commands doing it.
+_putting_back = False
+
+
+def _note_stop_signal(_signum: int, _frame: Any) -> None:
+    """Used while putting things back: finish that first, then stop."""
+    global _stop_requested
+    _stop_requested = True
 
 
 def _handle_stop_signal(signum: int, _frame: Any) -> None:
@@ -487,7 +498,11 @@ def damaged_settings(snap: Any) -> list[str]:
     """Names of saved settings a snapshot lacks. Restoring those would guess, or delete a setting."""
     if not isinstance(snap, dict):
         return ["all"]
-    bad = [name for name in SAVED_SETTINGS if not (isinstance(snap.get(name), str) and snap[name].strip())]
+    bad = [
+        name
+        for name in SAVED_SETTINGS
+        if not isinstance(snap.get(name), str) or not (snap[name].strip() or name in MAY_BE_EMPTY)
+    ]
     if type(snap.get("music_volume")) is not int:
         bad.append("music_volume")
     if not isinstance(snap.get("mac_initial"), dict):
@@ -530,7 +545,9 @@ def select_scripts(all_scripts: list[dict[str, Any]], spec: str) -> list[dict[st
 
 def run_cmd(cmd: list[str], timeout: float = 15.0, redact_serial: str | None = None) -> subprocess.CompletedProcess[str]:
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        return subprocess.run(
+            cmd, capture_output=True, text=True, timeout=timeout, check=False, start_new_session=_putting_back
+        )
     except subprocess.TimeoutExpired as exc:
         label = cmd[0]
         if label == "adb" and len(cmd) >= 4 and cmd[1] == "-s":
@@ -674,7 +691,8 @@ class PhoneSession:
         snap: dict[str, Any] = {}
         for name, where in SAVED_SETTINGS.items():
             res = self.shell(f"settings get {where}", timeout=8)
-            snap[name] = res.stdout.strip() if res.returncode == 0 else ""
+            # An empty setting still prints its line. No line at all means nothing was read.
+            snap[name] = res.stdout.strip() if res.returncode == 0 and res.stdout.endswith("\n") else None
         snap["music_volume"] = self.get_music_volume()
         snap["mac_initial"] = self.mac_initial
         bad = damaged_settings(snap)
@@ -814,10 +832,10 @@ class PhoneSession:
             f"--ez write_report true --ez use_voice_comm false --es reply_mode {reply_mode}",
             timeout=15,
         )
-        # Wait until RadioVoiceIn finishes loading models (cold start can take several seconds).
+        # A cold start loads the speech models first, which can take several seconds.
         deadline = time.monotonic() + ready_timeout_s
         while time.monotonic() < deadline:
-            if "speech models loaded" in self.read_radio_logs():
+            if "mic open" in self.read_radio_logs():
                 time.sleep(0.8)
                 self.require_listening()
                 self.listening_since = time.monotonic()
@@ -1000,15 +1018,23 @@ class PhoneSession:
         Put the Mac and the phone back. Returns what could not be restored, empty when all of it was.
         The saved snapshot is deleted only when every setting was restored, so `--restore` can try again.
         """
-        # Ignore further signals while restoring state so cleanup cannot abort mid-way.
+        # Only note further signals while restoring state, so cleanup cannot abort mid-way.
         for sig in STOP_SIGNALS:
             try:
-                signal.signal(sig, signal.SIG_IGN)
+                signal.signal(sig, _note_stop_signal)
             except Exception:
                 pass
         if self.cleaned_up:
             return []
         self.cleaned_up = True
+        global _putting_back
+        _putting_back = True
+        try:
+            return self._put_back()
+        finally:
+            _putting_back = False
+
+    def _put_back(self) -> list[str]:
         failed: list[str] = []
         # Restore Mac volume FIRST (takes ~80ms), whatever happens to the phone.
         if self.mac_initial:
@@ -1223,8 +1249,11 @@ def run_warmup(session: PhoneSession, voice: str, rate: int, seen_turns: int) ->
     return seen_turns
 
 
+def print_not_run(res: dict[str, Any]) -> None:
+    print(f"[NOT_RUN] {res['id']} {res['name']} | {res['waiting_reason'] or 'waiting for ' + str(res['waiting_for'])}")
+
+
 def not_run(script: dict[str, Any], waiting_for: str | None, reason: str | None) -> dict[str, Any]:
-    print(f"[NOT_RUN] {script['id']} {script['name']} | {reason or f'waiting for {waiting_for}'}")
     return {
         "id": script["id"],
         "name": script["name"],
@@ -1250,9 +1279,13 @@ def run_script(
     sid = script["id"]
     name = script["name"]
     if script.get("status") == "waiting":
-        return not_run(script, script.get("waiting_for", "unknown"), script.get("waiting_reason")), seen_turns
+        res = not_run(script, script.get("waiting_for", "unknown"), script.get("waiting_reason"))
+        print_not_run(res)
+        return res, seen_turns
     if engine != "fake":
-        return not_run(script, "#113", f"Engine '{engine}' hook is ready for Command mode (#113)."), seen_turns
+        res = not_run(script, "#113", f"Engine '{engine}' hook is ready for Command mode (#113).")
+        print_not_run(res)
+        return res, seen_turns
 
     turn_results: list[dict[str, Any]] = []
     try:
@@ -1542,6 +1575,8 @@ def main(argv: list[str] | None = None) -> int:
 
     session = PhoneSession(serial="")
     try:
+        if _stop_requested:  # during the restore above
+            raise KeyboardInterrupt
         mac_initial = get_mac_volume()
         if args.mac_volume is not None and None in mac_initial.values():
             raise RuntimeError("could not read the Mac's volume, so nothing was changed")
@@ -1632,12 +1667,12 @@ def main(argv: list[str] | None = None) -> int:
             asked = [{"id": "silent", "name": "Silent run"}]
         else:
             asked = selected
-        for script in asked:
-            if script["id"] not in done:
-                waiting = script.get("status") == "waiting"
-                results.append(
-                    not_run(script, script.get("waiting_for"), script.get("waiting_reason") if waiting else broke)
-                )
+        missed = [
+            not_run(s, s.get("waiting_for"), s.get("waiting_reason") if s.get("status") == "waiting" else broke)
+            for s in asked
+            if s["id"] not in done
+        ]
+        results += missed
         summary = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "device": f"Galaxy S10 ({EXPECTED_MODEL})",
@@ -1650,6 +1685,9 @@ def main(argv: list[str] | None = None) -> int:
             "results": results,
         }
         report_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        # Printing comes after the report: with the terminal closed, it fails.
+        for res in missed:
+            print_not_run(res)
         print(f"Report written to {report_path}")
         if not_restored:
             again = " Run --restore to try again." if RESTORE_FILE.is_file() else ""

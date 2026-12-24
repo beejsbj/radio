@@ -382,19 +382,28 @@ class RestoreTest(unittest.TestCase):
 
     def test_unreadable_setting_stops_the_run_before_it_changes_anything(self) -> None:
         self.file.unlink()
-        for rc, out in ((1, "0"), (0, "")):
+        for rc, out in ((1, "0\n"), (0, "")):
             session = st.PhoneSession(serial="FAKE", mac_initial={})
             session.get_music_volume = lambda: 5  # type: ignore[method-assign]
             session.shell = lambda command, timeout=0: subprocess.CompletedProcess(  # type: ignore[method-assign]
-                [], *((rc, out) if "accessibility_services" in command else (0, "1")), ""
+                [], *((rc, out) if "accessibility_services" in command else (0, "1\n")), ""
             )
             with self.assertRaisesRegex(RuntimeError, "a11y_services"):
                 session.snapshot()
             self.assertEqual({}, session.phone_snapshot)
             self.assertFalse(self.file.exists())
 
+    def test_an_empty_list_of_services_is_a_real_value(self) -> None:
+        session = st.PhoneSession(serial="FAKE", mac_initial={})
+        session.get_music_volume = lambda: 5  # type: ignore[method-assign]
+        session.shell = lambda command, timeout=0: subprocess.CompletedProcess(  # type: ignore[method-assign]
+            [], 0, "\n" if "accessibility_services" in command else "1\n", ""
+        )
+        session.snapshot()
+        self.assertIn(("a11y_services", "settings put secure enabled_accessibility_services ''"), session.restore_commands())
+
     def test_damaged_snapshot_is_not_restored(self) -> None:
-        for text in ("{", "[]", json.dumps({**self.SNAP, "a11y_services": ""})):
+        for text in ("{", "[]", json.dumps({**self.SNAP, "a11y_services": None}), json.dumps({**self.SNAP, "stay_on": ""})):
             self.file.write_text(text, encoding="utf-8")
             with mock.patch.object(st, "find_s10_serial") as find:
                 self.assertEqual(1, st.restore_from_snapshot_file())
@@ -429,7 +438,7 @@ shift 2
 [ -e "$FAKE_PHONE/lost" ] && { echo "error: device 'FAKE' not found" >&2; exit 1; }
 case "$1" in
     push) exit 0 ;;
-    logcat) [ "$2" = -c ] || echo "speech models loaded"; exit 0 ;;
+    logcat) [ "$2" = -c ] || echo "mic open"; exit 0 ;;
 esac
 shift
 settings() {
@@ -509,7 +518,7 @@ class StoppedRunTest(unittest.TestCase):
             "FAKE_PHONE": str(self.phone),
         }
 
-    def start(self) -> subprocess.Popen[str]:
+    def launch(self) -> subprocess.Popen[str]:
         apk = str(self.home / "x.apk")
         run = subprocess.Popen(
             [sys.executable, str(RUNNER_PATH), "--scripts", "1,4", "--mac-volume", "70", "--phone-volume", "9",
@@ -518,6 +527,10 @@ class StoppedRunTest(unittest.TestCase):
         )  # fmt: skip
         self.addCleanup(run.stdout.close)
         self.addCleanup(lambda: run.poll() is None and st.os.killpg(run.pid, st.signal.SIGKILL))
+        return run
+
+    def start(self) -> subprocess.Popen[str]:
+        run = self.launch()
         for _ in range(300):
             if (self.home / "speaking").exists() or run.poll() is not None:
                 break
@@ -554,6 +567,19 @@ class StoppedRunTest(unittest.TestCase):
 
     def report(self) -> dict:
         return json.loads((self.home / "report.json").read_text(encoding="utf-8"))
+
+    def test_stopping_during_the_restore_of_an_earlier_run_starts_nothing(self) -> None:
+        saved = self.home / ".cache/cockpit-radio/spoken-tests/active-restore.json"
+        saved.parent.mkdir(parents=True)
+        saved.write_text(json.dumps(RestoreTest.SNAP), encoding="utf-8")
+        (self.phone / "apps").touch()  # their removal takes 3 s here
+        run = self.launch()
+        time.sleep(2)
+        st.os.killpg(run.pid, st.signal.SIGINT)
+        run.communicate(timeout=40)
+        self.assertEqual(130, run.returncode)
+        self.assertFalse(saved.exists(), "the restore was cut short")
+        self.assertFalse((self.home / "speaking").exists(), "the run carried on")
 
     def test_a_phone_lost_mid_run_is_reported_and_restored_later(self) -> None:
         run = self.start()

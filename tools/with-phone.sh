@@ -4,9 +4,10 @@
 #   tools/with-phone.sh <command> [args...]
 #
 # Exits with the command's exit code. The lock goes away when the command ends and when this script
-# dies, kill -9 included: the command is then killed too, so nothing drives the phone without the lock.
-# Exits 75 if the lock isn't free after 30 minutes. Losing the connection to bjslab kills the command.
+# dies, kill -9 included: the command is stopped too. Exits 75 if the lock isn't free after 30 minutes.
 # A command being stopped gets TERM and 25 seconds to put the phone back before kill -9. The lock is held until then.
+# If the connection to bjslab is lost, so is the lock. The command then gets 10 seconds, the only time anything may
+# drive the phone without the lock: a phone left changed is worse for whoever has it next.
 # The command sees RADIO_PHONE_LOCK_HELD=1.
 #
 # How: the lock is held by a remote shell that reads a heartbeat from us over SSH. A small local
@@ -28,7 +29,8 @@ fi
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/with-phone.XXXXXX") || exit 70
 mkfifo "$tmp/to" "$tmp/from" || exit 70
 
-holder= watcher= cmd=
+holder= watcher= cmd= status=
+grace_s=25
 
 descendants() { # pid
     local child
@@ -42,11 +44,12 @@ descendants() { # pid
 stop_pids() { # pid...
     local pid alive i
     kill -TERM "$@" 2>/dev/null
-    for ((i = 0; i < 125; i++)); do
+    for ((i = 0; i < grace_s * 5; i++)); do
         alive=
         for pid in "$@"; do kill -0 "$pid" 2>/dev/null && alive=1; done
         [ -z "$alive" ] && return
-        { echo . >&3; } 2>/dev/null # keeps the lock; fails quietly once the connection is gone
+        # Keeps the lock. Not the builtin: bash 3.2 would print the unsent dots later, once the connection is gone.
+        { /bin/echo . >&3; } 2>/dev/null
         sleep 0.2 3>&-
     done
     for pid in "$@"; do kill -KILL $(descendants "$pid") "$pid" 2>/dev/null; done
@@ -73,6 +76,8 @@ cleanup() {
     fi
     if [ -n "$cmd" ] && kill -0 "$cmd" 2>/dev/null; then stop_command; fi
     exec 3>&- 4<&-
+    # Still queued for the lock: nothing to hand back, so don't wait for our turn.
+    if [ -n "$holder" ] && [ "$status" != locked ]; then kill "$holder" 2>/dev/null; fi
     # The remote shell sees end of input and lets go; wait so the lock is free when we return.
     if [ -n "$holder" ]; then wait "$holder" 2>/dev/null; fi
     rm -rf "$tmp"
@@ -98,7 +103,6 @@ holder=$!
 exec 3>"$tmp/to"
 exec 4<"$tmp/from"
 
-status=
 read -r status <&4
 if [ "$status" != locked ]; then
     exec 3>&-
@@ -128,8 +132,9 @@ script=$$
     while kill -0 "$cmd" 2>/dev/null; do
         # Asked to, or the script was killed: stop the command before the lock is released.
         if [ -e "$tmp/stop" ] || ! kill -0 "$script" 2>/dev/null; then stop_all; fi
-        if ! kill -0 "$holder" 2>/dev/null || ! echo . >&3 2>/dev/null; then
+        if ! kill -0 "$holder" 2>/dev/null || ! { /bin/echo . >&3; } 2>/dev/null; then
             echo "with-phone: lost the phone lock on $host; stopping the command" >&2
+            grace_s=10
             stop_all
         fi
         sleep 1 3>&-
