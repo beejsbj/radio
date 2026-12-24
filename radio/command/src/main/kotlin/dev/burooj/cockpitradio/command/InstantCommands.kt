@@ -40,19 +40,11 @@ sealed interface InstantCommand {
         val minute: Int,
     ) : InstantCommand
 
-    /**
-     * @property query who or what they are from. Null for all of them.
-     * @property newest only the last one.
-     */
-    data class ReadNotifications(
-        val query: String?,
-        val newest: Boolean = false,
-    ) : InstantCommand
+    /** [Sentence] works out which. */
+    data object ReadNotifications : InstantCommand
 
-    data class ReplyNotification(
-        val target: String?,
-        val text: String,
-    ) : InstantCommand
+    /** [Sentence] works out to whom, and what to say. */
+    data object ReplyNotification : InstantCommand
 }
 
 object InstantCommands {
@@ -97,12 +89,13 @@ object InstantCommands {
                 "(?: (am|pm|a m|p m|in the morning|in the evening|at night))?$",
         )
 
-    private val readNotifAllRe = Regex("^(?:read|check|what are)(?: me)? (?:my |the )?(?:notifications?|messages?)$")
-    private val readNotifMatchRe =
-        Regex("^(?:read|check)(?: me)? (?:the |a |my )?(?:message|notification|text) from (.+)$|^read(?: me)? (.+?) s (?:message|notification|text)$|^read(?: me)? (.+?) (?:message|notification|text)$")
-    private val lastRe = Regex("^(?:(?:the|my) )?(?:very )?(?:last|latest|newest|new|most recent)$")
-    private val replyNotifRe =
-        Regex("^reply to (.+?) (?:saying|that|with) (.+)$")
+    private val readNotifRe =
+        Regex(
+            "^(?:read|check|what are)(?: me)? (?:my |the )?(?:notifications?|messages?)$|" +
+                "^(?:read|check)(?: me)? (?:the |a |my )?(?:messages?|notifications?|texts?) from .+$|" +
+                "^read(?: me)? (?!(?:my|the|this|that) \\w+$).+ (?:messages?|notifications?|texts?)$",
+        )
+    private val replyNotifRe = Regex("^reply to .+ (?:saying|that|with) .+$")
 
     private val openAppRe =
         Regex(
@@ -189,20 +182,8 @@ object InstantCommands {
             return adjustAlarmHour(hour, min, m.groupValues[3])
         }
 
-        replyNotifRe.matchEntire(text)?.let { m ->
-            val target = m.groupValues[1].trim()
-            val body = extractReplyBody(raw, target) ?: m.groupValues[2].trim()
-            if (body.isNotBlank()) return InstantCommand.ReplyNotification(target, body)
-        }
-
-        if (readNotifAllRe.matches(text)) return InstantCommand.ReadNotifications(null)
-        readNotifMatchRe.matchEntire(text)?.let { m ->
-            val who = m.groupValues.drop(1).firstOrNull { it.isNotBlank() }?.trim()
-            if (who != null && lastRe.matches(who)) return InstantCommand.ReadNotifications(null, newest = true)
-            if (who != null && who !in setOf("my", "the", "this", "that")) {
-                return InstantCommand.ReadNotifications(who)
-            }
-        }
+        if (replyNotifRe.matches(text)) return InstantCommand.ReplyNotification
+        if (readNotifRe.matches(text)) return InstantCommand.ReadNotifications
 
         openAppRe.matchEntire(text)?.let { m ->
             val explicitAppWord = m.groupValues[1].isNotBlank()
@@ -228,16 +209,6 @@ object InstantCommands {
         if (hour < 12 && (part == "pm" || part == "intheevening" || part == "atnight")) hour += 12
         if (hour == 12 && (part == "am" || part == "inthemorning")) hour = 0
         return InstantCommand.SetAlarm(hour, minute)
-    }
-
-    /** What comes after [target] in [raw], just as he said it. */
-    private fun extractReplyBody(
-        raw: String,
-        target: String,
-    ): String? {
-        val whom = target.split(' ').joinToString("""\W+""") { Regex.escape(it) }
-        val m = Regex("""\b$whom\W+(?:saying|that|with)\b[,:]?\s+(.+)$""", RegexOption.IGNORE_CASE).find(raw.trim())
-        return m?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
     }
 
     /** Parses digits or English number words (including compounds like "twenty five" or "one hundred"). */

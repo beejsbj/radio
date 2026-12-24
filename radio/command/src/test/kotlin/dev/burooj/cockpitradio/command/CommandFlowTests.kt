@@ -1,18 +1,14 @@
 package dev.burooj.cockpitradio.command
 
-import dev.burooj.cockpitradio.contract.Answer
-import dev.burooj.cockpitradio.contract.Option
 import dev.burooj.cockpitradio.contract.PhoneTools
 import dev.burooj.cockpitradio.contract.Questions
 import dev.burooj.cockpitradio.contract.Tool
 import dev.burooj.cockpitradio.contract.ToolCall
 import dev.burooj.cockpitradio.contract.ToolEvent
 import dev.burooj.cockpitradio.contract.ToolResult
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -66,7 +62,7 @@ class CommandFlowTests {
                         override val connected = MutableStateFlow(false)
                     },
             )
-        val parsed = reader.parseNotifications(prefixed)
+        val parsed = reader.parseNotificationsOrNull(prefixed).orEmpty()
         assertEquals(2, parsed.size)
         assertEquals("Sam", parsed[0].title)
     }
@@ -81,14 +77,14 @@ class CommandFlowTests {
                 }
             val emitted = mutableListOf<String>()
             val reader = NotificationReader(tools, Questions(), headset)
-            val res = reader.readMatching("Sam") { emitted += it }
+            val res = reader.read("read the message from Sam") { emitted += it }
             assertTrue(res is NotificationReadResult.NoHeadset)
             assertTrue((res as NotificationReadResult.NoHeadset).displayText.contains("Sam"))
             assertTrue(res.spokenNotice.contains("headset"))
             assertTrue(emitted.isEmpty())
 
-            // B15: Query null with multiple notifications reads the latest 5 without asking which.
-            val batchRes = reader.readMatching(null) { emitted += it }
+            // B15: with nobody named it reads the latest 5 without asking which.
+            val batchRes = reader.read("read my messages") { emitted += it }
             assertTrue(batchRes is NotificationReadResult.NoHeadset)
             assertTrue((batchRes as NotificationReadResult.NoHeadset).displayText.contains("Sam"))
             assertTrue(batchRes.displayText.contains("Sara"))
@@ -117,7 +113,7 @@ class CommandFlowTests {
                 )
             val emitted = mutableListOf<String>()
             val res =
-                reader.readMatching("Sam") { piece ->
+                reader.read("read the message from Sam") { piece ->
                     emitted += piece
                     // Disconnect after first chunk.
                     connected.value = false
@@ -142,7 +138,7 @@ class CommandFlowTests {
             val reader = NotificationReader(tools, questions, headset)
 
             // A3: NotificationReader must NOT ask a second question itself; PhoneTools/PhoneJudge asks once.
-            val res = reader.replyWithConfirmation("Sam", "On my way")
+            val res = reader.reply("reply to Sam saying On my way") { null }
             assertTrue(res is NotificationReplyResult.Replied)
             assertEquals(null, questions.current.value)
             assertTrue(tools.calls.any { it.name == "notification_reply" })
@@ -152,7 +148,7 @@ class CommandFlowTests {
                 ScriptedTools { call ->
                     if (call.name == "notification_list") ToolResult.Done(sampleNotifs) else ToolResult.Declined
                 }
-            val declinedRes = NotificationReader(decliningTools, questions, headset).replyWithConfirmation("Sam", "On my way")
+            val declinedRes = NotificationReader(decliningTools, questions, headset).reply("reply to Sam saying On my way") { null }
             assertTrue(declinedRes is NotificationReplyResult.Declined)
         }
 
@@ -289,49 +285,6 @@ class CommandFlowTests {
             val stuckRes = stuckLoop.run(ScreenJob("Tap Next"))
             assertEquals(LoopOutcome.Done("Tapped Next."), stuckRes)
             assertEquals(1, stuckTools.calls.count { it.name == "click_node" })
-        }
-
-    private suspend fun kotlinx.coroutines.CoroutineScope.tapping(
-        label: String,
-        phoneAsks: (String) -> Boolean,
-    ): Pair<Boolean, List<String>> {
-        val screen =
-            "app:com.example.shop activity:.Main\nscreen:1080x2400 density:420 orientation:portrait\n" +
-                "node_id\tclass\ttext\tdesc\tres_id\tbounds\tflags\n" +
-                "b1\tandroid.widget.Button\t$label\t\t\t[0,100][400,200]\ton,clk,ena"
-        val tools = ScriptedTools { if (it.name == "get_screen_state") ToolResult.Done(screen) else ToolResult.Done("ok") }
-        val questions = Questions()
-        var asked = false
-        val answering =
-            async {
-                val question = questions.current.first { it != null }!!
-                asked = true
-                questions.answer(question.id, Answer.Picked(Option.NO.id))
-            }
-        val cfg = CommandConfig(enabledProviders = setOf(ProviderIds.PHONE_RULES), settleTimeoutMs = 10L)
-        CommandLoop(
-            tools = tools,
-            questions = questions,
-            providers = ProviderChain(listOf(OnDeviceRulesProvider()), configProvider = { cfg }),
-            touchArbiter = TouchArbiter(),
-            configProvider = { cfg },
-            phoneAsks = phoneAsks,
-        ).run(ScreenJob("Tap $label"))
-        answering.cancel()
-        return asked to tools.calls.map { it.name }
-    }
-
-    @Test
-    fun `a risky button is asked about exactly once, by Command or by the phone tools`() =
-        runTest {
-            // The phone tools only look at the start of a label, so nobody but Command asks here.
-            val (askedCheckout, checkout) = tapping("Continue to checkout") { it.startsWith("Send") }
-            assertTrue(askedCheckout)
-            assertFalse("click_node" in checkout)
-
-            val (askedSend, send) = tapping("Send") { it.startsWith("Send") }
-            assertFalse(askedSend)
-            assertTrue("click_node" in send)
         }
 
     @Test

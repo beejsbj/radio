@@ -29,12 +29,15 @@ class CommandTrustTests {
     ) = FakePhone(apps, mapOf(*pages), pages.first().first, notifications = notifications, failing = failing, cancelled = cancelled)
 
     /** A model that wants to tap [row] whenever it is there. */
-    private fun taps(vararg row: String) =
+    private fun taps(
+        vararg row: String,
+        harmless: Boolean = false,
+    ) =
         Reads(IntentDecision.Kind.SCREEN_TASK) { request ->
             val found = request.controls.filter { it.title in row }
             when (found.size) {
                 0 -> StepDecision(StepAction.NOT_HERE)
-                1 -> StepDecision(StepAction.CLICK_NODE, targetNodeId = found.single().element.id)
+                1 -> StepDecision(StepAction.CLICK_NODE, targetNodeId = found.single().element.id, harmless = harmless)
                 else -> StepDecision(StepAction.ASK, candidates = found.map { it.element.id })
             }
         }
@@ -48,8 +51,8 @@ class CommandTrustTests {
         below: String?,
     ) {
         val phone = phone("a" to Page(FakePhone.SETTINGS, "Storage", rows = listOf(row), details = below?.let { mapOf(row to it) }.orEmpty()))
-        // The phone tools ask about a short label that starts with a risky word, but they read a row and the line under it as one
-        talkTo(phone, providers = listOf(taps(row)), phoneAsks = { it == row }) {
+        // Also when the model says that it is harmless
+        talkTo(phone, providers = listOf(taps(row, harmless = true))) {
             say("get rid of all that")
             val question = question()
             assertTrue(row in question.text)
@@ -304,7 +307,7 @@ class CommandTrustTests {
     @ParameterizedTest
     @ValueSource(strings = ["tap on calendar", "please press on the calendar", "click calendar", "scroll down and tap on calendar", "select calendar"])
     fun `a tap is for what is on the screen, not for the app of that name`(said: String) {
-        for (providers in listOf(emptyList(), listOf(taps("Calendar")))) {
+        for (providers in listOf(emptyList(), listOf(taps("Calendar", harmless = true)))) {
             val phone = phone("a" to Page("com.example.other", "Share", rows = listOf("Calendar")))
             talkTo(phone, providers = providers) {
                 say(said)
@@ -398,7 +401,7 @@ class CommandTrustTests {
                 IntentDecision.Kind.SCREEN_TASK,
                 { request ->
                     asked += request.goal
-                    StepDecision(StepAction.CLICK_NODE, targetNodeId = request.controls.first().element.id)
+                    StepDecision(StepAction.CLICK_NODE, targetNodeId = request.controls.first().element.id, harmless = true)
                 },
             ) {
                 override suspend fun decideIntent(request: IntentRequest): DecisionResult<IntentDecision> {
@@ -492,16 +495,24 @@ class CommandTrustTests {
     @CsvSource(
         delimiter = '|',
         value = [
-            "Reply to Nina saying are you home yet? | nina | are you home yet?",
-            "Reply to that last one saying I'm in! | that last one | I'm in!",
-            "Reply to Oscar that we leave with the early train. | oscar | we leave with the early train.",
+            "Reply to Nina saying are you home yet? | Nina | are you home yet?",
+            "Reply to that last one saying I'm in! | Oscar | I'm in!",
+            "Reply to Oscar that we leave with the early train. | Oscar | we leave with the early train.",
         ],
     )
     fun `a reply keeps every word and mark after the person`(
         said: String,
         who: String,
         words: String,
-    ) = assertEquals(InstantCommand.ReplyNotification(who, words), InstantCommands.match(said))
+    ) {
+        assertEquals(InstantCommand.ReplyNotification, InstantCommands.match(said))
+        val phone = inbox(from("Nina", at = 1), from("Oscar", at = 9))
+        talkTo(phone) {
+            say(said)
+            ended()
+        }
+        assertEquals(listOf("to-$who" to words), phone.replied)
+    }
 
     @Test
     fun `asks which one when the model on the Mac names two apps at once`() =

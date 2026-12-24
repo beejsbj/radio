@@ -11,6 +11,8 @@ import dev.burooj.cockpitradio.contract.PhoneTools
 import dev.burooj.cockpitradio.contract.Question
 import dev.burooj.cockpitradio.contract.Questions
 import dev.burooj.cockpitradio.contract.SessionStart
+import dev.burooj.cockpitradio.contract.TapRisk
+import dev.burooj.cockpitradio.contract.TapRow
 import dev.burooj.cockpitradio.contract.Tool
 import dev.burooj.cockpitradio.contract.ToolCall
 import dev.burooj.cockpitradio.contract.ToolEvent
@@ -42,13 +44,22 @@ data class Page(
     val switches: Set<String> = emptySet(),
     /** Where "back" goes from here, when that isn't the page before. */
     val backTo: String? = null,
-    /** The small line under a row. */
+    /** The small line under a row, by its words or, where two have the same, by its place. */
     val details: Map<String, String> = emptyMap(),
     /** The words in the bar at the top. */
     val heading: String? = null,
-)
+    /** The smaller words under [heading], such as "online". */
+    val status: String? = null,
+    /** What he has already written in a field. */
+    val drafts: Map<String, String> = emptyMap(),
+) {
+    fun below(row: Int) = details["$row"] ?: details[rows[row]]
+}
 
-/** A phone with a few pages, which keeps what was done to it. Rows are built like Samsung's: the words can't be tapped. */
+/**
+ * A phone with a few pages, which keeps what was done to it. Rows are built like Samsung's: the words can't be tapped. It
+ * asks before a tap by the real rule, and before a reply it asks nothing.
+ */
 class FakePhone(
     private val apps: Map<String, String>,
     private val pages: Map<String, Page>,
@@ -61,6 +72,7 @@ class FakePhone(
 ) : PhoneTools {
     override val available: StateFlow<List<Tool>> = MutableStateFlow(emptyList())
     private val back = ArrayDeque<String>()
+    var questions = Questions()
 
     @Volatile var page = start
         private set
@@ -68,6 +80,9 @@ class FakePhone(
     val tapped = mutableListOf<String>()
     val typed = mutableListOf<Pair<String, String>>()
     val replied = mutableListOf<Pair<String, String>>()
+
+    /** Whom each reply was said to be for, in his words. */
+    val whom = mutableListOf<String?>()
     val calls = mutableListOf<String>()
 
     override fun call(call: ToolCall): Flow<ToolEvent> = flow { emit(ToolEvent.Finished(run(call))) }
@@ -91,7 +106,10 @@ class FakePhone(
             "list_apps" -> return ToolResult.Done(apps.entries.joinToString(",", "[", "]") { """{"package_id":"${it.key}","name":"${it.value}"}""" })
             "notification_list" -> return ToolResult.Done(notifications)
             "get_screen_state" -> return ToolResult.Done(draw(here))
-            "notification_reply" -> replied += call.arg("action_id") to call.arg("text")
+            "notification_reply" -> {
+                replied += call.arg("action_id") to call.arg("text")
+                whom += call.knows.whom
+            }
             "open_app" -> {
                 opened += apps.getValue(call.arg("package_id"))
                 back.clear()
@@ -106,7 +124,12 @@ class FakePhone(
                 val id = call.arg("node_id")
                 if (id.startsWith("words")) return ToolResult.Failed(Failure(Failure.Kind.OTHER, "Node is not clickable"))
                 if (id.startsWith("row")) {
-                    val row = here.rows[id.removePrefix("row").toInt()]
+                    val at = id.removePrefix("row").toInt()
+                    val row = here.rows[at]
+                    TapRisk.doubt(TapRow(listOf(row), listOfNotNull(here.below(at))), call.knows.harmless)?.let { doubt ->
+                        if (!questions.confirm("Tap “${doubt.label}” in ${here.title}?")) return ToolResult.Declined
+                        if (pages.getValue(page) != here) return ToolResult.Failed(Failure(Failure.Kind.CHANGED, "It changed while I was asking, so I did nothing"))
+                    }
                     tapped += row
                     here.leadsTo[row]?.let {
                         back += page
@@ -126,16 +149,17 @@ class FakePhone(
             appendLine("node_id\tclass\ttext\tdesc\tres_id\tbounds\tflags")
             appendLine("list\tandroidx.recyclerview.widget.RecyclerView\t-\t-\t-\t0,200,1080,2300\ton,scr,ena")
             page.heading?.let { appendLine("heading\tandroid.widget.TextView\t$it\t-\t-\t200,90,900,160\ton,ena") }
+            page.status?.let { appendLine("status\tandroid.widget.TextView\t$it\t-\t-\t200,165,900,195\ton,ena") }
             page.rows.forEachIndexed { at, row ->
                 val top = 300 + at * 200
                 appendLine("row$at\tandroid.widget.LinearLayout\t-\t-\t-\t0,$top,1080,${top + 180}\ton,clk,ena")
                 appendLine("words$at\tandroid.widget.TextView\t$row\t-\ttitle\t60,${top + 20},900,${top + 90}\ton,ena")
-                page.details[row]?.let { appendLine("more$at\tandroid.widget.TextView\t$it\t-\tsummary\t60,${top + 100},900,${top + 170}\ton,ena") }
+                page.below(at)?.let { appendLine("more$at\tandroid.widget.TextView\t$it\t-\tsummary\t60,${top + 100},900,${top + 170}\ton,ena") }
                 if (row in page.switches) appendLine("switch$at\tandroid.widget.Switch\t-\t-\t-\t920,${top + 20},1060,${top + 90}\ton,ena")
             }
             page.fields.forEachIndexed { at, field ->
                 val top = 1500 + at * 200
-                appendLine("field$at\tandroid.widget.EditText\t-\t$field\t-\t0,$top,1080,${top + 180}\ton,clk,edt,ena")
+                appendLine("field$at\tandroid.widget.EditText\t${page.drafts[field] ?: "-"}\t$field\t-\t0,$top,1080,${top + 180}\ton,clk,edt,ena")
             }
         }
 
@@ -156,9 +180,8 @@ class Talk(
     /** Speech that is read out ends at once. Turn off to end it by hand. */
     private val speechEnds: Boolean = true,
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
-    phoneAsks: (String) -> Boolean = { false },
 ) {
-    val questions = Questions()
+    val questions = Questions().also { (phone as? FakePhone)?.questions = it }
     val shown = mutableListOf<String>()
     val aloud = mutableListOf<String>()
     val results = mutableListOf<JobResult>()
@@ -182,7 +205,6 @@ class Talk(
                 },
             configProvider = { config },
             speechStopHook = stop,
-            phoneAsks = phoneAsks,
             dispatcher = dispatcher,
         )
     val session: EngineSession = engine.open(SessionStart(phone, questions))
@@ -228,10 +250,9 @@ fun talkTo(
     phone: PhoneTools,
     headset: Boolean = false,
     providers: List<CommandDecisionProvider> = emptyList(),
-    phoneAsks: (String) -> Boolean = { false },
     block: suspend Talk.() -> Unit,
 ) = runBlocking {
-    val talk = Talk(phone, this, MutableStateFlow(headset), providers, phoneAsks = phoneAsks)
+    val talk = Talk(phone, this, MutableStateFlow(headset), providers)
     try {
         talk.block()
     } finally {

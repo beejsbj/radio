@@ -1,5 +1,7 @@
 package dev.burooj.cockpitradio.command
 
+import dev.burooj.cockpitradio.contract.PageBar
+
 /** One element parsed from `get_screen_state`. Password text is always stripped before leaving the parser. */
 data class ScreenElement(
     val id: String,
@@ -20,6 +22,8 @@ data class ScreenElement(
     val editable: Boolean,
     val enabled: Boolean,
     val password: Boolean,
+    /** [text] is only what an empty field shows, not something he wrote. */
+    val hint: Boolean = false,
 ) {
     /** Safe label for prompts and logs; password contents are never exposed. */
     val safeLabel: String
@@ -59,12 +63,14 @@ data class ScreenSnapshot(
 
     /**
      * True when this is still the page that [other] was. Another chat in the same app has the same title and the same
-     * field, so the words in the bar at the top count as well.
+     * field, so the bar at the top counts as well.
      */
-    fun samePlace(other: ScreenSnapshot): Boolean = packageName == other.packageName && title == other.title && topWords() == other.topWords()
+    fun samePlace(other: ScreenSnapshot): Boolean = packageName == other.packageName && title == other.title && bar() == other.bar()
 
-    private fun topWords() =
-        elements.filter { it.onScreen && !it.password && !it.editable && it.bottom <= height * TOP_BAR }.map { it.safeLabel }.filter { it.isNotBlank() }
+    private fun bar(): List<String> {
+        val (texts, icons) = elements.filter { it.onScreen && !it.password && !it.editable && it.bottom <= height * TOP_BAR }.partition { it.text.isNotBlank() }
+        return PageBar.steady(texts.map { it.text }, icons.map { it.desc }.filter { it.isNotBlank() })
+    }
 
     private companion object {
         const val TOP_BAR = 0.15
@@ -176,6 +182,7 @@ object ScreenParser {
                     editable = editable,
                     enabled = "ena" in flags,
                     password = isPassword,
+                    hint = "hnt" in flags,
                 )
         }
         return ScreenSnapshot(packageName, activityName, width, height, elements, title)
@@ -190,7 +197,7 @@ object ScreenParser {
         val simple = className.substringAfterLast('.').lowercase()
         return when {
             editable || "edittext" in simple -> "textbox"
-            "switch" in simple -> "switch"
+            "switch" in simple || "toggle" in simple -> "switch"
             "checkbox" in simple -> "checkbox"
             "radio" in simple -> "radio"
             "button" in simple -> "button"

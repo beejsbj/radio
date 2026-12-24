@@ -309,7 +309,7 @@ class SpokenRequestTests {
         val model =
             Reads(IntentDecision.Kind.SCREEN_TASK) { request ->
                 val row = request.controls.firstOrNull { it.title == "Connections" }
-                if (row != null) StepDecision(StepAction.CLICK_NODE, targetNodeId = row.element.id) else StepDecision(StepAction.NOT_HERE, there = 0.4)
+                if (row != null) StepDecision(StepAction.CLICK_NODE, targetNodeId = row.element.id, harmless = true) else StepDecision(StepAction.NOT_HERE, there = 0.4)
             }
         talkTo(phone, providers = listOf(model)) {
             say("find mobile hotspot in settings")

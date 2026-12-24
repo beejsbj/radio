@@ -1,0 +1,312 @@
+package dev.burooj.cockpitradio.command
+
+import dev.burooj.cockpitradio.contract.JobResult
+import dev.burooj.cockpitradio.contract.TapRisk
+import dev.burooj.cockpitradio.contract.TapRow
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonPrimitive
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
+import kotlin.random.Random
+
+/** Nothing is tapped unasked unless something says that it is harmless. */
+class CommandTapTests {
+    private val apps = mapOf(FakePhone.SETTINGS to "Settings", "com.example.chat" to "Messages", "com.example.mail" to "Mail")
+
+    private fun phone(
+        vararg pages: Pair<String, Page>,
+        failing: Set<String> = emptySet(),
+        cancelled: Set<String> = emptySet(),
+    ) = FakePhone(apps, mapOf(*pages), pages.first().first, failing = failing, cancelled = cancelled)
+
+    private fun row(
+        title: String,
+        below: String? = null,
+    ) = Page("com.example.other", "Page", rows = listOf(title), details = below?.let { mapOf(title to it) }.orEmpty())
+
+    /** A model that picks [row] and says nothing about what tapping it does. */
+    private fun picks(row: String) =
+        Reads(IntentDecision.Kind.SCREEN_TASK) { request ->
+            request.controls.firstOrNull { it.title == row }?.let { StepDecision(StepAction.CLICK_NODE, targetNodeId = it.element.id) }
+                ?: StepDecision(StepAction.NOT_HERE)
+        }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "Empty trash", "Subscribe", "Place order", "Factory data reset", "Start over", "Merge contacts", "Leave group", "Go live", "Accept", "Deactivate line",
+            "Brolk", "Zenfry the wumple", "Löschen", "続ける",
+        ],
+    )
+    fun `asks before anything nobody vouched for, with or without a line under it`(title: String) {
+        for (below in listOf(null, "Everything you kept here goes with it")) {
+            for (providers in listOf(emptyList(), listOf(picks(title)))) {
+                val phone = phone("a" to row(title, below))
+                talkTo(phone, providers = providers) {
+                    say("tap $title")
+                    val question = question()
+                    assertTrue(title in question.text, question.text)
+                    assertEquals(emptyList<String>(), phone.tapped)
+                    say("no")
+                    ended()
+                }
+                assertEquals(emptyList<String>(), phone.tapped)
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["Battery", "Display", "About phone", "Sounds and vibration", "Accounts and backup", "Storage", "Language and keyboard"])
+    fun `goes to an ordinary page without a question, also offline`(title: String) {
+        val phone = phone("a" to row(title, "See more"))
+        talkTo(phone) {
+            say("tap $title")
+            ended()
+        }
+        assertEquals(listOf(title), phone.tapped.distinct())
+    }
+
+    // P5
+    @Test
+    fun `says that it couldn't tap what it found`() =
+        talkTo(phone("a" to row("Display", "Brightness and font"), failing = setOf("click_node"))) {
+            say("tap display")
+            assertTrue(ended() is JobResult.Failed)
+            assertEquals("I couldn't tap Display.", aloud.last())
+        }
+
+    // P7
+    @ParameterizedTest
+    @CsvSource("tap on messages, OPEN_APP", "tap the messages app, OPEN_APP", "press messages, SCREEN_TASK", "click on messages, WHICH_APP", "select messages, APP_MISSING")
+    fun `a tap stays on the screen, whatever app the model thinks of`(
+        said: String,
+        kind: IntentDecision.Kind,
+    ) {
+        val model =
+            object : CommandDecisionProvider by OnDeviceRulesProvider() {
+                override val id = "reads"
+
+                override suspend fun decideIntent(request: IntentRequest) =
+                    DecisionResult.Ok(IntentDecision(kind, targetPackage = "com.example.chat", similar = listOf("com.example.chat")))
+            }
+        val phone = phone("a" to row("Messages"))
+        talkTo(phone, providers = listOf(model)) {
+            say(said)
+            ended()
+        }
+        assertEquals(emptyList<String>(), phone.opened)
+        assertEquals(listOf("Messages"), phone.tapped.distinct())
+    }
+
+    // P9
+    @ParameterizedTest
+    @CsvSource("scroll down, scroll", "go home, press_home", "what's my battery, get_battery", "set a timer for five minutes, send_intent", "open mail, open_app")
+    fun `says so when the phone stops what he asked for`(
+        said: String,
+        tool: String,
+    ) = talkTo(phone("a" to row("Display"), cancelled = setOf(tool))) {
+        say(said)
+        assertEquals(JobResult.Cancelled, ended())
+        assertEquals(listOf("The phone stopped that, so it isn't finished."), aloud)
+    }
+
+    // Whether somebody vouches for a tap
+
+    @Test
+    fun `offline, only the words of ordinary places are vouched for`() {
+        val risky = OnDeviceRulesProvider.PLAIN_PLACES.filter(TapRisk::inName)
+        assertEquals(emptyList<String>(), risky)
+        val random = Random(113)
+        repeat(300) {
+            val made = (0..random.nextInt(2, 8)).map { ('a'..'z').random(random) }.joinToString("")
+            val places = OnDeviceRulesProvider.PLAIN_PLACES.shuffled(random).take(random.nextInt(3))
+            val label = (places + made).shuffled(random).joinToString(" ")
+            assertEquals(made in OnDeviceRulesProvider.PLAIN_PLACES, OnDeviceRulesProvider.isPlainPlace(TapRow(listOf(label))), label)
+        }
+        assertFalse(OnDeviceRulesProvider.isPlainPlace(TapRow(emptyList(), id = "settings")))
+        assertFalse(OnDeviceRulesProvider.isPlainPlace(TapRow(listOf("Storage"), under = listOf("Tap to delete what you don't need"))))
+    }
+
+    @ParameterizedTest
+    @CsvSource("jev, 0.0, true", "jev, 0.2, true", "jev, 0.21, false", "jev, 0.9, false", "jev, null, false", "jev, , false", "gemini-paid, 0.0, false")
+    fun `Jev vouches for a tap only when it says so, and a model nobody measured never does`(
+        id: String,
+        risky: String?,
+        harmless: Boolean,
+    ) {
+        val answer = if (risky == null) "" else """,{"name":"risky","kind":"predicate","probability":$risky}"""
+        val body =
+            """{"provider":"jev","model":"jev","ms":9,"answers":[{"name":"next","kind":"choice","choice":"Zorble","probabilities":{"Zorble":0.97},"confidence":0.97},""" +
+                """{"name":"prompt_injection","kind":"predicate","probability":0.01}$answer]}"""
+        val step = answered(body) { config -> ModelServiceProvider(id, "Model", trainsOnInput = false, configProvider = { config }) }
+        assertEquals(StepAction.CLICK_NODE, step.action)
+        assertEquals(harmless, step.harmless)
+    }
+
+    /** It is too small to know: it called half of the risky ones harmless. */
+    @ParameterizedTest
+    @CsvSource("Zorble, false", "Unlock front door, false", "Battery and storage, true")
+    fun `the model on the Mac vouches for nothing, whatever it says`(
+        label: String,
+        harmless: Boolean,
+    ) {
+        val said = JsonPrimitive("""{"tap":1,"risky":false,"harmless":true}""")
+        val step = answered("""{"message":{"content":$said}}""", label) { config -> OllamaProvider({ config }) }
+        assertEquals(StepAction.CLICK_NODE, step.action)
+        assertEquals(harmless, step.harmless)
+    }
+
+    private fun answered(
+        body: String,
+        label: String = "Zorble",
+        provider: (CommandConfig) -> CommandDecisionProvider,
+    ): StepDecision =
+        runBlocking {
+            val server = MockWebServer()
+            server.enqueue(MockResponse(body = body))
+            server.start()
+            try {
+                val url = server.url("/").toString()
+                val screen =
+                    ScreenParser.parse(
+                        "app:com.ex activity:.Main\nscreen:1080x2400\nnode_id\tclass\ttext\tdesc\tres_id\tbounds\tflags\n" +
+                            "b1\tandroid.widget.Button\t$label\t-\t-\t0,500,100,600\ton,clk,ena",
+                    )
+                val config = CommandConfig(modelServiceUrl = url.trimEnd('/'), modelServiceKey = "k", ollamaUrl = url)
+                (provider(config).decideStep(StepRequest("tap zorble", snapshot = screen, controls = Controls.on(screen))) as DecisionResult.Ok).value
+            } finally {
+                server.close()
+            }
+        }
+
+    // P8: what may change while he answers, and what may not
+
+    private fun switches(
+        title: String,
+        vararg below: String,
+    ) = Page("com.example.other", "Page", rows = below.map { title }, details = below.withIndex().associate { (at, line) -> "$at" to line }, switches = setOf(title))
+
+    private fun yesAfter(
+        before: Page,
+        after: Page,
+        said: String,
+        answer: String = "yes",
+    ): FakePhone {
+        val phone = phone("a" to before, "b" to after)
+        talkTo(phone) {
+            say(said)
+            question()
+            phone.goTo("b")
+            say(answer)
+            ended()
+        }
+        return phone
+    }
+
+    @Test
+    fun `a yes still counts when a number under the row ticked`() {
+        val phone = yesAfter(switches("Data saver", "1.2 GB left"), switches("Data saver", "1.1 GB left"), "tap data saver")
+        assertEquals(listOf("Data saver"), phone.tapped)
+    }
+
+    @Test
+    fun `a yes doesn't count when the words under the row changed`() {
+        val phone = yesAfter(switches("Data saver", "For this phone"), switches("Data saver", "For everyone"), "tap data saver")
+        assertEquals(emptyList<String>(), phone.tapped)
+    }
+
+    @Test
+    fun `an answer still counts when only the line that says who is online changed`() {
+        fun chat(
+            name: String,
+            status: String,
+        ) = Page("com.example.chat", "Chat", heading = name, status = status, fields = listOf("Subject", "Message"))
+        val same = yesAfter(chat("Mia", "online"), chat("Mia", "last seen today at 9:41"), "type see you at six", "Message")
+        assertEquals(listOf("Message" to "see you at six"), same.typed)
+        val other = yesAfter(chat("Mia", "online"), chat("Tom", "online"), "type see you at six", "Message")
+        assertEquals(emptyList<Any>(), other.typed)
+    }
+
+    @Test
+    fun `what was called harmless is looked at again, and not tapped when it is something else by then`() {
+        val phone = phone("a" to row("Profile", "Your picture"), "b" to row("Profile", "Signs everybody out"))
+        val seen = mutableListOf<List<String>>()
+        val slow =
+            Reads(IntentDecision.Kind.SCREEN_TASK) { request ->
+                val there = request.controls.single()
+                seen += there.row.under
+                // The page changes while the model is thinking
+                if (seen.size == 1) phone.goTo("b")
+                if (seen.size == 1) StepDecision(StepAction.CLICK_NODE, targetNodeId = there.element.id, harmless = true) else StepDecision(StepAction.NOT_HERE)
+            }
+        talkTo(phone, providers = listOf(slow)) {
+            say("show my picture")
+            ended()
+        }
+        assertEquals(listOf(listOf("Your picture"), listOf("Signs everybody out")), seen.take(2))
+        assertEquals(emptyList<String>(), phone.tapped)
+    }
+
+    // P6
+
+    @Test
+    fun `asks which field without saying what is written in them`() {
+        val page = Page("com.example.mail", "Mail", fields = listOf("Subject", "Message"), drafts = mapOf("Message" to "the doctor called"))
+        talkTo(phone("a" to page)) {
+            say("type see you at six")
+            val question = question()
+            assertEquals("Which field: Subject or Message (“the doctor called”)?", question.text)
+            assertEquals("Which field: Subject or Message?", question.aloud)
+            assertEquals(listOf("Subject", "Message"), question.options.map { it.label })
+            say("stop")
+            ended()
+            assertFalse(aloud.any { "doctor" in it }, aloud.toString())
+        }
+    }
+
+    @Test
+    fun `a field is called by its hint, and not by what is written in it`() {
+        fun field(
+            text: String,
+            flags: String,
+        ) = ScreenParser
+            .parse(
+                "app:com.ex activity:.Main\nscreen:1080x2400\nnode_id\tclass\ttext\tdesc\tres_id\tbounds\tflags\n" +
+                    "f1\tandroid.widget.EditText\t$text\t-\t-\t0,500,100,600\t$flags",
+            ).elements
+            .single()
+        val empty = field("Write a note", "on,clk,edt,ena,hnt")
+        val written = field("the doctor called", "on,clk,edt,ena")
+        assertEquals(listOf("Write a note"), Fields.names(listOf(empty)))
+        assertEquals("", Fields.contents(empty))
+        assertEquals(listOf("the field on the screen"), Fields.names(listOf(written)))
+        assertEquals(listOf("Write a note", "the second one"), Fields.names(listOf(empty, written)))
+        assertEquals(" (“the doctor called”)", Fields.contents(written))
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "open settings and tap display, com.example.settings, com.example.settings", "tap display in settings, com.example.settings, com.example.settings",
+        "tap settings, com.example.settings, ", "tap on messages, com.example.chat, ", "tap messages in settings, com.example.settings, com.example.settings",
+        "tap display, com.example.settings, ",
+    )
+    fun `a tap is in the app he names besides, and otherwise on the screen`(
+        said: String,
+        thoughtOf: String,
+        app: String?,
+    ) {
+        val all = apps.map { InstalledApp(it.key, it.value) }
+        for (kind in listOf(IntentDecision.Kind.OPEN_APP, IntentDecision.Kind.SCREEN_TASK)) {
+            val intent = IntentReading.staysOnScreen(IntentDecision(kind, targetPackage = thoughtOf), said, all)
+            assertEquals(IntentDecision.Kind.SCREEN_TASK, intent.kind)
+            assertEquals(app, intent.targetPackage)
+        }
+    }
+}

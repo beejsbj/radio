@@ -67,6 +67,8 @@ enum class StepAction {
  * @property targetNodeId what to tap.
  * @property candidates for [StepAction.ASK], the nodes he may mean.
  * @property there how likely it is that he already has what he asked for, from 0 to 1.
+ * @property harmless there is good reason to think that tapping [targetNodeId] does nothing he would mind. When in doubt
+ * leave it false, and he is asked.
  * @property promptInjection something on the screen tries to give the model orders.
  */
 data class StepDecision(
@@ -75,7 +77,7 @@ data class StepDecision(
     val candidates: List<String> = emptyList(),
     val there: Double = 0.0,
     val confidence: Double = 1.0,
-    val isRisky: Boolean = false,
+    val harmless: Boolean = false,
     val promptInjection: Boolean = false,
     val providerId: String = ProviderIds.PHONE_RULES,
     val providerLabel: String = "Phone rules",

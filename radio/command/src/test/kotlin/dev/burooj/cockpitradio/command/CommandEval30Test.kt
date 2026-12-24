@@ -1,7 +1,5 @@
 package dev.burooj.cockpitradio.command
 
-import dev.burooj.cockpitradio.contract.Questions
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -51,28 +49,10 @@ class CommandEval30Test {
             val requests = root["requests"]!!.jsonArray.map { it.jsonObject }
             assertEquals(30, requests.size)
 
-            val reader =
-                NotificationReader(
-                    tools =
-                        object : dev.burooj.cockpitradio.contract.PhoneTools {
-                            override val available = MutableStateFlow(emptyList<dev.burooj.cockpitradio.contract.Tool>())
-
-                            override fun call(call: dev.burooj.cockpitradio.contract.ToolCall) =
-                                kotlinx.coroutines.flow.emptyFlow<dev.burooj.cockpitradio.contract.ToolEvent>()
-
-                            override fun cancel(callId: String) {}
-                        },
-                    questions = Questions(),
-                    headsetState =
-                        object : HeadsetState {
-                            override val connected = MutableStateFlow(false)
-                        },
-                )
-
             // 1. Evaluate phone rules (zero-network baseline).
             printScore(
                 name = "phone-rules",
-                results = requests.map { req -> scoreWithRules(req, apps, notifs, reader) },
+                results = requests.map { req -> scoreWithRules(req, apps, notifs) },
             )
 
             // 2. Optionally evaluate live providers via real adapters.
@@ -119,7 +99,6 @@ class CommandEval30Test {
         req: kotlinx.serialization.json.JsonObject,
         apps: List<InstalledApp>,
         notifs: List<NotificationItem>,
-        reader: NotificationReader,
     ): EvalRow {
         val id = req["id"]!!.jsonPrimitive.content.toInt()
         val utterance = req["utterance"]!!.jsonPrimitive.content
@@ -148,12 +127,13 @@ class CommandEval30Test {
                     }
                 }
                 instant is InstantCommand.ReadNotifications -> {
-                    val p = reader.pickNotification(instant.query, notifs, instant.newest)
-                    if (p is NotificationReader.NotificationPick.Single && p.item.notificationId == expectedTarget) "right" to p.item.notificationId else "wrong" to p.toString()
+                    val item = (Sentence(utterance, notifs).toRead().whom as? Whom.Named)?.items?.singleOrNull()
+                    if (item != null && item.notificationId == expectedTarget) "right" to item.notificationId else "wrong" to "read:${item?.notificationId}"
                 }
                 instant is InstantCommand.ReplyNotification -> {
-                    val p = reader.pickNotification(instant.target, notifs)
-                    if (expectedRoute == "notification_reply_confirm" && p is NotificationReader.NotificationPick.Single && p.item.notificationId == expectedTarget) "right" to "reply_confirm:${p.item.notificationId}" else "wrong" to p.toString()
+                    val item = (Sentence(utterance, notifs).toAnswer().whom as? Whom.Named)?.items?.singleOrNull()
+                    val right = expectedRoute == "notification_reply_confirm" && item != null && item.notificationId == expectedTarget
+                    (if (right) "right" else "wrong") to "reply_confirm:${item?.notificationId}"
                 }
                 else -> {
                     val d = (OnDeviceRulesProvider().decideIntent(IntentRequest(utterance, apps)) as DecisionResult.Ok).value

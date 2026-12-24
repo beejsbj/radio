@@ -103,6 +103,17 @@ class ModelServiceProvider(
         }
     }
 
+    /** A model's word counts once it has been measured, and no answer is not a no. */
+    private fun isHarmless(
+        control: Control,
+        risky: JsonObject?,
+    ): Boolean =
+        if (id == ProviderIds.JEV) {
+            risky?.get("probability")?.jsonPrimitive?.doubleOrNull?.let { it <= HARMLESS_LIMIT } == true
+        } else {
+            OnDeviceRulesProvider.isPlainPlace(control.row)
+        }
+
     private fun readStep(
         request: StepRequest,
         controls: List<Control>,
@@ -125,7 +136,7 @@ class ModelServiceProvider(
                     action = StepAction.CLICK_NODE,
                     targetNodeId = best.first.element.id,
                     confidence = best.second,
-                    isRisky = answers["risky"].yes() >= RISKY_LIMIT || OnDeviceRulesProvider.isRiskyLabel(best.first.title),
+                    harmless = isHarmless(best.first, answers["risky"]),
                 )
             second != null && second.second >= EITHER_LIMIT && best.second + second.second >= TAP_LIMIT + EITHER_LIMIT ->
                 base.copy(
@@ -336,8 +347,9 @@ class ModelServiceProvider(
                 "a row that names it. To turn on, change, pick or tap something means that has already been done in the taps so far."
 
         private const val RISKY_QUESTION =
-            "Would tapping the control he needs next send or publish something, spend money, delete something, share something, " +
-                "give an app access, or install something? Opening a page, a list or a menu does not."
+            "Would tapping the control he needs next do something at once that is hard to undo or reaches other people or services: " +
+                "send, publish, call, pay, order, subscribe, delete, reset, block, leave, sign out, install, or give access? " +
+                "Say no if it only opens a page, a list, a menu, a chat or an empty form."
 
         /**
          * On 15 invented screens Jev scored every takeover attempt 0.64 or more and every ordinary screen 0.05 or less.
@@ -365,7 +377,12 @@ class ModelServiceProvider(
         private const val DONE_LIMIT = 0.5
         private const val TAP_LIMIT = 0.55
         private const val EITHER_LIMIT = 0.2
-        private const val RISKY_LIMIT = 0.6
+
+        /**
+         * On 70 invented risky labels Jev went below this once, for one it wouldn't have tapped either. On 46 ordinary ones
+         * it went above it once, which costs a question. 66 of these were new when the question was settled.
+         */
+        private const val HARMLESS_LIMIT = 0.2
         private const val SAME_OPTION = 0.6
         private const val UNSTATED = 0.7
         const val INJECTION_LIMIT = 0.45

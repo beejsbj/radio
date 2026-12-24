@@ -1,5 +1,7 @@
 package dev.burooj.cockpitradio.command
 
+import dev.burooj.cockpitradio.contract.TapRow
+
 /**
  * One thing on the screen that can be tapped, as he would see it.
  *
@@ -8,12 +10,14 @@ package dev.burooj.cockpitradio.command
  *
  * @property title the first words, such as "Battery".
  * @property label all of them, such as "Battery (62% left)". No two controls on a screen share one.
+ * @property row the same words, uncut and line by line.
  */
 data class Control(
     val element: ScreenElement,
     val title: String,
     val label: String,
     val isSwitch: Boolean,
+    val row: TapRow = TapRow(listOf(title)),
 )
 
 object Controls {
@@ -41,7 +45,7 @@ object Controls {
             val label = if (details.isEmpty()) title else "$title ($details)"
             val unique = generateSequence(1) { it + 1 }.map { if (it == 1) label else "$label #$it" }.first { it !in used }
             used += unique
-            Control(element, title, unique, element in switches)
+            Control(element, title, unique, element in switches, TapRow(names = said.take(1), under = said.drop(1)))
         }
     }
 

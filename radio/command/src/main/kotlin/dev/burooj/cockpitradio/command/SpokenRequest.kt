@@ -1,5 +1,7 @@
 package dev.burooj.cockpitradio.command
 
+import dev.burooj.cockpitradio.contract.Option
+
 /** Words to put into a field, and the field he named. Both are exactly as he said them. */
 data class TypedWords(
     val text: String,
@@ -155,11 +157,18 @@ internal object Fields {
         return fits.singleOrNull()?.let(Pick::One) ?: Pick.Unclear(fits.ifEmpty { fields }, named = fits.isNotEmpty())
     }
 
-    /** What to call each field in a question. No two are the same. */
+    /** What to call each field, out loud as well. No two are the same, and none is what he wrote in it. */
     fun names(fields: List<ScreenElement>): List<String> {
-        val names = fields.map { field -> listOf(field.desc, field.text, id(field)).firstOrNull { it.isNotBlank() }?.take(NAME_LENGTH) ?: "text field" }
-        return names.mapIndexed { at, name -> if (names.count { it == name } == 1) name else "$name, ${ORDINALS.getOrElse(at) { "number ${at + 1}" }}" }
+        val names = fields.map { field -> listOf(field.desc, if (field.hint) field.text else "", id(field)).firstOrNull { it.isNotBlank() }?.take(NAME_LENGTH) }
+        if (names.size == 1) return listOf(names.single() ?: "the field on the screen")
+        return names.mapIndexed { at, name ->
+            val place = ORDINALS.getOrElse(at) { "number ${at + 1}" }
+            if (name == null) place else if (names.count { it == name } == 1) name else "$name, $place"
+        }
     }
+
+    /** What to add to its name on the screen, where that may be all that tells it from another. */
+    fun contents(field: ScreenElement): String = if (field.hint || field.text.isBlank()) "" else " (“${field.text.take(NAME_LENGTH)}”)"
 
     fun id(field: ScreenElement): String = field.resId.substringAfterLast('/').replace('_', ' ')
 
@@ -175,3 +184,6 @@ internal object Fields {
 
 /** For things that only their place tells apart. */
 internal val ORDINALS = listOf("the first one", "the second one", "the third one", "the fourth one", "the fifth one")
+
+/** Next to the choices, when it may be none of them. */
+internal val NEITHER = Option("neither", "Something else")

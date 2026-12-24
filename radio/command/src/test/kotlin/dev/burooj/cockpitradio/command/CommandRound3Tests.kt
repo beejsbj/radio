@@ -150,8 +150,8 @@ class CommandRound3Tests {
                 )
             val resultAsync =
                 async {
-                    reader.readMatching(
-                        query = "Sam",
+                    reader.read(
+                        "read the message from Sam",
                         onAllPiecesQueued = { allQueued.complete(Unit) },
                         awaitPlaybackEnd = { delay(30_000L) },
                     ) { _ -> }
@@ -180,34 +180,12 @@ class CommandRound3Tests {
                             override val connected = MutableStateFlow(false)
                         },
                 )
-            val res = reader.readMatching("Sam") {}
+            val res = reader.read("read the message from Sam") {}
             assertTrue(res is NotificationReadResult.NoHeadset)
             assertFalse((res as NotificationReadResult.NoHeadset).spokenNotice.contains("Sam"))
             assertTrue(res.displayText.contains("Sam work"))
             assertTrue(res.displayText.contains("Sam home"))
         }
-
-    // P4: Fuzzy single-word name match ("Sarah" -> "Sara") without confusing "Sam" and "Sara".
-    @Test
-    fun `notification picker matches Sarah to Sara without confusing Sam`() {
-        val items =
-            listOf(
-                NotificationItem("1", "com.ex", "Chat", "Sam", "Hello Sam", "", 1L, null),
-                NotificationItem("2", "com.ex", "Chat", "Sara", "Hello Sara", "", 2L, null),
-            )
-        val reader =
-            NotificationReader(
-                tools = fakeTools { ToolResult.Done("{}") },
-                questions = Questions(),
-                headsetState =
-                    object : HeadsetState {
-                        override val connected = MutableStateFlow(false)
-                    },
-            )
-        val pick = reader.pickNotification("Sarah", items)
-        assertTrue(pick is NotificationReader.NotificationPick.Single)
-        assertEquals("2", (pick as NotificationReader.NotificationPick.Single).item.notificationId)
-    }
 
     // Major: CommandLoop cancels in-flight tool call on timeout deadline in observe().
     @Test
@@ -372,7 +350,7 @@ class CommandRound3Tests {
     fun `instant commands allow bare open email alias only`() {
         assertEquals(InstantCommand.OpenApp("email"), InstantCommands.match("open email"))
         assertNull(InstantCommands.match("open email and reply"))
-        assertEquals(InstantCommand.ReadNotifications("sara"), InstantCommands.match("read a message from Sara"))
+        assertEquals(InstantCommand.ReadNotifications, InstantCommands.match("read a message from Sara"))
     }
 
     @Test

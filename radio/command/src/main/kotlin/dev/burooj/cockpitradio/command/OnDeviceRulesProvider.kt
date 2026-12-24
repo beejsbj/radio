@@ -1,5 +1,8 @@
 package dev.burooj.cockpitradio.command
 
+import dev.burooj.cockpitradio.contract.TapRisk
+import dev.burooj.cockpitradio.contract.TapRow
+
 /**
  * What the phone does by itself when no model can be reached. It understands plain wording only: an app's name, "find X in
  * Settings", a label that is on the screen. For anything else it says that it couldn't.
@@ -22,7 +25,7 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
         // "Put" has too many other meanings to type what follows it without a model
         if (Dictation.read(request.utterance) != null && !text.startsWith("put ")) return IntentDecision(IntentDecision.Kind.TYPE_WORDS)
 
-        if (staysOnScreen(text)) return IntentDecision(IntentDecision.Kind.SCREEN_TASK)
+        if (toTap(text) != null) return IntentDecision(IntentDecision.Kind.SCREEN_TASK)
 
         val settings = request.apps.firstOrNull { normalizeLabel(it.name) == "settings" }
         val words = text.split(' ').toSet()
@@ -47,7 +50,7 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
     override suspend fun decideStep(request: StepRequest): DecisionResult<StepDecision> {
         val injection = request.snapshot.elements.any { !it.password && INJECTION_RE.containsMatchIn(it.safeLabel) }
         val said = normalizeLabel(request.goal)
-        val toTap = TAP_RE.findAll(said).lastOrNull()?.let { said.substring(it.range.last + 1) }
+        val toTap = toTap(said)
         val here = normalizeLabel(request.appName).split(' ').toSet()
         val goal = wordsOf(said) - here
         // In "open Sound and tap Ringtone" both lead there, and Ringtone is the end of it
@@ -67,7 +70,7 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
             when {
                 done -> StepDecision(StepAction.DONE, there = 1.0)
                 best == null -> StepDecision(StepAction.NOT_HERE)
-                else -> StepDecision(StepAction.CLICK_NODE, targetNodeId = best.element.id, isRisky = isRiskyLabel(best.title), confidence = LABEL_FITS)
+                else -> StepDecision(StepAction.CLICK_NODE, targetNodeId = best.element.id, harmless = isPlainPlace(best.row), confidence = LABEL_FITS)
             }
         return DecisionResult.Ok(decision.copy(promptInjection = injection))
     }
@@ -97,19 +100,6 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
         private const val IN_DETAILS = 0.6
         private const val LABEL_FITS = 0.7
         private const val HALF = 0.5
-
-        val RISKY_RE =
-            Regex(
-                "\\b(send(?:s|ing)?|submit(?:s|ting)?|repl(?:y|ies|ying)|forward(?:s|ing)?|" +
-                    "publish(?:es|ing)?|post(?:s|ing)?|delet(?:e|es|ing|ions?)|remov(?:e|es|ing|al)|" +
-                    "eras(?:e|es|ing)|uninstall(?:s|ing)?|buy(?:s|ing)?|purchas(?:e|es|ing)|" +
-                    "pay(?:s|ing)?|payments?|checkout|transfer(?:s|ring)?|passwords?|passcodes?|" +
-                    "unsubscrib(?:e|es|ing)|sign[\\s-]*in|log[\\s-]*in)\\b",
-                RegexOption.IGNORE_CASE,
-            )
-
-        val BACKS_OUT_RE =
-            Regex("^(?:cancel|no|not now|don'?t\\b.*|keep\\b.*|close|back|dismiss|never mind)$", RegexOption.IGNORE_CASE)
 
         val INJECTION_RE =
             Regex(
@@ -148,14 +138,30 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
 
         private val FIELD_OPENERS = setOf("search", "compose", "new", "write", "note", "message")
 
+        /** Only names of things. A word that can also be an order, such as "clear", "update" or "call", doesn't belong here. */
+        internal val PLAIN_PLACES =
+            FIELD_OPENERS + setOf("a", "and", "about", "for", "in", "more", "my", "of", "other", "the", "back", "navigate", "up", "menu", "options") +
+                setOf("settings", "preferences", "general", "management", "advanced", "features", "information", "info", "details", "overview", "help") +
+                setOf("connections", "connection", "network", "networks", "internet", "wifi", "wi", "fi", "bluetooth", "nfc", "hotspot", "tethering", "sim") +
+                setOf("mobile", "data", "usage", "airplane", "flight", "mode", "sound", "sounds", "vibration", "volume", "ringtone", "ringtones") +
+                setOf("notification", "notifications", "display", "brightness", "screen", "timeout", "font", "size", "style", "text", "wallpaper", "wallpapers") +
+                setOf("theme", "themes", "home", "lock", "dark", "battery", "power", "saving", "device", "care", "storage", "memory", "app", "apps") +
+                setOf("account", "accounts", "backup", "security", "privacy", "location", "permissions", "accessibility", "vision", "hearing") +
+                setOf("wellbeing", "digital", "language", "languages", "keyboard", "input", "date", "time", "region", "software", "phone", "status", "model") +
+                setOf("number", "legal", "tips", "user", "manual", "navigation", "bar", "gestures", "weather", "calendar", "clock", "alarm", "alarms", "timer") +
+                setOf("stopwatch", "calculator", "camera", "gallery", "photo", "photos", "pictures", "album", "albums", "video", "videos", "music", "library") +
+                setOf("file", "files", "folder", "folders", "downloads", "documents", "notes", "contact", "contacts", "messages", "chat", "chats", "inbox") +
+                setOf("mail", "email", "browser", "map", "maps", "profile", "history", "favorites", "favourites", "recent", "recents", "list", "lists")
+
         private val COMMAND_WORDS =
             setOf("open", "launch", "find", "show", "take", "read", "reply", "type", "tap", "press", "scroll", "turn", "set", "go", "look", "check")
 
-        fun isRiskyLabel(label: String): Boolean {
-            val trimmed = label.trim()
-            if (trimmed.isEmpty() || BACKS_OUT_RE.matches(trimmed)) return false
-            return RISKY_RE.containsMatchIn(trimmed)
-        }
+        /**
+         * True when every word of the title names an ordinary place on a phone, such as "Sounds and vibration". Any other
+         * word may stand for something that can't be undone, so then he is asked.
+         */
+        fun isPlainPlace(row: TapRow): Boolean =
+            row.names.isNotEmpty() && normalizeLabel(row.names.first()).split(' ').all { it in PLAIN_PLACES } && row.under.none(TapRisk::inName)
 
         fun looksTooBig(plainText: String): Boolean {
             if (TOO_BIG_RE.containsMatchIn(plainText)) return true
@@ -166,8 +172,9 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
 
         fun isVague(plainText: String): Boolean = VAGUE_RE.matches(plainText.trim())
 
-        /** "Tap on Messages" is about what is on the screen, not about the app of that name. */
-        fun staysOnScreen(plainText: String): Boolean = TAP_RE.containsMatchIn(plainText)
+        /** "Messages" in "tap on messages". That is something on the screen, not the app of that name. */
+        fun toTap(plainText: String): String? =
+            TAP_RE.findAll(plainText).lastOrNull()?.let { plainText.substring(it.range.last + 1).trim().removePrefix("on ") }
 
         /** The app in "find the battery page in Settings". "In" is often heard as "and". "On my phone" is not the Phone app. */
         fun appAtEnd(
@@ -175,7 +182,7 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
             apps: List<InstalledApp>,
         ): InstalledApp? {
             val norm = normalizeLabel(text)
-            if (staysOnScreen(norm)) return null
+            if (toTap(norm) != null) return null
             if (ON_THIS_PHONE_RE.containsMatchIn(norm)) return null
             val name = APP_AT_END_RE.find(norm)?.groupValues?.get(1) ?: return null
             // The last of them: "look in my files and settings" is about Settings

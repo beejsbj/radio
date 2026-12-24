@@ -37,6 +37,9 @@ internal object IntentReading {
     /** The second app counts as one he may mean from here. */
     private const val MAY_BE = 0.25
 
+    private val ABOUT_APPS =
+        setOf(IntentDecision.Kind.OPEN_APP, IntentDecision.Kind.WHICH_APP, IntentDecision.Kind.APP_MISSING, IntentDecision.Kind.SCREEN_TASK)
+
     /**
      * @param kinds how likely each of [KINDS] is.
      * @param apps how likely each app is, by its package.
@@ -77,6 +80,24 @@ internal object IntentReading {
             kind == OPEN_APP -> of(IntentDecision.Kind.ASK)
             else -> of(IntentDecision.Kind.SCREEN_TASK)
         }
+    }
+
+    /**
+     * "Tap on messages" is about what is on the screen, whatever app the model thought of. Only an app he names besides
+     * comes first, as in "open settings and tap display".
+     */
+    fun staysOnScreen(
+        intent: IntentDecision,
+        said: String,
+        apps: List<InstalledApp>,
+    ): IntentDecision {
+        val plain = InstantCommands.plain(said)
+        val toTap = OnDeviceRulesProvider.toTap(plain)
+        if (toTap == null || intent.kind !in ABOUT_APPS) return intent
+        val app = apps.firstOrNull { it.packageId == intent.targetPackage }
+        val besides = if (app != null && AppMatcher.match(toTap, listOf(app)) is AppMatch.Single) plain.removeSuffix(toTap) else plain
+        val named = app != null && " $besides ".contains(" ${normalizeLabel(app.name)} ")
+        return intent.copy(kind = IntentDecision.Kind.SCREEN_TASK, targetPackage = intent.targetPackage.takeIf { named })
     }
 
     /** "Open the camera" is over once Camera is open. "I need to take a picture" is not. */

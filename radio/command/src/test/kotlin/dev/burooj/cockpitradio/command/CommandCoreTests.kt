@@ -20,11 +20,8 @@ class CommandCoreTests {
         assertEquals(InstantCommand.Battery, InstantCommands.match("what is my battery level"))
         assertEquals(InstantCommand.SetTimer(300), InstantCommands.match("set a timer for five minutes"))
         assertEquals(InstantCommand.SetAlarm(7, 30), InstantCommands.match("set an alarm for 7 30 am"))
-        assertEquals(InstantCommand.ReadNotifications("sam"), InstantCommands.match("read the message from Sam"))
-        assertEquals(
-            InstantCommand.ReplyNotification("sam", "I will grab milk"),
-            InstantCommands.match("Reply to Sam saying I will grab milk"),
-        )
+        assertEquals(InstantCommand.ReadNotifications, InstantCommands.match("read the message from Sam"))
+        assertEquals(InstantCommand.ReplyNotification, InstantCommands.match("Reply to Sam saying I will grab milk"))
         assertNull(InstantCommands.match("Write a three paragraph email and move my calendar event"))
         assertNull(InstantCommands.match("Open that thing"))
     }

@@ -15,11 +15,9 @@ import dev.burooj.cockpitradio.contract.PhoneTools
 import dev.burooj.cockpitradio.contract.Question
 import dev.burooj.cockpitradio.contract.Questions
 import dev.burooj.cockpitradio.contract.SessionStart
-import dev.burooj.cockpitradio.contract.ToolCall
 import dev.burooj.cockpitradio.contract.ToolResult
 import dev.burooj.cockpitradio.contract.WorkRequest
 import dev.burooj.cockpitradio.contract.Worker
-import dev.burooj.cockpitradio.contract.result
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -30,18 +28,17 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -75,7 +72,6 @@ class CommandEngine(
     private val speechStopHook: SpeechStopHook? = null,
     private val handover: LargerModelHandover? = null,
     private val feedbackCue: FeedbackCue? = null,
-    private val phoneAsks: (String) -> Boolean = { false },
     /** The packages that have an icon to open them by, or null when that can't be told. Most of what's installed has none. */
     private val launchable: () -> Set<String>? = { null },
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
@@ -126,7 +122,6 @@ class CommandEngine(
             speechStopHook = speechStopHook,
             handover = handover,
             feedbackCue = feedbackCue,
-            phoneAsks = phoneAsks,
             speechWaiters = speechWaiters,
             launchable = launchable,
             dispatcher = dispatcher,
@@ -318,7 +313,6 @@ private class CommandSession(
     private val speechStopHook: SpeechStopHook?,
     private val handover: LargerModelHandover?,
     private val feedbackCue: FeedbackCue?,
-    private val phoneAsks: (String) -> Boolean,
     private val speechWaiters: ConcurrentHashMap<String, CompletableDeferred<Unit>>,
     private val launchable: () -> Set<String>?,
     dispatcher: CoroutineDispatcher,
@@ -352,7 +346,7 @@ private class CommandSession(
     @Volatile
     private var activeSaid: String? = null
 
-    /** Radio has just asked what to type, so whatever he says next is that, even "go back". */
+    /** Set by [askForWords]. */
     @Volatile
     private var wantsWords = false
     private var utterances = 0
@@ -479,6 +473,9 @@ private class CommandSession(
                     emit(EngineEvent.JobUpdate(jobId, JobEvent.Finished(result)))
                 } catch (_: CancellationException) {
                     emit(EngineEvent.JobUpdate(jobId, JobEvent.Finished(JobResult.Cancelled)))
+                } catch (_: PhoneStopped) {
+                    sayReply("The phone stopped that, so it isn't finished.", aloud = spoken)
+                    emit(EngineEvent.JobUpdate(jobId, JobEvent.Finished(JobResult.Cancelled)))
                 } catch (_: Exception) {
                     val failure = Failure(Failure.Kind.OTHER, "Something went wrong, so I stopped. I heard “$text”.")
                     emit(EngineEvent.JobUpdate(jobId, JobEvent.Finished(JobResult.Failed(failure))))
@@ -543,10 +540,8 @@ private class CommandSession(
             if (saysNo(text)) return pick(Option.NO)
         } else {
             // "Did you mean Pine Note?" is a yes or no question too
-            if (question.options.count { it.id != NEITHER.id } == 1) {
-                if (saysYes(text)) return pick(question.options.first { it.id != NEITHER.id })
-                if (saysNo(text) && NEITHER in question.options) return pick(NEITHER)
-            }
+            if (saysYes(text)) question.options.singleOrNull { it.id != NEITHER.id }?.let { return pick(it) }
+            if (saysNo(text) && NEITHER in question.options) return pick(NEITHER)
             namedOption(question, norm)?.let { return pick(it) }
         }
         if (question.freeText && question.options.isNotEmpty()) return start.questions.answer(question.id, Answer.Text(text))
@@ -557,7 +552,9 @@ private class CommandSession(
         if (place == null && Dictation.isCertain(text)) return false
 
         val options = if (yesOrNo) emptyList() else question.options
-        val reading = providers.readAnswer(AnswerRequest(text, question.text, options.map { it.label }, activeSaid?.takeUnless(Dictation::isCertain)))
+        // What is too private to say out loud is too private for a model as well
+        val asked = question.aloud ?: question.text
+        val reading = providers.readAnswer(AnswerRequest(text, asked, options.map { it.label }, activeSaid?.takeUnless(Dictation::isCertain)))
         // He may have tapped an answer in the meantime. Then these words belong to a question that is gone
         val stillOpen = start.questions.current.value?.id == question.id
         return when {
@@ -621,41 +618,17 @@ private class CommandSession(
 
             is InstantCommand.SystemAction -> {
                 progress(jobId, cmd.spokenDone)
-                val res = callTool(jobId, cmd.toolName, buildJsonObject {})
-                when (res) {
-                    is ToolResult.Done -> {
-                        showCue(cmd.spokenDone, CueKind.DONE)
-                        JobResult.Done(cmd.spokenDone)
-                    }
-                    is ToolResult.Cancelled -> JobResult.Cancelled
-                    is ToolResult.Declined -> JobResult.Cancelled
-                    is ToolResult.Failed -> {
-                        failReply("Couldn't do that.", spoken)
-                        JobResult.Failed(res.failure)
-                    }
-                }
+                useTool(jobId, cmd.toolName, buildJsonObject {}, done = cmd.spokenDone, failed = "Couldn't do that.", spoken)
             }
 
             is InstantCommand.Scroll -> {
                 progress(jobId, "Scrolling ${cmd.direction}")
                 touchArbiter.actionStarted(gesture = true)
-                val res =
-                    try {
-                        callTool(jobId, "scroll", buildJsonObject { put("direction", cmd.direction) })
-                    } finally {
-                        touchArbiter.actionEnded(gesture = true)
-                    }
-                when (res) {
-                    is ToolResult.Done -> {
-                        showCue("Scrolled ${cmd.direction}.", CueKind.DONE)
-                        JobResult.Done("Scrolled ${cmd.direction}.")
-                    }
-                    is ToolResult.Cancelled -> JobResult.Cancelled
-                    is ToolResult.Declined -> JobResult.Cancelled
-                    is ToolResult.Failed -> {
-                        failReply("Couldn't scroll.", spoken)
-                        JobResult.Failed(res.failure)
-                    }
+                try {
+                    val args = buildJsonObject { put("direction", cmd.direction) }
+                    useTool(jobId, "scroll", args, done = "Scrolled ${cmd.direction}.", failed = "Couldn't scroll.", spoken)
+                } finally {
+                    touchArbiter.actionEnded(gesture = true)
                 }
             }
 
@@ -720,19 +693,7 @@ private class CommandSession(
                             },
                         )
                     }
-                val res = callTool(jobId, "send_intent", args)
-                when (res) {
-                    is ToolResult.Done -> {
-                        showCue("Timer set.", CueKind.DONE)
-                        JobResult.Done("Timer set.")
-                    }
-                    is ToolResult.Cancelled -> JobResult.Cancelled
-                    is ToolResult.Declined -> JobResult.Cancelled
-                    is ToolResult.Failed -> {
-                        failReply("Couldn't set that timer.", spoken)
-                        JobResult.Failed(res.failure)
-                    }
-                }
+                useTool(jobId, "send_intent", args, done = "Timer set.", failed = "Couldn't set that timer.", spoken)
             }
 
             is InstantCommand.SetAlarm -> {
@@ -748,29 +709,34 @@ private class CommandSession(
                             },
                         )
                     }
-                val res = callTool(jobId, "send_intent", args)
                 val formatted = "%d:%02d".format(cmd.hour, cmd.minute)
-                when (res) {
-                    is ToolResult.Done -> {
-                        showCue("Alarm set for $formatted.", CueKind.DONE)
-                        JobResult.Done("Alarm set for $formatted.")
-                    }
-                    is ToolResult.Cancelled -> JobResult.Cancelled
-                    is ToolResult.Declined -> JobResult.Cancelled
-                    is ToolResult.Failed -> {
-                        failReply("Couldn't set that alarm.", spoken)
-                        JobResult.Failed(res.failure)
-                    }
-                }
+                useTool(jobId, "send_intent", args, done = "Alarm set for $formatted.", failed = "Couldn't set that alarm.", spoken)
             }
 
-            is InstantCommand.ReadNotifications -> {
-                val reader = notificationReader()
-                readNotifications(cmd.query, spoken) { reader.pickNotification(cmd.query, it, cmd.newest) }
-            }
+            InstantCommand.ReadNotifications -> readNotifications(rawText, spoken)
 
-            is InstantCommand.ReplyNotification ->
-                sent(notificationReader().replyWithConfirmation(cmd.target, cmd.text, show = { sayReply(it, aloud = false) }), spoken)
+            InstantCommand.ReplyNotification -> replyTo(rawText, spoken)
+        }
+
+    /** One call that is all he asked for. */
+    private suspend fun useTool(
+        jobId: String,
+        name: String,
+        args: JsonObject,
+        done: String,
+        failed: String,
+        spoken: Boolean,
+    ): JobResult =
+        when (val res = callTool(jobId, name, args)) {
+            is ToolResult.Done -> {
+                showCue(done, CueKind.DONE)
+                JobResult.Done(done)
+            }
+            is ToolResult.Declined, is ToolResult.Cancelled -> JobResult.Cancelled
+            is ToolResult.Failed -> {
+                failReply(failed, spoken)
+                JobResult.Failed(res.failure)
+            }
         }
 
     private fun notificationReader() =
@@ -780,20 +746,19 @@ private class CommandSession(
             headsetState,
             speechStopHook,
             onActiveCall = { activeToolCallId = it },
+            show = { sayReply(it, aloud = false) },
         )
 
     private suspend fun readNotifications(
-        who: String?,
+        said: String,
         spoken: Boolean,
-        pick: (List<NotificationItem>) -> NotificationReader.NotificationPick,
     ): JobResult {
         val replyId = newReplyId()
         var streamed = false
         var speechWaiter: CompletableDeferred<Unit>? = null
         val result =
-            notificationReader().readMatching(
-                query = who,
-                pick = pick,
+            notificationReader().read(
+                said,
                 onAllPiecesQueued = {
                     if (streamed) {
                         if (spoken && headsetState.connected.value) {
@@ -803,7 +768,7 @@ private class CommandSession(
                     }
                 },
                 awaitPlaybackEnd = {
-                    val waiter = speechWaiter ?: return@readMatching
+                    val waiter = speechWaiter ?: return@read
                     try {
                         waiter.await()
                     } finally {
@@ -829,7 +794,6 @@ private class CommandSession(
                 sayReply(result.message, aloud = false)
                 JobResult.Cancelled
             }
-            is NotificationReadResult.Ambiguous -> askNotification(result.question, result.candidates, spoken)
             is NotificationReadResult.NotFound -> {
                 sayReply(result.message, aloud = spoken)
                 JobResult.Failed(Failure(Failure.Kind.OTHER, result.message))
@@ -840,22 +804,6 @@ private class CommandSession(
             }
         }
     }
-
-    private fun sent(
-        result: NotificationReplyResult,
-        spoken: Boolean,
-    ): JobResult =
-        when (result) {
-            is NotificationReplyResult.Replied -> {
-                showCue(result.message, CueKind.DONE)
-                JobResult.Done(result.message)
-            }
-            is NotificationReplyResult.Declined -> {
-                showCue(result.message, CueKind.DONE)
-                JobResult.Cancelled
-            }
-            is NotificationReplyResult.Failed -> failed(result.message, spoken)
-        }
 
     /**
      * Anything that isn't an instant command.
@@ -883,18 +831,14 @@ private class CommandSession(
             val opened = openApp(jobId, first, spoken)
             return if (opened is JobResult.Done) openApp(jobId, second, spoken) else opened
         }
-        val intent = providers.decideIntent(IntentRequest(said, apps, earlier))
+        val intent = IntentReading.staysOnScreen(providers.decideIntent(IntentRequest(said, apps, earlier)), said, apps)
         // The model can miss an app at the end of the sentence, where "in Settings" is often heard as "and settings"
         val missed = intent.targetPackage == null && intent.kind in setOf(IntentDecision.Kind.SCREEN_TASK, IntentDecision.Kind.APP_MISSING)
         val named = if (missed) OnDeviceRulesProvider.appAtEnd(said, apps) else null
         val app = named ?: apps.firstOrNull { it.packageId == intent.targetPackage }
         return when (if (named != null) IntentDecision.Kind.SCREEN_TASK else intent.kind) {
             IntentDecision.Kind.TOO_BIG -> tooBig(jobId, said, spoken)
-            IntentDecision.Kind.READ_MESSAGES -> {
-                val reader = notificationReader()
-                val who = normalizeLabel(said).substringAfterLast(" from ", "").ifEmpty { null }
-                readNotifications(who, spoken) { reader.pickToRead(said, it) }
-            }
+            IntentDecision.Kind.READ_MESSAGES -> readNotifications(said, spoken)
             IntentDecision.Kind.REPLY -> replyTo(said, spoken)
             IntentDecision.Kind.TYPE_WORDS ->
                 if (dictation != null) {
@@ -946,14 +890,7 @@ private class CommandSession(
     ): JobResult? {
         val loop = screenLoop(jobId)
         val asked = loop.look()?.takeIf { Fields.on(it).isNotEmpty() } ?: return null
-        wantsWords = true
-        val answer =
-            try {
-                start.questions.ask("What should I type?")
-            } finally {
-                wantsWords = false
-            }
-        val words = (answer as? Answer.Text)?.text?.takeIf { it.isNotBlank() } ?: return JobResult.Cancelled
+        val words = askForWords("What should I type?") ?: return JobResult.Cancelled
         if (loop.returnsTo(asked) == null) return failed(CommandLoop.CHANGED_WHILE_TYPING, spoken)
         return onScreen(jobId, ScreenJob(said, Dictation.of(words, Dictation.fieldAtEnd(said))), spoken)
     }
@@ -962,20 +899,29 @@ private class CommandSession(
         said: String,
         spoken: Boolean,
     ): JobResult {
-        val reader = notificationReader()
-        val result =
-            reader.replyWithConfirmation(pick = { reader.pickToAnswer(said, it) }, show = { sayReply(it, aloud = false) }) { item ->
-                reader.wordsFor(said, item) ?: run {
-                    wantsWords = true
-                    try {
-                        // Not the name: without a headset it would be spoken out loud
-                        (start.questions.ask("What should I say?") as? Answer.Text)?.text
-                    } finally {
-                        wantsWords = false
-                    }
-                }
+        // Not the name: without a headset it would be spoken out loud
+        val result = notificationReader().reply(said) { askForWords("What should I say?") }
+        return when (result) {
+            is NotificationReplyResult.Replied -> {
+                showCue(result.message, CueKind.DONE)
+                JobResult.Done(result.message)
             }
-        return sent(result, spoken)
+            is NotificationReplyResult.Declined -> {
+                showCue(result.message, CueKind.DONE)
+                JobResult.Cancelled
+            }
+            is NotificationReplyResult.Failed -> failed(result.message, spoken)
+        }
+    }
+
+    /** Whatever he says next is the answer, even "go back". */
+    private suspend fun askForWords(question: String): String? {
+        wantsWords = true
+        return try {
+            (start.questions.ask(question) as? Answer.Text)?.text?.takeIf { it.isNotBlank() }
+        } finally {
+            wantsWords = false
+        }
     }
 
     private suspend fun tooBig(
@@ -1003,7 +949,6 @@ private class CommandSession(
                 emit(EngineEvent.ToolFinished(call.callId, res))
             },
             onActiveCall = { activeToolCallId = it },
-            phoneAsks = phoneAsks,
             bringUp = { bringUp(jobId, it) is JobResult.Done },
         )
 
@@ -1025,10 +970,6 @@ private class CommandSession(
                 JobResult.Done(message)
             }
             is LoopOutcome.Stuck -> failed(outcome.message, spoken)
-            LoopOutcome.Cancelled -> {
-                sayReply("The phone stopped that, so it isn't finished.", aloud = spoken)
-                JobResult.Cancelled
-            }
         }
 
     private fun failed(
@@ -1116,90 +1057,8 @@ private class CommandSession(
         return shown.firstOrNull { answer == Answer.Picked(it.packageId) }
     }
 
-    /** A2: Do NOT call sayReply before questions.ask — RadioHomeController speaks the question once. */
-    private suspend fun askNotification(
-        prompt: String,
-        candidates: List<NotificationItem>,
-        spoken: Boolean,
-    ): JobResult {
-        if (!headsetState.connected.value) {
-            val summary =
-                candidates.joinToString("\n") { item ->
-                    val sender = item.title.ifBlank { item.appName }
-                    val body = item.bigText.ifBlank { item.text }.ifBlank { "No text." }
-                    "From $sender: $body"
-                }
-            val notice = "No headset connected, so I'm showing them on screen."
-            sayReply(summary, aloud = false)
-            sayReply(notice, aloud = spoken)
-            return JobResult.Done(notice)
-        }
-        val disambig = NotificationReader.disambiguate(candidates, headsetConnected = true)
-        if (disambig.numbered) sayReply(NotificationReader.numberedList(candidates), aloud = false)
-        val answer =
-            start.questions.ask(
-                text = prompt.ifBlank { disambig.prompt },
-                options = disambig.options,
-                freeText = false,
-            )
-        if (answer is Answer.Picked) {
-            val picked = candidates.firstOrNull { it.notificationId == answer.optionId } ?: return JobResult.Cancelled
-            val text = "From ${picked.title.ifBlank { picked.appName }}: ${picked.bigText.ifBlank { picked.text }}"
-            if (!headsetState.connected.value) {
-                sayReply(text, aloud = false)
-                val notice = "No headset connected, so I'm showing it on screen."
-                sayReply(notice, aloud = spoken)
-                return JobResult.Done(notice)
-            }
-            if (!spoken) {
-                sayReply(text, aloud = false)
-                return JobResult.Done(text)
-            }
-            val replyId = newReplyId()
-            val waiter = CompletableDeferred<Unit>().also { speechWaiters[replyId] = it }
-            var removed = false
-            coroutineScope {
-                val watcher =
-                    launch {
-                        headsetState.connected.first { !it }
-                        removed = true
-                        speechStopHook?.stopNow()
-                        waiter.complete(Unit)
-                    }
-                emit(EngineEvent.ReplyText(replyId, text, aloud = true))
-                emit(EngineEvent.ReplyEnded(replyId))
-                try {
-                    waiter.await()
-                } finally {
-                    speechWaiters.remove(replyId, waiter)
-                    watcher.cancel()
-                }
-            }
-            return if (removed || !headsetState.connected.value) {
-                speechStopHook?.stopNow()
-                sayReply("Headset disconnected, so I stopped reading.", aloud = false)
-                JobResult.Cancelled
-            } else {
-                JobResult.Done(text)
-            }
-        }
-        return JobResult.Cancelled
-    }
-
     private suspend fun fetchApps(): List<InstalledApp> {
-        val callId = "cmd-apps-${UUID.randomUUID().toString().take(8)}"
-        activeToolCallId = callId
-        val res =
-            try {
-                start.tools.result(
-                    ToolCall(callId, "list_apps", buildJsonObject { put("filter", "all") }),
-                )
-            } catch (e: CancellationException) {
-                start.tools.cancel(callId)
-                throw e
-            } finally {
-                if (activeToolCallId == callId) activeToolCallId = null
-            }
+        val res = start.tools.resultFor(newCall("list_apps", buildJsonObject { put("filter", "all") })) { activeToolCallId = it }.unlessStopped()
         appsUnread = res !is ToolResult.Done
         if (res !is ToolResult.Done) return emptyList()
         val jsonText = res.text.indexOf('[').takeIf { it >= 0 }?.let { res.text.substring(it) } ?: return emptyList()
@@ -1217,22 +1076,13 @@ private class CommandSession(
     private suspend fun callTool(
         jobId: String?,
         name: String,
-        args: kotlinx.serialization.json.JsonObject,
+        args: JsonObject,
     ): ToolResult {
-        val call = ToolCall("cmd-${UUID.randomUUID().toString().take(8)}", name, args)
-        activeToolCallId = call.callId
+        val call = newCall(name, args)
         emit(EngineEvent.ToolStarted(call, jobId))
-        val res =
-            try {
-                start.tools.result(call)
-            } catch (e: CancellationException) {
-                start.tools.cancel(call.callId)
-                throw e
-            } finally {
-                if (activeToolCallId == call.callId) activeToolCallId = null
-            }
+        val res = start.tools.resultFor(call) { activeToolCallId = it }
         emit(EngineEvent.ToolFinished(call.callId, res))
-        return res
+        return res.unlessStopped()
     }
 
     /** A7: Cancels both the in-flight PhoneTools call AND the coroutine job. */
@@ -1307,7 +1157,6 @@ private class CommandSession(
         const val MOST_CHOICES = 3
         const val OPEN_LOOKS = 10
         const val OPEN_LOOK_EVERY_MS = 300L
-        val NEITHER = Option("neither", "Something else")
         val TWO_APPS_RE =
             Regex("""^(?:open|launch|start|go to|take me to|bring up|pull up|switch to)(?: up)? (?:the |my )?(.+?) and (?:the |my )?(.+)$""")
         val YES_WORDS = setOf("yes", "yeah", "yep", "yup", "sure", "ok", "okay", "do it", "go ahead", "confirm", "send it", "yes please")
