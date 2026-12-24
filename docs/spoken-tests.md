@@ -9,7 +9,7 @@ No quiet-room rule, calibration step, or time slot is required. Each spoken run 
 Build the debug Radio APK and the two tiny standalone test apps once (using the shared Gradle lock on the Mac):
 
 ```bash
-lockf -k -t 5400 ~/.cache/cockpit-radio/gradle.lock \
+ANDROID_HOME=~/Library/Android/sdk lockf -k -t 5400 ~/.cache/cockpit-radio/gradle.lock \
   ./gradlew --no-daemon --max-workers=4 -Dorg.gradle.jvmargs=-Xmx3g \
   assembleGmsDebug :spoken-test-app:assembleAlphaDebug :spoken-test-app:assembleBetaDebug
 ```
@@ -39,6 +39,10 @@ The runner automatically takes the phone lock **once** through `tools/with-phone
 ## Before a script runs
 
 The runner wakes the phone, dismisses the swipe lock screen and waits for Radio's accessibility service to connect. If the phone stays locked (a PIN, say) or the service doesn't connect, every selected script is reported `NOT_RUN` and nothing is spoken.
+
+Every tool call carries an ID that is new for each run. Radio runs an ID once and answers a repeat from its record, so an engine that reuses IDs sees "done" for something that never happened.
+
+Another tool's screen-reading helper (an `agent-device` session left open, for one) shuts Radio's accessibility service out while it runs. Close your own session before a run.
 
 ## How to add a script
 
