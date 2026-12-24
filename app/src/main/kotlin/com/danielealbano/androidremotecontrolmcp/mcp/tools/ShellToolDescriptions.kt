@@ -26,10 +26,10 @@ private fun startTools(prefix: String): String = "$prefix${ShellToolNames.EXEC} 
 internal object ShellToolDescriptions {
     private const val ELEVATION =
         "Commands run as the app's own Android user. With 'elevated': true the command runs as the adb shell " +
-            "user through Shizuku (as root when Shizuku runs as root) or, when Shizuku is not usable, as root " +
-            "through su. This works only if the user allowed elevated commands in the app, may need the user's " +
-            "approval on the phone, and needs a 'justification', which is shown to the user and logged. A refused " +
-            "command returns an error saying why. "
+            "user through Radio's own ADB or, on a rooted phone without it, as root through su. This works only if " +
+            "the user allowed elevated commands in the app and ADB was paired once (shell_status says what is " +
+            "missing), may need the user's approval on the phone, and needs a 'justification', which is shown to " +
+            "the user and logged. A refused command returns an error saying why. "
 
     fun run(
         background: Boolean,
@@ -69,7 +69,7 @@ internal object ShellToolDescriptions {
 
     fun list(): String =
         "Lists the running and recently finished shell processes with state, exit code, command (first 200 " +
-            "characters), backend (app, shizuku or su), uid and output size."
+            "characters), backend (app, adb or su), uid and output size."
 
     fun runSchema(background: Boolean): ToolSchema =
         ToolSchema(
@@ -82,7 +82,7 @@ internal object ShellToolDescriptions {
                         putJsonObject("additionalProperties") { put("type", "string") }
                         put("description", "Environment variables for this command only, as name: value strings.")
                     }
-                    property("elevated", "boolean", "Run the command elevated through Shizuku or su (default false).")
+                    property("elevated", "boolean", "Run the command elevated through ADB or su (default false).")
                     property(
                         "justification",
                         "string",

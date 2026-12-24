@@ -76,6 +76,7 @@ class McpToolRegistrationTest {
                 deps.shellToolContext.authorizer,
                 deps.shellToolContext.settingsRepository,
                 mockk<ShellScratchDirectory> { every { path() } returns File("/scratch") },
+                mockk(relaxed = true),
             ),
             ContactsToolDeps(deps.contactsManager, deps.idempotencyStore, deps.privacyModeManager),
             McpIntegrationTestHelper.callsToolDeps(deps),

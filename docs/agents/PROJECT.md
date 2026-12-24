@@ -241,7 +241,7 @@ Tool errors are returned as `CallToolResult(isError = true)` with an error messa
 
 ## MCP Tools Specification
 
-The MCP server exposes 98 tools across 19 categories, 97 of them by default (`android_wake_screen` is off until the user turns it on). For the parameters of every tool, usage examples, and implementation notes, see [the tool reference](../tools/overview.md).
+The MCP server exposes 102 tools across 19 categories, 101 of them by default (`android_wake_screen` is off until the user turns it on). For the parameters of every tool, usage examples, and implementation notes, see [the tool reference](../tools/overview.md).
 
 > **Tool Naming Convention**: All tool names are prefixed with `android_` by default (e.g., `android_tap`, `android_find_nodes`). When a device slug is configured (e.g., `pixel7`), the prefix becomes `android_pixel7_` (e.g., `android_pixel7_tap`). See [the tool reference](../tools/overview.md) for details.
 
@@ -433,7 +433,7 @@ The MCP server exposes 98 tools across 19 categories, 97 of them by default (`an
 | `android_shell_kill` | Stop a process and its process group | `process_id` (integer) | — |
 | `android_shell_list` | List running and kept finished processes | — | — |
 
-**Model**: one command per call, no persistent shell, no PTY, stdin closed, stdout and stderr combined; leftovers in the process group are stopped when a command exits; scratch folder `<external cache>/shell`, emptied at every server start (entries the app cannot delete stay), `noexec`. Elevated commands (off by default) run through Shizuku, else `su`, after the blocklist, auto-allow, allowlist or an approval on the phone; every elevated command is logged. Shell tools are outside Privacy Mode; results carry the untrusted-content warning. Normal commands run as the app user and can change the app's own settings and use any `su` grant or Shizuku access the app holds; a client with the notification, accessibility or intent tools can approve its own elevation request (both by design, see [the shell tool reference](../tools/shell.md#security)).
+**Model**: one command per call, no persistent shell, no PTY, stdin closed, stdout and stderr combined; leftovers in the process group are stopped when a command exits; scratch folder `<external cache>/shell`, emptied at every server start (entries the app cannot delete stay), `noexec`. Elevated commands (on by default in Radio) run through Radio's own ADB (`docs/adb.md`), else `su`; upstream's Shizuku code is still there but nothing uses it; they run, after the blocklist, auto-allow, allowlist or an approval on the phone; every elevated command is logged. Shell tools are outside Privacy Mode; results carry the untrusted-content warning. Normal commands run as the app user and can change the app's own settings and use any `su` grant or Shizuku access the app holds; a client with the notification, accessibility or intent tools can approve its own elevation request (both by design, see [the shell tool reference](../tools/shell.md#security)).
 
 **Errors**: `McpToolException.InvalidParams` for invalid parameters, an unknown `process_id` or an offset outside the output; `McpToolException.PermissionDenied` for blocklist, elevation and approval refusals and when no elevated backend is usable; `McpToolException.ActionFailed` for the running limit, a stopped server and a command that could not start.
 
@@ -1035,7 +1035,7 @@ All common development tasks are accessible via `make <target>`. Run `make help`
 
 - **[TOOLS.md](TOOLS.md)** — Git branching conventions, commit format, PR creation, GitHub CLI commands, and local CI testing with `act`
 - **[ARCHITECTURE.md](ARCHITECTURE.md)** — Detailed application architecture: component interactions, service lifecycle diagrams, threading model, inter-service communication patterns
-- **[the tool reference](../tools/overview.md)** — Full MCP tools documentation, one page per category, with parameter tables, usage examples, errors, and implementation notes for all 98 tools
+- **[the tool reference](../tools/overview.md)** — Full MCP tools documentation, one page per category, with parameter tables, usage examples, errors, and implementation notes for all 102 tools
 
 ---
 

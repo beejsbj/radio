@@ -35,18 +35,16 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.danielealbano.androidremotecontrolmcp.R
 import com.danielealbano.androidremotecontrolmcp.data.model.ShellConfig
-import com.danielealbano.androidremotecontrolmcp.services.shell.ShizukuState
 import com.danielealbano.androidremotecontrolmcp.ui.viewmodels.ShellSwitch
 import com.danielealbano.androidremotecontrolmcp.ui.viewmodels.SuStatus
+import dev.burooj.cockpitradio.adb.RadioAdbSection
+import dev.burooj.cockpitradio.adb.R as AdbR
 
 @Composable
 internal fun ShellElevationSection(
     config: ShellConfig,
-    shizukuState: ShizukuState,
     suStatus: SuStatus,
     onSwitch: (ShellSwitch, Boolean) -> Unit,
-    onGrantShizuku: () -> Unit,
-    onRestartApp: () -> Unit,
     onTestSu: () -> Unit,
     onAddAllowlistPattern: (String) -> Unit,
     onRemoveAllowlistPattern: (String) -> Unit,
@@ -54,12 +52,13 @@ internal fun ShellElevationSection(
     Text(stringResource(R.string.shell_elevation_title), style = MaterialTheme.typography.titleMedium)
     ShellSwitchRow(
         titleRes = R.string.shell_elevation_switch,
-        descriptionRes = R.string.shell_elevation_switch_description,
+        descriptionRes = AdbR.string.radio_adb_elevation_description,
         checked = config.elevationEnabled,
     ) { onSwitch(ShellSwitch.ELEVATION, it) }
     AnimatedVisibility(visible = config.elevationEnabled) {
         Column {
-            ShizukuStatusRow(shizukuState, onGrantShizuku, onRestartApp)
+            Spacer(Modifier.height(12.dp))
+            RadioAdbSection()
             SuStatusRow(suStatus, onTestSu)
             ShellSwitchRow(
                 titleRes = R.string.shell_auto_allow_switch,
@@ -149,27 +148,6 @@ private fun ShellSwitchRow(
 }
 
 @Composable
-private fun ShizukuStatusRow(
-    state: ShizukuState,
-    onGrant: () -> Unit,
-    onRestart: () -> Unit,
-) {
-    Spacer(Modifier.height(12.dp))
-    Text(stringResource(R.string.shell_shizuku_label), style = MaterialTheme.typography.bodyLarge)
-    Text(
-        shizukuStatusText(state),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    if (state == ShizukuState.NotGranted) {
-        Button(onClick = onGrant) { Text(stringResource(R.string.shell_shizuku_grant)) }
-    }
-    if (state == ShizukuState.NeedsRestart) {
-        Button(onClick = onRestart) { Text(stringResource(R.string.shell_shizuku_restart)) }
-    }
-}
-
-@Composable
 private fun SuStatusRow(
     status: SuStatus,
     onTest: () -> Unit,
@@ -185,17 +163,6 @@ private fun SuStatusRow(
         OutlinedButton(onClick = onTest) { Text(stringResource(R.string.shell_su_test)) }
     }
 }
-
-@Composable
-private fun shizukuStatusText(state: ShizukuState): String =
-    when (state) {
-        ShizukuState.NotInstalled -> stringResource(R.string.shell_shizuku_not_installed)
-        ShizukuState.NotRunning -> stringResource(R.string.shell_shizuku_not_running)
-        ShizukuState.NeedsRestart -> stringResource(R.string.shell_shizuku_needs_restart)
-        ShizukuState.Outdated -> stringResource(R.string.shell_shizuku_outdated)
-        ShizukuState.NotGranted -> stringResource(R.string.shell_shizuku_not_granted)
-        is ShizukuState.Ready -> stringResource(R.string.shell_shizuku_ready, state.uid)
-    }
 
 @Composable
 private fun suStatusText(status: SuStatus): String =

@@ -39,6 +39,7 @@ import com.danielealbano.androidremotecontrolmcp.ui.components.TopBarTitle
 import com.danielealbano.androidremotecontrolmcp.ui.viewmodels.ShellLimitField
 import com.danielealbano.androidremotecontrolmcp.ui.viewmodels.ShellLimitInputError
 import com.danielealbano.androidremotecontrolmcp.ui.viewmodels.ShellSettingsViewModel
+import dev.burooj.cockpitradio.ssh.RadioSshSection
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,7 +50,6 @@ fun ShellSettingsScreen(
 ) {
     val config by viewModel.shellConfig.collectAsStateWithLifecycle()
     val fields by viewModel.limitFields.collectAsStateWithLifecycle()
-    val shizukuState by viewModel.shizukuState.collectAsStateWithLifecycle()
     val suStatus by viewModel.suStatus.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -75,15 +75,14 @@ fun ShellSettingsScreen(
         ) {
             ShellElevationSection(
                 config = config,
-                shizukuState = shizukuState,
                 suStatus = suStatus,
                 onSwitch = viewModel::setSwitch,
-                onGrantShizuku = viewModel::requestShizukuPermission,
-                onRestartApp = viewModel::restartApp,
                 onTestSu = viewModel::testSu,
                 onAddAllowlistPattern = { viewModel.addPattern(ShellPatternKind.ALLOWLIST, it) },
                 onRemoveAllowlistPattern = { viewModel.removePattern(ShellPatternKind.ALLOWLIST, it) },
             )
+            Spacer(Modifier.height(24.dp))
+            RadioSshSection()
             Spacer(Modifier.height(24.dp))
             ShellPatternListEditor(
                 titleRes = R.string.shell_blocklist_title,

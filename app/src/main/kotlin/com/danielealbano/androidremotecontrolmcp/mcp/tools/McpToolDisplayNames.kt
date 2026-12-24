@@ -2,6 +2,7 @@ package com.danielealbano.androidremotecontrolmcp.mcp.tools
 
 import androidx.annotation.StringRes
 import com.danielealbano.androidremotecontrolmcp.R
+import dev.burooj.cockpitradio.adb.R as AdbR
 
 // The MCP tools as Settings, MCP Tools lists them, with their names in the user's language, which the tool-call
 // overlay describes using a separate action text
@@ -296,6 +297,10 @@ internal val ALL_TOOL_CATEGORIES: List<ToolCategory> =
                 ToolEntry("shell_output", R.string.mcp_tool_shell_output, R.string.tool_call_action_shell_output),
                 ToolEntry("shell_kill", R.string.mcp_tool_shell_kill, R.string.tool_call_action_shell_kill),
                 ToolEntry("shell_list", R.string.mcp_tool_shell_list, R.string.tool_call_action_shell_list),
+                ToolEntry("shell_status", AdbR.string.radio_tool_shell_status, AdbR.string.radio_action_shell_status),
+                ToolEntry("shell_adb_connect", AdbR.string.radio_tool_adb_connect, AdbR.string.radio_action_adb_connect),
+                ToolEntry("shell_adb_pair", AdbR.string.radio_tool_adb_pair, AdbR.string.radio_action_adb_pair),
+                ToolEntry("shell_ssh", AdbR.string.radio_tool_ssh, AdbR.string.radio_action_ssh),
             ),
         ),
         ToolCategory(

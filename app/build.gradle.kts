@@ -331,6 +331,7 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "/META-INF/INDEX.LIST"
+            excludes += "/META-INF/DEPENDENCIES"
             excludes += "/META-INF/io.netty.*"
             excludes += "/META-INF/LICENSE.md"
             excludes += "/META-INF/LICENSE-notice.md"
@@ -485,6 +486,9 @@ dependencies {
     // Privacy Mode (on-device PII detection). The detection core lives in :privacy (pure JVM,
     // compileOnly onnxruntime); the Android AAR below supplies ai.onnxruntime.* at app runtime.
     implementation(project(":privacy"))
+    implementation(project(":radio:adb"))
+    implementation(libs.sshd.core)
+    implementation(libs.sshd.sftp)
     implementation(libs.onnxruntime.android)
 
     // Unit Testing

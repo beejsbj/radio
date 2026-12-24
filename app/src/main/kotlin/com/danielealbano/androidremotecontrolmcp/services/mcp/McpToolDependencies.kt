@@ -30,6 +30,7 @@ import com.danielealbano.androidremotecontrolmcp.services.shell.ShellProcessMana
 import com.danielealbano.androidremotecontrolmcp.services.shell.ShellScratchDirectory
 import com.danielealbano.androidremotecontrolmcp.services.storage.FileOperationProvider
 import com.danielealbano.androidremotecontrolmcp.services.storage.StorageLocationProvider
+import dev.burooj.cockpitradio.shell.ShellAccess
 import javax.inject.Inject
 
 /** What the accessibility-driven tools (actions, node actions, text input, utilities) act through. */
@@ -95,4 +96,5 @@ class ShellToolDeps
         val authorizer: ShellCommandAuthorizer,
         val settingsRepository: SettingsRepository,
         val scratchDirectory: ShellScratchDirectory,
+        val access: ShellAccess,
     )

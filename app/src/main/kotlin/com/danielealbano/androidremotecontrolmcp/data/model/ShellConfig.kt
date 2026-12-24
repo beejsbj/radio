@@ -84,8 +84,8 @@ enum class ShellPatternKind {
 }
 
 data class ShellConfig(
-    val elevationEnabled: Boolean = false,
-    val autoAllowElevation: Boolean = false,
+    val elevationEnabled: Boolean = true,
+    val autoAllowElevation: Boolean = true,
     val blocklist: List<String> = emptyList(),
     val allowlist: List<String> = emptyList(),
     val limits: Map<ShellLimit, Int> = emptyMap(),

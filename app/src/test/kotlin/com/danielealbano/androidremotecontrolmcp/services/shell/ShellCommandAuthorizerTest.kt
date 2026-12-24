@@ -28,7 +28,7 @@ class ShellCommandAuthorizerTest {
     private val notifier = mockk<ElevationApprovalNotifier>(relaxed = true) { every { canNotify() } returns true }
     private val log = RecordingServerLogRepository()
     private val authorizer = ShellCommandAuthorizerImpl(approvals, notifier, log)
-    private val elevationOn = ShellConfig(elevationEnabled = true)
+    private val elevationOn = ShellConfig(elevationEnabled = true, autoAllowElevation = false)
 
     private fun request(
         command: String,
@@ -90,7 +90,7 @@ class ShellCommandAuthorizerTest {
     @Test
     fun `elevation disabled`() =
         runTest {
-            val message = refusal(request("id"), ShellConfig())
+            val message = refusal(request("id"), ShellConfig(elevationEnabled = false))
 
             assertEquals("Refused: elevated commands are disabled in the app's Shell settings.", message)
             assertEquals(listOf(refusedText(uiText(R.string.log_shell_refusal_disabled))), log.textsOfType(SHELL))

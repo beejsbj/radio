@@ -2,7 +2,7 @@
 
 Radio is one Android app that lets an agent use the phone. It is a fork of [Android Remote Control MCP](https://github.com/danielealbano/android-remote-control-mcp), with shell and ADB as part of the same MCP server. This file overrides any agent rules that come in with upstream code.
 
-- **One thing.** Shell, ADB and turning them on are ordinary Radio tools beside the screen and app tools. They share one layer: the same names, settings and way of reporting errors. Someone calling Radio shouldn't have to know what is underneath.
+- **One thing.** Shell, ADB and turning them on are ordinary Radio tools beside the screen and app tools. They share one layer: the same names, settings and way of reporting errors. Someone calling Radio shouldn't have to know what is underneath. Radio does this itself, with nothing else to install: its own ADB client (`radio/adb`) in place of Shizuku, and its own SSH server in place of Termux.
 - **Small.** No voice, engines, bots or model services. Those are shelved on `radio-v2`. Don't bring them back unless Burooj asks.
 - **Pass `-R beejsbj/radio` to every `gh` command.** Without it, `gh` can pick the upstream project, and your comment or PR lands on a stranger's repo.
 - **Keep edits to upstream files small**, so upstream merges stay easy. `git fetch upstream && git merge upstream/main` brings in updates.
@@ -10,7 +10,7 @@ Radio is one Android app that lets an agent use the phone. It is a fork of [Andr
 
 ## Earlier versions
 
-- `radio-v2`: the voice app, shelved 2026-12-24. Its ADB client (`radio/adb`, `docs/adb.md`) and Termux client (`radio/termux`) work and are there to reuse. Read files with `git show origin/radio-v2:<path>`.
+- `radio-v2`: the voice app, shelved 2026-12-24. Its Termux client (`radio/termux`) works and is there to reuse. Its ADB client is already in `main`. Read files with `git show origin/radio-v2:<path>`.
 - Tags `radio-v2-wake-phrases` and `radio-v2-his-voice`: unfinished voice work that never reached `radio-v2`.
 - `radio-v1`: the first app. Its phone, key and speech notes in `docs/dev.md` are still useful.
 

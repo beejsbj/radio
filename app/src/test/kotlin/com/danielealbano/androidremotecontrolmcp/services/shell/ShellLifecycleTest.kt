@@ -1,6 +1,7 @@
 package com.danielealbano.androidremotecontrolmcp.services.shell
 
 import com.danielealbano.androidremotecontrolmcp.services.shell.approval.ElevationApprovalCoordinator
+import dev.burooj.cockpitradio.ssh.SshLifecycle
 import io.mockk.mockk
 import io.mockk.verify
 import io.mockk.verifyOrder
@@ -12,7 +13,8 @@ class ShellLifecycleTest {
     private val processManager = mockk<ShellProcessManager>(relaxed = true)
     private val approvals = mockk<ElevationApprovalCoordinator>(relaxed = true)
     private val scratchDirectory = mockk<ShellScratchDirectory>(relaxed = true)
-    private val lifecycle = ShellLifecycleImpl(processManager, approvals, scratchDirectory)
+    private val ssh = mockk<SshLifecycle>(relaxed = true)
+    private val lifecycle = ShellLifecycleImpl(processManager, approvals, scratchDirectory, ssh)
 
     @Test
     fun `start wipes the scratch folder and opens approvals and the manager`() {
@@ -22,6 +24,7 @@ class ShellLifecycleTest {
             scratchDirectory.reset()
             approvals.open()
             processManager.open()
+            ssh.onServerStart()
         }
     }
 
@@ -39,6 +42,7 @@ class ShellLifecycleTest {
 
         verifyOrder {
             approvals.close()
+            ssh.onServerStop()
             processManager.shutdown()
         }
     }
