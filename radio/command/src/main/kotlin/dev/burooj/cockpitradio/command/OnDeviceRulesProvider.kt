@@ -20,6 +20,7 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
 
     private fun read(request: IntentRequest): IntentDecision {
         val text = InstantCommands.plain(request.utterance)
+        if (REPLY_RE.containsMatchIn(text)) return IntentDecision(IntentDecision.Kind.REPLY)
         if (looksTooBig(text)) return IntentDecision(IntentDecision.Kind.TOO_BIG)
         if (isVague(text)) return IntentDecision(IntentDecision.Kind.ASK)
         // "Put" has too many other meanings to type what follows it without a model
@@ -119,6 +120,9 @@ class OnDeviceRulesProvider : CommandDecisionProvider {
             Regex("^(?:open|do|fix|check|run|start|tap|click)?\\s*(?:that|this|it|that thing|this thing|something|stuff)$")
 
         private val OPEN_RE = Regex("^(?:open|launch|start|bring up|pull up|switch to|check|show)(?: up| me)? (?:the |my )?(.+)$")
+
+        /** A message for whoever wrote, however long it is. "Tell me" and "let me see" are for Radio. */
+        private val REPLY_RE = Regex("^(?:reply|respond|tell (?!me\\b|us\\b)|let (?!me\\b|us\\b)(?:\\w+ ){1,3}know)\\b")
 
         private val TAP_RE = Regex("^(?:(?:please|now|just|can you|could you) )*(?:tap|click|press|select|choose)\\b|\\b(?:and|then) (?:tap|click|press|select|choose)\\b")
         private val ON_THIS_PHONE_RE = Regex("\\b(?:in|on) (?:the|my|this) phone$")

@@ -261,6 +261,45 @@ class CommandWhomTests {
         assertEquals(emptyList<Any>(), phone.asked)
     }
 
+    /** Without a model these went looking for something to tap. */
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            "reply | let me know | false", "reply | on my way | true", "please reply | sounds good to me | true", "respond | I can't come | false", "tell Felix | I'm late | false",
+            "reply to Felix | I'm late | false", "let Felix know | the door is open | false",
+            "reply | I missed the bus and now I have to wait for the next one so then you can start without me and I will come later | false",
+        ],
+    )
+    fun `answers a message without a model`(
+        lead: String,
+        words: String,
+        asks: Boolean,
+    ) {
+        val phone = inbox(from("Felix"))
+        talkTo(phone) {
+            say("$lead $words")
+            if (asks) {
+                question()
+                say("yes")
+            }
+            ended()
+        }
+        assertEquals(listOf("to-Felix" to words), phone.replied)
+    }
+
+    /** These are for Radio, and not for whoever wrote. */
+    @ParameterizedTest
+    @ValueSource(strings = ["tell me more", "let me see the photos", "let us know more"])
+    fun `what he wants to be told is no message for somebody else`(said: String) {
+        val phone = inbox(from("Felix"))
+        talkTo(phone) {
+            say(said)
+            ended()
+        }
+        assertEquals(emptyList<Any>(), phone.replied)
+    }
+
     /** "Do" must not go to Will unasked, and neither may "will do" when it isn't sure that he meant no name. */
     @Test
     fun `asks when the first word is an ordinary one and also the name of who wrote`() {
