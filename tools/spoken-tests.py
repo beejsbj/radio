@@ -34,6 +34,14 @@ CACHE_DIR = Path.home() / ".cache" / "cockpit-radio" / "spoken-tests"
 RESTORE_FILE = CACHE_DIR / "active-restore.json"
 
 RADIO_PKG = "dev.burooj.cockpitradio"
+VERIFY_ADB_SETTING = "verifier_verify_adb_installs"
+# Screens of the phone itself that a failed check may name, so a report says what was in the way.
+SYSTEM_SCREENS = {
+    "com.sec.android.app.launcher": "home_screen",
+    "com.android.vending": "play_store",
+    "com.android.systemui": "system_ui",
+    "com.google.android.permissioncontroller": "permission_dialog",
+}
 TEST_ALPHA_PKG = "dev.burooj.radiospokentest.alpha"
 TEST_BETA_PKG = "dev.burooj.radiospokentest.beta"
 TEST_ALPHA_NAME = "Pine Note"
@@ -225,6 +233,7 @@ def filter_foreground_info(dumpsys_output: str, clock_pkg: str | None) -> tuple[
     Never returns or leaks arbitrary third-party package names.
     """
     allow = {
+        **SYSTEM_SCREENS,
         RADIO_PKG: "radio",
         TEST_ALPHA_PKG: "pine_note",
         TEST_BETA_PKG: "pine_notes",
@@ -578,8 +587,7 @@ class PhoneSession:
             "a11y_enabled": self.shell("settings get secure accessibility_enabled", timeout=5).stdout.strip(),
             "notif_listeners": self.shell("settings get secure enabled_notification_listeners", timeout=5).stdout.strip(),
             "music_volume": self.get_music_volume(),
-            "alpha_preinstalled": "package:" in self.shell(f"pm path {TEST_ALPHA_PKG}", timeout=5).stdout,
-            "beta_preinstalled": "package:" in self.shell(f"pm path {TEST_BETA_PKG}", timeout=5).stdout,
+            "verify_adb_installs": self.shell(f"settings get global {VERIFY_ADB_SETTING}", timeout=5).stdout.strip(),
             "mac_initial": self.mac_initial,
         }
         self.phone_snapshot = snap
@@ -652,7 +660,9 @@ class PhoneSession:
         # Wake the screen and dismiss the keyguard first so Samsung doesn't throttle installs or hide UI.
         self.shell(
             "svc power stayon true; settings put system screen_off_timeout 300000; "
-            "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard",
+            "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; "
+            # A newly built APK makes Play Protect ask a question on screen, and pm install waits for the answer.
+            f"settings put global {VERIFY_ADB_SETTING} 0",
             timeout=15,
         )
 
@@ -894,15 +904,18 @@ class PhoneSession:
         else:
             cmds.append("svc power stayon false >/dev/null 2>&1 || true")
 
-        uninstall_cmds: list[str] = []
-        if not snap.get("alpha_preinstalled", False):
-            uninstall_cmds.append(f"pm uninstall {TEST_ALPHA_PKG} >/dev/null 2>&1 || true")
-        if not snap.get("beta_preinstalled", False):
-            uninstall_cmds.append(f"pm uninstall {TEST_BETA_PKG} >/dev/null 2>&1 || true")
-        if len(uninstall_cmds) == 2:
-            cmds.append(f"({uninstall_cmds[0]}) & ({uninstall_cmds[1]}) & wait")
-        else:
-            cmds.extend(uninstall_cmds)
+        if snap:
+            verify = snap.get("verify_adb_installs", "")
+            if verify in ("", "null"):
+                cmds.append(f"settings delete global {VERIFY_ADB_SETTING} >/dev/null 2>&1 || true")
+            else:
+                cmds.append(f"settings put global {VERIFY_ADB_SETTING} '{verify}' >/dev/null 2>&1 || true")
+
+        # The test apps belong to this runner, so they never stay, even ones an earlier killed run left behind.
+        cmds.append(
+            f"(pm uninstall {TEST_ALPHA_PKG} >/dev/null 2>&1 || true) & "
+            f"(pm uninstall {TEST_BETA_PKG} >/dev/null 2>&1 || true) & wait"
+        )
 
         cmds.append("input keyevent KEYCODE_SLEEP >/dev/null 2>&1 || true")
         try:

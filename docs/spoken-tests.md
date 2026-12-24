@@ -34,7 +34,11 @@ python3 tools/spoken-tests.py --scripts 3 --break-tool type_append_text --mac-vo
 python3 tools/spoken-tests.py --restore
 ```
 
-The runner automatically takes the phone lock **once** through `tools/with-phone.sh`, finds the S10 by model (`SM-G973W`, preferring USB, then wireless TLS, then wireless TCP when duplicate transports point to the same device) without printing its serial, refuses any other phone, installs APKs via `adb push` + `pm install -r -d` (avoids wireless ADB streaming stalls), removes `spoken-test-app` (`Pine Note` and `Pine Notes`), and restores Mac volume, phone volume, screen timeout, stay-on setting, accessibility services, notification listeners, and temp files on exit, failure, Ctrl-C, or `SIGTERM`. It uses plain `adb` only and never leaves an `agent-device` session open. If a run is hard-killed with `SIGKILL` or interrupted mid-`pm install`, `--restore` finishes restoring from `~/.cache/cockpit-radio/spoken-tests/active-restore.json`.
+The runner automatically takes the phone lock **once** through `tools/with-phone.sh`, finds the S10 by model (`SM-G973W`, preferring USB, then wireless TLS, then wireless TCP when duplicate transports point to the same device) without printing its serial, refuses any other phone, installs APKs via `adb push` + `pm install -r -d` (avoids wireless ADB streaming stalls), always removes `spoken-test-app` (`Pine Note` and `Pine Notes`), turns Play Protect's check of adb installs off for the run (a new test APK otherwise waits on an on-screen question), and restores Mac volume, phone volume, screen timeout, stay-on setting, accessibility services, notification listeners, and temp files on exit, failure, Ctrl-C, or `SIGTERM`. It uses plain `adb` only and never leaves an `agent-device` session open. If a run is hard-killed with `SIGKILL` or interrupted mid-`pm install`, `--restore` finishes restoring from `~/.cache/cockpit-radio/spoken-tests/active-restore.json`.
+
+## Before a script runs
+
+The runner wakes the phone, dismisses the swipe lock screen and waits for Radio's accessibility service to connect. If the phone stays locked (a PIN, say) or the service doesn't connect, every selected script is reported `NOT_RUN` and nothing is spoken.
 
 ## How to add a script
 
@@ -68,7 +72,7 @@ Verdicts:
 ## Privacy rules built into the runner
 
 - Reads only Radio's own logcat tags (`RadioVoiceDebug`, `RadioVoiceIn`, `RadioVoiceOut`, `RadioFakeEngine`).
-- Maps foreground apps strictly to an allow-list (`clock`, `radio`, `pine_note`, `pine_notes`, or `other_app`).
+- Maps foreground apps strictly to an allow-list (`clock`, `radio`, `pine_note`, `pine_notes`, a few screens of the phone itself such as `home_screen`, or `other_app`).
 - Parses notifications only for the test app package `dev.burooj.radiospokentest.alpha`.
 - Uses only invented apps, senders, and messages.
 - Deletes temp report files from Radio's `filesDir` immediately after reading them.
