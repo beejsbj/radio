@@ -261,6 +261,20 @@ class AdbClientManagerTest {
     }
 
     @Test
+    fun `an old port that answers is not ADB while Wireless debugging is off`() {
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { other ->
+            val state = MemoryStateStore(lastConnectPort = other.localPort)
+            globalSettings[AdbClientManager.ADB_WIFI_ENABLED_KEY] = "0"
+            assertFalse(manager(state).availability().isReady)
+
+            // The fixed port keeps working without Wireless debugging.
+            state.fixedTcpPort = other.localPort
+            state.fixedTcpBootId = "0"
+            assertTrue(manager(state).availability().isReady)
+        }
+    }
+
+    @Test
     fun `keeps no discovery running until something needs a port`() {
         manager(MemoryStateStore(paired = true))
 

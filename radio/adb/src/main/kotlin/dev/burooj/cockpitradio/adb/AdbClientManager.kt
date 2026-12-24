@@ -201,9 +201,13 @@ class AdbClientManager(
         val keyErr = keyStore.currentError()
         if (keyErr != null) return AdbAvailability.KeyError(keyErr)
         if (!stateStore.paired) return AdbAvailability.NotPaired()
-        val resolved = resolveConnectPort()
-        if (resolved != null) {
-            return AdbAvailability.Ready(resolved.first, resolved.second)
+        if (activePort == null || !manager.isConnected) {
+            val resolved = resolveConnectPort()
+            // With Wireless debugging off only the fixed port can be adbd; anything else on an old port is not.
+            val canBeAdbd = resolved?.second == AdbPortSource.TCP_FIXED || isAdbWifiEnabled() != false
+            if (resolved != null && canBeAdbd) return AdbAvailability.Ready(resolved.first, resolved.second)
+        } else {
+            activePort?.let { return AdbAvailability.Ready(it, sourceForPort(it)) }
         }
         return when {
             !isWifiConnected() -> {
@@ -551,9 +555,11 @@ class AdbClientManager(
     }
 
     fun isAdbWifiEnabled(): Boolean? =
-        runCatching {
-            Settings.Global.getInt(appContext.contentResolver, ADB_WIFI_ENABLED_KEY, -1)
-        }.getOrNull()?.takeIf { it == 0 || it == 1 }?.let { it == 1 }
+        when (runCatching { readGlobalSetting(ADB_WIFI_ENABLED_KEY) }.getOrNull()) {
+            "1" -> true
+            "0" -> false
+            else -> null
+        }
 
     private fun setAdbWifiEnabled(
         enabled: Boolean,

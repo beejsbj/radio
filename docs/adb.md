@@ -1,6 +1,6 @@
 # Built-in ADB (`:radio:adb`)
 
-Radio includes its own local ADB client (`:radio:adb`, backed by `libadb-android` 3.1.1 + `conscrypt-android` 2.5.3 + the app's existing Bouncy Castle 1.86) so elevated shell commands run as `shell` (`uid=2000`) with no Shizuku or other helper app.
+Radio includes its own local ADB client (`:radio:adb`, backed by a corrected copy of `libadb-android` 3.1.1 + `conscrypt-android` 2.5.3 + the app's existing Bouncy Castle 1.86) so elevated shell commands run as `shell` (`uid=2000`) with no Shizuku or other helper app.
 
 ## How it works
 
@@ -12,11 +12,12 @@ Radio includes its own local ADB client (`:radio:adb`, backed by `libadb-android
   - When Radio's accessibility service is enabled and a pairing session is active, `AdbAccessibilityHelper` + `PairingCodeExtractor` capture the 6-digit pairing code automatically (and also capture the Wireless debugging connect port from the main Wireless debugging screen).
   - If accessibility is not enabled, the Shizuku-style pairing notification accepts the 6-digit code via `RemoteInput` reply.
   - A pairing session gives up after 5 minutes.
-  - After pairing, Radio grants itself `WRITE_SECURE_SETTINGS` via `pm grant` and sets `adb_allowed_connection_time = 0` so its pairing does not expire after 7 days. That setting is global: it stops **every** ADB authorization on the phone from expiring, not only Radio's.
-- **Which port, and whose:** Radio tries the port from mDNS, then the last one that worked, then a fixed port only if Radio itself switched it on. It never guesses 5555. ADB proves who the client is, not who the server is, so before sending a command Radio writes a random value through the connection (`settings put global radio_adb_proof`), reads it back from Android's own settings, and deletes it. A listener that only accepts the key gets no command.
+  - After pairing, Radio grants itself `WRITE_SECURE_SETTINGS` via `pm grant` and sets `adb_allowed_connection_time = 0`. Radio needs this: for Wireless debugging, Android counts the 7 days from the pairing, not from the last use, so without it Radio would lose ADB a week after pairing. That setting is global: it stops **every** ADB authorization on the phone from expiring, not only Radio's. Radio keeps the old value and puts it back on **Clear key**. If it was already `0`, Radio leaves it alone.
+- **Which port, and whose:** Radio tries the port from mDNS, then the last one that worked, then a fixed port only if Radio itself switched it on. It never guesses 5555. ADB proves who the client is, not who the server is, so before sending a command Radio writes a random value through the connection (`settings put global radio_adb_proof`), reads it back from Android's own settings, and deletes it. A listener that only accepts the key gets no command. Radio signs ADB's older sign-this-token challenge only on the fixed port it switched on itself; anywhere else that challenge could be adbd's own, passed on by another app to borrow Radio's key.
 - **Repair on demand:** when a command finds no working connection, Radio checks Wi-Fi, switches Wireless debugging back on if it is off, asks mDNS for 2 seconds, and then searches the phone's own ephemeral ports. The whole repair is limited to 10 seconds.
 - **Discovery runs only while it is needed:** mDNS discovery and its multicast lock are held while pairing or looking for a port, and released afterwards.
-- **Library choice:** `kadb:2.1.5` targets Java 25 bytecode (and `1.2.1..2.1.4` target Java 21), which fails JDK 17 JVM unit tests. `libadb-android:3.1.1` targets Java 8 bytecode; excluding its `bcprov-jdk15to18` transitive avoids clashes with `bcprov-jdk18on:1.86` / `bcpkix-jdk18on:1.86` already in `:app`.
+- **The copied library:** `radio/adb/src/main/java/io/github/muntashirakon/adb` holds the parts of `libadb-android` Radio uses, with fixes that cannot be made from outside. `radio/adb/UPSTREAM.md` lists them.
+- **Library choice:** `kadb:2.1.5` targets Java 25 bytecode (and `1.2.1..2.1.4` target Java 21), which fails JDK 17 JVM unit tests. `libadb-android:3.1.1` is plain Java 8, and works with the `bcprov-jdk18on:1.86` / `bcpkix-jdk18on:1.86` already in `:app`.
 
 ## Tested findings on Galaxy S10 (Android 12, API 31)
 
