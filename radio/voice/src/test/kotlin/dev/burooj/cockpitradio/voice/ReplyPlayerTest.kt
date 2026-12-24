@@ -117,4 +117,50 @@ class ReplyPlayerTest {
         assertEquals(24_000, tracks[1].rate)
         player.stop()
     }
+
+    @Test
+    fun `a short sound in a gap of the reply doesn't lose what the rest of the reply sounds like`() {
+        val own = OwnVoice()
+        val startedAt = System.nanoTime()
+
+        class Clocked : PcmTrack {
+            @Volatile var written = 0L
+
+            @Volatile var closed = false
+            override val head: Long get() = written
+
+            override fun heard() = PlayedSound.Heard(0, startedAt)
+
+            override fun setVolume(volume: Float) = Unit
+
+            override fun write(
+                samples: ShortArray,
+                offset: Int,
+                count: Int,
+            ): Int = count.also { written += it }
+
+            override fun close() {
+                closed = true
+            }
+        }
+        val replyTracks = CopyOnWriteArrayList<Clocked>()
+        val reply = ReplyPlayer({ Clocked().also(replyTracks::add) }, own.sound)
+        val out = FloatArray(512)
+
+        fun playSecond() {
+            reply.play(ShortArray(16_000) { 8_000 }, 16_000)
+            until { reply.waitingMs() == 0L && replyTracks.last().written == 16_000L }
+        }
+        playSecond()
+        until { own.sound.read(startedAt + 500_000_000L, out) }
+
+        val sound = Clocked()
+        Sounds(own) { sound }.play(Sound.WORKING)
+        until { sound.closed }
+        reply.play(ShortArray(16_000) { 8_000 }, 16_000)
+        until { replyTracks.size == 2 && replyTracks[1].written == 16_000L }
+        assertTrue(replyTracks[0].closed)
+        until { own.sound.read(startedAt + 500_000_000L, out) }
+        reply.stop()
+    }
 }

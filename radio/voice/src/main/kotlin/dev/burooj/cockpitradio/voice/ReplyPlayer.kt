@@ -170,8 +170,9 @@ class ReplyPlayer(
                 when {
                     rate == null -> if (overOrDry()) return
 
-                    // A new rate needs a new track; the old one plays out first.
-                    track != null && trackRate != rate -> if (head() >= written) closeTrack()
+                    // A new rate needs a new track, and so does a reply whose place in [played] a short sound took, or
+                    // the rest of it couldn't be taken out of the microphone. The old one plays out first.
+                    track != null && (trackRate != rate || !played.ownedBy(this)) -> if (head() >= written) closeTrack()
 
                     else -> {
                         noteSound()

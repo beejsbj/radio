@@ -96,6 +96,17 @@ class RadioHomeController(
 
     /** The engine is working on something he said or typed. The screen can't tell: it shows "Listening" while he talks. */
     private var answerPending = false
+
+    /** He is speaking, though maybe no words have been made out yet. */
+    private var midSentence = false
+
+    /** The last turn the engine was sent, and whether its answer was cut short. */
+    private var lastTurnId: String? = null
+    private var lastTurnInterrupted = false
+
+    /** Turns that he said were sent too early. An answer to half a sentence isn't shown or spoken, however late it comes. */
+    private val cutOffTurns = mutableSetOf<String>()
+    private val unwantedReplies = mutableSetOf<String>()
     private var activeReplyId: String? = null
     private var activeTurnEntryId: String? = null
     private var currentVoiceTurnId: String? = null
@@ -268,7 +279,8 @@ class RadioHomeController(
                 selectBot(withBot.bots.first { it.name.equals(name, true) }.id)
             }
 
-            state.selectedMode?.costsMoney == true && !state.sessionOpen -> {
+            // Also when that conversation is still open, since talking in it costs money again.
+            state.selectedMode?.costsMoney == true -> {
                 selectMode(MODE_COMMAND_ID)
             }
         }
@@ -280,18 +292,24 @@ class RadioHomeController(
         return _uiState.value.notice.takeIf { voiceInJob == null && activeEngine?.audio != AudioUse.OWNS_DEVICE }
     }
 
-    /** A conversation started by voice ends by itself, so a misheard name doesn't leave the microphone open. */
+    /**
+     * A conversation started by voice ends by itself, so a misheard name doesn't leave the microphone open. Soon when
+     * nothing is going on, also after a failure. Otherwise after a long time in which nothing changed: words that never
+     * come, or an answer that never does, mustn't keep it open either.
+     */
     private fun stopWhenQuiet() {
         quietJob?.cancel()
         if (!startedByName) return
         quietJob =
             scope.launch {
                 uiState.map { it.phase to it.heard }.distinctUntilChanged().collectLatest { (phase, heard) ->
+                    val atRest = phase == RadioPhase.LISTENING || phase == RadioPhase.ERROR
                     // While words are on screen he is mid-sentence, or asked it to hold on.
-                    if (phase != RadioPhase.LISTENING || heard.isNotBlank()) return@collectLatest
-                    delay(QUIET_MS)
+                    delay(if (atRest && heard.isBlank() && !midSentence) QUIET_MS else STUCK_MS)
                     stopListening()
-                    _uiState.update { it.copy(phase = RadioPhase.IDLE, doing = null, heard = "") }
+                    _uiState.update {
+                        if (atRest) it.copy(phase = RadioPhase.IDLE, doing = null, heard = "") else it.copy(heard = "")
+                    }
                 }
             }
     }
@@ -320,7 +338,7 @@ class RadioHomeController(
                 toolOutput = "",
             )
         }
-        answerPending = true
+        noteSent(turnId)
         session.send(Input.Words(turnId = turnId, text = text, final = true, spoken = false))
     }
 
@@ -376,8 +394,42 @@ class RadioHomeController(
         }
     }
 
+    private fun noteSent(turnId: String) {
+        answerPending = true
+        lastTurnId = turnId
+        lastTurnInterrupted = false
+    }
+
+    /** Radio took half a sentence for a whole one, so whatever comes of it is unwanted. */
+    private fun cutOff() {
+        val answering = answerPending || speaking.isNotEmpty()
+        if (answering || lastTurnInterrupted) {
+            lastTurnId?.let { cutOffTurns += it }
+            unwantedReplies += speaking
+        }
+        if (answering) interrupt()
+    }
+
+    /** True for a piece of an answer that he must not get. The engine is told once that he heard none of it. */
+    private fun unwanted(
+        entryId: String,
+        event: EngineEvent.ReplyText,
+    ): Boolean {
+        if (entryId in unwantedReplies) return true
+        if ((event.turnId ?: lastTurnId) !in cutOffTurns) return false
+        unwantedReplies += entryId
+        activeSession?.interrupt(Playback(event.replyId, "", 0))
+        return true
+    }
+
+    /** The app was swiped away. A conversation started by hand ends with it; one started by name ends by itself. */
+    fun appClosed() {
+        if (voiceInJob != null && !startedByName) endSession()
+    }
+
     private fun tellInterrupted(heard: Playback?) {
         answerPending = false
+        lastTurnInterrupted = true
         activeSession?.interrupt(heard?.copy(replyId = heard.replyId.removePrefix("$activeSessionTag:")))
     }
 
@@ -393,6 +445,9 @@ class RadioHomeController(
         activeReplyId = null
         activeTurnEntryId = null
         currentVoiceTurnId = null
+        lastTurnId = null
+        cutOffTurns.clear()
+        unwantedReplies.clear()
         session?.close()
         _uiState.update {
             it.copy(
@@ -461,8 +516,8 @@ class RadioHomeController(
                             is VoiceInEvent.SpeechStarted -> {
                                 currentVoiceTurnId = event.turnId
                                 activeTurnEntryId = null
-                                // No deadline while he speaks, though no words have been made out yet.
-                                quietJob?.cancel()
+                                midSentence = true
+                                stopWhenQuiet()
                                 _uiState.update { it.copy(heard = "", phase = RadioPhase.LISTENING, doing = "Listening") }
                                 session.send(Input.SpeechStarted(event.turnId))
                             }
@@ -471,19 +526,18 @@ class RadioHomeController(
                                 // Heard always replaces earlier text for the turn.
                                 // Once final, the words are in the conversation; don't show them twice.
                                 _uiState.update { it.copy(heard = if (event.final) "" else event.text) }
-                                if (event.final) stopWhenQuiet()
-                                val feltOff = FeltOff.said(event.text)
+                                if (event.final) {
+                                    midSentence = false
+                                    stopWhenQuiet()
+                                }
+                                val feltOff = if (event.final) FeltOff.said(event.text) else null
                                 if (feltOff != null) {
-                                    // Not for the engine, so this works offline and at once. Cut off, he also doesn't
-                                    // want an answer to half a sentence.
-                                    val answering = feltOff == FeltOff.Kind.CUT_OFF && answerPending
-                                    if (speaking.isNotEmpty() || answering) interrupt()
-                                    if (event.final) {
-                                        onFeltOff(feltOff, _uiState.value, answerWaitMs)
-                                        _uiState.update { it.copy(notice = "Marked that moment.") }
-                                        session.send(Input.Words(event.turnId, "", final = true, spoken = true))
-                                        stillWorking()
-                                    }
+                                    // Not for the engine, so this works offline and at once.
+                                    if (feltOff == FeltOff.Kind.CUT_OFF) cutOff() else if (speaking.isNotEmpty()) interrupt()
+                                    onFeltOff(feltOff, _uiState.value, answerWaitMs)
+                                    _uiState.update { it.copy(notice = "Marked that moment.") }
+                                    session.send(Input.Words(event.turnId, "", final = true, spoken = true))
+                                    stillWorking()
                                     return@collect
                                 }
                                 if (event.final && event.text.isNotBlank()) {
@@ -501,7 +555,7 @@ class RadioHomeController(
                                         )
                                     appendEntryAndPersist(entry)
                                     _uiState.update { it.copy(phase = RadioPhase.THINKING, doing = "Working") }
-                                    answerPending = true
+                                    noteSent(event.turnId)
                                 } else if (event.final) {
                                     stillWorking()
                                 }
@@ -534,6 +588,7 @@ class RadioHomeController(
 
     private fun stopListening() {
         startedByName = false
+        midSentence = false
         quietJob?.cancel()
         quietJob = null
         voiceInJob?.cancel()
@@ -567,6 +622,7 @@ class RadioHomeController(
             is EngineEvent.ReplyText -> {
                 // ReplyText always appends to previous pieces for the same replyId within this session.
                 val entryId = "$sessionTag:${event.replyId}"
+                if (unwanted(entryId, event)) return
                 activeReplyId = entryId
                 appendReplyPiece(engineId, entryId, event.piece)
                 if (event.aloud) {
@@ -589,6 +645,7 @@ class RadioHomeController(
 
             is EngineEvent.ReplyEnded -> {
                 val entryId = "$sessionTag:${event.replyId}"
+                if (entryId in unwantedReplies) return
                 answerPending = false
                 voiceOut?.end(entryId)
                 if (activeReplyId == entryId) activeReplyId = null
@@ -866,5 +923,8 @@ class RadioHomeController(
     private companion object {
         /** Long enough to think of the next thing to say. */
         const val QUIET_MS = 20_000L
+
+        /** Longer than "hold on" lasts, and than most answers take. */
+        const val STUCK_MS = 300_000L
     }
 }

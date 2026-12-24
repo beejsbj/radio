@@ -40,6 +40,7 @@ class WakeEar(
     private class Run(
         val phrases: WakePhrases.Spelled,
         val onWoken: (WakeName) -> Unit,
+        val onHearing: () -> Unit,
     ) {
         @Volatile
         var stopped = false
@@ -56,15 +57,17 @@ class WakeEar(
      *
      * @param onWoken a name was heard. The microphone is on offer to whoever starts listening within [OFFER_MS].
      * @param onEnd listening is over. Comes once, last.
+     * @param onHearing the microphone really works: a few seconds of sound have come from it. Comes at most once.
      */
     @Synchronized
     fun start(
         phrases: WakePhrases.Spelled,
         onWoken: (WakeName) -> Unit,
         onEnd: (End) -> Unit,
+        onHearing: () -> Unit = {},
     ) {
         stop()
-        val mine = Run(phrases, onWoken)
+        val mine = Run(phrases, onWoken, onHearing)
         run = mine
         thread(name = "radio-wake", isDaemon = true) {
             val end =
@@ -142,6 +145,7 @@ class WakeEar(
         var framesRead = 0L
         var listeningToOthers = true
         var silentFrames = 0
+        var soundFrames = 0
         while (!mine.stopped && !microphone.voiceSessionActive.value) {
             val frame = ShortArray(MicCapture.FRAME_SIZE)
             val count = read(frame)
@@ -151,6 +155,7 @@ class WakeEar(
             // Android gives a refused microphone pure silence instead of an error.
             silentFrames = if (frame.all { it == 0.toShort() }) silentFrames + 1 else 0
             check(silentFrames < REFUSED_FRAMES) { "microphone silenced" }
+            if (silentFrames == 0 && ++soundFrames == HEARING_FRAMES) mine.onHearing()
 
             if (ownVoice.audible()) {
                 // Radio may say its own name.
@@ -182,6 +187,7 @@ class WakeEar(
         /** Two seconds back. */
         private const val KEPT_FRAMES = 63
         private const val REFUSED_FRAMES = 300
+        private const val HEARING_FRAMES = 100
 
         /** The model places a word's last piece at about its last sound; a little more is the end of that sound. */
         private const val PHRASE_TAIL_S = 0.1

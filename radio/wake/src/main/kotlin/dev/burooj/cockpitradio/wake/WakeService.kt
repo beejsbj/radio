@@ -50,7 +50,7 @@ class WakeService : Service() {
 
     /** Which start of [ear] is the present one, so the end of an earlier one changes nothing. */
     private var turn = 0
-    private var failures = 0
+    private val retries = WakeRetries()
     private var retry: Job? = null
     private var stopping = false
     private var status = ""
@@ -74,6 +74,10 @@ class WakeService : Service() {
         }
         if (!goForeground()) return START_NOT_STICKY
         stopping = false
+        // Radio was opened, or the prompt was tapped: Android may give the microphone back now, so don't wait to try.
+        retry?.cancel()
+        retry = null
+        retries.hearing()
         if (ear == null) begin() else refresh()
         return START_STICKY
     }
@@ -160,9 +164,9 @@ class WakeService : Service() {
         val phrases = WakePhrases(names).spell(checkNotNull(model).spelling)
         val mine = ++turn
         listeningFor = names
-        val startedAt = System.nanoTime()
         Log.i(TAG, "listening for ${phrases.phrases.size} phrases")
-        show(LISTENING)
+        // After a failure, don't claim to listen until something is heard.
+        if (!retries.failing) show(LISTENING)
         ear?.start(
             phrases,
             onWoken = { name -> scope.launch { parts.target().woken(name.name) } },
@@ -170,26 +174,28 @@ class WakeService : Service() {
                 scope.launch {
                     if (listeningFor == null || turn != mine) return@launch // stopped from here, or listening for other names by now
                     listeningFor = null
-                    if (System.nanoTime() - startedAt > HEALTHY_NANOS) failures = 0
                     if (end is WakeEar.End.Failed) failed(end.why) else refresh()
+                }
+            },
+            onHearing = {
+                scope.launch {
+                    if (!retries.failing || turn != mine) return@launch
+                    retries.hearing()
+                    getSystemService(NotificationManager::class.java).cancel(TAP_NOTIFICATION_ID)
+                    if (listeningFor != null) show(LISTENING)
                 }
             },
         )
     }
 
     private fun failed(why: String) {
-        val waitMs = RETRY_MS[minOf(failures++, RETRY_MS.lastIndex)]
-        Log.w(TAG, "$why; trying again in $waitMs ms")
-        if (failures == RETRY_MS.size) {
-            // Android may give a service it started itself only silence. A tap gives the microphone back.
-            stop()
-            askForTap(this)
-            return
-        }
+        val next = retries.failed()
+        Log.w(TAG, "$why; trying again in ${next.waitMs} ms")
         show(MIC_BUSY)
+        if (next.askForTap) askForTap(this, "Another app may be using the microphone. Tap to try now.")
         retry =
             scope.launch {
-                delay(waitMs)
+                delay(next.waitMs)
                 retry = null
                 refresh()
             }
@@ -206,6 +212,7 @@ class WakeService : Service() {
         retry?.cancel()
         hush()
         ear?.cancel()
+        getSystemService(NotificationManager::class.java).cancel(TAP_NOTIFICATION_ID)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -264,9 +271,6 @@ class WakeService : Service() {
         private const val TALKING = "Talking with you"
         private const val MIC_BUSY = "Can't listen: another app has the microphone"
 
-        private val RETRY_MS = longArrayOf(2_000, 10_000, 30_000, 120_000)
-        private const val HEALTHY_NANOS = 60_000_000_000L
-
         private val BLOCKED =
             IntentFilter().apply {
                 addAction(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED)
@@ -311,7 +315,10 @@ class WakeService : Service() {
                 PendingIntent.getActivity(context, 1, it, PendingIntent.FLAG_IMMUTABLE)
             }
 
-        private fun askForTap(context: Context) {
+        private fun askForTap(
+            context: Context,
+            why: String = "Android needs one tap here first",
+        ) {
             channel(context)
             val listen = PendingIntent.getForegroundService(context, 4, intent(context), PendingIntent.FLAG_IMMUTABLE)
             val notification =
@@ -319,7 +326,7 @@ class WakeService : Service() {
                     .Builder(context, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                     .setContentTitle("Radio can't hear its name yet")
-                    .setContentText("Android needs one tap here first")
+                    .setContentText(why)
                     .setContentIntent(listen)
                     .setAutoCancel(true)
                     .setSilent(true)

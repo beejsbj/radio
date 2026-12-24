@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MicrophoneOwnershipTest {
@@ -131,5 +133,39 @@ class MicrophoneOwnershipTest {
         coord.offerWarm(warm)
         assertTrue(coord.withdrawWarm(warm))
         assertNull(coord.takeWarm(MicOwner.VOICE_CAPTURE))
+    }
+
+    @Test
+    fun `taking an offered microphone waits for one frame at most, however busily it is read`() {
+        repeat(5) {
+            val coord = MicrophoneOwnershipCoordinator()
+            val slow =
+                object : AudioCaptureSession {
+                    override fun read(buffer: ShortArray): Int {
+                        Thread.sleep(32)
+                        return buffer.size
+                    }
+
+                    override fun close() = Unit
+                }
+            val warm = WarmMic(checkNotNull(coord.tryAcquire(MicOwner.WAKE)), slow, framesRead = 0)
+            coord.offerWarm(warm)
+            var readAfter = 0
+            val taking = AtomicBoolean()
+            val reader =
+                thread {
+                    val end = System.nanoTime() + 2_000_000_000L
+                    while (System.nanoTime() < end) {
+                        val before = taking.get()
+                        if (!warm.read(512)) break
+                        if (before) readAfter++
+                    }
+                }
+            Thread.sleep(100)
+            taking.set(true)
+            assertNotNull(coord.takeWarm(MicOwner.VOICE_CAPTURE))
+            reader.join()
+            assertTrue(readAfter <= 1, "read $readAfter more frames first")
+        }
     }
 }

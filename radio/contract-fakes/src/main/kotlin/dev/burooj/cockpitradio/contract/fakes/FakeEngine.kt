@@ -92,10 +92,11 @@ class FakeSession internal constructor(
         text: String,
         aloud: Boolean = true,
         end: Boolean = true,
+        turnId: String? = null,
     ): String {
         val id = newId("reply")
         openReply = id
-        emit(EngineEvent.ReplyText(id, text, aloud))
+        emit(EngineEvent.ReplyText(id, text, aloud, turnId))
         if (end) {
             openReply = null
             emit(EngineEvent.ReplyEnded(id))

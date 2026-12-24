@@ -32,6 +32,9 @@ class WarmMic(
     private var framesRead: Long,
 ) {
     private val early = ArrayDeque<ShortArray>()
+
+    /** Set before waiting for the lock, so a reader lets go after the frame it is reading. */
+    @Volatile
     private var taken = false
 
     /** Sound from before now that belongs to what he is saying. */
@@ -52,11 +55,10 @@ class WarmMic(
         return true
     }
 
-    /** Reads give what was stored first, then the microphone itself, without a gap. */
-    @Synchronized
+    /** Reads give what was stored first, then the microphone itself, without a gap. Waits for at most one frame. */
     internal fun take(): AudioCaptureSession {
         taken = true
-        val start = framesRead - early.sumOf { it.size }
+        val start = synchronized(this) { framesRead - early.sumOf { it.size } }
         return object : AudioCaptureSession {
             override fun read(buffer: ShortArray): Int {
                 val frame = early.removeFirstOrNull() ?: return session.read(buffer)

@@ -56,6 +56,10 @@ class PlayedSound {
         gains.addLast(nowNanos to volume)
     }
 
+    /** False once another track started, or this one ended: [read] then knows nothing of it. */
+    @Synchronized
+    fun ownedBy(owner: Any): Boolean = owner === this.owner
+
     /** Sound handed to the speaker track, in order. */
     @Synchronized
     fun append(

@@ -4,18 +4,24 @@ import dev.burooj.cockpitradio.contract.Answer
 import dev.burooj.cockpitradio.contract.AudioUse
 import dev.burooj.cockpitradio.contract.Bot
 import dev.burooj.cockpitradio.contract.EngineEvent
+import dev.burooj.cockpitradio.contract.Failure
 import dev.burooj.cockpitradio.contract.Input
 import dev.burooj.cockpitradio.contract.Option
 import dev.burooj.cockpitradio.contract.Questions
 import dev.burooj.cockpitradio.contract.ToolEvent
 import dev.burooj.cockpitradio.contract.ToolResult
+import dev.burooj.cockpitradio.contract.VoiceIn
 import dev.burooj.cockpitradio.contract.fakes.FakeEngine
 import dev.burooj.cockpitradio.contract.fakes.FakePhoneTools
+import dev.burooj.cockpitradio.contract.fakes.FakeSession
 import dev.burooj.cockpitradio.contract.fakes.FakeTool
 import dev.burooj.cockpitradio.contract.fakes.FakeVoiceIn
 import dev.burooj.cockpitradio.contract.fakes.FakeVoiceOut
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -435,6 +441,18 @@ class RadioHomeControllerTest {
         }
 
     @Test
+    fun `a name never talks into a paid conversation that is still open`() =
+        runTest {
+            val controller = named(FakeVoiceIn())
+            controller.selectMode("live")
+            controller.sendTyped("hello")
+            assertTrue(controller.uiState.value.sessionOpen)
+            controller.startByName("Radio")
+            assertEquals("command", controller.uiState.value.selectedModeId)
+            assertEquals(RadioPhase.LISTENING, controller.uiState.value.phase)
+        }
+
+    @Test
     fun `started by name, it stops after a while of quiet but not while he talks`() =
         runTest {
             val voiceIn = FakeVoiceIn()
@@ -493,7 +511,7 @@ class RadioHomeControllerTest {
             val turn = voiceIn.start()
             voiceIn.heard(turn, "you cut me off", final = false)
             runCurrent()
-            assertNull(voiceOut.stop(), "already stopped before he has finished saying it")
+            assertEquals(emptyList<FeltOff.Kind>(), marked, "he may be saying more")
             voiceIn.heard(turn, "you cut me off", final = true)
             runCurrent()
             assertEquals(listOf(FeltOff.Kind.CUT_OFF), marked)
@@ -554,5 +572,144 @@ class RadioHomeControllerTest {
             voiceIn.speak("you cut me off")
             runCurrent()
             assertEquals(RadioPhase.LISTENING, controller.uiState.value.phase)
+        }
+
+    private class Talk(
+        val controller: RadioHomeController,
+        val voiceIn: FakeVoiceIn,
+        val voiceOut: FakeVoiceOut,
+        val engine: FakeEngine,
+    ) {
+        var listening = false
+    }
+
+    private fun TestScope.talk(script: suspend FakeSession.(Input.Words) -> Unit): Talk {
+        val questions = Questions()
+        val voiceIn = FakeVoiceIn()
+        val voiceOut = FakeVoiceOut(instant = false)
+        lateinit var talk: Talk
+        val mic =
+            object : VoiceIn {
+                override fun listen(
+                    words: Boolean,
+                    audio: Boolean,
+                ) = voiceIn.listen(words, audio).onStart { talk.listening = true }.onCompletion { talk.listening = false }
+            }
+        val engine =
+            FakeEngine(id = "command", label = "Command", scope = backgroundScope) { input ->
+                if (input is Input.Words && input.final && input.text.isNotBlank()) script(input)
+            }
+        val controller =
+            RadioHomeController(
+                engines = setOf(engine),
+                tools = FakePhoneTools(questions, emptyList(), backgroundScope),
+                questions = questions,
+                voiceIn = mic,
+                voiceOut = voiceOut,
+                store = store(),
+                prefs = MemoryEnginePrefs(),
+                scope = backgroundScope,
+            )
+        talk = Talk(controller, voiceIn, voiceOut, engine)
+        return talk
+    }
+
+    @Test
+    fun `started by name, the microphone closes after a failure too`() =
+        runTest {
+            val talk = talk { emit(EngineEvent.Failed(Failure(Failure.Kind.OFFLINE, "offline"))) }
+            talk.controller.startByName("Radio")
+            runCurrent()
+            talk.voiceIn.speak("something off the television")
+            runCurrent()
+            assertEquals(RadioPhase.ERROR, talk.controller.uiState.value.phase)
+            assertTrue(talk.listening, "he can try again")
+            advanceTimeBy(21_000)
+            assertFalse(talk.listening)
+            assertEquals("offline", talk.controller.uiState.value.notice)
+        }
+
+    @Test
+    fun `started by name, the microphone closes in the end whatever happens`() =
+        runTest {
+            val talk = talk { }
+            talk.controller.startByName("Radio")
+            runCurrent()
+            talk.voiceIn.start() // and no words ever follow
+            advanceTimeBy(60_000)
+            assertTrue(talk.listening)
+            advanceTimeBy(600_000)
+            assertFalse(talk.listening)
+
+            talk.controller.startByName("Radio")
+            runCurrent()
+            talk.voiceIn.speak("a question that never gets an answer")
+            advanceTimeBy(60_000)
+            assertTrue(talk.listening)
+            advanceTimeBy(600_000)
+            assertFalse(talk.listening)
+            assertEquals(RadioPhase.THINKING, talk.controller.uiState.value.phase, "it is still being worked on")
+        }
+
+    @Test
+    fun `cut off, he never hears the answer to half a sentence, but does hear the next one`() =
+        runTest {
+            for (saysWhichTurn in listOf(true, false)) {
+                val talk =
+                    talk { input ->
+                        delay(5_000)
+                        reply("Answer to: ${input.text}", turnId = input.turnId.takeIf { saysWhichTurn })
+                    }
+                talk.controller.onTalkTapped()
+                runCurrent()
+                talk.voiceIn.speak("what time does the")
+                runCurrent()
+                talk.voiceIn.speak("you cut me off")
+                advanceTimeBy(6_000)
+                assertEquals(emptyMap<String, String>(), talk.voiceOut.said)
+                assertTrue(talk.controller.uiState.value.entries.none { it.text == "Answer to: what time does the" })
+                assertEquals(RadioPhase.LISTENING, talk.controller.uiState.value.phase)
+
+                talk.voiceIn.speak("what time does the ferry leave")
+                advanceTimeBy(6_000)
+                assertEquals(listOf("Answer to: what time does the ferry leave"), talk.voiceOut.said.values.toList())
+                talk.controller.endSession()
+            }
+        }
+
+    @Test
+    fun `cut off, the late answer stays away even when he has asked again by then`() =
+        runTest {
+            val talk =
+                talk { input ->
+                    delay(5_000)
+                    reply("Answer to: ${input.text}", turnId = input.turnId)
+                }
+            talk.controller.onTalkTapped()
+            runCurrent()
+            talk.voiceIn.speak("what time does the")
+            talk.voiceIn.speak("you cut me off")
+            talk.voiceIn.speak("what time does the ferry leave")
+            advanceTimeBy(6_000)
+            assertEquals(listOf("Answer to: what time does the ferry leave"), talk.voiceOut.said.values.toList())
+            assertEquals(RadioPhase.SPEAKING, talk.controller.uiState.value.phase)
+        }
+
+    @Test
+    fun `closing the app ends a conversation started by hand, and leaves one started by name`() =
+        runTest {
+            val talk = talk { }
+            talk.controller.onTalkTapped()
+            runCurrent()
+            talk.controller.appClosed()
+            runCurrent()
+            assertFalse(talk.listening)
+            assertFalse(talk.controller.uiState.value.sessionOpen)
+
+            talk.controller.startByName("Radio")
+            runCurrent()
+            talk.controller.appClosed()
+            runCurrent()
+            assertTrue(talk.listening)
         }
 }
