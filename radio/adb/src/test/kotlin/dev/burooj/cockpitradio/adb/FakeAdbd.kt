@@ -53,6 +53,9 @@ internal class FakeAdbd(
     val port: Int = server.localPort
     val commands = CopyOnWriteArrayList<String>()
 
+    /** The commands the client closed, in order. */
+    val closed = LinkedBlockingQueue<String>()
+
     /** The public key of every TLS client, in the order they connected. */
     val clientKeys = CopyOnWriteArrayList<PublicKey>()
 
@@ -97,7 +100,7 @@ internal class FakeAdbd(
                 } else if (command == OPEN) {
                     val service = String(payload).trimEnd('\u0000').removePrefix("shell,v2,raw:")
                     commands += service
-                    val stream = FakeStream(socket, nextId++, arg0)
+                    val stream = FakeStream(socket, nextId++, arg0, service)
                     streams[stream.localId] = stream
                     thread(isDaemon = true) { runCatching { stream.onOpen(service) } }
                 } else if (command == WRTE) {
@@ -105,6 +108,8 @@ internal class FakeAdbd(
                     send(socket, OKAY, arg1, arg0)
                 } else if (command == OKAY) {
                     streams[arg1]?.asksForMore?.release()
+                } else if (command == CLSE) {
+                    streams.remove(arg1)?.let { closed += it.service }
                 }
             }
         } catch (_: IOException) {
@@ -148,6 +153,7 @@ internal class FakeAdbd(
         private val socket: Socket,
         val localId: Int,
         private val remoteId: Int,
+        val service: String,
     ) {
         /** What the client wrote, one entry for each packet. */
         val received = LinkedBlockingQueue<ByteArray>()

@@ -16,6 +16,7 @@ Each is marked `Radio:` in the code.
   process ended. After clearing the key and pairing again, the old key was still the one presented.
 - **No lost replies.** `open()` waited without checking first, so an answer that came quickly was
   missed and the caller waited for ever.
+- **A command given up on while it opens is closed** when the answer comes. Upstream left it running.
 - **"Refused", "never sent" and "broken" are different exceptions** (`AdbStreamRefusedException`,
   `AdbNotConnectedException`, plain `IOException`), so Radio knows when trying again is safe.
 - **Time limits** on connecting and on every read while pairing. Failed attempts close their socket.

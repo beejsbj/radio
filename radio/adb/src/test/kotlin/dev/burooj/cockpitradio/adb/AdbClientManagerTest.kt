@@ -4,7 +4,17 @@ import android.content.Context
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -19,12 +29,6 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
-import java.io.IOException
-import java.net.InetAddress
-import java.net.ServerSocket
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 @Timeout(30)
 class AdbClientManagerTest {
@@ -148,6 +152,59 @@ class AdbClientManagerTest {
             }
         }
     }
+
+    @Test
+    fun `a command given up on before adbd answers is closed when it does`() {
+        val asked = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        FakeAdbd { command ->
+            if (command == "endless") {
+                asked.countDown()
+                answer.await(5, TimeUnit.SECONDS)
+                accept()
+            } else {
+                answer(command)
+            }
+        }.use { adbd ->
+            val manager = manager(MemoryStateStore(lastConnectPort = adbd.port))
+            runBlocking {
+                val job = launch(Dispatchers.IO) { manager.openShell("endless") }
+                assertTrue(asked.await(5, TimeUnit.SECONDS))
+                withTimeout(3_000) { job.cancelAndJoin() }
+            }
+            answer.countDown()
+
+            assertTrue(adbd.closes("endless"), "adbd still runs it")
+        }
+    }
+
+    @Test
+    fun `a command given up on before its caller gets it is closed`() {
+        val accepted = CountDownLatch(1)
+        FakeAdbd { command ->
+            if (command == "endless") {
+                accept()
+                accepted.countDown()
+            } else {
+                answer(command)
+            }
+        }.use { adbd ->
+            val manager = manager(MemoryStateStore(lastConnectPort = adbd.port))
+            // A caller that is too busy to take the result, until it is run by hand.
+            val waiting = LinkedBlockingQueue<Runnable>()
+            val job = CoroutineScope(Executor(waiting::put).asCoroutineDispatcher()).launch { manager.openShell("endless") }
+            waiting.take().run()
+            assertTrue(accepted.await(5, TimeUnit.SECONDS))
+            val result = waiting.poll(5, TimeUnit.SECONDS)
+            job.cancel()
+            result?.run()
+
+            assertTrue(adbd.closes("endless"), "adbd still runs it")
+        }
+    }
+
+    private fun FakeAdbd.closes(command: String): Boolean =
+        generateSequence { closed.poll(3, TimeUnit.SECONDS) }.any { it == command }
 
     @Test
     fun `a listener that claims a huge packet size costs no memory`() {

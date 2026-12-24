@@ -261,6 +261,11 @@ public class AdbConnection implements Closeable {
                             // Get the stream object corresponding to the packet
                             AdbStream waitingStream = mOpenedStreams.get(msg.arg1);
                             if (waitingStream == null) {
+                                // Radio: open() was given up on before this answer. Upstream ignored it, which left
+                                // the command running. Closing twice is harmless: the peer ignores unknown streams.
+                                if (msg.command == AdbProtocol.A_OKAY) {
+                                    sendPacket(AdbProtocol.generateClose(msg.arg1, msg.arg0));
+                                }
                                 continue;
                             }
 
