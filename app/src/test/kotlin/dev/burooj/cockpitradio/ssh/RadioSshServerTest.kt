@@ -215,6 +215,31 @@ class RadioSshServerTest {
     }
 
     @Test
+    fun `without ADB a login ends when its shell does, though the client could still type`() {
+        asApp = true
+        startServer()
+
+        login { session ->
+            session.createShellChannel().use { channel ->
+                val typed = PipedOutputStream()
+                val out = ByteArrayOutputStream()
+                channel.setIn(PipedInputStream(typed))
+                channel.setOut(out)
+                channel.setErr(ByteArrayOutputStream())
+                channel.open().verify(WAIT)
+                typed.write("echo hello\nexit 5\n".toByteArray())
+                typed.flush()
+
+                val events = channel.waitFor(EnumSet.of(ClientChannelEvent.EXIT_STATUS), Duration.ofSeconds(10))
+
+                assertTrue(ClientChannelEvent.EXIT_STATUS in events, "still open: $out")
+                assertEquals(5, channel.exitStatus)
+                assertTrue("hello" in out.toString(), out.toString())
+            }
+        }
+    }
+
+    @Test
     fun `another key cannot log in, and is reported`() {
         startServer()
 

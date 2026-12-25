@@ -25,7 +25,7 @@ Any user name works. The status shows the phone's key, to compare with what `ssh
 ## What runs where
 
 - **Terminals and commands** run as the adb shell user, like `adb shell`. Output, errors, exit codes and input are kept apart, so pipes work in both directions.
-- **When ADB isn't ready**, they run as the Radio app instead, which may do much less, and say so first. The same happens when elevated commands are off, or set to ask each time.
+- **When ADB isn't ready**, they run as the Radio app instead, which may do much less, and say so first. A login is then no full terminal: what you type is not shown, and Ctrl-C and Ctrl-D do nothing. The same happens when elevated commands are off, or set to ask each time.
 - **`scp` and `sftp`** run as the Radio app and start in the phone's shared storage. They also reach Radio's own private files, as the `shell_exec` tool does. Shared storage needs Android's "all files" permission, which Radio gives itself through ADB when a transfer starts. For other places, such as `/data/local/tmp`, use a command: `ssh ... 'cat > /data/local/tmp/tool' < tool`.
 
 ## Limits

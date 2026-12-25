@@ -179,6 +179,7 @@ internal class SshCommand(
         env: Environment,
     ): Int? {
         tell("${app.reason} This runs as the Radio app, which may do much less.")
+        if (line == null) tell("It is not a full terminal: typing is not shown and Ctrl-C does nothing. Leave with 'exit'.")
         val shell = ProcessShell(if (line == null) listOf(app.program, "-i") else listOf(app.program, "-c", line))
         shell.setSession(channel.serverSession)
         synchronized(lock) {
