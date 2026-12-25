@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.shell
 
 import com.danielealbano.androidremotecontrolmcp.mcp.McpToolException
+import dev.burooj.cockpitradio.ssh.SshChange
 import dev.burooj.cockpitradio.ssh.SshStatus
 import io.mockk.coEvery
 import io.mockk.coVerify

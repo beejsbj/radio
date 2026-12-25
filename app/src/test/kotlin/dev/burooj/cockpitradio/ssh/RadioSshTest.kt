@@ -11,14 +11,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.apache.sshd.client.SshClient
+import org.apache.sshd.client.keyverifier.AcceptAllServerKeyVerifier
 import org.apache.sshd.common.config.keys.PublicKeyEntry
 import org.apache.sshd.common.util.security.SecurityUtils
+import org.apache.sshd.sftp.client.SftpClientFactory
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
@@ -43,12 +45,21 @@ class RadioSshTest {
     private val files =
         object : SshFiles {
             override val home get() = folder
+
+            @Volatile
             var allowed = false
 
             override fun isAllowed() = allowed
 
+            @Volatile
+            var grants = true
+
+            @Volatile
+            var asked = 0
+
             override suspend fun allow() {
-                allowed = true
+                asked++
+                allowed = grants
             }
         }
     private val blob =
@@ -107,22 +118,22 @@ class RadioSshTest {
         runBlocking {
             ssh.onServerStart()
 
-            assertNull(ssh.setEnabled(true).listeningOn)
+            assertNull(ssh.change(SshChange(enabled = true)).listeningOn)
             assertFalse(answers())
 
-            assertEquals("127.0.0.1:${store.port}", ssh.addKey(key).listeningOn)
+            assertEquals("127.0.0.1:${store.port}", ssh.change(SshChange(addKey = key)).listeningOn)
             assertTrue(answers())
             assertNotNull(ssh.status.value.hostKeyFingerprint)
 
-            assertNull(ssh.setEnabled(false).listeningOn)
+            assertNull(ssh.change(SshChange(enabled = false)).listeningOn)
             assertFalse(answers())
         }
 
     @Test
     fun `runs only while the MCP server runs`() =
         runBlocking {
-            ssh.setEnabled(true)
-            assertNull(ssh.addKey(key).listeningOn)
+            ssh.change(SshChange(enabled = true))
+            assertNull(ssh.change(SshChange(addKey = key)).listeningOn)
 
             ssh.onServerStart()
             waitUntil { it.listeningOn != null }
@@ -141,8 +152,8 @@ class RadioSshTest {
     fun `asks for access to files once it runs`() =
         runBlocking {
             ssh.onServerStart()
-            ssh.setEnabled(true)
-            ssh.addKey(key)
+            ssh.change(SshChange(enabled = true))
+            ssh.change(SshChange(addKey = key))
 
             waitUntil { it.reachesFiles }
         }
@@ -150,13 +161,12 @@ class RadioSshTest {
     @Test
     fun `keeps one entry for a key, and removes it by fingerprint`() =
         runBlocking {
-            ssh.addKey(newKey("other"))
-            ssh.addKey(key)
-            val status = ssh.addKey(key.replace("laptop", "renamed"))
+            ssh.change(SshChange(addKey = newKey("other")))
+            ssh.change(SshChange(addKey = key))
+            val status = ssh.change(SshChange(addKey = key.replace("laptop", "renamed")))
             assertEquals(listOf("other", "renamed"), status.keys.map { it.name })
 
-            assertFalse(ssh.removeKey("SHA256:nothing"))
-            assertTrue(ssh.removeKey(status.keys[1].fingerprint))
+            ssh.change(SshChange(removeKey = status.keys[1].fingerprint))
 
             assertEquals(
                 listOf("other"),
@@ -170,8 +180,8 @@ class RadioSshTest {
         runBlocking {
             ServerSocket(store.port, 1, InetAddress.getByName("127.0.0.1")).use {
                 ssh.onServerStart()
-                ssh.setEnabled(true)
-                val status = ssh.addKey(key)
+                ssh.change(SshChange(enabled = true))
+                val status = ssh.change(SshChange(addKey = key))
 
                 assertNull(status.listeningOn)
                 assertTrue("port ${store.port} is in use" in status.error.orEmpty(), status.error)
@@ -179,7 +189,46 @@ class RadioSshTest {
         }
 
     @Test
-    fun `refuses a port no app can use`() {
-        assertThrows(IllegalArgumentException::class.java) { runBlocking { ssh.setPort(22) } }
+    fun `a change with anything wrong in it changes nothing`() =
+        runBlocking {
+            ssh.change(SshChange(addKey = key))
+            val port = store.port
+            val other = newKey("other")
+
+            listOf(
+                SshChange(port = 22),
+                SshChange(enabled = true, port = 2223, addKey = "ssh-ed25519 nonsense"),
+                SshChange(enabled = true, port = 2223, addKey = other, removeKey = "SHA256:nothing"),
+            ).forEach { change ->
+                assertTrue(runCatching { ssh.change(change) }.exceptionOrNull() is IllegalArgumentException, "$change")
+            }
+
+            assertEquals(port, store.port)
+            assertEquals(listOf(key), store.authorizedKeys)
+            assertFalse(store.enabled)
+        }
+
+    @Test
+    fun `asks for access to files again before a transfer`() {
+        files.grants = false
+        val user = SecurityUtils.getKeyPairGenerator("Ed25519").generateKeyPair()
+        runBlocking {
+            ssh.onServerStart()
+            ssh.change(SshChange(enabled = true, addKey = PublicKeyEntry.toString(user.public)))
+            waitUntil { files.asked == 1 }
+        }
+        files.grants = true // as when ADB is paired later
+
+        SshClient.setUpDefaultClient().use { client ->
+            client.serverKeyVerifier = AcceptAllServerKeyVerifier.INSTANCE
+            client.start()
+            client.connect("anyone", "127.0.0.1", store.port).verify(10_000).session.use { session ->
+                session.addPublicKeyIdentity(user)
+                session.auth().verify(10_000)
+                SftpClientFactory.instance().createSftpClient(session).use { it.canonicalPath(".") }
+            }
+        }
+
+        assertTrue(files.allowed)
     }
 }

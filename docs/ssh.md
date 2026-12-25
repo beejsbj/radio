@@ -10,6 +10,8 @@ In **Settings > Shell > SSH**, or let the agent do it with [`shell_ssh`](tools/s
 { "enabled": true, "add_key": "ssh-ed25519 AAAA... me@laptop" }
 ```
 
+Radio listens on the phone only until you change **Settings > General > Binding address** to the network, or to one address of the phone, such as its VPN address. This also opens the MCP server, behind its own login, to every device that can reach that address, so choose only a network you trust. `shell_ssh` and the settings show where SSH listens.
+
 Then, from the computer:
 
 ```sh
@@ -24,7 +26,7 @@ Any user name works. The status shows the phone's key, to compare with what `ssh
 
 - **Terminals and commands** run as the adb shell user, like `adb shell`. Output, errors, exit codes and input are kept apart, so pipes work in both directions.
 - **When ADB isn't ready**, they run as the Radio app instead, which may do much less, and say so first. The same happens when elevated commands are off, or set to ask each time.
-- **`scp` and `sftp`** run as the Radio app and start in the phone's shared storage. They also reach Radio's own private files, as the `shell_exec` tool does. Shared storage needs Android's "all files" permission, which Radio gives itself through ADB. For other places, such as `/data/local/tmp`, use a command: `ssh ... 'cat > /data/local/tmp/tool' < tool`.
+- **`scp` and `sftp`** run as the Radio app and start in the phone's shared storage. They also reach Radio's own private files, as the `shell_exec` tool does. Shared storage needs Android's "all files" permission, which Radio gives itself through ADB when a transfer starts. For other places, such as `/data/local/tmp`, use a command: `ssh ... 'cat > /data/local/tmp/tool' < tool`.
 
 ## Limits
 

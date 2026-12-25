@@ -6,7 +6,7 @@ Normal commands need no permission and run as the app itself, while elevated com
 
 ## Processes
 
-`android_shell_exec` waits for its command at most the foreground limit, 90 seconds unless you lower it in Settings, Shell, with the time spent waiting for an approval and starting the command counted toward it, and a command still running at the limit goes on in the background while the call returns its `process_id`. `android_shell_start` returns without waiting for its command to end, except that an elevated command that needs approval first waits for your answer, again at most the foreground limit. Starting an elevated command is never cut short, though, and finding ADB again can take up to 10 seconds, so either call can return that much after the foreground limit. If the client cancels a call or closes its request before the call returns, the command is stopped, so the foreground limit has to stay below the request timeout of the client, and at least 10 seconds below it for elevated commands.
+`android_shell_exec` waits for its command at most the foreground limit, 90 seconds unless you lower it in Settings, Shell, with the time spent waiting for an approval and starting the command counted toward it, and a command still running at the limit goes on in the background while the call returns its `process_id`. `android_shell_start` returns without waiting for its command to end, except that an elevated command that needs approval first waits for your answer, again at most the foreground limit. Starting an elevated command is never cut short, though. When ADB has moved, finding it again can take up to 10 seconds, and the start can also wait for another command that is starting and for ADB to answer, so either call can return well after the foreground limit. If the client cancels a call or closes its request before the call returns, the command is stopped, so the foreground limit has to stay below the request timeout of the client, with room to spare for elevated commands.
 
 A background command is stopped after its timeout, 30 minutes by default and at most the maximum setting, 120 minutes by default, where a command that `android_shell_exec` moved to the background gets the default counted from its start, and every background command is also stopped when the server stops, while a running command keeps the server from [stopping after inactivity](../guides/configuration.md#auto-stop-after-inactivity). At most 16 processes run at the same time and the 32 that finished last are kept, both numbers being settings, and since Android can stop the child processes of apps when more than 32 run on the device, a normal command stopped that way ends with exit code 137 and no other notice.
 
@@ -109,7 +109,7 @@ These tools turn on what the others need, so an agent can do most of it without 
 
 ### `android_shell_status`
 
-Returns the status and changes nothing. It takes no arguments.
+Returns the status and changes nothing. It takes no arguments. `ready` means that ADB answers; `android_shell_adb_connect` also checks that it still accepts Radio's key.
 
 ### `android_shell_adb_pair`
 
@@ -130,7 +130,7 @@ Connects ADB again, and turns Wireless debugging back on when it is off. Elevate
 
 ### `android_shell_ssh`
 
-Turns [SSH](../ssh.md) on or off and changes its keys and port. Without arguments it only returns the status.
+Turns [SSH](../ssh.md) on or off and changes its keys and port. Without arguments it only returns the status. When anything in a call is wrong, none of it is changed.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|

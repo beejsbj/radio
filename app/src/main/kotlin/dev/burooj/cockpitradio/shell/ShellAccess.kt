@@ -10,8 +10,11 @@ import dev.burooj.cockpitradio.adb.AdbClientManager
 import dev.burooj.cockpitradio.adb.AdbPairingService
 import dev.burooj.cockpitradio.adb.isReady
 import dev.burooj.cockpitradio.adb.unavailableMessage
+import dev.burooj.cockpitradio.ssh.SshChange
 import dev.burooj.cockpitradio.ssh.SshControl
 import dev.burooj.cockpitradio.ssh.SshStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -36,14 +39,6 @@ data class ShellAccessStatus(
     val adb: AdbAccessStatus,
     val ssh: SshStatus,
     val nextStep: String?,
-)
-
-/** Changes to SSH; null leaves a setting as it is. */
-data class SshChange(
-    val enabled: Boolean? = null,
-    val port: Int? = null,
-    val addKey: String? = null,
-    val removeKey: String? = null,
 )
 
 /** Turns on what the shell tools need. Failures are [McpToolException]s, as in every tool. */
@@ -71,17 +66,17 @@ class RadioShellAccess
         private val settings: SettingsRepository,
     ) : ShellAccess {
         override suspend fun status(): ShellAccessStatus {
-            adb.refreshStatus()
+            // Not refreshStatus(), which also changes settings of the phone.
+            withContext(Dispatchers.IO) { adb.availability() }
             return describe(null)
         }
 
         override suspend fun connectAdb(keepWithoutWifi: Boolean): ShellAccessStatus {
             requireElevationAllowed()
-            val found = adb.refreshStatus(forceRestartDiscovery = true)
-            if (!found.availability.isReady) {
-                throw McpToolException.ActionFailed(found.availability.unavailableMessage())
+            adb.connect().getOrElse {
+                throw McpToolException.ActionFailed("ADB did not connect: ${it.message}")
             }
-            if (keepWithoutWifi && found.fixedTcpPort == null) {
+            if (keepWithoutWifi && adb.snapshot().fixedTcpPort == null) {
                 adb.switchToFixedTcpPort().getOrElse {
                     throw McpToolException.ActionFailed("ADB is connected, but port 5555 did not open: ${it.message}")
                 }
@@ -91,7 +86,7 @@ class RadioShellAccess
 
         override suspend fun startAdbPairing(): ShellAccessStatus {
             requireElevationAllowed()
-            if (adb.refreshStatus().availability.isReady) return describe("ADB is already paired and connected.")
+            if (adb.connect().isSuccess) return describe("ADB is already paired and connected.")
             if (!developerOptions()) {
                 open(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))
                 return describe(
@@ -134,12 +129,7 @@ class RadioShellAccess
 
         override suspend fun changeSsh(change: SshChange): ShellAccessStatus {
             try {
-                change.port?.let { ssh.setPort(it) }
-                change.addKey?.let { ssh.addKey(it) }
-                change.removeKey?.let {
-                    require(ssh.removeKey(it)) { "No key has the fingerprint '$it'." }
-                }
-                change.enabled?.let { ssh.setEnabled(it) }
+                ssh.change(change)
             } catch (e: IllegalArgumentException) {
                 throw McpToolException.InvalidParams(e.message ?: "SSH was not changed.")
             }

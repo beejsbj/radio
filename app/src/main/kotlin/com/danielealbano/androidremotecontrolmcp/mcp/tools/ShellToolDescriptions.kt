@@ -27,8 +27,8 @@ internal object ShellToolDescriptions {
     private const val ELEVATION =
         "Commands run as the app's own Android user. With 'elevated': true the command runs as the adb shell " +
             "user through Radio's own ADB or, on a rooted phone without it, as root through su. This works only if " +
-            "the user allowed elevated commands in the app and ADB was paired once (shell_status says what is " +
-            "missing), may need the user's approval on the phone, and needs a 'justification', which is shown to " +
+            "the user allowed elevated commands in the app and, unless su is used, ADB was paired once " +
+            "(shell_status says what is missing), may need the user's approval on the phone, and needs a 'justification', which is shown to " +
             "the user and logged. A refused command returns an error saying why. "
 
     fun run(

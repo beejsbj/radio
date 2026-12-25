@@ -47,6 +47,7 @@ class RadioSshServerTest {
     private val refused = CountDownLatch(1)
     private val ended = CountDownLatch(1)
     private var admits = true
+    private var asApp = false
     private var shell: FakeShell.() -> Unit = { exit(0) }
     private var refusal: SshCommandRefusedException? = null
 
@@ -75,7 +76,7 @@ class RadioSshServerTest {
             SshShells { command, terminal ->
                 opened += command to terminal
                 refusal?.let { throw it }
-                SshShell.Adb(FakeShell(shell).stream)
+                if (asApp) SshShell.App("ADB is away.", "/bin/sh") else SshShell.Adb(FakeShell(shell).stream)
             }
         val authorized = AuthorizedSshKey.parse(PublicKeyEntry.toString(userKey.public) + " laptop")
         server = RadioSshServer(newKey(), listOf(authorized), shells, home, observer)
@@ -197,6 +198,20 @@ class RadioSshServerTest {
 
         assertEquals(255, result.exit)
         assertTrue("Refused: blocked." in result.err, result.err)
+    }
+
+    @Test
+    fun `without ADB a command runs as the app, however much goes in and out`() {
+        asApp = true
+        startServer()
+        val data = ByteArray(3_000_000) { (it % 251).toByte() }
+
+        val result = login { it.run("cat; echo careful >&2; exit 7", data) }
+
+        assertArrayEquals(data, result.out)
+        assertTrue(result.err.startsWith("Radio: ADB is away."), result.err)
+        assertTrue(result.err.endsWith("careful\n"), result.err)
+        assertEquals(7, result.exit)
     }
 
     @Test

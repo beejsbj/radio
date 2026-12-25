@@ -1,5 +1,6 @@
 package dev.burooj.cockpitradio.adb
 
+import com.danielealbano.androidremotecontrolmcp.services.shell.ShellScriptBuilder
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -7,9 +8,13 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.IOException
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 class AdbShellBackendTest {
     private val manager = mockk<AdbClientManager>()
@@ -38,4 +43,20 @@ class AdbShellBackendTest {
 
             coVerify(timeout = 2_000) { manager.runShell(match { it.startsWith("kill -9 -4321") }, any(), onlyIfConnected = true) }
         }
+
+    @Test
+    fun `a command ends at once although it left something running`() {
+        val setsid = listOf("/usr/bin/setsid", "/system/bin/setsid").firstOrNull { File(it).canExecute() }
+        assumeTrue(setsid != null, "needs setsid")
+        val builder = ShellScriptBuilder("/bin/sh", setsid!!, "/usr/bin/id")
+        val script = builder.build("sleep 60 & echo hi; exit 3", "/", emptyMap())
+
+        val process = ProcessBuilder("/bin/sh", "-c", endWithCommand(script)).start()
+        // Both the end of the output and the exit, as adbd waits for both.
+        val output = CompletableFuture.supplyAsync { process.inputStream.bufferedReader().readText() }
+
+        assertTrue(output.get(10, TimeUnit.SECONDS).endsWith("\nhi\n"))
+        assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+        assertEquals(3, process.exitValue())
+    }
 }

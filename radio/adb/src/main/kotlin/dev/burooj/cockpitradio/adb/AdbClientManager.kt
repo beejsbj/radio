@@ -261,6 +261,27 @@ class AdbClientManager(
             snapshot()
         }
 
+    /**
+     * Connects with Radio's key, looking for the port and repairing if needed. Unlike [refreshStatus], which only
+     * sees that something answers on the port, success means that adbd took the key.
+     */
+    suspend fun connect(): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            keyStore.currentError()?.let {
+                return@withContext Result.failure(IOException(AdbAvailability.KeyError(it).unavailableMessage()))
+            }
+            if (!stateStore.paired) {
+                return@withContext Result.failure(IOException(AdbAvailability.NotPaired().unavailableMessage()))
+            }
+            if (!isConnectedLocked()) {
+                connectMdns.awaitPort(CONNECT_DISCOVERY_TIMEOUT_MS, stopAfter = true)?.let(::recordConnectPort)
+            }
+            val result = runCatching { connectionLock.withLock { connectLocked() } }
+            ensureActive()
+            if (result.isSuccess) refreshStatus() else emitStatus()
+            result
+        }
+
     fun recordConnectPort(port: Int) {
         if (port !in 1..65535) return
         if (stateStore.lastConnectPort != port) {

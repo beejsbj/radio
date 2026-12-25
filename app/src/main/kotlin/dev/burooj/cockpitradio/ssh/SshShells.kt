@@ -19,6 +19,7 @@ sealed interface SshShell {
     /** Radio's own Android user, which may do much less. [reason] says why, for the person at the other end. */
     class App(
         val reason: String,
+        val program: String = "/system/bin/sh",
     ) : SshShell
 }
 

@@ -37,6 +37,14 @@ class AdbStatusProviderImpl
 
 interface AdbShell : ShellBackend
 
+/**
+ * Runs [script], then stops what it left running in its process group. adbd reports the end only once nobody holds
+ * the output any more, so without this `sleep 300 &` would take 300 seconds here and none in the app's own shell.
+ */
+internal fun endWithCommand(script: String): String =
+    // The script becomes a process group of its own (setsid), under the id of this background job.
+    "(\n$script\n) & job=\$!; wait \$job; code=\$?; kill -9 -\$job 2>/dev/null; exit \$code"
+
 @Singleton
 class AdbShellBackend
     @Inject
@@ -54,7 +62,7 @@ class AdbShellBackend
         ): SpawnedShell {
             val stream =
                 try {
-                    adbClientManager.openShell(script)
+                    adbClientManager.openShell(endWithCommand(script))
                 } catch (e: AdbOutcomeUnknownException) {
                     // Not "could not start": it may have. Report it as ended, with no exit code.
                     return SpawnedShell(

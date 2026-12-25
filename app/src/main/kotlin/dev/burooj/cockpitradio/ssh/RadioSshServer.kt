@@ -1,5 +1,6 @@
 package dev.burooj.cockpitradio.ssh
 
+import android.util.Log
 import org.apache.sshd.common.AttributeRepository
 import org.apache.sshd.common.config.keys.KeyUtils
 import org.apache.sshd.common.file.nativefs.NativeFileSystemFactory
@@ -26,6 +27,8 @@ import java.time.Duration
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
+private const val TAG = "RadioSsh"
+
 /** Hears about logins. [onLogin] returns what to close when the session ends, or null to turn the client away. */
 interface SshSessionObserver {
     fun onLogin(
@@ -43,6 +46,8 @@ class RadioSshServer(
     private val shells: SshShells,
     private val home: File,
     private val observer: SshSessionObserver,
+    /** Called before each file transfer. It may block. */
+    private val beforeFiles: () -> Unit = {},
 ) {
     private val sessions = Collections.newSetFromMap(ConcurrentHashMap<AutoCloseable, Boolean>())
     private val server: SshServer = SshServer.setUpDefaultServer()
@@ -67,7 +72,7 @@ class RadioSshServer(
         server.shellFactory = ShellFactory { SshCommand(null, shells) }
         server.commandFactory = CommandFactory { _, line -> SshCommand(line, shells) }
         server.fileSystemFactory = NativeFileSystemFactory()
-        server.subsystemFactories = listOf(HomeSftpFactory(home))
+        server.subsystemFactories = listOf(HomeSftpFactory(home, beforeFiles))
         server.addSessionListener(SessionWatch())
         // As in other SSH servers: a quiet login stays, and a client that has gone is noticed by TCP.
         CoreModuleProperties.IDLE_TIMEOUT.set(server, Duration.ZERO)
@@ -132,14 +137,22 @@ class RadioSshServer(
 /** File transfer for `scp` and `sftp` that starts in [home]; the library would start in `/`. */
 private class HomeSftpFactory(
     private val home: File,
+    private val beforeFiles: () -> Unit,
 ) : SftpSubsystemFactory() {
-    override fun createSubsystem(channel: ChannelSession): Command = HomeSftp(channel, this, home)
+    override fun createSubsystem(channel: ChannelSession): Command = HomeSftp(channel, this, home, beforeFiles)
 
     private class HomeSftp(
         channel: ChannelSession,
         configurator: SftpSubsystemConfigurator,
         private val home: File,
+        private val beforeFiles: () -> Unit,
     ) : SftpSubsystem(channel, configurator) {
+        /** On a thread of its own, unlike the rest of the setup. */
+        override fun run() {
+            runCatching(beforeFiles).onFailure { Log.w(TAG, "Could not prepare the files", it) }
+            super.run()
+        }
+
         override fun setFileSystem(fileSystem: FileSystem) {
             super.setFileSystem(fileSystem)
             defaultDir = home.toPath()

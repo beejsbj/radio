@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.io.IOException
 import javax.inject.Inject
 import dev.burooj.cockpitradio.adb.R as AdbR
 
@@ -56,27 +57,25 @@ class SshSettingsViewModel
         private val mutableProblem = MutableStateFlow<String?>(null)
         val problem: StateFlow<String?> = mutableProblem.asStateFlow()
 
-        fun refresh() = run { ssh.refresh() }
+        fun refresh() {
+            viewModelScope.launch { ssh.refresh() }
+        }
 
-        fun setEnabled(enabled: Boolean) = run { ssh.setEnabled(enabled) }
-
-        fun setPort(text: String) =
-            run {
-                ssh.setPort(requireNotNull(text.trim().toIntOrNull()) { "The port must be a number." })
-            }
-
-        fun addKey(line: String) = run { ssh.addKey(line) }
-
-        fun removeKey(key: AuthorizedSshKey) = run { ssh.removeKey(key.fingerprint) }
-
-        private fun run(action: suspend () -> Unit) {
+        /** [onDone] is called only when the change was made. */
+        fun change(
+            change: SshChange,
+            onDone: () -> Unit = {},
+        ) {
             viewModelScope.launch {
                 mutableProblem.value =
                     try {
-                        action()
+                        ssh.change(change)
+                        onDone()
                         null
                     } catch (e: IllegalArgumentException) {
                         e.message
+                    } catch (e: IOException) {
+                        "SSH was not changed: ${e.message}"
                     }
             }
         }
@@ -90,20 +89,24 @@ fun RadioSshSection(viewModel: SshSettingsViewModel = hiltViewModel()) {
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(stringResource(AdbR.string.radio_ssh_title), style = MaterialTheme.typography.titleMedium)
-        SshSwitch(status, viewModel::setEnabled)
+        SshSwitch(status) { viewModel.change(SshChange(enabled = it)) }
         if (status.enabled) SshState(status)
         (problem ?: status.error)?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
-        status.keys.forEach { key -> SshKeyRow(key) { viewModel.removeKey(key) } }
-        InputRow(AdbR.string.radio_ssh_key_input, AdbR.string.radio_ssh_key_add, onSubmit = viewModel::addKey)
+        status.keys.forEach { key -> SshKeyRow(key) { viewModel.change(SshChange(removeKey = key.fingerprint)) } }
+        InputRow(AdbR.string.radio_ssh_key_input, AdbR.string.radio_ssh_key_add) { text, onDone ->
+            viewModel.change(SshChange(addKey = text), onDone)
+        }
         InputRow(
             AdbR.string.radio_ssh_port,
             AdbR.string.radio_ssh_port_save,
             initial = status.port.toString(),
             keyboardType = KeyboardType.Number,
-            onSubmit = viewModel::setPort,
-        )
+        ) { text, onDone ->
+            // What is no number is no port either, and is refused as one.
+            viewModel.change(SshChange(port = text.trim().toIntOrNull() ?: 0), onDone)
+        }
     }
 }
 
@@ -166,7 +169,7 @@ private fun InputRow(
     action: Int,
     initial: String = "",
     keyboardType: KeyboardType = KeyboardType.Text,
-    onSubmit: (String) -> Unit,
+    onSubmit: (text: String, onDone: () -> Unit) -> Unit,
 ) {
     var text by rememberSaveable(initial) { mutableStateOf(initial) }
     Spacer(Modifier.height(8.dp))
@@ -181,10 +184,8 @@ private fun InputRow(
         )
         Spacer(Modifier.width(8.dp))
         Button(
-            onClick = {
-                onSubmit(text)
-                text = initial
-            },
+            // What was refused stays, to be corrected.
+            onClick = { onSubmit(text) { text = initial } },
             enabled = text.isNotBlank() && text != initial,
         ) { Text(stringResource(action)) }
     }

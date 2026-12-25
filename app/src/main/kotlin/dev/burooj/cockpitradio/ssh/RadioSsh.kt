@@ -15,9 +15,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.net.BindException
 import java.security.GeneralSecurityException
@@ -57,22 +59,27 @@ interface SshFiles {
     suspend fun allow()
 }
 
+/** Changes to SSH; null leaves a setting as it is. */
+data class SshChange(
+    val enabled: Boolean? = null,
+    val port: Int? = null,
+    /** A public key line. It takes the place of the same key under another name. */
+    val addKey: String? = null,
+    /** A fingerprint, or the line itself. */
+    val removeKey: String? = null,
+)
+
 /** Turns SSH on and off and keeps its keys. */
 interface SshControl {
     val status: StateFlow<SshStatus>
 
     suspend fun refresh(): SshStatus
 
-    suspend fun setEnabled(enabled: Boolean): SshStatus
-
-    /** Throws [IllegalArgumentException] for a port an app cannot use. */
-    suspend fun setPort(port: Int): SshStatus
-
-    /** Throws [IllegalArgumentException] when [line] is not a public key. */
-    suspend fun addKey(line: String): SshStatus
-
-    /** Removes the key with this fingerprint, or this line, and ends every session. False when there is none. */
-    suspend fun removeKey(key: String): Boolean
+    /**
+     * Makes all of [change], which ends the sessions, or throws [IllegalArgumentException] and makes none of it: for
+     * a port an app cannot use, for what is not a public key, and for a key to remove that is not there.
+     */
+    suspend fun change(change: SshChange): SshStatus
 }
 
 @Singleton
@@ -116,7 +123,7 @@ class RadioSsh
 
         override fun onServerStart() {
             mcpServerRuns = true
-            scope.launch { change {} }
+            scope.launch { lock.withLock { apply() } }
         }
 
         override fun onServerStop() {
@@ -134,31 +141,28 @@ class RadioSsh
 
         override suspend fun refresh(): SshStatus = withContext(io) { lock.withLock { publish() } }
 
-        override suspend fun setEnabled(enabled: Boolean): SshStatus = change { store.enabled = enabled }
-
-        override suspend fun setPort(port: Int): SshStatus {
-            require(port in PORTS) { "The port must be from ${PORTS.first} to ${PORTS.last}." }
-            return change { store.port = port }
-        }
-
-        override suspend fun addKey(line: String): SshStatus {
-            val added = withContext(io) { parse(line) }
-            return change {
-                val others = store.authorizedKeys.filter { parse(it).fingerprint != added.fingerprint }
-                store.authorizedKeys = others + added.line
+        override suspend fun change(change: SshChange): SshStatus =
+            withContext(io) {
+                lock.withLock {
+                    // All of it is checked before any of it is stored.
+                    change.port?.let {
+                        require(it in PORTS) { "The port must be from ${PORTS.first} to ${PORTS.last}." }
+                    }
+                    var keys = store.authorizedKeys
+                    change.removeKey?.trim()?.let { unwanted ->
+                        val left = keys.filter { it != unwanted && parse(it).fingerprint != unwanted }
+                        require(left.size < keys.size) { "No key has the fingerprint '$unwanted'." }
+                        keys = left
+                    }
+                    change.addKey?.let(::parse)?.let { added ->
+                        keys = keys.filter { parse(it).fingerprint != added.fingerprint } + added.line
+                    }
+                    change.port?.let { store.port = it }
+                    if (keys != store.authorizedKeys) store.authorizedKeys = keys
+                    change.enabled?.let { store.enabled = it }
+                    apply()
+                }
             }
-        }
-
-        override suspend fun removeKey(key: String): Boolean {
-            var removed = false
-            change {
-                val before = store.authorizedKeys
-                val left = before.filter { it != key.trim() && parse(it).fingerprint != key.trim() }
-                removed = left.size < before.size
-                if (removed) store.authorizedKeys = left
-            }
-            return removed
-        }
 
         override fun onLogin(
             address: String,
@@ -174,15 +178,7 @@ class RadioSsh
 
         override fun onRefused(address: String) = serverLog.logAuthFailure(address)
 
-        /** Applies [edit], then makes the server match the settings. Any change of them ends the sessions. */
-        private suspend fun change(edit: () -> Unit): SshStatus =
-            withContext(io) {
-                lock.withLock {
-                    edit()
-                    apply()
-                }
-            }
-
+        /** Makes the server match the settings. Any change of them ends the sessions. */
         private suspend fun apply(): SshStatus {
             val wanted =
                 if (mcpServerRuns && store.enabled && store.authorizedKeys.isNotEmpty()) {
@@ -208,7 +204,10 @@ class RadioSsh
             val host = wanted.host
             try {
                 SshRuntime.prepare(files.home)
-                val server = RadioSshServer(hostKey.pair, wanted.keys.map(::parse), shells, files.home, this)
+                val server =
+                    RadioSshServer(hostKey.pair, wanted.keys.map(::parse), shells, files.home, this) {
+                        runBlocking { withTimeoutOrNull(FILES_WAIT_MS) { allowFiles() } }
+                    }
                 try {
                     val port = server.start(host, wanted.port)
                     running = Running(server, if (':' in host) "[$host]:$port" else "$host:$port", wanted)
@@ -222,12 +221,14 @@ class RadioSsh
                 return
             }
             // Can take a while when ADB must be found first, and logins work without it.
-            if (!files.isAllowed()) {
-                scope.launch {
-                    files.allow()
-                    refresh()
-                }
-            }
+            scope.launch { allowFiles() }
+        }
+
+        /** Also before each file transfer, as ADB may have been paired only after SSH started. */
+        private suspend fun allowFiles() {
+            if (files.isAllowed()) return
+            files.allow()
+            scope.launch { refresh() }
         }
 
         private fun startProblem(
@@ -258,5 +259,6 @@ class RadioSsh
 
         private companion object {
             val PORTS = 1024..65535
+            const val FILES_WAIT_MS = 15_000L
         }
     }

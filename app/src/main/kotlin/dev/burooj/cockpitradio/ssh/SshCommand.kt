@@ -10,7 +10,6 @@ import org.apache.sshd.server.Signal
 import org.apache.sshd.server.SignalListener
 import org.apache.sshd.server.channel.ChannelSession
 import org.apache.sshd.server.command.Command
-import org.apache.sshd.server.shell.InvertedShellWrapper
 import org.apache.sshd.server.shell.ProcessShell
 import java.io.IOException
 import java.io.InputStream
@@ -21,7 +20,6 @@ import java.util.concurrent.RejectedExecutionException
 import kotlin.concurrent.thread
 
 private const val TAG = "RadioSsh"
-private const val APP_SHELL = "/system/bin/sh"
 private const val COPY_BYTES = 16 * 1024
 private const val EXIT_FAILED = 255 // what ssh itself returns when the command could not run
 
@@ -39,7 +37,7 @@ internal class SshCommand(
     private var destroyed = false
     private var runner: Thread? = null
     private var stream: ShellV2Stream? = null
-    private var appShell: Command? = null
+    private var appShell: ProcessShell? = null
     private var resizer: ExecutorService? = null
 
     override fun setInputStream(stream: InputStream) {
@@ -85,7 +83,7 @@ internal class SshCommand(
             val terminal = env.env[Environment.ENV_TERM]?.takeIf { Environment.ENV_COLUMNS in env.env }
             when (val shell = runBlocking { shells.open(line, terminal) }) {
                 is SshShell.Adb -> onExit.onExit(runInAdb(shell.stream, env, inTerminal = terminal != null))
-                is SshShell.App -> runInApp(shell.reason, channel, env)
+                is SshShell.App -> runInApp(shell, channel, env)?.let(onExit::onExit)
             }
         } catch (e: Exception) {
             if (synchronized(lock) { destroyed }) return // the client left, and that broke the streams
@@ -170,24 +168,45 @@ internal class SshCommand(
         return rows to columns
     }
 
-    /** Without ADB there is no way to a real terminal, so the library imitates one. */
+    /**
+     * Returns the exit code, or null when the client has left. Input, output and errors each have a thread: the
+     * library's own wrapper has one for all, and hangs when a command such as `cat` fills its output while more input
+     * waits.
+     */
     private fun runInApp(
-        reason: String,
+        app: SshShell.App,
         channel: ChannelSession,
         env: Environment,
-    ) {
-        tell("$reason This runs as the Radio app, which may do much less.")
-        val arguments = if (line == null) listOf(APP_SHELL, "-i") else listOf(APP_SHELL, "-c", line)
-        val shell = InvertedShellWrapper(ProcessShell(arguments))
-        shell.setInputStream(input)
-        shell.setOutputStream(output)
-        shell.setErrorStream(errors)
-        shell.setExitCallback(onExit)
+    ): Int? {
+        tell("${app.reason} This runs as the Radio app, which may do much less.")
+        val shell = ProcessShell(if (line == null) listOf(app.program, "-i") else listOf(app.program, "-c", line))
         shell.setSession(channel.serverSession)
         synchronized(lock) {
-            if (destroyed) return
-            appShell = shell
+            if (destroyed) return null
             shell.start(channel, env)
+            appShell = shell
+        }
+        thread(isDaemon = true, name = "radio-ssh-input") {
+            try {
+                shell.inputStream.use { input.copyNow(it) }
+            } catch (e: IOException) {
+                Log.d(TAG, "The command stopped reading its input", e)
+            }
+        }
+        val errorsDone =
+            thread(isDaemon = true, name = "radio-ssh-errors") { runCatching { shell.errorStream.copyNow(errors) } }
+        shell.outputStream.copyNow(output)
+        errorsDone.join()
+        return shell.exitValue()
+    }
+
+    private fun InputStream.copyNow(to: OutputStream) {
+        val buffer = ByteArray(COPY_BYTES)
+        while (true) {
+            val count = read(buffer)
+            if (count < 0) return
+            to.write(buffer, 0, count)
+            to.flush()
         }
     }
 
